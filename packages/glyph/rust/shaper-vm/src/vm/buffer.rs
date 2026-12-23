@@ -1391,13 +1391,19 @@ impl hb_buffer_t {
         interior: Option<bool>,
         from_out_buffer: Option<bool>,
     ) {
-        self.set_glyph_flags_within_pairs(flags, start, end, interior, from_out_buffer);
         const PRODUCED: u32 = BufferFlags::PRODUCE_UNSAFE_TO_CONCAT_BEYOND_PAIRS.bits()
             | BufferFlags::PRODUCE_UNSAFE_TO_CONCAT.bits();
-        if flags.contains(GlyphFlags::UNSAFE_TO_CONCAT)
+        let beyond = flags.contains(GlyphFlags::UNSAFE_TO_CONCAT)
             && self.flags.bits() & (PRODUCED | BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL.bits())
-                == PRODUCED
-        {
+                == PRODUCED;
+        if beyond && interior == Some(true) {
+            // Both mark the same glyphs.
+            let flags = flags | GlyphFlags::UNSAFE_TO_CONCAT_BEYOND_PAIRS;
+            self.set_glyph_flags_within_pairs(flags, start, end, interior, from_out_buffer);
+            return;
+        }
+        self.set_glyph_flags_within_pairs(flags, start, end, interior, from_out_buffer);
+        if beyond {
             self.set_glyph_flags_within_pairs(
                 GlyphFlags::UNSAFE_TO_CONCAT_BEYOND_PAIRS,
                 start,

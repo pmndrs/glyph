@@ -103,42 +103,23 @@ impl<'a> hb_font_t<'a> {
     /// Looks a glyph up in a glyph map.
     #[inline]
     pub(crate) fn map(&self, at: usize, glyph: u32) -> u16 {
-        let first = self.w(at + 1);
-        let index = (glyph as usize).wrapping_sub(first as usize);
-        match self.w(at) {
-            M_DENSE8 => {
-                if index >= self.w(at + 2) as usize {
-                    return MISS;
-                }
-                let word = self.w(at + 3 + index / 2);
-                let byte = if index & 1 == 0 {
-                    word & 0xFF
-                } else {
-                    word >> 8
-                };
-                if byte == 0xFF {
-                    MISS
-                } else {
-                    byte
-                }
-            }
-            M_DENSE16 => {
-                if index >= self.w(at + 2) as usize {
-                    return MISS;
-                }
-                self.w(at + 3 + index)
-            }
-            M_BITS => {
-                if index >= self.w(at + 2) as usize {
-                    return MISS;
-                }
-                if self.w(at + 3 + index / 16) >> (index % 16) & 1 != 0 {
-                    0
-                } else {
-                    MISS
-                }
-            }
-            kind => self.map_sparse(at, kind, glyph),
+        self.glyph_map(at).get(self, glyph)
+    }
+
+    /// Reads a glyph map's header, for a caller that looks up many glyphs.
+    #[inline]
+    pub(crate) fn glyph_map(&self, at: usize) -> GlyphMap<'a> {
+        let words = self.w.get(at..).unwrap_or_default();
+        let (kind, first, len, data) = match words {
+            [kind, first, len, data @ ..] => (*kind, *first, *len, data),
+            _ => (M_EMPTY, 0, 0, &[][..]),
+        };
+        GlyphMap {
+            kind,
+            first: first as u32,
+            len: len as u32,
+            data,
+            at,
         }
     }
 
@@ -479,5 +460,45 @@ impl<'a> LayoutTable<'a> {
 impl<'a> hb_font_t<'a> {
     pub(crate) fn has_trak(&self) -> bool {
         false
+    }
+}
+
+/// A glyph map with its header read.
+#[derive(Clone, Copy)]
+pub(crate) struct GlyphMap<'a> {
+    kind: u16,
+    first: u32,
+    len: u32,
+    data: &'a [u16],
+    at: usize,
+}
+
+impl GlyphMap<'_> {
+    /// Whether a miss costs one comparison, so nothing cheaper can filter glyphs first.
+    #[inline]
+    pub(crate) fn is_direct(&self) -> bool {
+        matches!(self.kind, M_DENSE8 | M_DENSE16 | M_BITS)
+    }
+
+    #[inline(always)]
+    pub(crate) fn get(&self, font: &hb_font_t, glyph: u32) -> u16 {
+        if !self.is_direct() {
+            return font.map_sparse(self.at, self.kind, glyph);
+        }
+        let index = glyph.wrapping_sub(self.first);
+        if index >= self.len {
+            return MISS;
+        }
+        let index = index as usize;
+        let word = |i: usize| self.data.get(i).copied().unwrap_or(MISS);
+        match self.kind {
+            M_DENSE8 => match word(index / 2) >> (index % 2 * 8) & 0xFF {
+                0xFF => MISS,
+                value => value,
+            },
+            M_DENSE16 => word(index),
+            _ if word(index / 16) >> (index % 16) & 1 != 0 => 0,
+            _ => MISS,
+        }
     }
 }

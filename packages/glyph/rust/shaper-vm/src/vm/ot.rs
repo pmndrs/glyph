@@ -333,6 +333,16 @@ impl Matcher {
             at: f.d(subtable + field),
         }
     }
+    /// What a glyph or class rule's value has to equal to match a glyph, so that testing many
+    /// rules looks the glyph up once.
+    #[inline]
+    fn key(self, f: &hb_font_t, glyph: u32) -> u16 {
+        if self.mode == MODE_CLASS {
+            f.class(self.at, glyph)
+        } else {
+            glyph as u16
+        }
+    }
     #[inline]
     fn matches(self, f: &hb_font_t, glyph: u32, value: u16) -> bool {
         match self.mode {
@@ -430,17 +440,7 @@ fn context(ctx: &mut hb_ot_apply_context_t, at: usize) -> Option<()> {
         }
         return Some(());
     }
-    filtered_rules(
-        ctx,
-        rules,
-        &apply,
-        |ctx, rule, which, at| {
-            // HarfRust leaves the last input glyph of a rule to `match_input`.
-            rule.input.len() <= which + 1
-                || input.matches(f, ctx.buffer.info[at].glyph_id, rule.input[which])
-        },
-        |rule| rule.input.len() <= 1,
-    )
+    filtered_rules(ctx, rules, &apply, input, None)
 }
 
 fn chain(ctx: &mut hb_ot_apply_context_t, at: usize) -> Option<()> {
@@ -503,34 +503,19 @@ fn chain(ctx: &mut hb_ot_apply_context_t, at: usize) -> Option<()> {
         }
         return None;
     }
-    filtered_rules(
-        ctx,
-        rules,
-        &apply,
-        |ctx, rule, which, at| {
-            let glyph = ctx.buffer.info[at].glyph_id;
-            if let Some(v) = rule.input.get(which) {
-                return input.matches(f, glyph, *v);
-            }
-            match rule.lookahead.get(which - rule.input.len()) {
-                Some(v) => ahead.matches(f, glyph, *v),
-                None => true,
-            }
-        },
-        |rule| rule.input.len() <= 1 && rule.lookahead.is_empty(),
-    )
+    filtered_rules(ctx, rules, &apply, input, Some(ahead))
 }
 
 /// Tries rules in order, rejecting most of them on the next one or two glyphs.
 ///
-/// `matches(ctx, rule, n, at)` tests the rule's value `n` places after the first glyph against
-/// the glyph at `at`; `alone` keeps the rules worth trying at the end of the buffer.
+/// `ahead` is the lookahead matcher of a chained rule. The rules hold glyphs or classes, not
+/// coverages: a coverage rule set has a single rule.
 fn filtered_rules<'a>(
     ctx: &mut hb_ot_apply_context_t,
     mut rules: Rules<'a>,
     apply: &dyn Fn(&mut hb_ot_apply_context_t, &Rule<'a>) -> Option<()>,
-    matches: impl Fn(&hb_ot_apply_context_t, &Rule<'a>, usize, usize) -> bool,
-    alone: impl Fn(&Rule<'a>) -> bool,
+    input: Matcher,
+    ahead: Option<Matcher>,
 ) -> Option<()> {
     let mut iter = skipping_iterator_t::with_match_fn(ctx, true, Some(match_always));
     iter.reset(iter.buffer.idx);
@@ -539,7 +524,9 @@ fn filtered_rules<'a>(
     let mut all = |ctx: &mut hb_ot_apply_context_t, only_alone: bool| {
         rules
             .by_ref()
-            .filter(|r| !only_alone || alone(r))
+            .filter(|r| {
+                !only_alone || r.input.len() <= 1 && (ahead.is_none() || r.lookahead.is_empty())
+            })
             .find_map(|r| apply(ctx, &r))
     };
 
@@ -559,11 +546,31 @@ fn filtered_rules<'a>(
         }
     }
 
+    let f = ctx.face;
+    let keys = |at: usize| {
+        let glyph = ctx.buffer.info[at].glyph_id;
+        let ahead = ahead.map_or(0, |ahead| ahead.key(f, glyph));
+        (input.key(f, glyph), ahead)
+    };
+    let first_keys = keys(first);
+    let second_keys = second.map(keys);
+    let matches = |rule: &Rule, which: usize, keys: (u16, u16)| match rule.input.get(which) {
+        // HarfRust leaves the last input glyph of an unchained rule to `match_input`.
+        Some(v) => *v == keys.0 || ahead.is_none() && rule.input.len() == which + 1,
+        None => {
+            ahead.is_none()
+                || rule
+                    .lookahead
+                    .get(which - rule.input.len())
+                    .is_none_or(|v| *v == keys.1)
+        }
+    };
+
     let mut unsafe_to = None;
     let mut rule = rules.next();
     while let Some(r) = rule {
-        if matches(ctx, &r, 0, first) {
-            if second.is_none_or(|g2| matches(ctx, &r, 1, g2)) {
+        if matches(&r, 0, first_keys) {
+            if second_keys.is_none_or(|keys| matches(&r, 1, keys)) {
                 if apply(ctx, &r).is_some() {
                     if let Some(unsafe_to) = unsafe_to {
                         ctx.buffer
