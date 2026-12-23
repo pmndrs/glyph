@@ -27,9 +27,6 @@ export function encodeColorSet(source: ColorGlyphSource, glyphCount: number): Ui
   const [records, outlines, images] = sections;
   const bytesOf = ({ buffer, byteOffset, byteLength }: ArrayBufferView) =>
     new Uint8Array(buffer, byteOffset, byteLength);
-  const outline = (key: number) => {
-    if (key !== OUTLINE_EVERYTHING && !outlines.has(key)) outlines.set(key, bytesOf(source.outline(key)));
-  };
   for (let glyph = 0; glyph < glyphCount; glyph += 1) {
     const record = source.glyph(glyph);
     if (record === undefined) continue;
@@ -39,15 +36,27 @@ export function encodeColorSet(source: ColorGlyphSource, glyphCount: number): Ui
       if (source.image === undefined)
         throw new GlyphError('artifact-invalid', `color glyph ${glyph} names an image of a font without images`);
       if (!images.has(key)) images.set(key, bytesOf(source.image(key)));
-      outline(record[8]!);
-    } else if (record[0] === RECORD_PAINTS) {
-      for (let index = 0; index < record[7]!; index += 1) {
-        const at = RECORD_HEADER_WORDS + index * COMMAND_WORDS;
-        const code = record[at]! & 0xff;
-        if (code === COMMAND_FILL || code === COMMAND_CLIP) outline(record[at + 1]!);
-      }
+    }
+    for (const key of outlinesOf(record)) if (!outlines.has(key)) outlines.set(key, bytesOf(source.outline(key)));
+  }
+  return joinSections(sections);
+}
+
+/** The keys of the outlines that a record names. */
+function outlinesOf(record: Uint32Array): readonly number[] {
+  const keys: number[] = [];
+  if (record[0] === RECORD_IMAGE) keys.push(record[8]!);
+  else if (record[0] === RECORD_PAINTS) {
+    for (let index = 0; index < record[7]!; index += 1) {
+      const at = RECORD_HEADER_WORDS + index * COMMAND_WORDS;
+      const code = record[at]! & 0xff;
+      if (code === COMMAND_FILL || code === COMMAND_CLIP) keys.push(record[at + 1]!);
     }
   }
+  return keys.filter((key) => key !== OUTLINE_EVERYTHING);
+}
+
+function joinSections(sections: readonly ReadonlyMap<number, Uint8Array>[]): Uint8Array<ArrayBuffer> {
   const entries = sections.reduce((sum, section) => sum + section.size, 0);
   const aligned = (length: number) => Math.ceil(length / 4) * 4;
   let at = (HEADER_WORDS + entries * ENTRY_WORDS) * 4;
@@ -57,7 +66,7 @@ export function encodeColorSet(source: ColorGlyphSource, glyphCount: number): Ui
   );
   const bytes = new Uint8Array(length);
   const words = new Uint32Array(bytes.buffer);
-  words.set([MAGIC, VERSION, records.size, outlines.size, images.size]);
+  words.set([MAGIC, VERSION, ...sections.map(({ size }) => size)]);
   let entry = HEADER_WORDS;
   for (const section of sections) {
     for (const [key, content] of section) {

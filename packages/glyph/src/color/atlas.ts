@@ -28,7 +28,7 @@ const MAX_STOPS = 256;
 const MAX_LINES = 8192;
 
 /** What the coverage of an operation comes from. */
-export const COVER_NONZERO = 0;
+const COVER_NONZERO = 0;
 export const COVER_EVEN_ODD = 1;
 export const COVER_ALL = 2;
 

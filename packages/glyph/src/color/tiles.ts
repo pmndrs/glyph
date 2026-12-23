@@ -117,15 +117,8 @@ export class TileCells<Font extends TiledFont> {
     ready: { readonly paints: boolean; readonly pictures: boolean },
     track: (work: Promise<void>) => void,
   ): readonly TilePage[] {
-    const { programs, step } = font.glyphs;
-    if (font.step !== step) {
-      font.step = step;
-      font.movedIn = pass;
-      for (const [row, tile] of font.tiles.entries()) {
-        if (tile === undefined || isPicture(programs[row]!)) continue;
-        this.#free(tile);
-      }
-    }
+    const { programs } = font.glyphs;
+    if (font.step !== font.glyphs.step) this.#follow(font, pass);
     const paints: number[] = [];
     const pictures: number[] = [];
     for (const row of rows) {
@@ -137,19 +130,9 @@ export class TileCells<Font extends TiledFont> {
     }
     const drawn: Tile[] = [];
     for (const row of [...(ready.pictures ? pictures : []), ...(ready.paints && font.movedIn !== pass ? paints : [])]) {
-      const picture = isPicture(programs[row]!);
-      const most = picture ? MAX_PICTURE_SIZE : MAX_SIZE;
-      let cell = this.#cell(pass, most);
-      if (cell === undefined && this.#grow(most, picture ? MAX_PAGES : 1)) cell = this.#cell(pass, most);
-      if (cell === undefined) {
-        if (picture && !this.#refused) {
-          this.#refused = true;
-          const failure = `more than ${MAX_PAGES * PAGE_TILES} different color pictures are drawn at once`;
-          reportUncaught(new GlyphError('resource-limit', `${failure}; the rest are left out`));
-        }
-        // Paints that follow pictures without room have none either.
-        break;
-      }
+      const cell = this.#room(isPicture(programs[row]!), pass);
+      // Paints that follow pictures without room have none either.
+      if (cell === undefined) break;
       const tile: Tile = { font, row, cell, used: pass };
       this.#cells[cell] = tile;
       font.tiles[row] = tile;
@@ -176,6 +159,29 @@ export class TileCells<Font extends TiledFont> {
     if (oldest === undefined || this.size < most) return undefined;
     this.#free(oldest);
     return oldest.cell;
+  }
+
+  /** A cell for one more tile, with a further page where that is allowed. Pictures without room are reported once. */
+  #room(picture: boolean, pass: number): number | undefined {
+    const most = picture ? MAX_PICTURE_SIZE : MAX_SIZE;
+    let cell = this.#cell(pass, most);
+    if (cell === undefined && this.#grow(most, picture ? MAX_PAGES : 1)) cell = this.#cell(pass, most);
+    if (cell === undefined && picture && !this.#refused) {
+      this.#refused = true;
+      const failure = `more than ${MAX_PAGES * PAGE_TILES} different color pictures are drawn at once`;
+      reportUncaught(new GlyphError('resource-limit', `${failure}; the rest are left out`));
+    }
+    return cell;
+  }
+
+  /** Gives back the tiles of a font that moved, but for its pictures. */
+  #follow(font: Font, pass: number): void {
+    const { programs, step } = font.glyphs;
+    font.step = step;
+    font.movedIn = pass;
+    for (const [row, tile] of font.tiles.entries()) {
+      if (tile !== undefined && !isPicture(programs[row]!)) this.#free(tile);
+    }
   }
 
   #free({ font, row, cell }: Tile): void {

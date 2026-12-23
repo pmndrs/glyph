@@ -117,43 +117,64 @@ export function colorGlyphRecord(glyph: ColorGlyphDescription): Uint32Array {
   floats.set(glyph.bounds, 2);
   words[6] = glyph.clipBox === true ? RECORD_CLIP_BOX : 0;
   words.set([glyph.commands.length, paints.length, stops.length], 7);
-  let paintIndex = 0;
+  let paint = 0;
   for (const [index, command] of glyph.commands.entries()) {
-    const at = RECORD_HEADER_WORDS + index * COMMAND_WORDS;
-    words[at] = COMMANDS[command.do];
-    if (command.do === 'pop') continue;
-    if (command.do === 'group') {
-      const mode = COMPOSITE_MODES.indexOf(command.mode);
-      if (mode < 0) throw new GlyphInputError(['mode'], `"${command.mode}" is not a composite mode`);
-      words[at + 2] = mode;
-      continue;
-    }
-    if (command.evenOdd === true) words[at]! += COMMAND_EVEN_ODD;
-    words[at + 1] = command.outline ?? OUTLINE_EVERYTHING;
-    if (command.do === 'fill') {
-      words[at + 2] = paintIndex;
-      paintIndex += 1;
-    }
-    floats.set(command.transform ?? IDENTITY, at + 4);
+    writeCommand(words, floats, RECORD_HEADER_WORDS + index * COMMAND_WORDS, command, paint);
+    if (command.do === 'fill') paint += 1;
   }
   let firstStop = 0;
-  for (const [index, paint] of paints.entries()) {
-    const at = paintsAt + index * PAINT_WORDS;
-    const extend = paint.kind === 'solid' ? 0 : EXTENDS.indexOf(paint.extend ?? 'pad');
-    words[at] = KINDS.indexOf(paint.kind) + extend * 0x100;
-    words[at + 1] = firstStop;
-    words[at + 2] = paint.kind === 'solid' ? 1 : paint.stops.length;
-    if (paint.kind !== 'solid') floats.set(paint.geometry, at + 4);
-    floats.set((paint.kind === 'solid' ? undefined : paint.transform) ?? IDENTITY, at + 10);
-    firstStop += words[at + 2]!;
+  for (const [index, each] of paints.entries()) {
+    firstStop += writePaint(words, floats, paintsAt + index * PAINT_WORDS, each, firstStop);
   }
-  for (const [index, { offset, color }] of stops.entries()) {
-    const at = stopsAt + index * STOP_STRIDE;
-    floats[at] = offset;
-    if ('text' in color) {
-      words[at + 1] = 1;
-      floats[at + 5] = color.text;
-    } else floats.set(color, at + 2);
-  }
+  for (const [index, stop] of stops.entries()) writeStop(words, floats, stopsAt + index * STOP_STRIDE, stop);
   return words;
+}
+
+function writeCommand(
+  words: Uint32Array,
+  floats: Float32Array,
+  at: number,
+  command: ColorCommand,
+  paint: number,
+): void {
+  words[at] = COMMANDS[command.do];
+  if (command.do === 'pop') return;
+  if (command.do === 'group') {
+    const mode = COMPOSITE_MODES.indexOf(command.mode);
+    if (mode < 0) throw new GlyphInputError(['mode'], `"${command.mode}" is not a composite mode`);
+    words[at + 2] = mode;
+    return;
+  }
+  if (command.evenOdd === true) words[at]! += COMMAND_EVEN_ODD;
+  words[at + 1] = command.outline ?? OUTLINE_EVERYTHING;
+  if (command.do === 'fill') words[at + 2] = paint;
+  floats.set(command.transform ?? IDENTITY, at + 4);
+}
+
+/** Returns how many stops the paint has. */
+function writePaint(
+  words: Uint32Array,
+  floats: Float32Array,
+  at: number,
+  paint: ColorPaint,
+  firstStop: number,
+): number {
+  const kind = KINDS.indexOf(paint.kind);
+  if (paint.kind === 'solid') {
+    words.set([kind, firstStop, 1], at);
+    floats.set(IDENTITY, at + 10);
+    return 1;
+  }
+  words.set([kind + EXTENDS.indexOf(paint.extend ?? 'pad') * 0x100, firstStop, paint.stops.length], at);
+  floats.set(paint.geometry, at + 4);
+  floats.set(paint.transform ?? IDENTITY, at + 10);
+  return paint.stops.length;
+}
+
+function writeStop(words: Uint32Array, floats: Float32Array, at: number, { offset, color }: ColorStop): void {
+  floats[at] = offset;
+  if ('text' in color) {
+    words[at + 1] = 1;
+    floats[at + 5] = color.text;
+  } else floats.set(color, at + 2);
 }
