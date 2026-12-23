@@ -78,6 +78,13 @@ pub const KEPT_FROM_SOME: u32 = 512;
 /// Operations the font did not come with are done only while this is on.
 pub const NEEDED: u32 = 1024;
 
+/// What an operation goes by: a feature by its place; one place for each more to say while it takes
+/// part, and again while it does not; then always; and last, this one, which marks an operation the
+/// font did not come with.
+pub const fn made_up(features: usize) -> usize {
+    features * 3 + 1
+}
+
 /// Mask bits of glyphs that carry no other feature.
 pub const WHOLE: u32 = 1 << 31;
 

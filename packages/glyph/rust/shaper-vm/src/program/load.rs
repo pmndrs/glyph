@@ -877,8 +877,7 @@ impl Program {
 
     /// Whether everything a request can name is there.
     fn is_linked(&self) -> bool {
-        // One past the last marks an operation the font did not come with.
-        let is_slot = |slot: &u32| *slot as usize <= self.features.len();
+        let is_slot = |slot: &u32| *slot as usize <= made_up(self.features.len());
         let sets = self.sets.len() / self.stride;
         let (steps, tables) = (self.steps.len() as u32, self.tables.len() as u32);
         let split_ends = |(c, _): &(u32, u32), table: &[(u32, u32)]| {

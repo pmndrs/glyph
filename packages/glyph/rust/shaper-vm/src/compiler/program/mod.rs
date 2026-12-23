@@ -998,9 +998,10 @@ impl Lists<'_> {
         let ir = self.ir;
         let features = &self.lists[table].1;
         let mut found = BTreeMap::new();
+        let mut required = None;
         if at != 0 {
             if ir.w(at) != u16::MAX {
-                return refuse("a required feature");
+                required = features.get(ir.w(at) as usize).copied();
             }
             for i in ir.words(at + 2, ir.w(at + 1) as usize) {
                 // One the font does not have says nothing.
@@ -1039,10 +1040,31 @@ impl Lists<'_> {
         }
         if table == 0 && whom.makes_up() && !found.keys().any(|name| whom.style.needs(*name)) {
             for (name, lookup) in self.made_up {
-                // One more than there are features says what these are.
-                let slots = vec![slot(name), self.names.len() as u16];
+                let slots = vec![slot(name), made_up(self.names.len()) as u16];
                 stages[whom.stages.stage(tag(b"rlig"))].insert(*lookup, slots);
                 self.used[table].insert(*lookup);
+            }
+        }
+        if let Some((name, list)) = required {
+            // It runs first, or where the script runs the feature of its name if that takes part.
+            let count = self.names.len() as u16;
+            let late = if table == 0 {
+                whom.stages.stage(name)
+            } else {
+                0
+            };
+            let whens = match late {
+                0 => vec![(0, count * 3)],
+                late => vec![(late, count + slot(&name)), (0, count * 2 + slot(&name))],
+            };
+            let lookups: BTreeSet<_> = ir.words(list + 1, ir.w(list) as usize).iter().collect();
+            for lookup in lookups {
+                if self.tables[table].contains_key(lookup) {
+                    for (stage, when) in &whens {
+                        stages[*stage].entry(*lookup).or_default().push(*when);
+                    }
+                    self.used[table].insert(*lookup);
+                }
             }
         }
         let mut doing = Vec::new();

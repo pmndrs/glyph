@@ -679,6 +679,44 @@ fn texts_that_were_wrong() {
     }
 }
 
+/// A table whose languages each require some feature, whatever else they list.
+fn requiring(font: &FontRef, name: &[u8; 4], rng: &mut Rng) -> Vec<u8> {
+    let table = font.table_data(Tag::new(name)).unwrap();
+    let mut table = table.as_bytes().to_vec();
+    let word = |table: &[u8], at: usize| u16::from_be_bytes([table[at], table[at + 1]]) as usize;
+    let [scripts, features] = [4, 6].map(|at| word(&table, at));
+    let count = word(&table, features);
+    for script in 0..word(&table, scripts) {
+        let script = scripts + word(&table, scripts + 6 + script * 6);
+        let others = (0..word(&table, script + 2)).map(|i| word(&table, script + 8 + i * 6));
+        let languages: Vec<_> = others.chain([word(&table, script)]).collect();
+        for language in languages.into_iter().filter(|at| *at != 0) {
+            let at = script + language + 2;
+            table[at..at + 2].copy_from_slice(&(rng.below(count) as u16).to_be_bytes());
+        }
+    }
+    table
+}
+
+/// What a language always does runs before the rest, or with the feature of its name.
+#[test]
+fn required_features() {
+    let amiri = repository("benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf");
+    let fonts = [inter_file(), fs::read(amiri).unwrap()];
+    let first = number("GLYPH_VM_SEED", 1);
+    for seed in first..first + number("GLYPH_VM_MADE", 12) {
+        let mut rng = Rng(seed);
+        let data = &fonts[seed as usize % 2];
+        let font = FontRef::new(data).unwrap();
+        let tables = [*b"GSUB", *b"GPOS"].map(|name| (name, requiring(&font, &name, &mut rng)));
+        let changes = tables.each_ref().map(|(name, table)| (*name, &table[..]));
+        let changed = with_tables(&font, &changes);
+        let cases = number("GLYPH_VM_CASES", 3_000) as usize;
+        let (tally, _) = fuzz_program(&changed, seed, cases, &[]).unwrap();
+        assert_eq!(tally.first, None, "seed {seed}");
+    }
+}
+
 fn big_endian(words: &[u16]) -> Vec<u8> {
     words.iter().flat_map(|w| w.to_be_bytes()).collect()
 }
