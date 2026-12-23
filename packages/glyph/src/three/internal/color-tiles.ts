@@ -177,14 +177,18 @@ export class ColorTiles {
   /** Runs a compilation in a task of its own, because a pass is being drawn now, and after those already asked for. */
   compile(renderer: THREE.Renderer, target: THREE.RenderTarget | null, start: () => Promise<unknown>): Promise<void> {
     const before = [...this.#pending];
+    // A pipeline depends on the target's formats, not on the target, which its owner may dispose of meanwhile.
+    const like = target?.clone() ?? null;
+    like?.setSize(1, 1);
     const run = async (): Promise<void> => {
       await new Promise((resolve) => setTimeout(resolve));
       await Promise.all(before);
       const previous = renderer.getRenderTarget();
-      renderer.setRenderTarget(target);
+      renderer.setRenderTarget(like);
       const compiled = start();
       renderer.setRenderTarget(previous);
       await compiled;
+      like?.dispose();
     };
     const pending = run().finally(() => this.#pending.delete(pending));
     this.#pending.add(pending);
