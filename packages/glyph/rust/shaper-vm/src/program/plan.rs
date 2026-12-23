@@ -208,13 +208,14 @@ impl Plan {
             };
             let found = when == FOUND || when == UNMIRRORED && direction == Direction::RightToLeft;
             let most = if says & RANDOM != 0 { BY_CHANCE } else { 1 };
-            let mut wanted = (on || found).then_some(Wanted {
+            let waits = when == DOWN_ON_REQUEST && !horizontal;
+            let mut wanted = (on || found || waits).then_some(Wanted {
                 slot,
-                whole: on,
-                max: most,
+                whole: on || waits,
+                max: if waits { 0 } else { most },
                 default: if on { most } else { 0 },
             });
-            for feature in features.iter().filter(|f| f.tag == *tag && when < NEVER) {
+            for feature in features.iter().filter(|f| f.tag == *tag && !matches!(when, NEVER | FORCED)) {
                 let whole = feature.is_whole;
                 let Some(wanted) = &mut wanted else {
                     let default = if whole { feature.value } else { 0 };
@@ -253,7 +254,7 @@ impl Plan {
             };
             // What a font can do without operations still holds bits: a range of such a feature
             // changes the bit it shares with others.
-            let is_known = (on || found) && says & KNOWN != 0
+            let is_known = (on || found || waits) && says & KNOWN != 0
                 || systems.iter().any(|s| s.features.contains(&(slot as u32)));
             if max == 0 || free + bits >= 31 || !is_known {
                 continue;

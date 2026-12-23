@@ -1,7 +1,7 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 13;
+pub const VERSION: u32 = 14;
 
 /// Glyphs a rule can match, the first included.
 pub const LONGEST: usize = 64;
@@ -61,6 +61,8 @@ pub const UNMIRRORED: u32 = 7;
 /// Whatever a request says: never, and always.
 pub const NEVER: u32 = 8;
 pub const FORCED: u32 = 9;
+/// Only by request, and in lines that run down even when the font has no operations for it.
+pub const DOWN_ON_REQUEST: u32 = 10;
 pub const WHEN: u32 = 15;
 /// Its operations stop at a zero-width joiner.
 pub const MANUAL: u32 = 16;

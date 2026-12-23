@@ -1547,9 +1547,8 @@ impl<'a> Machine<'a> {
             position.x_advance += advance;
             position.x_offset += offset;
         } else {
-            // The pen goes down there, so a glyph further on is a lower one.
-            position.y_advance -= advance;
-            position.y_offset -= offset;
+            position.y_advance += advance;
+            position.y_offset += offset;
         }
     }
 }

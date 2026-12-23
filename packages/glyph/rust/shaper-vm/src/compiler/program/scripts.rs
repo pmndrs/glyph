@@ -212,6 +212,7 @@ const DEFAULTS: &[(&[u8; 4], u32)] = &[
     // Fonts can kern and track without lookups, so the features take part in every plan.
     (b"trak", ALWAYS | KNOWN),
     (b"kern", HORIZONTAL | KNOWN),
+    (b"vkrn", DOWN_ON_REQUEST | KNOWN),
     (b"calt", HORIZONTAL),
     (b"clig", HORIZONTAL),
     (b"curs", HORIZONTAL),

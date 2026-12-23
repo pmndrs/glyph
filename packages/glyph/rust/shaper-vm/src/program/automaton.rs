@@ -743,9 +743,8 @@ impl Acting<'_> {
                 position.x_advance = position.x_advance.saturating_add(by);
                 position.x_offset = position.x_offset.saturating_add(by);
             } else {
-                // The pen goes down there, so a glyph further on is a lower one.
-                position.y_advance = position.y_advance.saturating_sub(by);
-                position.y_offset = position.y_offset.saturating_sub(by);
+                position.y_advance = position.y_advance.saturating_add(by);
+                position.y_offset = position.y_offset.saturating_add(by);
             }
         }
     }

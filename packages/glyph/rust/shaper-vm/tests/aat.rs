@@ -900,6 +900,9 @@ fn made_tables_match() {
                 let to = from + rng.below(length - from + 1);
                 r.features.push((*b"liga", 0, from as u32, to as u32));
             }
+            if r.direction > 1 && rng.chance(50) {
+                r.features.push((*b"vkrn", 1, 0, u32::MAX));
+            }
             let (expected, actual) = sides.shape(&r, 0, &notes);
             if let Some(class) = difference(&expected, &actual) {
                 *classes.entry(class).or_default() += 1;
