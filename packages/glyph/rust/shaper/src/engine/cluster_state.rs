@@ -1405,13 +1405,15 @@ mod tests {
         ];
         let starts = vec![0, 1, 2, 3, 4, 5, 6];
         let ends = vec![1, 2, 3, 4, 5, 6, 7];
-        ClusterArena {
+        let mut clusters = ClusterArena {
             advances,
             flags,
             starts,
             ends,
             ..Default::default()
-        }
+        };
+        clusters.refresh_layout_units().unwrap();
+        clusters
     }
 
     #[test]
