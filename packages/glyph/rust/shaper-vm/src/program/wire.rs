@@ -147,6 +147,13 @@ pub const AT_MARK: u32 = 1;
 /// Before the glyph rather than after it.
 pub const BEFORE: u32 = 2;
 
+// What a program says of vertical text.
+pub const HAS_VERTICAL: u32 = 1;
+/// How far the pen moves for each glyph, which otherwise is as far as the line is high.
+pub const LISTS_HEIGHTS: u32 = 2;
+/// Where each glyph starts above the baseline. Glyphs are otherwise centered by their boxes.
+pub const LISTS_ORIGINS: u32 = 4;
+
 /// How a rule's failed attempts mark the glyphs they examined.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {

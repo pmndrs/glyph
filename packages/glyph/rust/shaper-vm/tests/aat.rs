@@ -593,22 +593,22 @@ fn expected(font: &harfbuzz::Font, r: &Request, actual: &Shaped, notes: &Notes) 
     if circled.is_some() {
         note("circles left out");
     }
+    let is_mended = circled.is_some();
     let glyphs = circled.map_or(whole, |c| c.0);
     let glyphs = glyphs.into_iter().enumerate().map(|(i, g)| {
         let mut flags = g.flags;
         if let Some(ours) = actual.glyphs.get(i) {
             // It has no other flags.
             flags |= ours.flags & !3;
+            if is_mended {
+                // What it marks elsewhere depends on the circles it left out.
+                flags = ours.flags;
+            }
             for (bit, more) in [(1, "more unsafe to break"), (2, "more unsafe to concat")] {
                 if ours.flags & !flags & bit != 0 {
                     note(more);
                     flags |= bit;
                 }
-            }
-            if actual.kern_flagged.is_some() && flags & !ours.flags == 2 {
-                // It calls every glyph of a run that goes through `kern` unsafe.
-                note("less unsafe to concat, under `kern`");
-                flags &= !2;
             }
         }
         Glyph {
@@ -647,6 +647,7 @@ fn compare(
     inventory.features.dedup();
     let sentences = sentences(&inventory);
     let sides = Sides {
+        font,
         compiled,
         reference,
         maps_end: font.cmap().unwrap().map_codepoint(0xFFFFu32) == Some(GlyphId::new(0xFFFF)),
@@ -657,25 +658,12 @@ fn compare(
 }
 
 /// Why a case with U+FFFF is left out, in a font that maps it to no glyph.
-/// Whether HarfBuzz moves a font off its default place: the axis map says twice what the default
-/// maps to, and it takes the first. Then distances differ, and nothing else may.
-fn moves_default(font: &FontRef) -> bool {
-    font.avar().is_ok_and(|avar| {
-        avar.axis_segment_maps().iter().flatten().any(|axis| {
-            let mut places = axis.axis_value_maps().iter();
-            let zero = places.find(|p| p.from_coordinate().to_f32() == 0.0);
-            zero.is_some_and(|p| p.to_coordinate().to_f32() != 0.0)
-        })
-    })
-}
-
 const LOST: &str = "maps to no glyph";
-/// Scripts the program has everything for, so that none of their texts may be left out.
-const FINISHED: &str =
-    "Latn Grek Cyrl Armn Geor Geok Zyyy Zinh Zzzz Hani Hira Kana Bopo Hang Hebr \
-    Arab Syrc Thai Laoo Deva Beng Guru Gujr Orya Taml Telu Knda Mlym Cher Ethi";
+/// What begins the reason of a case that should have been shaped.
+const WRONGLY: &str = "wrongly: ";
 
 struct Sides<'a> {
+    font: &'a FontRef<'a>,
     compiled: program::Program,
     reference: harfbuzz::Font<'a>,
     /// Whether the font maps what is no character to no glyph.
@@ -686,6 +674,7 @@ impl Sides<'_> {
     /// What HarfBuzz expects, and what the program makes.
     fn shape(&self, r: &Request, gap: usize, notes: &Notes) -> (Shaped, Shaped) {
         let Self {
+            font,
             compiled,
             reference,
             maps_end,
@@ -697,7 +686,7 @@ impl Sides<'_> {
             let why = if is_lost {
                 LOST.to_string()
             } else {
-                String::from_utf8_lossy(&r.script).into_owned()
+                refusal_of(font, r).unwrap_or_else(|why| format!("{WRONGLY}{why}"))
             };
             let nothing = || Shaped {
                 glyphs: Vec::new(),
@@ -779,7 +768,7 @@ fn fonts_match() {
             "{name}: {} cases, differ {:?}, skipped {skipped} {:?}",
             side.cases, side.classes, side.skipped
         );
-        let is_known = |why: &String| !FINISHED.contains(why.as_str());
+        let is_known = |why: &String| !why.starts_with(WRONGLY);
         is_whole &= side.cases > skipped
             && skipped * 100 <= side.cases
             && side.skipped.keys().all(is_known);
@@ -874,6 +863,7 @@ fn made_tables_match() {
             }
         };
         let sides = Sides {
+            font: &base,
             compiled: program::Program::new(&bytes).unwrap(),
             reference: harfbuzz::Font::new(&made_font, 0).unwrap(),
             maps_end: false,
@@ -934,5 +924,6 @@ fn made_tables_match() {
     }
     println!("{count} fonts, {wrong} differ {classes:?}, {endless} texts without end, refused {refused:?}");
     println!("{:?}", notes.lock().unwrap());
-    assert!(wrong == 0);
+    let is_known = |why: &String| why.ends_with("kerning of deleted glyphs");
+    assert!(wrong == 0 && refused.keys().all(is_known));
 }

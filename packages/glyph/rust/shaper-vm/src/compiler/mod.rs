@@ -128,7 +128,9 @@ pub fn compile_with_sizes(font: &FontRef, options: Options) -> Result<(Vec<u16>,
     let has_kern = sound::table(font, b"kern", sound::has_kern).is_some();
     if let (true, Ok(kern)) = (has_kern, font.kern()) {
         flags |= F_KERN;
-        sections[S_KERN] = kern::write(&mut out, &kern, metrics.num_glyphs as u32, &mut flags)?;
+        let deletes = sound::table(font, b"morx", sound::has_morx).is_some();
+        let glyphs = metrics.num_glyphs as u32;
+        sections[S_KERN] = kern::write(&mut out, &kern, glyphs, deletes, &mut flags)?;
     }
     measure(&out, "kern");
     if options.extents {

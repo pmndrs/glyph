@@ -49,12 +49,12 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) -> Result<(
     );
     run.lane.resize(run.glyphs.len(), 0);
     run.kern_table = plan.kerns.then_some(false);
+    if plan.rewrites {
+        passes::rewrite(program, run, horizontal);
+    }
     if plan.kerns && run.flags & WANT_CONCAT != 0 {
         // Which pairs it has is only looked up where a run has a first glyph of one.
         run.glyphs.iter_mut().for_each(|g| g.mask |= CONCAT);
-    }
-    if plan.rewrites {
-        passes::rewrite(program, run, horizontal);
     }
     let mut placed = false;
     for round in &plan.rounds {

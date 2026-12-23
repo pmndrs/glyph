@@ -14,7 +14,7 @@ step khmer_arrange {
             coengs = 0
             for i in start + 1..end {
                 c = g[i].category
-                if c == H && coengs <= 2 && i + 1 < end {
+                if c == H && coengs < 2 && i + 1 < end {
                     coengs += 1
                     if g[i + 1].category == Ra {
                         g[i].mask |= mask(pref)

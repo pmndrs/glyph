@@ -74,6 +74,7 @@ impl Request {
     }
 }
 
+#[derive(Clone)]
 pub struct Shaped {
     pub glyphs: Vec<Glyph>,
     pub kern_flagged: Option<bool>,
@@ -927,11 +928,10 @@ pub const PROGRAM_OPTIONS: vm::compiler::Options = vm::compiler::Options {
     variations: false,
 };
 
-/// Lowers a font to a shaping program without Apple's tables, as the reference here is built.
+/// Compiles a font to a shaping program.
 /// `aat` is where they are compared.
 pub fn load_program(font: &FontRef) -> Result<vm::program::Program, String> {
-    let words = vm::compiler::compile(font, PROGRAM_OPTIONS).map_err(|e| e.to_string())?;
-    let bytes = vm::compiler::program::lower(font, &words).map_err(|e| e.to_string())?;
+    let bytes = vm::compiler::program::compile(font, PROGRAM_OPTIONS).map_err(|e| e.to_string())?;
     vm::program::Program::new(&bytes).map_err(|e| e.to_string())
 }
 
@@ -959,6 +959,49 @@ pub fn program_plan(font: &vm::program::Program, r: &Request) -> Option<vm::prog
         &languages,
         &features,
     )
+}
+
+/// Scripts no program has steps for yet. No other request may be refused.
+pub const UNFINISHED: [&[u8; 4]; 1] = [b"Qaag"];
+
+/// What a refused request is counted under. It fails for one that should have been shaped.
+pub fn refusal(font: &FontRef, r: &Request) -> String {
+    refusal_of(font, r).unwrap_or_else(|why| panic!("{why}: {r:?}"))
+}
+
+/// The same, or an error for a request that should have been shaped.
+pub fn refusal_of(font: &FontRef, r: &Request) -> Result<String, String> {
+    let script = String::from_utf8_lossy(&r.script);
+    let way = ["to the right", "to the left", "down", "up"][r.direction as usize];
+    let features = font.gsub().ok().and_then(|gsub| gsub.feature_list().ok());
+    let is_stretch =
+        |f: &read_fonts::tables::layout::FeatureRecord| f.feature_tag() == Tag::new(b"stch");
+    let stretches = features.is_some_and(|list| list.feature_records().iter().any(is_stretch));
+    if UNFINISHED.contains(&&r.script) {
+        Ok(format!("{script} {way}, not finished"))
+    } else if stretches && [b"Arab", b"Syrc"].contains(&&r.script) {
+        Ok(format!("{script} {way}, stretching is not finished"))
+    } else {
+        Err(format!("{script} {way}, refused"))
+    }
+}
+
+/// How the compiler begins to say why it refuses a font that it may refuse for now. No font of the
+/// repository is one of these.
+const REFUSED_FONTS: &[&str] = &[
+    "U+",
+    "a font without head or hhea",
+    "a glyph map value of 0xFFFF",
+    "a lookup with too many subtable combinations",
+    "a required feature",
+    "an unreadable ligature",
+    "rules nested more than six deep",
+];
+
+/// Whether a font may be refused for a reason.
+pub fn may_refuse(why: &str) -> bool {
+    let why = why.strip_prefix("font cannot be compiled: ").unwrap_or(why);
+    REFUSED_FONTS.iter().any(|start| why.starts_with(start))
 }
 
 const WHOLE: (u32, u32) = (0, u32::MAX);
@@ -1000,6 +1043,18 @@ pub fn program_shaped(run: &vm::program::Run) -> Shaped {
             })
             .collect(),
     }
+}
+
+/// Whether HarfBuzz moves a font off its default place: the axis map says twice what the default
+/// maps to, and it takes the first. Then distances differ, and nothing else may.
+pub fn moves_default(font: &FontRef) -> bool {
+    font.avar().is_ok_and(|avar| {
+        avar.axis_segment_maps().iter().flatten().any(|axis| {
+            let mut places = axis.axis_value_maps().iter();
+            let zero = places.find(|p| p.from_coordinate().to_f32() == 0.0);
+            zero.is_some_and(|p| p.to_coordinate().to_f32() != 0.0)
+        })
+    })
 }
 
 /// A font with some tables replaced, or removed when there is nothing to put in their place.

@@ -35,6 +35,7 @@ const UNIVERSAL_CATEGORIES: Names = &[
     ("VMBlw", 38), ("VMPst", 39), ("SMAbv", 41), ("SMBlw", 42), ("CS", 43), ("IS", 44),
     ("FMAbv", 45), ("FMBlw", 46), ("FMPst", 47), ("Sk", 48), ("G", 49), ("J", 50), ("SB", 51),
     ("SE", 52), ("HVM", 53), ("HM", 54), ("HR", 55), ("RK", 56),
+    ("SP", 57),
 ];
 
 /// A place past the end of a syllable, for characters without one.
@@ -205,6 +206,32 @@ fn sources() -> &'static steps::Library {
         numbers.extend(universal.map(|(name, value)| (format!("U_{name}"), *value as i64)));
         steps::Library::new(numbers)
     })
+}
+
+/// The universal shaper's category of a character. Spaces stand alone, and a few letters and signs
+/// are newer than the table.
+fn universal_category(c: u32) -> u32 {
+    match c {
+        0x20 | 0x1680 | 0x2000..=0x200A | 0x202F | 0x205F | 0x3000 => 57,
+        0xB53 | 0xB54 => 33,
+        0x11B0A | 0x11DF1 => 1,
+        0x11DF0 => 37,
+        _ => hb_use_get_category(c as usize) as u32,
+    }
+}
+
+/// Category and position of a character in the Indic, Khmer and Myanmar scripts, in two bytes.
+fn syllabic_category(c: u32) -> u32 {
+    match c {
+        0xB53 | 0xB54 => 0x507,
+        0x1CF5 | 0x1CF6 => 0x412,
+        0x11B0A | 0x11DF1 => 0x401,
+        0x11DF0 => 0xD08,
+        _ => {
+            let (category, position) = get_categories(c);
+            category as u32 | (position as u32) << 8
+        }
+    }
 }
 
 /// What characters are, by runs, but for those that are `other`.
@@ -454,11 +481,8 @@ impl Linked {
         out.num(classes.1.len() as u32);
         for number in &classes.1 {
             match CLASSES[*number as usize] {
-                "SYLLABIC_LETTERS" => runs(out, NO_POSITION << 8, |c| {
-                    let (category, position) = get_categories(c);
-                    category as u32 | (position as u32) << 8
-                }),
-                "UNIVERSAL_LETTERS" => runs(out, 0, |c| hb_use_get_category(c as usize) as u32),
+                "SYLLABIC_LETTERS" => runs(out, NO_POSITION << 8, syllabic_category),
+                "UNIVERSAL_LETTERS" => runs(out, 0, universal_category),
                 _ => runs(out, 0, |c| is_in_word(c) as u32),
             }
         }

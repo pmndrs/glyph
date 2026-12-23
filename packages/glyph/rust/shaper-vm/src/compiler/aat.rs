@@ -1198,6 +1198,7 @@ fn kerning(
             let mut machine = machine(&table.state_table, glyphs, &mut lower)?;
             let points = lower.points.iter().map(|number| {
                 let point = |glyph: u16| {
+                    value(&ankr?.lookup_table().ok()?, glyph)?;
                     let list = ankr?.anchor_points(GlyphId::new(glyph as u32)).ok()?;
                     let point = list.get(*number as usize)?;
                     Some((glyph, (point.x(), point.y())))

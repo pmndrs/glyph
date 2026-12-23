@@ -8,8 +8,14 @@ use read_fonts::tables::kern::{Kern, SubtableKind};
 use read_fonts::types::{GlyphId, GlyphId16};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// `n subtable d…`
-pub(super) fn write(out: &mut Out, kern: &Kern, glyphs: u32, flags: &mut u16) -> Result<u32> {
+/// `n subtable d…`. Where the font `deletes` glyphs, some can be left when it kerns.
+pub(super) fn write(
+    out: &mut Out,
+    kern: &Kern,
+    glyphs: u32,
+    deletes: bool,
+    flags: &mut u16,
+) -> Result<u32> {
     let mut subtables = Vec::new();
     let (whole, listed) = match kern {
         Kern::Ot(table) => (table.offset_data(), table.n_tables() as usize),
@@ -91,6 +97,11 @@ pub(super) fn write(out: &mut Out, kern: &Kern, glyphs: u32, flags: &mut u16) ->
                     let index = *t.kern_index().get(at)? as usize;
                     Some(t.kern_value().get(index)?.get() as i32)
                 };
+                // A deleted glyph is one of these.
+                let moves = |left: u8, right: u8| distance(&left, &right).is_some_and(|d| d != 0);
+                if deletes && (0..=u8::MAX).any(|class| moves(0, class) || moves(class, 0)) {
+                    return refuse("kerning of deleted glyphs");
+                }
                 matrix(out, head, &left, &right, distance)?
             }
         };

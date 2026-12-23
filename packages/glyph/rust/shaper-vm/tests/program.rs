@@ -14,10 +14,7 @@ use std::sync::Mutex;
 use std::{env, fs};
 use support::*;
 
-/// Tables of Apple's own shaping, which the compiler has no operations for yet.
-const APPLE_TABLES: &[&[u8; 4]] = &[b"morx", b"mort", b"kerx", b"trak"];
-
-/// Refused requests by script, which are not compared.
+/// Refused requests by reason, which are not compared.
 type Refused = BTreeMap<String, usize>;
 
 const BEYOND: u32 = 4;
@@ -40,19 +37,37 @@ fn harfbuzz(font: &oracle::Font, r: &Request, actual: &Shaped) -> Shaped {
         level: r.level,
         flags: r.flags,
     };
-    let mut glyphs = font.shape(&request);
-    let ids = |glyphs: &[Glyph]| glyphs.iter().map(|g| g.id).collect::<Vec<_>>();
-    if ids(&given(&glyphs, actual).glyphs) != ids(&actual.glyphs) {
-        // HarfBuzz takes some syllables for one far away and leaves their circles out.
-        glyphs = font.mended(&request).unwrap_or(glyphs);
-    }
+    let glyphs = font.shape(&request);
     let mut expected = given(&glyphs, actual);
     if r.flags & 0x180 == 0x100 {
         for (e, a) in expected.glyphs.iter_mut().zip(&actual.glyphs) {
             e.flags = e.flags & 3 | a.flags & BEYOND;
         }
     }
+    if shortfall(&expected, actual).is_some() {
+        // HarfBuzz takes some syllables for one far away and leaves their circles out. What it
+        // calls unsafe to concatenate depends on them too, so there only the join check counts.
+        let mut glyphs = plain(actual);
+        glyphs.iter_mut().for_each(|g| g.flags |= 2);
+        if font
+            .check(&request, &glyphs)
+            .is_ok_and(|extra| extra.circles != 0)
+        {
+            return actual.clone();
+        }
+    }
     expected
+}
+
+fn plain(shaped: &Shaped) -> Vec<oracle::Glyph> {
+    let glyph = |g: &Glyph| oracle::Glyph {
+        id: g.id,
+        cluster: g.cluster,
+        flags: g.flags,
+        advance: g.advance,
+        offset: g.offset,
+    };
+    shaped.glyphs.iter().map(glyph).collect()
 }
 
 fn given(glyphs: &[oracle::Glyph], actual: &Shaped) -> Shaped {
@@ -80,10 +95,7 @@ fn fuzz_program(
     let font = FontRef::from_index(data, 0).map_err(|e| e.to_string())?;
     let compiled = load_program(&font)?;
     assert_facts(&font, &compiled);
-    // HarfBuzz would shape by Apple's tables first.
-    let without: Vec<_> = APPLE_TABLES.iter().map(|tag| (**tag, &[][..])).collect();
-    let data = with_tables(&font, &without);
-    let reference = oracle::Font::new(&data, 0)?;
+    let reference = oracle::Font::new(data, 0)?;
     let mut inventory = Inventory::new(&font).with_absent();
     inventory.vertical = true;
     let refused = Mutex::new(Refused::new());
@@ -91,8 +103,11 @@ fn fuzz_program(
     thread_local!(static RUN: std::cell::RefCell<program::Run> = Default::default());
     let tally = run(&inventory, seed, cases, extra, |r, _, gap| {
         let Some(plan) = program_plan(&compiled, r) else {
-            let script = String::from_utf8_lossy(&r.script).into_owned();
-            *refused.lock().unwrap().entry(script).or_default() += 1;
+            *refused
+                .lock()
+                .unwrap()
+                .entry(refusal(&font, r))
+                .or_default() += 1;
             let nothing = || Shaped {
                 glyphs: Vec::new(),
                 kern_flagged: None,
@@ -403,23 +418,14 @@ fn recorded() {
                 flags: request.flags,
             };
             let Some(plan) = program_plan(&program, &r) else {
+                refusal(&FontRef::new(&file.data).unwrap(), &r);
                 refused += 1;
                 continue;
             };
             let mut run = program::Run::default();
             program::shape(&program, &plan, &program_text(&r, &ranges(&r), 0), &mut run).unwrap();
             let actual = program_shaped(&run);
-            let actual: Vec<_> = actual
-                .glyphs
-                .iter()
-                .map(|g| oracle::Glyph {
-                    id: g.id,
-                    cluster: g.cluster,
-                    flags: g.flags,
-                    advance: g.advance,
-                    offset: g.offset,
-                })
-                .collect();
+            let actual = plain(&actual);
             match oracle::compare(expected, &actual) {
                 Ok(more) => extra += more.to_break + more.to_concat,
                 Err(wrong) => panic!("{} {i}: {request:?}\n{wrong}", file.font),
@@ -478,6 +484,26 @@ fn amiri() {
             )
         );
     }
+}
+
+/// A font that attaches marks keeps Hebrew letters and points apart, but not if it only attaches those
+/// of other scripts, which HarfBuzz leaves unused for Hebrew.
+#[test]
+fn hebrew_without_positions_of_its_own() {
+    let path = "benches/fixtures/fonts/fredoka-issue-216/Fredoka-Regular.ttf";
+    let data = fs::read(repository(path)).unwrap();
+    let font = FontRef::new(&data).unwrap();
+    let mut table = font
+        .table_data(Tag::new(b"GPOS"))
+        .unwrap()
+        .as_bytes()
+        .to_vec();
+    let at = table.windows(4).position(|tag| tag == b"hebr").unwrap();
+    table[at..at + 4].copy_from_slice(b"hebq");
+    let changed = with_tables(&font, &[(*b"GPOS", &table)]);
+    let text = Request::new("\u{FB2E}\u{05B8}", 1, b"Hebr");
+    let (tally, _) = fuzz_program(&changed, 1, 2_000, &[text]).unwrap();
+    assert_eq!(tally.first, None);
 }
 
 fn big_endian(words: &[u16]) -> Vec<u8> {
@@ -630,13 +656,6 @@ fn other_fonts() {
             let without: Vec<_> = names.map(|tag: [u8; 4]| (tag, &[][..])).collect();
             data = with_tables(&FontRef::from_index(&data, 0).unwrap(), &without);
         }
-        let font = FontRef::from_index(&data, 0).unwrap();
-        let has = |tag: &&[u8; 4]| font.table_data(Tag::new(tag)).is_some();
-        let apple = if APPLE_TABLES.iter().any(has) {
-            " without its Apple tables"
-        } else {
-            ""
-        };
         match fuzz_program(
             &data,
             number("GLYPH_VM_SEED", 1),
@@ -645,7 +664,7 @@ fn other_fonts() {
         ) {
             Ok((tally, refused)) => {
                 println!(
-                    "{name}:{apple} {} cases, {:?}, refused {refused:?}",
+                    "{name}: {} cases, {:?}, refused {refused:?}",
                     tally.cases, tally.classes
                 );
                 cases += tally.cases;

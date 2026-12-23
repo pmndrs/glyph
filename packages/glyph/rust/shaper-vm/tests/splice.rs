@@ -155,7 +155,7 @@ impl Shaper<'_> {
             );
             out
         };
-        if r.direction == 1 {
+        if r.direction & 1 == 1 {
             out.glyphs.reverse();
         }
         out
@@ -303,6 +303,10 @@ fn run(path: &str, cases: usize, seed: u64) -> Result<Outcome, String> {
         request.features.retain(|f| (f.2, f.3) == (0, u32::MAX));
         request.level = 1 - (rng.below(4) == 0) as u8;
         request.direction = is_rtl(&request.script) as u8;
+        // Only programs are asked for text that runs down or up.
+        if program.is_some() && !UNFINISHED.contains(&&request.script) && rng.below(4) == 0 {
+            request.direction = 2 + rng.below(2) as u8;
+        }
         request.flags = ENGINE_FLAGS;
         request.item = 0..request.text.len();
         let (plan, features) = vm_plan(&compiled, &request);
@@ -313,8 +317,11 @@ fn run(path: &str, cases: usize, seed: u64) -> Result<Outcome, String> {
             features,
             buffer: vm::Buffer::default(),
             program: program.as_ref().and_then(|program| {
-                let plan = program_plan(program, &request)?;
-                Some((program, plan, vm::program::Run::default()))
+                let plan = program_plan(program, &request);
+                if plan.is_none() {
+                    refusal(&font, &request);
+                }
+                Some((program, plan?, vm::program::Run::default()))
             }),
             shaped: 0,
             programmed: 0,
