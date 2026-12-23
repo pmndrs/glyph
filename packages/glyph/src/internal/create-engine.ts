@@ -9,7 +9,7 @@ import type {
   ResolveContext,
   Retirement,
   ResourceLease,
-} from '../config/glyph.js';
+} from '../config/legacy-glyph.js';
 import type { CodecBuffer, CodecDescriptor, CodecProgram } from '../config/codec.js';
 import { bindPatch, bindRetirement } from './bind-command-buffer.js';
 import {

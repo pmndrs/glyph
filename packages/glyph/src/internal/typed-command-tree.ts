@@ -10,7 +10,7 @@ import type {
   InstanceIdentity,
   InstanceSpanIdentity,
   SemanticIdentity,
-} from '../config/glyph.js';
+} from '../config/legacy-glyph.js';
 import { createTypedCommandIdentity } from './typed-command-identity.js';
 import type {
   TransformIdentity,

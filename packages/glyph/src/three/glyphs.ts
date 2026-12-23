@@ -1,7 +1,7 @@
 import type { LayoutPoint } from '../layout.js';
 import * as THREE from 'three/webgpu';
 
-import type { GlyphCopy } from '../config/glyph.js';
+import type { GlyphCopy } from '../config/legacy-glyph.js';
 import type { GlyphOutlineContour } from '../glyph-outline.js';
 import type { GlyphLayoutInspection } from '../layout.js';
 import { createGlyphPlacements, type GlyphPlacement } from '../glyph-placement.js';

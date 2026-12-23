@@ -4,15 +4,9 @@ import test, { after, before } from 'node:test';
 import { gunzipSync } from 'node:zlib';
 
 import { glyph, msdf } from '@pmndrs/glyph';
-import {
-  id,
-  defineGlyphConfig,
-  defineGlyphSchema,
-  resourceLease,
-  createRasterCodecProgram,
-  defineCodecBuffers,
-  msdfCodec,
-} from '@pmndrs/glyph/core';
+import { id, resourceLease, createRasterCodecProgram, defineCodecBuffers, msdfCodec } from '@pmndrs/glyph/core';
+// `copy()` belongs to the display-list config that Three and PixiJS 3D still use.
+import { defineGlyphConfig, defineGlyphSchema } from '../../dist/config/legacy-glyph.js';
 
 const fontUrl = new URL('../../../../benches/fixtures/rendering/inter-mtsdf.font.glb.gz', import.meta.url);
 const capabilitySet = Object.freeze({

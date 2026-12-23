@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { headlessDevice } from '../support/headless-device.mjs';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import { Scene } from 'three/webgpu';
@@ -16,15 +17,7 @@ import {
   span,
   txt,
 } from '@pmndrs/glyph';
-import {
-  id,
-  defineGlyphConfig,
-  defineGlyphSchema,
-  resourceLease,
-  createRasterCodecProgram,
-  defineCodecBuffers,
-  bitmapCodec,
-} from '@pmndrs/glyph/core';
+import { id, defineGlyphConfig, createRasterCodecProgram, defineCodecBuffers, bitmapCodec } from '@pmndrs/glyph/core';
 import { defineThreeConfig, ThreeConfig } from '@pmndrs/glyph/three';
 import { acquireThreeHandleFont } from '../../dist/three/internal/handle-access.js';
 import { boundTextFont } from '../../dist/three/text.js';
@@ -68,17 +61,7 @@ const portableSystemBuffers = defineCodecBuffers({
 await glyph.init();
 
 function defineFontAwareConfig() {
-  const schema = defineGlyphSchema({
-    program: () => ({}),
-    buffer: () => ({}),
-    material: () => ({}),
-    transform: () => ({}),
-    batch: () => ({}),
-    instance: () => ({}),
-    instanceSpan: () => ({}),
-  });
   return defineGlyphConfig({
-    schema,
     fonts: { default: 'bitmap', formats: { bitmap: portableBitmap } },
     encode: ({ ids }) => ({
       descriptor: {
@@ -94,12 +77,7 @@ function defineFontAwareConfig() {
         ],
       },
     }),
-    resolve: ({ payload }) => resourceLease({ payload }, () => undefined),
-    renderer: () => ({
-      decode: () => ({ result: undefined, commit: () => undefined, discard: () => undefined }),
-      syncTransforms: () => undefined,
-      dispose: () => undefined,
-    }),
+    device: headlessDevice,
     root: {
       create: (context) => {
         assert.ok(context.fonts, 'a config with font formats receives its runtime-owned font store');
@@ -280,9 +258,9 @@ test('a structural GlyphConfig honors spread overrides and releases a handle cre
   reused.dispose();
 });
 
-test('configured renderer disposal preserves a first thrown undefined while completing later cleanup', async () => {
+test('disposing a root preserves a first thrown undefined while completing later cleanup', async () => {
   const face = glyph.fontFace(new Blob([bytes], { type: 'model/gltf-binary' }), {
-    family: 'ConfiguredRendererRawDisposal',
+    family: 'RootRawDisposal',
     format: portableBitmap({ strikes: [16] }),
   });
   await face.load();
@@ -290,51 +268,36 @@ test('configured renderer disposal preserves a first thrown undefined while comp
   try {
     for (const [index, laterFailure] of [undefined, false].entries()) {
       const base = defineFontAwareConfig();
-      const rootName = `raw-disposal-${String(index)}`;
-      let configuredDisposals = 0;
-      let defaultDisposals = 0;
-      let projectorReleases = 0;
-      const defaultRenderer = {
-        decode: () => ({ result: undefined, commit: () => undefined, discard: () => undefined }),
-        syncTransforms: () => undefined,
-        dispose: () => {
-          defaultDisposals += 1;
-          if (laterFailure !== undefined) throw laterFailure;
-        },
-      };
-      const config = {
-        ...base,
-        resolve: ({ payload }) => resourceLease({ payload }, () => (projectorReleases += 1)),
-        renderer: ({ boundary }) => ({
-          decode: () => ({ result: undefined, commit: () => undefined, discard: () => undefined }),
-          syncTransforms: () => undefined,
+      const disposed = { draw: 0, buffer: 0, resource: 0 };
+      const live = { draw: 0, buffer: 0, resource: 0 };
+      const counted = (kind, failure) => () => {
+        live[kind] += 1;
+        return {
           dispose: () => {
-            if (boundary !== rootName) return;
-            configuredDisposals += 1;
-            throw undefined;
+            disposed[kind] += 1;
+            if (failure !== undefined) failure();
           },
-        }),
-        root: {
-          create(context) {
-            return base.root.create({
-              ...context,
-              create(extension, options) {
-                return context.create(extension, {
-                  ...options,
-                  boundary: context.name,
-                  ...(context.name === rootName ? { defaultRenderer } : {}),
-                });
-              },
-            });
-          },
-        },
+        };
       };
-      const handle = glyph.handle(`font-face:raw-disposal:${String(index)}`, config);
-      const root = handle(rootName);
+      const handle = glyph.handle(`font-face:raw-disposal:${String(index)}`, {
+        ...base,
+        device: {
+          ...base.device,
+          draw: counted('draw', () => {
+            throw undefined;
+          }),
+          buffer: counted('buffer', () => {
+            if (laterFailure !== undefined) throw laterFailure;
+          }),
+          resource: counted('resource'),
+        },
+      });
+      const root = handle('raw-disposal');
       const text = root.createText(face, { text: `raw disposal ${String(index)}` });
       try {
         glyph.shape();
-        assert.ok(projectorReleases === 0, 'the accepted projector retains its resource before root disposal');
+        assert.deepEqual(disposed, { draw: 0, buffer: 0, resource: 0 }, 'the root keeps what its parts made');
+        assert.ok(live.draw > 0 && live.buffer > 0 && live.resource > 0);
         let caught = false;
         let caughtValue;
         try {
@@ -343,18 +306,11 @@ test('configured renderer disposal preserves a first thrown undefined while comp
           caught = true;
           caughtValue = error;
         }
-        assert.equal(caught, true, `case ${String(index)} rethrows the configured renderer failure`);
+        assert.equal(caught, true, `case ${String(index)} rethrows the first failure`);
         assert.equal(Object.is(caughtValue, undefined), true, `case ${String(index)} preserves first raw identity`);
-        assert.equal(configuredDisposals, 1, `case ${String(index)} disposes the configured renderer once`);
-        assert.equal(defaultDisposals, 1, `case ${String(index)} continues through default-renderer cleanup`);
-        assert.ok(projectorReleases > 0, `case ${String(index)} continues through projector resource cleanup`);
-        const releases = projectorReleases;
+        assert.deepEqual(disposed, live, `case ${String(index)} disposes every value once`);
         root.dispose();
-        assert.deepEqual(
-          [configuredDisposals, defaultDisposals, projectorReleases],
-          [1, 1, releases],
-          `case ${String(index)} repeated public disposal is terminal and idempotent`,
-        );
+        assert.deepEqual(disposed, live, `case ${String(index)} repeated public disposal is terminal and idempotent`);
       } finally {
         text.dispose();
         handle.dispose();

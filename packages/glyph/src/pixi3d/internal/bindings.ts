@@ -1,13 +1,13 @@
+import type { CodecProgram } from '../../index.js';
 import type {
-  CodecProgram,
   GlyphBatchBindingInput,
   GlyphBindingSet,
   GlyphBufferBindingInput,
   GlyphInstanceSpanBindingInput,
   GlyphRootInstanceBindingInput,
   GlyphSchema,
-} from '../../index.js';
-import { defineGlyphSchema } from '../../config/glyph.js';
+} from '../../config/legacy-glyph.js';
+import { defineGlyphSchema } from '../../config/legacy-glyph.js';
 
 import type { Pixi3DResolvedResource } from './resource.js';
 import type { Pixi3DText } from '../text.js';

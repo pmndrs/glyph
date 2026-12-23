@@ -6,7 +6,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { clear as clearSuspense, preload as preloadSuspense, suspend } from 'suspend-react';
 
 import type { RasterFormatMetadata } from '../../config/raster-format.js';
-import type { GlyphHandleFonts } from '../../config/glyph.js';
+import type { GlyphHandleFonts } from '../../config/legacy-glyph.js';
 import type { Font } from '../../font.js';
 import type { FontFace, FontFaceFormat, FontFaceFormatInput, FontFaceSource } from '../../font-face.js';
 import { glyph } from '../../glyph.js';

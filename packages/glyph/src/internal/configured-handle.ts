@@ -15,32 +15,29 @@ import {
   type CodecRegistration,
   type HandleTransformBinding,
 } from './handle-state.js';
-import { createGlyphPlanTarget, type GlyphPlanTarget } from './glyph-plan-target.js';
+import { createDevicePlanTarget, type DevicePlanTarget } from './device-plan-target.js';
 import type {
-  GlyphBindingSet,
   Codec,
+  EncodeContext,
+  GlyphCommandCapacity,
   GlyphCommandLimits,
   GlyphConfig,
-  GlyphCopy,
-  GlyphCopyDestination,
-  GlyphCopyRequest,
   GlyphFormattedText,
   GlyphHandle,
   GlyphHandleFonts,
+  GlyphOwned,
   GlyphRoot,
   GlyphRootCreateOptions,
   GlyphRootServices,
-  TransformUpdate,
-  GlyphRenderer,
-  GlyphSchema,
-  RendererContext,
-  ResolveContext,
-  ResourceLease,
+  GlyphRootShapeHooks,
+  GlyphShapeOptions,
   GlyphTextController,
   GlyphTextState,
 } from '../config/glyph.js';
 import type { HandleFontStackBinding } from './handle-state.js';
 import type {
+  PlanAcceptance,
+  PlanTarget,
   RenderPlanner,
   RetainedFormattedText,
   RetainedText,
@@ -60,7 +57,7 @@ import {
 } from './render-planner.js';
 import { reuseOrCreateTextPropertySnapshot } from '../config/text-property.js';
 import { mapTextSpanBindings, ownTextSpanRecords } from '../config/text-span-owner.js';
-import type { BorrowedGlyphLayout } from '../layout.js';
+import type { BorrowedGlyphLayout, GlyphLayoutInspection, ParagraphLayoutSummary } from '../layout.js';
 import { normalizeTextFlow, type TextFlow, type TextFlowBounds, type TextFlowShape } from '../text-properties.js';
 import { PostCommitError } from '../glyph-error.js';
 
@@ -85,30 +82,96 @@ export interface ConfiguredGlyphHandleInput {
 /** Package-private constructor used by the root Glyph runtime. */
 export function createConfiguredGlyphHandle<
   Root extends GlyphRoot,
-  Bindings extends GlyphBindingSet,
-  RendererResult,
-  FontFormats extends object,
   Boundary,
+  Resource extends GlyphOwned,
+  Buffer extends GlyphOwned,
+  Draw extends GlyphOwned,
+  Material,
+  Transform,
+  FontFormats extends object,
   CodecValue extends Codec,
 >(
   input: ConfiguredGlyphHandleInput,
-  config: GlyphConfig<Root, Bindings, RendererResult, FontFormats, Boundary, CodecValue>,
+  config: GlyphConfig<Root, Boundary, Resource, Buffer, Draw, Material, Transform, FontFormats, CodecValue>,
 ): GlyphHandle<Root> {
-  return new ConfiguredHandleDomain<Root, Bindings, RendererResult, FontFormats, Boundary, CodecValue>(input, config)
-    .handle;
+  return createGlyphHandle(input, config, {
+    services: (root) => new DeviceRootServices<Material, Transform>(root),
+    activate(services, options: GlyphRootCreateOptions<Boundary>, codec) {
+      services.activateTarget(
+        createDevicePlanTarget({
+          device: config.device,
+          boundary: options.boundary,
+          descriptor: codec.descriptor,
+          materialInput: (binding) => services.materialInput(binding),
+          transformInput: (binding) => services.transformInput(binding),
+        }),
+        options.shape,
+        () => options.shape?.accepted?.(),
+      );
+    },
+    createRoot: (context) => config.root.create(context),
+  });
+}
+
+/** What the roots of every kind of config share. */
+interface HandleConfig<CodecValue extends Codec> {
+  readonly commands?: Partial<GlyphCommandCapacity>;
+  encode(context: EncodeContext): CodecValue;
+}
+
+interface HandleRootContext<Services, CreateOptions, CodecValue extends Codec> {
+  readonly name: string | undefined;
+  readonly codec: CodecValue;
+  readonly fonts: GlyphHandleFonts | undefined;
+  readonly services: Services;
+  create<Extension extends object>(extension: Extension, options: CreateOptions): Extension & GlyphRoot;
+}
+
+/** How one kind of config makes its roots. */
+export interface HandleRoots<Root extends GlyphRoot, Services, CreateOptions, CodecValue extends Codec> {
+  services(input: RootServicesInput): Services;
+  activate(services: Services, options: CreateOptions, codec: CodecValue): void;
+  createRoot(context: HandleRootContext<Services, CreateOptions, CodecValue>): Root;
+}
+
+export interface RootServicesInput {
+  readonly engine: GlyphEngine;
+  readonly handleState: GlyphHandleState;
+  readonly codecRegistration: CodecRegistration;
+  readonly capabilitySet: number;
+  readonly commands: Partial<GlyphCommandCapacity> | undefined;
+  readonly retainCopy: () => () => void;
+}
+
+export function createGlyphHandle<
+  Root extends GlyphRoot,
+  Services extends RootLifecycle,
+  CreateOptions extends { readonly dispose?: () => void },
+  CodecValue extends Codec,
+>(
+  input: ConfiguredGlyphHandleInput,
+  config: HandleConfig<CodecValue>,
+  roots: HandleRoots<Root, Services, CreateOptions, CodecValue>,
+): GlyphHandle<Root> {
+  return new ConfiguredHandleDomain(input, config, roots).handle;
+}
+
+interface RootLifecycle {
+  assertMutationAllowed(): void;
+  _preflightLifecycleMutation(): void;
+  dispose(): void;
 }
 
 class ConfiguredHandleDomain<
   Root extends GlyphRoot,
-  Bindings extends GlyphBindingSet,
-  RendererResult,
-  FontFormats extends object,
-  Boundary,
+  Services extends RootLifecycle,
+  CreateOptions extends { readonly dispose?: () => void },
   CodecValue extends Codec,
 > {
   readonly handle: GlyphHandle<Root>;
   readonly #input: ConfiguredGlyphHandleInput;
-  readonly #config: GlyphConfig<Root, Bindings, RendererResult, FontFormats, Boundary, CodecValue>;
+  readonly #config: HandleConfig<CodecValue>;
+  readonly #kind: HandleRoots<Root, Services, CreateOptions, CodecValue>;
   readonly #handleState: GlyphHandleState;
   readonly #codecRegistration;
   readonly #codec: CodecValue;
@@ -116,7 +179,7 @@ class ConfiguredHandleDomain<
     string | undefined,
     Readonly<{
       root: Root;
-      services: ConfiguredRootServices<Bindings, RendererResult, Boundary, CodecValue>;
+      services: Services;
     }>
   >();
   #copyLeases = 0;
@@ -125,10 +188,12 @@ class ConfiguredHandleDomain<
 
   constructor(
     input: ConfiguredGlyphHandleInput,
-    config: GlyphConfig<Root, Bindings, RendererResult, FontFormats, Boundary, CodecValue>,
+    config: HandleConfig<CodecValue>,
+    kind: HandleRoots<Root, Services, CreateOptions, CodecValue>,
   ) {
     this.#input = input;
     this.#config = config;
+    this.#kind = kind;
     this.#handleState = createGlyphHandleState(input.engine, { integration: input.name });
     let codec: CodecValue | undefined;
     try {
@@ -175,36 +240,32 @@ class ConfiguredHandleDomain<
     this.#assertActive();
     const existing = this.#roots.get(name);
     if (existing !== undefined) return existing.root;
-    const services = new ConfiguredRootServices<Bindings, RendererResult, Boundary, CodecValue>(
-      this.#input.engine,
-      this.#handleState,
-      this.#codecRegistration,
-      this.#codec,
-      this.#config,
-      () => this.#retainCopy(),
-    );
+    const services = this.#kind.services({
+      engine: this.#input.engine,
+      handleState: this.#handleState,
+      codecRegistration: this.#codecRegistration,
+      capabilitySet: this.#codec.capabilitySet ?? 0,
+      commands: this.#config.commands,
+      retainCopy: () => this.#retainCopy(),
+    });
     let created: GlyphRoot | undefined;
     let finalized = false;
     const context = Object.freeze({
       name,
       codec: this.#codec,
-      config: this.#config,
       fonts: this.#input.fonts,
       services,
-      create: <Extension extends object>(
-        extension: Extension,
-        options: GlyphRootCreateOptions<Bindings, RendererResult, Boundary>,
-      ): Extension & GlyphRoot => {
+      create: <Extension extends object>(extension: Extension, options: CreateOptions): Extension & GlyphRoot => {
         if (finalized) throw new Error('Glyph root recipe may call context.create() only once');
         finalized = true;
-        services.activate(options);
+        this.#kind.activate(services, options, this.#codec);
         const root = this.#createRootProxy(name, extension, services, options.dispose);
         created = root;
         return root;
       },
     });
     try {
-      const selected = this.#config.root.create(context);
+      const selected = this.#kind.createRoot(context);
       if (!finalized || selected !== created || selected.name !== name || typeof selected.dispose !== 'function') {
         throw new TypeError('GlyphConfig.root.create() must return context.create(...)');
       }
@@ -224,7 +285,7 @@ class ConfiguredHandleDomain<
   #createRootProxy<Extension extends object>(
     name: string | undefined,
     extension: Extension,
-    services: ConfiguredRootServices<Bindings, RendererResult, Boundary, CodecValue>,
+    services: Services,
     disposeHost: (() => void) | undefined,
   ): Extension & GlyphRoot {
     let disposed = false;
@@ -394,85 +455,60 @@ class ConfiguredHandleDomain<
   }
 }
 
-interface RootRuntimeConfig<Bindings extends GlyphBindingSet, RendererResult, Boundary, CodecValue extends Codec> {
-  readonly schema: GlyphSchema<Bindings, Boundary>;
-  readonly commands?: Partial<import('../config/glyph.js').GlyphCommandCapacity>;
-  resolve(context: ResolveContext<Bindings['resource']>): ResourceLease<Bindings['resource']>;
-  renderer(
-    context: RendererContext<Bindings, RendererResult, CodecValue, Boundary>,
-  ): GlyphRenderer<Bindings, RendererResult>;
+/** Where one root's publications go. */
+export interface RootTarget extends PlanTarget {
+  dispose(): void;
 }
 
-class ConfiguredRootServices<
-  Bindings extends GlyphBindingSet,
-  RendererResult,
-  Boundary,
-  CodecValue extends Codec,
-> implements GlyphRootServices<Bindings, RendererResult, Boundary> {
+/** The text, binding and shape services of one root, whatever its publications go to. */
+export abstract class ConfiguredRootServices<Material, Transform, Target extends RootTarget> {
   readonly #engine: GlyphEngine;
   readonly #handleState: GlyphHandleState;
   readonly #codecRegistration: CodecRegistration;
-  readonly #codec: CodecValue;
-  readonly #config: RootRuntimeConfig<Bindings, RendererResult, Boundary, CodecValue>;
-  readonly #retainCopy: () => () => void;
+  readonly #capabilitySet: number;
+  readonly #commands: Partial<GlyphCommandCapacity> | undefined;
+  protected readonly retainCopy: () => () => void;
   readonly #singleFontStackBindings = new WeakMap<Font<RasterFormatMetadata>, () => HandleFontStackBinding>();
-  readonly #materials = new WeakMap<HandleMaterialBinding, Bindings['materialInput']>();
-  readonly #materialBindings = new Map<
-    Bindings['materialInput'],
-    { readonly canonical: HandleMaterialBinding; references: number }
-  >();
-  readonly #transforms = new WeakMap<HandleTransformBinding, Bindings['transformInput']>();
+  readonly #materials = new WeakMap<HandleMaterialBinding, Material>();
+  readonly #materialBindings = new Map<Material, { readonly canonical: HandleMaterialBinding; references: number }>();
+  readonly #transforms = new WeakMap<HandleTransformBinding, Transform>();
   readonly #transformBindings = new Map<
-    Bindings['transformInput'],
+    Transform,
     { readonly canonical: HandleTransformBinding; references: number }
   >();
   readonly #paragraphOrderScopes = new WeakMap<object, number>();
   #nextParagraphOrderScope = 1;
   #planner: RenderPlanner | undefined;
-  #target: GlyphPlanTarget<Bindings, RendererResult> | undefined;
+  #target: Target | undefined;
   #shapeRegistration: GlyphShapeRegistration | undefined;
   #stopObservingDirty: (() => void) | undefined;
-  #shapeHooks: GlyphRootCreateOptions<Bindings, RendererResult, Boundary>['shape'];
+  #shapeHooks: Omit<GlyphRootShapeHooks, 'accepted'> | undefined;
+  #accepted: (() => void) | undefined;
   #forceShape = false;
   /** What the root's `prepare` hook answered in this shape, consumed when the root is staged. */
-  #reconciled: import('../config/glyph.js').GlyphShapeOptions | false | undefined;
+  #reconciled: GlyphShapeOptions | false | undefined;
   #disposed = false;
 
-  constructor(
-    engine: GlyphEngine,
-    handleState: GlyphHandleState,
-    codecRegistration: CodecRegistration,
-    codec: CodecValue,
-    config: RootRuntimeConfig<Bindings, RendererResult, Boundary, CodecValue>,
-    retainCopy: () => () => void,
-  ) {
+  constructor({ engine, handleState, codecRegistration, capabilitySet, commands, retainCopy }: RootServicesInput) {
     this.#engine = engine;
     this.#handleState = handleState;
     this.#codecRegistration = codecRegistration;
-    this.#codec = codec;
-    this.#config = config;
-    this.#retainCopy = retainCopy;
+    this.#capabilitySet = capabilitySet;
+    this.#commands = commands;
+    this.retainCopy = retainCopy;
   }
 
-  activate(options: GlyphRootCreateOptions<Bindings, RendererResult, Boundary>): void {
+  /** Starts publishing to `target`, which the root owns from here on. */
+  activateTarget(target: Target, hooks: Omit<GlyphRootShapeHooks, 'accepted'> | undefined, accepted: () => void): void {
     if (this.#planner !== undefined) throw new Error('Glyph root services are already active');
-    const target = createGlyphPlanTarget({
-      config: this.#config,
-      codec: this.#codec,
-      boundary: options.boundary,
-      ...(options.defaultRenderer === undefined ? {} : { defaultRenderer: options.defaultRenderer }),
-      materialInput: (binding) => this.#requiredMaterial(binding),
-      transformInput: (binding) => this.#requiredTransform(binding),
-    });
     let planner: RenderPlanner | undefined;
     let registration: GlyphShapeRegistration | undefined;
     let stopObservingDirty: (() => void) | undefined;
     try {
-      const commands = this.#config.commands;
-      const capabilitySetIndex = this.#codec.capabilitySet ?? 0;
+      const commands = this.#commands;
       planner = this.#handleState.createRootPlanner({
         codec: this.#codecRegistration,
-        capabilitySetIndex,
+        capabilitySetIndex: this.#capabilitySet,
         target: () => target,
         limits: commands?.limits ?? DEFAULT_LIMITS,
         requestCapacity: commands?.requestBytes ?? 64 * 1024,
@@ -495,7 +531,8 @@ class ConfiguredRootServices<
       });
       this.#planner = planner;
       this.#target = target;
-      this.#shapeHooks = options.shape;
+      this.#shapeHooks = hooks;
+      this.#accepted = accepted;
       this.#shapeRegistration = registration;
       this.#stopObservingDirty = stopObservingDirty;
     } catch (error) {
@@ -520,8 +557,8 @@ class ConfiguredRootServices<
   }
 
   createText<Format extends RasterFormatMetadata>(
-    state: GlyphTextState<Format, Bindings['materialInput'], Bindings['transformInput']>,
-  ): GlyphTextController<Format, Bindings['materialInput'], Bindings['transformInput']> {
+    state: GlyphTextState<Format, Material, Transform>,
+  ): GlyphTextController<Format, Material, Transform> {
     const planner = this.#requiredPlanner();
     planner.assertMutationAllowed();
     return new ConfiguredTextController(planner, this, state);
@@ -540,76 +577,15 @@ class ConfiguredRootServices<
     this.#shapeRegistration!.invalidate();
   }
 
-  syncTransforms(updates?: readonly TransformUpdate<Bindings['transform']>[]): void {
+  protected get target(): Target {
     this.#requiredPlanner();
-    this.#target!.syncTransforms(updates);
+    return this.#target!;
   }
 
-  copy<Format extends RasterFormatMetadata>(
-    text: GlyphTextController<Format, Bindings['materialInput'], Bindings['transformInput']>,
-    request: GlyphCopyRequest,
-    destination: GlyphCopyDestination<Bindings, RendererResult, Boundary>,
-  ): GlyphCopy<RendererResult> {
-    this.#requiredPlanner();
-    if (!(text instanceof ConfiguredTextController) || !text.belongsTo(this)) {
-      throw new TypeError('Glyph copy source must be a live Text controller from this root');
-    }
-    const releaseCopy = this.#retainCopy();
-    let target: GlyphPlanTarget<Bindings, RendererResult>;
-    try {
-      target = createGlyphPlanTarget({
-        config: this.#config,
-        codec: this.#codec,
-        boundary: destination.boundary,
-        defaultRenderer: destination.renderer,
-        materialInput: (binding) => this.#requiredMaterial(binding),
-        transformInput: (binding) => this.#requiredTransform(binding),
-      });
-    } catch (error) {
-      releaseCopy();
-      throw error;
-    }
-    let accepted;
-    try {
-      accepted = request.kind === 'glyphs' ? text.copyGlyphs(request.stableIds, target) : text.copyDecorations(target);
-    } catch (error) {
-      try {
-        target.dispose();
-      } finally {
-        releaseCopy();
-      }
-      throw error;
-    }
-    if (!accepted.accepted) {
-      try {
-        target.dispose();
-      } finally {
-        releaseCopy();
-      }
-      throw accepted.error;
-    }
-    let disposed = false;
-    return Object.freeze({
-      result: target.lastResult,
-      syncTransforms: () => target.syncTransforms(),
-      dispose: () => {
-        if (disposed) return;
-        disposed = true;
-        try {
-          target.dispose();
-        } finally {
-          releaseCopy();
-        }
-      },
-    });
-  }
-
-  bind<Format extends RasterFormatMetadata>(
-    state: GlyphTextState<Format, Bindings['materialInput'], Bindings['transformInput']>,
-  ): BoundTextState {
+  bind<Format extends RasterFormatMetadata>(state: GlyphTextState<Format, Material, Transform>): BoundTextState {
     const leases: Array<{ dispose(): void }> = [];
-    const materials = new Map<Bindings['materialInput'], HandleMaterialBinding>();
-    const retainMaterial = (input: Bindings['materialInput']): HandleMaterialBinding => {
+    const materials = new Map<Material, HandleMaterialBinding>();
+    const retainMaterial = (input: Material): HandleMaterialBinding => {
       let binding = materials.get(input);
       if (binding === undefined) {
         binding = this.#bindMaterial(input, leases);
@@ -669,7 +645,7 @@ class ConfiguredRootServices<
   }
 
   assertTextUnits(text: string): void {
-    assertTextUnitLimit(text, this.#config.commands?.maxTextUnits);
+    assertTextUnitLimit(text, this.#commands?.maxTextUnits);
   }
 
   assertMutationAllowed(): void {
@@ -695,6 +671,7 @@ class ConfiguredRootServices<
     this.#shapeRegistration?.dispose();
     this.#shapeRegistration = undefined;
     this.#shapeHooks = undefined;
+    this.#accepted = undefined;
     this.#planner?.dispose();
     this.#planner = undefined;
     this.#target = undefined;
@@ -705,9 +682,9 @@ class ConfiguredRootServices<
   }
 
   #bindFormattedText<Format extends RasterFormatMetadata>(
-    input: GlyphFormattedText<Format, Bindings['materialInput']>,
+    input: GlyphFormattedText<Format, Material>,
     leases: Array<{ dispose(): void }>,
-    retainMaterial: (input: Bindings['materialInput']) => HandleMaterialBinding,
+    retainMaterial: (input: Material) => HandleMaterialBinding,
   ): RetainedFormattedText {
     const mappedSpans = mapTextSpanBindings(input.spans, {
       font: (selection) => {
@@ -740,7 +717,7 @@ class ConfiguredRootServices<
     return bind();
   }
 
-  #bindMaterial(input: Bindings['materialInput'], leases: Array<{ dispose(): void }>): HandleMaterialBinding {
+  #bindMaterial(input: Material, leases: Array<{ dispose(): void }>): HandleMaterialBinding {
     let shared = this.#materialBindings.get(input);
     if (shared === undefined || shared.canonical.disposed) {
       const canonical = this.#handleState.createMaterialBinding();
@@ -754,19 +731,21 @@ class ConfiguredRootServices<
     return lease.binding;
   }
 
-  #requiredMaterial(binding: HandleMaterialBinding): Bindings['materialInput'] {
+  /** The adapter's value behind an engine binding. */
+  materialInput(binding: HandleMaterialBinding): Material {
     const input = this.#materials.get(binding);
     if (input === undefined) throw new Error('command references an unknown adapter material');
     return input;
   }
 
-  #requiredTransform(binding: HandleTransformBinding): Bindings['transformInput'] {
+  /** The adapter's value behind an engine binding. */
+  transformInput(binding: HandleTransformBinding): Transform {
     const input = this.#transforms.get(binding);
     if (input === undefined) throw new Error('command references an unknown adapter transform');
     return input;
   }
 
-  #bindTransform(input: Bindings['transformInput'], leases: Array<{ dispose(): void }>): HandleTransformBinding {
+  #bindTransform(input: Transform, leases: Array<{ dispose(): void }>): HandleTransformBinding {
     let shared = this.#transformBindings.get(input);
     if (shared === undefined || shared.canonical.disposed) {
       const canonical = this.#handleState.createTransformBinding();
@@ -781,7 +760,7 @@ class ConfiguredRootServices<
   }
 
   #sharedMaterialLease(
-    input: Bindings['materialInput'],
+    input: Material,
     shared: { readonly canonical: HandleMaterialBinding; references: number },
     lease: { dispose(): void },
   ): { dispose(): void } {
@@ -800,7 +779,7 @@ class ConfiguredRootServices<
   }
 
   #sharedTransformLease(
-    input: Bindings['transformInput'],
+    input: Transform,
     shared: { readonly canonical: HandleTransformBinding; references: number },
     lease: { dispose(): void },
   ): { dispose(): void } {
@@ -845,13 +824,21 @@ class ConfiguredRootServices<
   }
 
   #acceptShape(): void {
-    const target = this.#target;
-    if (target === undefined) throw new Error('Glyph root accepted shape after disposal');
-    this.#shapeHooks?.accepted?.(target.lastResult);
+    if (this.#accepted === undefined) throw new Error('Glyph root accepted shape after disposal');
+    this.#accepted();
   }
 
   #rejectShape(error: unknown): void {
     this.#shapeHooks?.rejected?.(error);
+  }
+}
+
+class DeviceRootServices<Material, Transform>
+  extends ConfiguredRootServices<Material, Transform, DevicePlanTarget<Transform>>
+  implements GlyphRootServices<Material, Transform>
+{
+  syncTransforms(transforms?: Iterable<Transform>): void {
+    this.target.syncTransforms(transforms);
   }
 }
 
@@ -872,18 +859,16 @@ function normalizeParagraphOrderRank(rank: number): number {
   return rank === 0 ? 0 : rank;
 }
 
-class ConfiguredTextController<
+export class ConfiguredTextController<
   Format extends RasterFormatMetadata,
-  Bindings extends GlyphBindingSet,
-  RendererResult,
-  Boundary,
-  CodecValue extends Codec,
-> implements GlyphTextController<Format, Bindings['materialInput'], Bindings['transformInput']> {
-  readonly #services: ConfiguredRootServices<Bindings, RendererResult, Boundary, CodecValue>;
+  Material,
+  Transform,
+> implements GlyphTextController<Format, Material, Transform> {
+  readonly #services: ConfiguredRootServices<Material, Transform, RootTarget>;
   readonly #text: RetainedText;
 
   #bound: BoundTextState;
-  #state: GlyphTextState<Format, Bindings['materialInput'], Bindings['transformInput']>;
+  #state: GlyphTextState<Format, Material, Transform>;
   readonly #acceptedPropertyInputs: AcceptedTextPropertyInputs = {
     style: undefined,
     layout: undefined,
@@ -894,8 +879,8 @@ class ConfiguredTextController<
 
   constructor(
     planner: RenderPlanner,
-    services: ConfiguredRootServices<Bindings, RendererResult, Boundary, CodecValue>,
-    state: GlyphTextState<Format, Bindings['materialInput'], Bindings['transformInput']>,
+    services: ConfiguredRootServices<Material, Transform, RootTarget>,
+    state: GlyphTextState<Format, Material, Transform>,
   ) {
     this.#services = services;
     const snapshot = withOwnedTextPropertySnapshots(undefined, this.#acceptedPropertyInputs, state);
@@ -914,7 +899,7 @@ class ConfiguredTextController<
     return this.#disposed;
   }
 
-  update(state: GlyphTextState<Format, Bindings['materialInput'], Bindings['transformInput']>): void {
+  update(state: GlyphTextState<Format, Material, Transform>): void {
     this.#assertActive();
     this.#services.assertMutationAllowed();
     const snapshot = withOwnedTextPropertySnapshots(this.#state, this.#acceptedPropertyInputs, state);
@@ -984,7 +969,7 @@ class ConfiguredTextController<
     this.#text.keepMeasured = value;
   }
 
-  preparedMeasurement() {
+  preparedMeasurement(): ParagraphLayoutSummary | undefined {
     return this.#text.preparedMeasurement();
   }
 
@@ -992,19 +977,19 @@ class ConfiguredTextController<
     return this.#text.awaitsPreparation;
   }
 
-  measure() {
+  measure(): ParagraphLayoutSummary {
     this.#assertActive();
     this.#services.assertTextCall();
     return this.#text.measure();
   }
 
-  measureInk() {
+  measureInk(): ParagraphLayoutSummary {
     this.#assertActive();
     this.#services.assertTextCall();
     return this.#text.measureInk();
   }
 
-  inspect() {
+  inspect(): GlyphLayoutInspection {
     this.#assertActive();
     this.#services.assertTextCall();
     return this.#text.glyphs();
@@ -1036,12 +1021,12 @@ class ConfiguredTextController<
     return !this.#disposed && services === this.#services;
   }
 
-  copyGlyphs(stableIds: ArrayLike<number>, target: Parameters<RetainedText['copyGlyphs']>[1]) {
+  copyGlyphs(stableIds: ArrayLike<number>, target: PlanTarget): PlanAcceptance {
     this.#assertActive();
     return this.#text.copyGlyphs(stableIds, target);
   }
 
-  copyDecorations(target: Parameters<RetainedText['copyDecorations']>[0]) {
+  copyDecorations(target: PlanTarget): PlanAcceptance {
     this.#assertActive();
     return this.#text.copyDecorations(target);
   }

@@ -11,7 +11,7 @@ import {
   type GlyphRootInstanceBindingInput,
   type GlyphSchema,
   type Codec,
-} from '../config/glyph.js';
+} from '../config/legacy-glyph.js';
 import type { CodecProgram } from '../config/codec.js';
 import type { PortableResource } from '../config/resources.js';
 import { bitmap } from '../raster/bitmap.js';

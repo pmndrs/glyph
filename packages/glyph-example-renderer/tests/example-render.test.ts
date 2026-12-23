@@ -2,189 +2,136 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-import { glyph, type CommandBufferView } from '@pmndrs/glyph';
+import { glyph, type FontFace } from '@pmndrs/glyph';
 import { bakeFont } from '@pmndrs/glyph/bake';
 import { rasterBake } from '@pmndrs/glyph/baker';
-import { afterEach, expect, test } from 'vitest';
+import { defineGlyphConfig } from '@pmndrs/glyph/core';
+import { afterAll, beforeAll, expect, test } from 'vitest';
 
 import glyphExampleBaker from '@pmndrs/glyph-example-raster/baker';
-import { glyphExample, glyphExampleSuppliedGeometryDeclaration } from '@pmndrs/glyph-example-raster';
-import {
-  defineExampleConfig,
-  exampleRendererShader,
-  RecordingExampleRendererDevice,
-  type ExamplePendingSubmission,
-  type ExampleRendererDevice,
-} from '../src/index.js';
-import type { ExampleBindings } from '../src/config.js';
+import { glyphExample } from '@pmndrs/glyph-example-raster';
+import { defineExampleConfig, type ExampleHandle } from '../src/index.js';
+import { RecordingRoot, type RecordedDraw } from './recording-root.js';
 
 const source = new URL('../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf', import.meta.url);
 const shaperWasm = new URL('../../glyph/dist/text-shaper.wasm', import.meta.url);
-const temporaryDirectories: string[] = [];
+const viewport = { width: 1000, height: 1000 };
 
-class RejectOnceExampleRendererDevice implements ExampleRendererDevice {
-  readonly primary = new RecordingExampleRendererDevice();
-  readonly shader = this.primary.shader;
-  failNextPreparation = false;
-  discarded = 0;
+let directory: string;
+let font: FontFace<ReturnType<typeof glyphExample>>;
 
-  decode(frame: CommandBufferView<ExampleBindings>): ExamplePendingSubmission {
-    const pending = this.primary.decode(frame);
-    if (this.failNextPreparation) {
-      this.failNextPreparation = false;
-      pending.discard();
-      this.discarded += 1;
-      throw new Error('injected renderer preparation failure');
-    }
-    return pending;
-  }
-
-  reset(): void {
-    this.primary.reset();
-  }
-}
-
-afterEach(async () => {
-  await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
-});
-
-test('the public handle publishes the shared bound hierarchy into a renderer-owned draw list', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'glyph-example-renderer-'));
-  temporaryDirectories.push(directory);
+beforeAll(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'glyph-example-renderer-'));
   const output = join(directory, 'inter.font.glb');
   await bakeFont({
     input: source,
     output,
     font: { fontFaceIndex: 0 },
-    rasters: [
-      rasterBake(glyphExampleBaker, {
-        packaging: { artifact: 'embedded' },
-        options: { paletteSeed: 7 },
-      }),
-    ],
+    rasters: [rasterBake(glyphExampleBaker, { packaging: { artifact: 'embedded' }, options: { paletteSeed: 7 } })],
   });
-
   await glyph.init({ wasm: await readFile(shaperWasm) });
-  const device = new RejectOnceExampleRendererDevice();
-  const handle = glyph.handle('example:bound-renderer', defineExampleConfig(device));
-  const bytes = await readFile(output);
-  const font = glyph.fontFace(new Blob([new Uint8Array(bytes)], { type: 'model/gltf-binary' }), {
+  font = glyph.fontFace(new Blob([new Uint8Array(await readFile(output))], { type: 'model/gltf-binary' }), {
     format: glyphExample({ paletteSeed: 7 }),
   });
   await font.load();
-  try {
-    const text = handle.createText({
-      font,
-      text: 'Glyph',
-      fontSize: 48,
-      width: 1000,
-      height: 1000,
-    });
+});
 
+afterAll(async () => {
+  font.dispose();
+  await rm(directory, { recursive: true, force: true });
+});
+
+/** What the handle draws now. */
+function drawn(root: RecordingRoot, handle: ExampleHandle): readonly RecordedDraw[] {
+  root.draws.length = 0;
+  handle.draw(root.pass, viewport);
+  return [...root.draws];
+}
+
+function glyphCount(draws: readonly RecordedDraw[]): number {
+  return draws.reduce((count, draw) => count + draw.instanceCount, 0);
+}
+
+test('draws the supplied geometry once per glyph, from the lanes of its own format', () => {
+  const root = new RecordingRoot();
+  const handle = glyph.handle('example:draws', defineExampleConfig(root.options));
+  try {
+    const text = handle.createText({ font, text: 'Glyph', style: { fontSize: 48 }, position: [12, 24] });
     glyph.shape();
+    const [draw, ...others] = drawn(root, handle);
+    expect(others).toEqual([]);
+    expect(draw).toMatchObject({ indexCount: 6, instanceCount: 5, firstInstance: 0 });
+    const [position, uv, origin, size, color] = draw!.vertexBuffers;
+    expect([...new Float32Array(position!.bytes.buffer)]).toEqual([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]);
+    expect([...new Float32Array(uv!.bytes.buffer)]).toEqual([0, 0, 1, 0, 1, 1, 0, 1]);
+    expect([...new Uint16Array(draw!.indexBuffer.bytes.buffer)]).toEqual([0, 1, 2, 0, 2, 3]);
+    const left = [...new Float32Array(origin!.bytes.buffer, 0, 10)].filter((_value, index) => index % 2 === 0);
+    expect(left).toEqual([...left].sort((a, b) => a - b));
+    expect(new Set(left).size).toBe(5);
+    expect(new Float32Array(size!.bytes.buffer)[0]).toBeGreaterThan(0);
+    expect(new Float32Array(color!.bytes.buffer)[3]).toBeGreaterThan(0);
+
+    const uploaded = root.uploadedBytes;
+    glyph.shape();
+    expect(glyphCount(drawn(root, handle))).toBe(5);
+    expect(root.uploadedBytes).toBe(uploaded);
+
     text.update({ text: 'Glyph!' });
     glyph.shape();
-    const accepted = handle.drawList;
-    expect(accepted.changed).toBe(true);
-    expect(accepted.draws.length).toBeGreaterThan(0);
-    const resourceEntry = [...device.primary.resources].at(0);
-    if (resourceEntry === undefined) throw new Error('expected one resolved geometry resource');
-    const [resourceBinding, resource] = resourceEntry;
-    expect(resource.kind).toBe('geometry');
-    expect(resourceBinding.resource).toBe(resource);
-    expect(device.primary.resourcesByName.get(resourceBinding.name)).toBe(resource);
-    expect(device.primary.buffersByName.has('origin')).toBe(true);
-    expect(device.primary.buffersByName.has('size')).toBe(true);
-    expect(device.primary.buffersByName.has('color')).toBe(true);
-    expect(device.primary.realizedDraws).toHaveLength(accepted.draws.length);
-    for (const realized of device.primary.realizedDraws) {
-      expect(realized.draw.primitive).toBe(realized.primitive);
-      expect(realized.geometry).toMatchObject({
-        kind: 'supplied',
-        indexed: true,
-        vertexCount: 4,
-        indexCount: 6,
-        resourceName: 'glyphGeometry',
-      });
-      expect(realized.geometry.instanceCount).toBe(realized.primitive.recordCount);
-      expect(realized.buffers.get('origin')).toBeInstanceOf(Uint8Array);
-      expect(realized.placementOffset).toBeInstanceOf(Uint8Array);
-      expect(realized.resources.get('glyphGeometry')).toBeDefined();
-    }
-
-    const acceptedDraws = [...device.primary.realizedDraws];
-    const acceptedSubmissions = device.primary.submissions.length;
-    glyph.shape();
-    expect(handle.drawList).toBe(accepted);
-    expect(device.primary.submissions).toHaveLength(acceptedSubmissions);
-    expect(device.primary.realizedDraws).toEqual(acceptedDraws);
-
-    // Short enough that the narrow layout leaves a line wholly below the box: the default overflow
-    // draws the straddling line, never one past it.
-    text.update({ text: 'Portable TypeGPU reflow', fontSize: 64, width: 360, height: 120 });
-    glyph.shape();
-    const narrowDrawCount = handle.drawList.draws.length;
-    const narrowVisibleRecordEnd = device.primary.realizedDraws.reduce(
-      (end, realized) => Math.max(end, realized.primitive.recordIndex + realized.primitive.recordCount),
-      0,
-    );
-    const narrowOrigin = device.primary.buffersByName.get('origin')?.slice();
-    const narrowPlacement = device.primary.realizedDraws.at(0)?.placementOffset.slice();
-    if (narrowOrigin === undefined || narrowPlacement === undefined)
-      throw new Error('expected retained reflow buffers');
-
-    text.update({ width: 720 });
-    glyph.shape();
-    const reflowed = handle.drawList;
-    const wideOrigin = device.primary.buffersByName.get('origin');
-    const widePlacement = device.primary.realizedDraws.at(0)?.placementOffset;
-    expect(reflowed.changed).toBe(true);
-    expect(reflowed.draws).toHaveLength(narrowDrawCount);
-    expect(device.primary.realizedDraws).toHaveLength(narrowDrawCount);
-    const wideVisibleRecordEnd = device.primary.realizedDraws.reduce(
-      (end, realized) => Math.max(end, realized.primitive.recordIndex + realized.primitive.recordCount),
-      0,
-    );
-    const narrowVisibleOriginBytes = narrowVisibleRecordEnd * 2 * Float32Array.BYTES_PER_ELEMENT;
-    const wideVisibleOriginBytes = wideVisibleRecordEnd * 2 * Float32Array.BYTES_PER_ELEMENT;
-    expect(wideVisibleRecordEnd).toBeGreaterThan(narrowVisibleRecordEnd);
-    expect(wideOrigin?.slice(0, narrowVisibleOriginBytes)).toEqual(narrowOrigin.slice(0, narrowVisibleOriginBytes));
-    expect(wideOrigin?.slice(narrowVisibleOriginBytes, wideVisibleOriginBytes).some((byte) => byte !== 0)).toBe(true);
-    expect(widePlacement).not.toEqual(narrowPlacement);
-    expect(widePlacement?.some((byte) => byte !== 0)).toBe(true);
-
-    const retainedResourceCount = device.primary.resources.size;
-    const retainedSubmissionCount = device.primary.submissions.length;
-    expect(retainedResourceCount).toBeGreaterThan(0);
-    device.failNextPreparation = true;
-    text.update({ text: 'Rejected update' });
-    expect(() => glyph.shape()).toThrow('injected renderer preparation failure');
-    expect(device.discarded).toBe(1);
-    expect(device.primary.resources.size).toBe(retainedResourceCount);
-    expect(device.primary.submissions).toHaveLength(retainedSubmissionCount);
-
-    text.update({ text: 'Recovered update' });
-    glyph.shape();
+    expect(glyphCount(drawn(root, handle))).toBe(6);
 
     text.dispose();
     glyph.shape();
-    expect(device.primary.resources.size).toBe(0);
+    expect(drawn(root, handle)).toEqual([]);
   } finally {
     handle.dispose();
-    font.dispose();
   }
-  expect(device.primary.resources.size).toBe(0);
+  expect(root.buffers.size).toBe(0);
 });
 
-test('shader declarations remain a validated user boundary', () => {
-  expect(
-    () =>
-      new RecordingExampleRendererDevice({
-        ...exampleRendererShader,
-        variant: {
-          ...exampleRendererShader.variant,
-          geometry: glyphExampleSuppliedGeometryDeclaration,
-        },
-      }),
-  ).toThrow('registered portable geometry and resource schema');
+test('a failed update is thrown, and the next change of the text draws all of it again', () => {
+  const root = new RecordingRoot();
+  const handle = glyph.handle('example:failure', defineExampleConfig(root.options));
+  try {
+    const text = handle.createText({ font, text: 'Glyph', style: { fontSize: 48 } });
+    glyph.shape();
+    text.update({ text: 'Failed update' });
+    root.failNextUpload = true;
+    expect(() => glyph.shape()).toThrow('injected upload failure');
+    expect(drawn(root, handle)).toEqual([]);
+    text.update({ text: 'Glyphs' });
+    glyph.shape();
+    expect(glyphCount(drawn(root, handle))).toBe(6);
+  } finally {
+    handle.dispose();
+  }
+  expect(root.buffers.size).toBe(0);
+});
+
+test('an engine that differs in one part overrides that part alone', () => {
+  const root = new RecordingRoot();
+  const base = defineExampleConfig(root.options);
+  let written = 0;
+  const config = defineGlyphConfig({
+    ...base,
+    device: {
+      ...base.device,
+      write: (host, buffer, byteOffset, bytes) => {
+        written += bytes.byteLength;
+        base.device.write(host, buffer, byteOffset, bytes);
+      },
+    },
+  });
+  const handle = glyph.handle('example:one-part', config);
+  try {
+    handle.createText({ font, text: 'Glyph', style: { fontSize: 48 } });
+    const before = root.uploadedBytes;
+    glyph.shape();
+    expect(written).toBeGreaterThan(0);
+    // The rest is the geometry of the format, which is a resource and not a buffer write.
+    expect(root.uploadedBytes - before - written).toBe(12 * 4 + 8 * 4 + 6 * 2);
+    expect(glyphCount(drawn(root, handle))).toBe(5);
+  } finally {
+    handle.dispose();
+  }
 });

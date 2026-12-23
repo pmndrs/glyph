@@ -53,7 +53,13 @@ import {
   normalizeTextFlow,
 } from '../text-properties.js';
 import { assertTextEffectsSupported, normalizedColumns, replacedContent } from '../engine-encoding.js';
-import type { GlyphCopy, GlyphRoot, GlyphRootServices, GlyphTextController, TransformUpdate } from '../config/glyph.js';
+import type {
+  GlyphCopy,
+  GlyphRoot,
+  GlyphRootServices,
+  GlyphTextController,
+  TransformUpdate,
+} from '../config/legacy-glyph.js';
 import {
   equalTextPropertySnapshots,
   isOwnedTextPropertySnapshot,
@@ -419,7 +425,7 @@ export function markFrameworkScene(object: THREE.Object3D): void {
 /** @internal Package-owned implementation behind one public Three root. */
 export class ThreeRootHost {
   readonly name: string | undefined;
-  readonly #fonts: import('../config/glyph.js').GlyphHandleFonts;
+  readonly #fonts: import('../config/legacy-glyph.js').GlyphHandleFonts;
   readonly #services: GlyphRootServices<ThreeBindings, void, ThreePublicationBoundary>;
   readonly #resources: ThreeRendererResources;
   readonly #renderer: ThreeCommandBufferRenderer;
@@ -508,7 +514,7 @@ export class ThreeRootHost {
   constructor(
     token: typeof threeTextConstructionToken,
     name: string | undefined,
-    fonts: import('../config/glyph.js').GlyphHandleFonts,
+    fonts: import('../config/legacy-glyph.js').GlyphHandleFonts,
     services: GlyphRootServices<ThreeBindings, void, ThreePublicationBoundary>,
     resources: ThreeRendererResources,
     options: ThreeRootOptions,
@@ -649,7 +655,7 @@ export class ThreeRootHost {
   }
 
   /** @internal The handle's FontFace store, from which a text leases the Font of each face it names. */
-  get fonts(): import('../config/glyph.js').GlyphHandleFonts {
+  get fonts(): import('../config/legacy-glyph.js').GlyphHandleFonts {
     return this.#fonts;
   }
 
@@ -889,7 +895,7 @@ export class ThreeRootHost {
   }
 
   /** @internal Reconcile this root before the engine stages its contribution to `glyph.shape()`. */
-  prepareShape(): import('../config/glyph.js').GlyphShapeOptions | false {
+  prepareShape(): import('../config/legacy-glyph.js').GlyphShapeOptions | false {
     this.#assertActive();
     this.#publicationCycleActive = true;
     this.#deferredTraversalFailure = undefined;
@@ -2522,7 +2528,7 @@ class ThreeRootPublication {
     return this.#services.copy(entry.handle, { kind: 'decorations' }, { boundary, renderer });
   }
 
-  prepareShape(): import('../config/glyph.js').GlyphShapeOptions | false {
+  prepareShape(): import('../config/legacy-glyph.js').GlyphShapeOptions | false {
     this.#assertActive();
     for (const text of this.#pendingMeasurements) {
       const entry = this.#entries.get(text)!;

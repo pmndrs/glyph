@@ -82,7 +82,7 @@ test('application values and types stay at root while integration construction l
   );
 
   const leaves = {
-    'config/glyph.d.ts': ['defineGlyphConfig', 'defineGlyphSchema', 'resourceLease'],
+    'config/glyph.d.ts': ['defineGlyphConfig', 'resourceLease'],
     'config/codec.d.ts': ['compileCodec', 'createCodecProgram', 'id', 'normalizeCodecCapabilitySet'],
     'config/codec-program.d.ts': ['codecProgram', 'f32', 'techniqueProgram', 'u32'],
     'config/raster.d.ts': ['compileRasterFont', 'createRasterCodecProgram', 'isRasterCodec', 'registerRasterCodec'],

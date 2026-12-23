@@ -1,18 +1,18 @@
 import { d, type TgpuRoot, type TgpuBindGroup, type TgpuRenderPass } from 'typegpu';
-import type { Codec, GlyphConfigFor, GlyphHandle, GlyphRoot } from '../index.js';
-import { defineGlyphConfig, resourceLease } from '../config/glyph.js';
+import type { GlyphConfig, GlyphHandle, GlyphRoot, RasterFormatMetadata } from '../index.js';
+import { defineGlyphConfig } from '../config/glyph.js';
 import { validatingInput } from '../glyph-error.js';
 import { bitmap, normalizeBitmapFilter } from '../raster/bitmap.js';
 import { msdf } from '../raster/msdf.js';
 import { slug } from '../raster/slug.js';
-import { schema } from './internal/bindings.js';
 import { codecDescriptor } from './internal/codec.js';
-import { createResource } from './internal/resources.js';
-import { Renderer, TypeGpuTransform } from './internal/renderer.js';
+import { TypeGpuHost, TypeGpuTransform, type TypeGpuBuffer, type TypeGpuDrawRange } from './internal/host.js';
+import { createResource, type TypeGpuResource } from './internal/resources.js';
 import { RenderFailures } from '../render-failures.js';
 import {
   createText,
   type TypeGpuFontSelection,
+  type TypeGpuRasterFormat,
   type TypeGpuText,
   type TypeGpuTextOptions,
   type TypeGpuTextPublication,
@@ -116,29 +116,45 @@ export interface TypeGpuDraw {
     viewport: { readonly width: number; readonly height: number },
   ): void;
 }
-export interface TypeGpuRoot extends GlyphRoot, TypeGpuDraw {
-  createText<Selection extends TypeGpuFontSelection>(options: TypeGpuTextOptions<Selection>): TypeGpuText<Selection>;
+export interface TypeGpuRoot<Format extends RasterFormatMetadata = TypeGpuRasterFormat> extends GlyphRoot, TypeGpuDraw {
+  createText<Selection extends TypeGpuFontSelection<Format>>(
+    options: TypeGpuTextOptions<Selection>,
+  ): TypeGpuText<Selection>;
 }
-export type TypeGpuHandle = GlyphHandle<TypeGpuRoot>;
-export type TypeGpuGlyphConfig = GlyphConfigFor<typeof schema, TypeGpuRoot, void, Codec, TypeGpuFontFormats>;
+export type TypeGpuHandle<Format extends RasterFormatMetadata = TypeGpuRasterFormat> = GlyphHandle<TypeGpuRoot<Format>>;
+export type TypeGpuGlyphConfig<Format extends RasterFormatMetadata = TypeGpuRasterFormat> = GlyphConfig<
+  TypeGpuRoot<Format>,
+  TypeGpuHost,
+  TypeGpuResource,
+  TypeGpuBuffer,
+  TypeGpuDrawRange,
+  object,
+  TypeGpuTransform,
+  TypeGpuFontFormats
+>;
 
-function createDraw(renderer: Renderer, failures: RenderFailures, bindGroups: readonly TgpuBindGroup[]): TypeGpuDraw {
+function createDraw(host: TypeGpuHost, failures: RenderFailures, bindGroups: readonly TgpuBindGroup[]): TypeGpuDraw {
   return {
     with(bindGroup) {
-      return createDraw(renderer, failures, [
+      return createDraw(host, failures, [
         ...bindGroups.filter((group) => group.layout !== bindGroup.layout),
         bindGroup,
       ]);
     },
     draw(pass, viewport) {
-      renderer.draw(pass, viewport.width, viewport.height, bindGroups);
+      host.draw(pass, viewport.width, viewport.height, bindGroups);
       failures.throwFound();
     },
   };
 }
 
-/** A renderer integration using the shared bitmap, MSDF, and Slug shader functions. */
-export function defineTypeGpuConfig(options: TypeGpuConfigOptions): TypeGpuGlyphConfig {
+/**
+ * A renderer integration using the shared bitmap, MSDF, and Slug shader functions. To draw another raster format, name
+ * it as `Added` and override `fonts`, `encode` and `device.resource` of the config, each calling the part it replaces.
+ */
+export function defineTypeGpuConfig<Added extends RasterFormatMetadata = never>(
+  options: TypeGpuConfigOptions,
+): TypeGpuGlyphConfig<TypeGpuRasterFormat | Added> {
   if (options.msdfAtlas !== undefined && options.msdfAtlas !== 'msdf' && options.msdfAtlas !== 'sdf') {
     throw new TypeError('TypeGPU config msdfAtlas must be "msdf" or "sdf"');
   }
@@ -157,21 +173,21 @@ export function defineTypeGpuConfig(options: TypeGpuConfigOptions): TypeGpuGlyph
     }
   }
   return defineGlyphConfig({
-    schema,
     fonts: { default: options.defaultFontFormat ?? 'msdf', formats: { bitmap, msdf, slug } },
     encode: ({ ids }) => ({ descriptor: codecDescriptor(ids, glyphInfo) }),
-    resolve: ({ format, payload }) => {
-      const resource = createResource(options, format, payload);
-      return resourceLease(resource, () => resource.dispose());
-    },
-    renderer: ({ defaultRenderer }) => {
-      if (defaultRenderer === undefined) throw new Error('TypeGPU renderer requires its configured root');
-      return defaultRenderer;
+    device: {
+      resource: (host, { format, payload }) => createResource(host.options, format, payload),
+      buffer: (host, input) => host.createBuffer(input),
+      write: (host, buffer, byteOffset, bytes) => host.write(buffer, byteOffset, bytes),
+      transform: (host, transform, index) => host.place(transform, index),
+      draw: (_host, input): TypeGpuDrawRange => ({ input, dispose: () => undefined }),
+      order: (host, draws) => host.order(draws),
+      finish: (host) => host.finish(),
     },
     root: {
       create(context) {
-        const renderer = new Renderer(options);
-        const texts = new Map<TypeGpuText, TypeGpuTextPublication>();
+        const host = new TypeGpuHost(options);
+        const texts = new Map<Pick<TypeGpuText, 'dispose'>, Omit<TypeGpuTextPublication, 'text'>>();
         const failures = new RenderFailures();
         let disposed = false;
         const dispose = (): void => {
@@ -180,17 +196,17 @@ export function defineTypeGpuConfig(options: TypeGpuConfigOptions): TypeGpuGlyph
           for (const text of texts.keys()) text.dispose();
           texts.clear();
           failures.clear();
-          renderer.dispose();
+          host.dispose();
         };
         try {
           return context.create(
             {
-              createText<Selection extends TypeGpuFontSelection>(
+              createText<Selection extends TypeGpuFontSelection<TypeGpuRasterFormat | Added>>(
                 textOptions: TypeGpuTextOptions<Selection>,
               ): TypeGpuText<Selection> {
                 if (disposed) throw new Error('TypeGPU root is disposed');
-                // A CPU-side offset: the renderer uploads it when it next draws, so moving a Text needs no shape().
-                const transform = new TypeGpuTransform(renderer.transformChanged);
+                // A CPU-side offset: the host uploads it when it next draws, so moving a Text needs no shape().
+                const transform = new TypeGpuTransform(host.transformChanged);
                 let text: TypeGpuText<Selection>;
                 const publication = validatingInput([], () =>
                   createText(context.fonts!, context.services, transform, textOptions, failures, () => {
@@ -201,11 +217,10 @@ export function defineTypeGpuConfig(options: TypeGpuConfigOptions): TypeGpuGlyph
                 texts.set(text, publication);
                 return text;
               },
-              ...createDraw(renderer, failures, []),
+              ...createDraw(host, failures, []),
             },
             {
-              boundary: undefined,
-              defaultRenderer: renderer,
+              boundary: host,
               dispose,
               shape: {
                 prepared: () => {

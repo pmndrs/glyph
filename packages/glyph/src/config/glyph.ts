@@ -3,231 +3,105 @@ import type { Font } from '../font.js';
 import type { FontFaceRasterOf, FontFaceSelection } from '../font-face.js';
 import type { BorrowedGlyphLayout, GlyphLayoutInspection, ParagraphLayoutSummary } from '../layout.js';
 import type { FontSelection } from '../loaded-font.js';
+import type { GlyphBindingSet, GlyphConfig as LegacyGlyphConfig } from './legacy-glyph.js';
 import type { RasterFormatMetadata } from './raster-format.js';
 import type { Constraints, ParagraphLayout, TextFlow, TextStyle } from '../text-properties.js';
 import type { PortableResource } from './resources.js';
-import type { CodecBuffer, CodecDescriptor, CodecIdFactory, CodecProgram } from './codec.js';
-import type {
-  BatchIdentity,
-  ClipIdentity,
-  InstanceIdentity,
-  InstanceSpanIdentity,
-  SemanticIdentity,
-} from '../internal/typed-command-identity.js';
-
-export type {
-  BatchIdentity,
-  ClipIdentity,
-  InstanceIdentity,
-  InstanceSpanIdentity,
-  SemanticIdentity,
-} from '../internal/typed-command-identity.js';
-
-/** One lazily projected borrowed sequence. Values expire with their command buffer. */
-export interface BorrowedCommandSequence<Value> extends Iterable<Value> {
-  readonly length: number;
-  at(index: number): Value | undefined;
-}
-
-/** Ordered display-list record kinds emitted by the built-in Codec projection. */
-export type GlyphInstanceKind = 'glyph' | 'decoration' | 'inline-object' | 'clip' | 'codec';
-
-/** Renderer binding vocabulary selected by one GlyphConfig. */
-export interface GlyphBindingSet {
-  readonly resource: object;
-  readonly buffer: object;
-  readonly program: object;
-  readonly material: object;
-  readonly transform: object;
-  readonly batch: object;
-  readonly instance: object;
-  readonly instanceSpan: object;
-  /** Adapter-authored material value accepted by root Text state. */
-  readonly materialInput: unknown;
-  /** Adapter-authored transform value accepted by root Text state. */
-  readonly transformInput: unknown;
-}
+import type { CodecBuffer, CodecBufferId, CodecDescriptor, CodecIdFactory, CodecProgram } from './codec.js';
 
 export type GlyphBufferDeclaration = Readonly<{ kind: 'codec'; value: CodecBuffer }> | Readonly<{ kind: 'placement' }>;
 
-export interface GlyphBufferBindingInput<Program extends object> {
-  readonly program: Program | undefined;
+/** A value a device part made. Core disposes it exactly once, after nothing draws from it. */
+export interface GlyphOwned {
+  dispose(): void;
+}
+
+/** The portable data of one font resource that draws need on the host. */
+export interface GlyphResourceInput {
+  /** Raster format of the font, such as `pmndrs.msdf`. */
+  readonly format: string;
+  readonly resourceName: string;
+  readonly payload: PortableResource;
+  /** Every resource the same compiled font declares once, by the name its schema gives it. */
+  readonly resources: ReadonlyMap<string, PortableResource>;
+}
+
+/** One lane of glyph rows, or the root's placement table, that needs a host buffer. */
+export interface GlyphBufferInput {
+  /** The program whose rows it holds; the placement table belongs to none. */
+  readonly program: CodecProgram | undefined;
   readonly declaration: GlyphBufferDeclaration;
+  readonly scalarType: 'f32' | 'u32' | 'u16';
+  readonly vectorWidth: number;
+  readonly capacityRecords: number;
+  readonly byteLength: number;
 }
 
-export interface GlyphInstanceSpanBindingInput<Resource extends object, Buffer extends object, Program extends object> {
-  readonly identity: InstanceSpanIdentity;
-  readonly kind: GlyphInstanceKind;
-  readonly program: Program;
-  readonly programVariant: number;
+/**
+ * The buffers that hold a draw's rows. Draws over the same buffers get the same object until one of the buffers is
+ * replaced, so a host can keep what it binds by it.
+ */
+export interface GlyphDrawBuffers<Buffer> {
+  /** The lanes of the program's rows by the id its schema declares. */
+  readonly lanes: ReadonlyMap<CodecBufferId, Buffer>;
+  /** The root's table of paragraph placements, which a row's placement slot indexes. */
+  readonly placements: Buffer | undefined;
+}
+
+/** One draw: consecutive rows with one program, resource and material. */
+export interface GlyphDrawInput<Resource, Buffer, Material, Transform> {
+  readonly program: CodecProgram;
+  /** Selects a variant of the program, as its raster declares. */
+  readonly variant: number;
+  /** Undefined for text decorations, which are plain rectangles. */
   readonly resource: Resource | undefined;
-  readonly buffer: Buffer | undefined;
-  readonly recordIndex: number;
-  readonly recordCount: number;
-  readonly logicalOrder: number;
-  readonly clip: ClipIdentity | undefined;
-  readonly semantic: SemanticIdentity | undefined;
-  readonly inlineStart: number;
-  readonly blockStart: number;
-  readonly inlineExtent: number;
-  readonly blockExtent: number;
-}
-
-export interface GlyphDrawBindingInput<
-  Resource extends object,
-  Buffer extends object,
-  Program extends object,
-  Material extends object,
-> {
-  readonly program: Program;
-  readonly programVariant: number;
+  readonly buffers: GlyphDrawBuffers<Buffer>;
   readonly material: Material | undefined;
-  readonly buffers: BorrowedCommandSequence<Buffer>;
-  readonly resources: BorrowedCommandSequence<Resource>;
-  readonly flags: number;
-  readonly clip: ClipIdentity | undefined;
-  readonly depthKey: number;
-  readonly order: number;
-}
-
-export interface GlyphBatchBindingInput<
-  Resource extends object,
-  Buffer extends object,
-  Program extends object,
-  Material extends object,
-  InstanceSpan extends object,
-> extends GlyphDrawBindingInput<Resource, Buffer, Program, Material> {
-  readonly identity: BatchIdentity;
-  readonly instances: BorrowedCommandSequence<DisplayListInstanceSpan<InstanceSpan>>;
-}
-
-export interface GlyphRootInstanceBindingInput<
-  Resource extends object,
-  Buffer extends object,
-  Program extends object,
-  Material extends object,
-  Transform extends object,
-  InstanceSpan extends object,
-> extends GlyphDrawBindingInput<Resource, Buffer, Program, Material> {
-  readonly identity: InstanceIdentity;
+  /** Moves the whole draw. Undefined when the rows name their transforms through a `transformIndex` lane. */
   readonly transform: Transform | undefined;
-  readonly instance: DisplayListInstanceSpan<InstanceSpan>;
+  /** Paint layer in the text: 0 under its glyphs, 1 its glyphs, 2 over them. */
+  readonly depth: number;
+  readonly start: number;
+  /** Rows, not glyphs: a row that is all zeros draws nothing. */
+  readonly count: number;
 }
 
-/** Config-owned schema that binds trusted engine meanings to renderer payloads. */
-export interface GlyphSchema<Bindings extends GlyphBindingSet, Boundary> {
-  /** Allows renderers to retain batch/instance bindings without rerunning those constructors
-   * when only primitive identity, semantic metadata or bounds change. Opt in only when these
-   * changes cannot alter host bindings and the constructors have no required side effects.
-   * defineGlyphSchema binds certification to these constructors, so spread overrides must opt in again.
-   * Complete fresh metadata remains available to renderers that consume it. Defaults to false.
+/**
+ * How one renderer keeps and draws glyphs. Core calls the parts with what changed, in the order they are listed, and
+ * calls none when nothing did. The first argument is the `boundary` the root was created with.
+ *
+ * To change one part of an existing config, spread its device and replace that part, which may call the one it replaces.
+ * If a part throws, core disposes everything the root holds, leaves it empty and throws. The next publication then sends
+ * everything again.
+ */
+export interface GlyphDevice<
+  Boundary,
+  Resource extends GlyphOwned,
+  Buffer extends GlyphOwned,
+  Draw extends GlyphOwned,
+  Material,
+  Transform,
+> {
+  /** Makes a font's resource available to draws. */
+  readonly resource: (boundary: Boundary, input: GlyphResourceInput) => Resource;
+  /**
+   * Makes a buffer. A buffer that must grow is made anew: core writes all its rows, makes the draws over it again and
+   * then disposes the one before.
    */
-  readonly preservesHostTopology?:
-    | boolean
-    | Readonly<Pick<GlyphSchema<Bindings, Boundary>, 'batch' | 'instance' | 'instanceSpan'>>;
-  program(boundary: Boundary, program: CodecProgram): Bindings['program'];
-  buffer(boundary: Boundary, input: GlyphBufferBindingInput<Bindings['program']>): Bindings['buffer'];
-  material(boundary: Boundary, material: Bindings['materialInput']): Bindings['material'];
-  transform(boundary: Boundary, transform: Bindings['transformInput'], recordIndex: number): Bindings['transform'];
-  batch(
-    boundary: Boundary,
-    input: GlyphBatchBindingInput<
-      Bindings['resource'],
-      Bindings['buffer'],
-      Bindings['program'],
-      Bindings['material'],
-      Bindings['instanceSpan']
-    >,
-  ): Bindings['batch'];
-  instance(
-    boundary: Boundary,
-    input: GlyphRootInstanceBindingInput<
-      Bindings['resource'],
-      Bindings['buffer'],
-      Bindings['program'],
-      Bindings['material'],
-      Bindings['transform'],
-      Bindings['instanceSpan']
-    >,
-  ): Bindings['instance'];
-  instanceSpan(
-    boundary: Boundary,
-    input: GlyphInstanceSpanBindingInput<Bindings['resource'], Bindings['buffer'], Bindings['program']>,
-  ): Bindings['instanceSpan'];
-}
-
-type DefinedGlyphBindings<
-  Resource extends object,
-  Buffer extends object,
-  Program extends object,
-  Material extends object,
-  Transform extends object,
-  Batch extends object,
-  Instance extends object,
-  InstanceSpan extends object,
-  MaterialInput,
-  TransformInput,
-> = {
-  readonly resource: Resource;
-  readonly buffer: Buffer;
-  readonly program: Program;
-  readonly material: Material;
-  readonly transform: Transform;
-  readonly batch: Batch;
-  readonly instance: Instance;
-  readonly instanceSpan: InstanceSpan;
-  readonly materialInput: MaterialInput;
-  readonly transformInput: TransformInput;
-};
-
-/** Define one boundary schema while inferring its complete binding vocabulary from the callbacks. */
-export function defineGlyphSchema<
-  Resource extends object,
-  Buffer extends object,
-  Program extends object,
-  Material extends object,
-  Transform extends object,
-  Batch extends object,
-  Instance extends object,
-  InstanceSpan extends object,
-  MaterialInput = Material,
-  TransformInput = Transform,
-  Boundary = unknown,
->(
-  schema: GlyphSchema<
-    DefinedGlyphBindings<
-      Resource,
-      Buffer,
-      Program,
-      Material,
-      Transform,
-      Batch,
-      Instance,
-      InstanceSpan,
-      MaterialInput,
-      TransformInput
-    >,
-    Boundary
-  >,
-): Readonly<typeof schema> {
-  if (typeof schema !== 'object' || schema === null || Array.isArray(schema)) {
-    throw new TypeError('Glyph schema must be an object');
-  }
-  for (const key of ['program', 'buffer', 'material', 'transform', 'batch', 'instance', 'instanceSpan'] as const) {
-    if (typeof schema[key] !== 'function') throw new TypeError(`Glyph schema ${key} must be a function`);
-  }
-  return Object.freeze({
-    ...schema,
-    ...(schema.preservesHostTopology === true
-      ? {
-          preservesHostTopology: Object.freeze({
-            batch: schema.batch,
-            instance: schema.instance,
-            instanceSpan: schema.instanceSpan,
-          }),
-        }
-      : {}),
-  });
+  readonly buffer: (boundary: Boundary, input: GlyphBufferInput) => Buffer;
+  /** Copies changed rows into a buffer. The bytes are borrowed and valid only during the call. */
+  readonly write: (boundary: Boundary, buffer: Buffer, byteOffset: number, bytes: Uint8Array) => void;
+  /**
+   * Gives a transform its row in the host's transform table, which is what a `transformIndex` lane indexes, or takes it
+   * away with `undefined`. Core also calls it to move a transform, through `services.syncTransforms()`.
+   */
+  readonly transform?: (boundary: Boundary, transform: Transform, index: number | undefined) => void;
+  /** Makes a draw. One that changed is made anew, and the one before is disposed. */
+  readonly draw: (boundary: Boundary, input: GlyphDrawInput<Resource, Buffer, Material, Transform>) => Draw;
+  /** Receives every draw of the root in paint order, whenever that list is another one than before. */
+  readonly order: (boundary: Boundary, draws: readonly Draw[]) => void;
+  /** Ends a publication that called any other part. */
+  readonly finish?: (boundary: Boundary) => void;
 }
 
 /** Codec selected by `GlyphConfig.encode`; codec-named values remain an internal ABI detail. */
@@ -250,162 +124,6 @@ export interface ResourceLease<Value extends object> {
   readonly value: Value;
   readonly disposed: boolean;
   dispose(): void;
-}
-
-export interface ResolveContext<Previous extends object = object> {
-  readonly format: string;
-  readonly resourceKind: string;
-  readonly resourceName: string;
-  readonly payload: PortableResource;
-  /** All singleton companions selected from the same compiled font, keyed by schema name. */
-  readonly resources: ReadonlyMap<string, PortableResource>;
-  readonly previous: Previous | undefined;
-  readonly signal: AbortSignal;
-}
-
-export type ResourceUpdate<Resource extends object> =
-  | Readonly<{ kind: 'acquire'; resource: Resource }>
-  | Readonly<{ kind: 'update'; resource: Resource }>
-  | Readonly<{ kind: 'retain'; resource: Resource }>;
-
-export type BufferUpdate<Buffer extends object, Program extends object> = Readonly<{
-  kind: 'ensure';
-  buffer: Buffer;
-  program: Program | undefined;
-  scalarType: 'f32' | 'u32' | 'u16';
-  vectorWidth: number;
-  capacityRecords: number;
-  byteLength: number;
-}>;
-
-export type BufferPatch<Buffer extends object> =
-  | Readonly<{
-      kind: 'allocate-or-resize';
-      buffer: Buffer;
-      destinationOffset: number;
-      byteLength: number;
-    }>
-  | Readonly<{ kind: 'write'; buffer: Buffer; destinationOffset: number; payload: Uint8Array }>
-  | Readonly<{
-      kind: 'fill';
-      buffer: Buffer;
-      destinationOffset: number;
-      byteLength: number;
-      value: number;
-    }>
-  | Readonly<{
-      kind: 'copy';
-      source: Buffer;
-      sourceOffset: number;
-      destination: Buffer;
-      destinationOffset: number;
-      byteLength: number;
-    }>
-  | Readonly<{
-      kind: 'retire';
-      buffer: Buffer;
-      destinationOffset: number;
-      byteLength: number;
-    }>;
-
-export interface DisplayListInstanceSpan<InstanceSpan extends object> {
-  readonly value: InstanceSpan;
-  readonly kind: GlyphInstanceKind;
-  readonly recordIndex: number;
-  readonly recordCount: number;
-  readonly logicalOrder: number;
-}
-
-export interface DisplayListBatch<Batch extends object, InstanceSpan extends object> {
-  readonly kind: 'batch';
-  readonly value: Batch;
-  readonly instances: BorrowedCommandSequence<DisplayListInstanceSpan<InstanceSpan>>;
-}
-
-export interface DisplayListRootInstance<Instance extends object, Transform extends object> {
-  readonly kind: 'instance';
-  readonly value: Instance;
-  readonly transform: Transform | undefined;
-}
-
-export type DisplayListChild<Bindings extends GlyphBindingSet> =
-  | DisplayListBatch<Bindings['batch'], Bindings['instanceSpan']>
-  | DisplayListRootInstance<Bindings['instance'], Bindings['transform']>;
-
-export interface DisplayList<Bindings extends GlyphBindingSet> {
-  readonly transforms: BorrowedCommandSequence<DisplayListTransform<Bindings['transform']>>;
-  readonly children: BorrowedCommandSequence<DisplayListChild<Bindings>>;
-}
-
-export interface DisplayListTransform<Transform extends object> {
-  readonly value: Transform;
-  /** Physical transform-table record selected by the Codec. */
-  readonly recordIndex: number;
-}
-
-export type DisplayListPhase<Bindings extends GlyphBindingSet> =
-  | Readonly<{ kind: 'unchanged' }>
-  | Readonly<{
-      kind: 'replace';
-      /** Producer and schema certify retained host storage, order and bindings; fresh metadata remains available. */
-      retainedTopology?: true;
-      value: DisplayList<Bindings>;
-    }>;
-
-export type Retirement<Resource extends object, Buffer extends object> =
-  | Readonly<{ kind: 'resource'; resource: Resource }>
-  | Readonly<{ kind: 'buffer'; buffer: Buffer }>
-  | Readonly<{ kind: 'slot-range'; byteOffset: number; byteLength: number }>
-  | Readonly<{ kind: 'output-bytes'; byteOffset: number; byteLength: number }>;
-
-export interface DisplayListChanges<Bindings extends GlyphBindingSet> {
-  readonly resources: BorrowedCommandSequence<ResourceUpdate<Bindings['resource']>>;
-  readonly buffers: BorrowedCommandSequence<BufferUpdate<Bindings['buffer'], Bindings['program']>>;
-  readonly patches: BorrowedCommandSequence<BufferPatch<Bindings['buffer']>>;
-  readonly retirements: BorrowedCommandSequence<Retirement<Bindings['resource'], Bindings['buffer']>>;
-}
-
-/** One phase-structured retained display-list update; references are typed bindings — numeric engine IDs and the wire representation stay private. */
-export interface CommandBufferView<Bindings extends GlyphBindingSet> {
-  readonly delivery: 'borrowed-command-buffer';
-  readonly engineRevision: number;
-  /** Monotonic revision of this root's Codec-produced command state. */
-  readonly revision: number;
-  readonly publicationGeneration: number;
-  readonly checkpoint: boolean;
-  readonly updates: DisplayListChanges<Bindings>;
-  readonly displayList: DisplayListPhase<Bindings>;
-}
-
-export interface PreparedRendererCommit<Result> {
-  readonly result: Result;
-  commit(): void;
-  discard(): void;
-}
-
-export interface TransformUpdate<Transform extends object> {
-  readonly transform: Transform;
-}
-
-/** Adapter-side decoder: stages retained host objects; it does not submit a host render pass. */
-export interface GlyphRenderer<Bindings extends GlyphBindingSet, Result> {
-  decode(view: CommandBufferView<Bindings>): PreparedRendererCommit<Result>;
-  syncTransforms(updates: readonly TransformUpdate<Bindings['transform']>[]): void;
-  dispose(): void;
-}
-
-export interface RendererContext<
-  Bindings extends GlyphBindingSet,
-  Result = unknown,
-  CodecValue extends Codec = Codec,
-  Boundary = unknown,
-> {
-  /** Adapter-owned publication boundary captured by this root's renderer. */
-  readonly boundary: Boundary;
-  readonly signal: AbortSignal;
-  readonly codec: CodecValue;
-  /** Built-in renderer selected by an adapter before a config wrapper is applied. */
-  readonly defaultRenderer?: GlyphRenderer<Bindings, Result>;
 }
 
 /** Renderer-defined publication root selected through one configured handle. */
@@ -502,7 +220,7 @@ export interface GlyphShapeOptions {
 }
 
 /** Core-owned shaping/publication services scoped to exactly one anonymous or named root. */
-export interface GlyphRootServices<Bindings extends GlyphBindingSet, RendererResult, Boundary = unknown> {
+export interface GlyphRootServices<Material, Transform> {
   /** @internal Throws before host state changes when this root owns a staged publication. */
   assertMutationAllowed(): void;
   /** @internal Whether layout callbacks are running: a host refuses a layout-input write it has not staged yet. */
@@ -514,21 +232,16 @@ export interface GlyphRootServices<Bindings extends GlyphBindingSet, RendererRes
   /** Throws when `text` holds more UTF-16 units than one text of this root accepts, so an adapter can refuse it in its own setter. */
   assertTextUnits(text: string): void;
   createText<Format extends RasterFormatMetadata>(
-    state: GlyphTextState<Format, Bindings['materialInput'], Bindings['transformInput']>,
-  ): GlyphTextController<Format, Bindings['materialInput'], Bindings['transformInput']>;
+    state: GlyphTextState<Format, Material, Transform>,
+  ): GlyphTextController<Format, Material, Transform>;
   /** Schedules root-owned semantic or presentation state for the next top-level `glyph.shape()`. */
   invalidate(): void;
-  /** Synchronizes the named retained transforms, or every retained transform when none are named. */
-  syncTransforms(updates?: readonly TransformUpdate<Bindings['transform']>[]): void;
-  copy<Format extends RasterFormatMetadata>(
-    text: GlyphTextController<Format, Bindings['materialInput'], Bindings['transformInput']>,
-    request: GlyphCopyRequest,
-    destination: GlyphCopyDestination<Bindings, RendererResult, Boundary>,
-  ): GlyphCopy<RendererResult>;
+  /** Moves the named transforms, or every one, without shaping: the device's `transform` part places them again. */
+  syncTransforms(transforms?: Iterable<Transform>): void;
 }
 
 /** Renderer-neutral lifecycle hooks surrounding one root's contribution to `glyph.shape()`. */
-export interface GlyphRootShapeHooks<RendererResult> {
+export interface GlyphRootShapeHooks {
   /** Reconciles retained adapter state. Returning false defers this root until its next invalidation. */
   prepare?(): GlyphShapeOptions | false | undefined;
   /**
@@ -545,26 +258,10 @@ export interface GlyphRootShapeHooks<RendererResult> {
   layout?(): void;
   /** Runs when a setter leaves this root needing a frame, so a host with an on-demand loop can request one. */
   invalidated?(): void;
-  /** Runs after the renderer accepted this root and the borrowed command buffer expired. */
-  accepted?(result: RendererResult): void;
-  /** Runs after this root failed without changing its last accepted renderer state. */
+  /** Runs after the device parts drew this root's publication. */
+  accepted?(): void;
+  /** Runs after this root failed. If one of its device parts threw, the root draws nothing now. */
   rejected?(error: unknown): void;
-}
-
-export type GlyphCopyRequest =
-  | Readonly<{ kind: 'glyphs'; stableIds: ArrayLike<number> }>
-  | Readonly<{ kind: 'decorations' }>;
-
-export interface GlyphCopyDestination<Bindings extends GlyphBindingSet, RendererResult, Boundary> {
-  readonly boundary: Boundary;
-  readonly renderer: GlyphRenderer<Bindings, RendererResult>;
-}
-
-/** Retained destination produced by independently copying one prepared Text subset. */
-export interface GlyphCopy<RendererResult> {
-  readonly result: RendererResult;
-  syncTransforms(): void;
-  dispose(): void;
 }
 
 /** Fixed safety and capacity limits for one configured root's command publication. */
@@ -592,59 +289,36 @@ export interface GlyphCommandCapacity {
   readonly maxTextUnits?: number;
 }
 
-/** Adapter-provided host boundary used to finish one core-owned publication root. */
-export interface GlyphRootCreateOptions<Bindings extends GlyphBindingSet, RendererResult, Boundary> {
+/** Adapter-provided host state used to finish one core-owned publication root. */
+export interface GlyphRootCreateOptions<Boundary> {
+  /** What this root's device parts receive as their first argument. */
   readonly boundary: Boundary;
-  readonly defaultRenderer?: GlyphRenderer<Bindings, RendererResult>;
-  readonly shape?: GlyphRootShapeHooks<RendererResult>;
+  readonly shape?: GlyphRootShapeHooks;
+  /** Runs after core disposed everything the device parts made. */
   readonly dispose?: () => void;
 }
 
-/** Exact immutable config surface visible while one adapter root is constructed. */
-export type SelectedGlyphConfig<
-  Bindings extends GlyphBindingSet,
-  RendererResult,
-  Boundary,
-  CodecValue extends Codec,
-  FontFormats extends object = object,
-> = {
-  readonly schema: GlyphSchema<Bindings, Boundary>;
-  readonly fonts?: GlyphFontConfigValue<FontFormats>;
-  readonly commands?: Partial<GlyphCommandCapacity>;
-  encode(context: EncodeContext): CodecValue;
-  resolve(context: ResolveContext<Bindings['resource']>): ResourceLease<Bindings['resource']>;
-  renderer(
-    context: RendererContext<Bindings, RendererResult, CodecValue, Boundary>,
-  ): GlyphRenderer<Bindings, RendererResult>;
-};
-
 /** Two-phase root construction breaks the services/root/boundary cycle without exposing internals. */
-export interface GlyphRootRecipeContext<
-  Bindings extends GlyphBindingSet,
-  RendererResult,
-  Boundary,
-  CodecValue extends Codec = Codec,
-> {
+export interface GlyphRootRecipeContext<Boundary, Material, Transform, CodecValue extends Codec = Codec> {
   readonly name: string | undefined;
   readonly codec: CodecValue;
-  readonly config: SelectedGlyphConfig<Bindings, RendererResult, Boundary, CodecValue>;
   readonly fonts: GlyphHandleFonts | undefined;
-  readonly services: GlyphRootServices<Bindings, RendererResult, Boundary>;
+  readonly services: GlyphRootServices<Material, Transform>;
   create<Extension extends object>(
     extension: Extension,
-    options: GlyphRootCreateOptions<Bindings, RendererResult, Boundary>,
+    options: GlyphRootCreateOptions<Boundary>,
   ): Extension & GlyphRoot;
 }
 
 /** Config recipe for the anonymous root and every idempotent named root. */
 export interface GlyphRootRecipe<
   Root extends GlyphRoot,
-  Bindings extends GlyphBindingSet,
-  RendererResult,
   Boundary,
+  Material,
+  Transform,
   CodecValue extends Codec = Codec,
 > {
-  create(context: GlyphRootRecipeContext<Bindings, RendererResult, Boundary, CodecValue>): Root;
+  create(context: GlyphRootRecipeContext<Boundary, Material, Transform, CodecValue>): Root;
 }
 
 /** Runtime-owned FontFace state made available to one configured renderer handle. */
@@ -669,38 +343,24 @@ export interface GlyphFontConfig<Formats extends object> {
   readonly formats: GlyphFontFormats<Formats>;
 }
 
-interface GlyphFontConfigValue<Formats extends object> {
-  readonly default: string;
-  readonly formats: GlyphFontFormats<Formats>;
-}
-
-interface GlyphConfigContract<
+/** Everything that makes glyph draw through one renderer, and the only place to customize it. */
+export interface GlyphConfig<
   Root extends GlyphRoot,
-  Bindings extends GlyphBindingSet,
-  RendererResult,
+  Boundary,
+  Resource extends GlyphOwned,
+  Buffer extends GlyphOwned,
+  Draw extends GlyphOwned,
+  Material,
+  Transform,
   FontFormats extends object = object,
-  Boundary = unknown,
   CodecValue extends Codec = Codec,
 > {
-  readonly schema: GlyphSchema<Bindings, Boundary>;
   readonly fonts?: GlyphFontConfig<FontFormats>;
   readonly commands?: Partial<GlyphCommandCapacity>;
-  readonly root: GlyphRootRecipe<Root, Bindings, RendererResult, Boundary, CodecValue>;
   encode(context: EncodeContext): CodecValue;
-  resolve(context: ResolveContext<Bindings['resource']>): ResourceLease<Bindings['resource']>;
-  renderer(
-    context: RendererContext<Bindings, RendererResult, CodecValue, Boundary>,
-  ): GlyphRenderer<Bindings, RendererResult>;
+  readonly device: GlyphDevice<Boundary, Resource, Buffer, Draw, Material, Transform>;
+  readonly root: GlyphRootRecipe<Root, Boundary, Material, Transform, CodecValue>;
 }
-
-export type GlyphConfig<
-  Root extends GlyphRoot,
-  Bindings extends GlyphBindingSet,
-  RendererResult,
-  FontFormats extends object = object,
-  Boundary = unknown,
-  CodecValue extends Codec = Codec,
-> = GlyphConfigContract<Root, Bindings, RendererResult, FontFormats, Boundary, CodecValue>;
 
 export type GlyphConfigHandle<Config> = Config extends {
   readonly root: { create(...args: never[]): infer Root extends GlyphRoot };
@@ -708,25 +368,21 @@ export type GlyphConfigHandle<Config> = Config extends {
   ? GlyphHandle<Root>
   : never;
 
-/** Complete renderer binding vocabulary projected from one inferred GlyphConfig declaration. */
-export type GlyphConfigBindings<Config> = Config extends {
-  readonly schema: GlyphSchema<infer Bindings, infer _Boundary>;
-}
-  ? Bindings
-  : never;
-
-/** Nameable config contract derived from a schema for isolated declaration boundaries. */
-export type GlyphConfigFor<
-  Schema extends object,
+/** Checks a config and infers what its device parts pass to each other. */
+export function defineGlyphConfig<
   Root extends GlyphRoot,
-  RendererResult,
-  CodecValue extends Codec = Codec,
-  FontFormats extends object = object,
-> =
-  Schema extends GlyphSchema<infer Bindings, infer Boundary>
-    ? GlyphConfig<Root, Bindings, RendererResult, FontFormats, Boundary, CodecValue>
-    : never;
-
+  Boundary,
+  Resource extends GlyphOwned,
+  Buffer extends GlyphOwned,
+  Draw extends GlyphOwned,
+  Material,
+  Transform,
+  FontFormats extends object,
+  CodecValue extends Codec,
+>(
+  config: GlyphConfig<Root, Boundary, Resource, Buffer, Draw, Material, Transform, FontFormats, CodecValue>,
+): GlyphConfig<Root, Boundary, Resource, Buffer, Draw, Material, Transform, FontFormats, CodecValue>;
+/** Three and PixiJS 3D, until they have device parts. */
 export function defineGlyphConfig<
   Root extends GlyphRoot,
   Bindings extends GlyphBindingSet,
@@ -735,8 +391,9 @@ export function defineGlyphConfig<
   Boundary,
   CodecValue extends Codec,
 >(
-  config: GlyphConfigContract<Root, Bindings, RendererResult, FontFormats, Boundary, CodecValue>,
-): GlyphConfig<Root, Bindings, RendererResult, FontFormats, Boundary, CodecValue> {
+  config: LegacyGlyphConfig<Root, Bindings, RendererResult, FontFormats, Boundary, CodecValue>,
+): LegacyGlyphConfig<Root, Bindings, RendererResult, FontFormats, Boundary, CodecValue>;
+export function defineGlyphConfig<Config>(config: Config): Config {
   return config;
 }
 

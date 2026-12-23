@@ -14,7 +14,6 @@ import type {
   LayoutPoint,
   TextFlow,
   GlyphLayoutInspection,
-  GlyphRootServices,
   GlyphTextController,
   ParagraphLayout,
   ParagraphLayoutSummary,
@@ -29,6 +28,7 @@ import type {
   TextInput,
   TextUnit,
 } from '../index.js';
+import type { GlyphRootServices } from '../config/legacy-glyph.js';
 import { TextFontFaceLeases, type FontFaceResolvedText } from '../config/font-face-leases.js';
 import { resolveFontFace } from '../font-face.js';
 import {
@@ -473,7 +473,7 @@ export class Pixi3DText<Selection extends Pixi3DFontInput = Pixi3DFontInput> ext
     }
     const copy = (
       target: Container3D,
-      request: import('../index.js').GlyphCopyRequest,
+      request: import('../config/legacy-glyph.js').GlyphCopyRequest,
       owner: Pixi3DTextSnapshot,
       offset: LayoutPoint = placements.layout.anchorOffset,
     ) => {

@@ -6,7 +6,8 @@ import {
   type GlyphEngine,
   type GlyphEngineOptions,
 } from './glyph-engine.js';
-import type { Codec, GlyphBindingSet, GlyphConfig, GlyphHandle, GlyphRoot } from './config/glyph.js';
+import type { Codec, GlyphConfig, GlyphHandle, GlyphOwned, GlyphRoot } from './config/glyph.js';
+import type { GlyphBindingSet, GlyphConfig as LegacyGlyphConfig } from './config/legacy-glyph.js';
 import { createConfiguredGlyphHandle } from './internal/configured-handle.js';
 
 /** @internal Canonical inspection access for the built-in integration, absent from published entry points. */
@@ -44,6 +45,21 @@ export interface Glyph {
   shape(): void;
   handle<
     Root extends GlyphRoot,
+    Boundary,
+    Resource extends GlyphOwned,
+    Buffer extends GlyphOwned,
+    Draw extends GlyphOwned,
+    Material,
+    Transform,
+    FontFormats extends object,
+    CodecValue extends Codec,
+  >(
+    name: string,
+    config: GlyphConfig<Root, Boundary, Resource, Buffer, Draw, Material, Transform, FontFormats, CodecValue>,
+  ): GlyphHandle<Root>;
+  /** Three and PixiJS 3D, until they have device parts. */
+  handle<
+    Root extends GlyphRoot,
     Bindings extends GlyphBindingSet,
     RendererResult,
     FontFormats extends object,
@@ -51,7 +67,7 @@ export interface Glyph {
     CodecValue extends Codec,
   >(
     name: string,
-    config: GlyphConfig<Root, Bindings, RendererResult, FontFormats, Boundary, CodecValue>,
+    config: LegacyGlyphConfig<Root, Bindings, RendererResult, FontFormats, Boundary, CodecValue>,
   ): GlyphHandle<Root>;
   fontFace(source: FontFaceSource): FontFace<never>;
   fontFace(source: FontFaceSource, config: FontFaceConfig<never>): FontFace<never>;
@@ -59,6 +75,27 @@ export interface Glyph {
     source: FontFaceSource,
     config: FontFaceConfig<Declaration> & { readonly format: Declaration },
   ): FontFace<FontFaceDeclaredFormat<Declaration>>;
+}
+
+/** The parts a device must have, and those it may leave out. */
+const DEVICE_PARTS = {
+  resource: true,
+  buffer: true,
+  write: true,
+  draw: true,
+  order: true,
+  transform: false,
+  finish: false,
+};
+
+function assertDevice(device: Partial<Record<keyof typeof DEVICE_PARTS, unknown>> | null | undefined): void {
+  if (typeof device !== 'object' || device === null) throw new TypeError('GlyphConfig.device must be an object');
+  for (const [part, required] of Object.entries(DEVICE_PARTS)) {
+    const value = device[part as keyof typeof DEVICE_PARTS];
+    if (typeof value !== 'function' && (required || value !== undefined)) {
+      throw new TypeError(`GlyphConfig.device.${part} must be a function`);
+    }
+  }
 }
 
 class GlyphRuntime implements Glyph {
@@ -103,6 +140,20 @@ class GlyphRuntime implements Glyph {
 
   handle<
     Root extends GlyphRoot,
+    Boundary,
+    Resource extends GlyphOwned,
+    Buffer extends GlyphOwned,
+    Draw extends GlyphOwned,
+    Material,
+    Transform,
+    FontFormats extends object,
+    CodecValue extends Codec,
+  >(
+    name: string,
+    config: GlyphConfig<Root, Boundary, Resource, Buffer, Draw, Material, Transform, FontFormats, CodecValue>,
+  ): GlyphHandle<Root>;
+  handle<
+    Root extends GlyphRoot,
     Bindings extends GlyphBindingSet,
     RendererResult,
     FontFormats extends object,
@@ -110,7 +161,25 @@ class GlyphRuntime implements Glyph {
     CodecValue extends Codec,
   >(
     name: string,
-    config: GlyphConfig<Root, Bindings, RendererResult, FontFormats, Boundary, CodecValue>,
+    config: LegacyGlyphConfig<Root, Bindings, RendererResult, FontFormats, Boundary, CodecValue>,
+  ): GlyphHandle<Root>;
+  handle<
+    Root extends GlyphRoot,
+    Boundary,
+    Resource extends GlyphOwned,
+    Buffer extends GlyphOwned,
+    Draw extends GlyphOwned,
+    Material,
+    Transform,
+    FontFormats extends object,
+    CodecValue extends Codec,
+    Bindings extends GlyphBindingSet,
+    RendererResult,
+  >(
+    name: string,
+    config:
+      | GlyphConfig<Root, Boundary, Resource, Buffer, Draw, Material, Transform, FontFormats, CodecValue>
+      | LegacyGlyphConfig<Root, Bindings, RendererResult, FontFormats, Boundary, CodecValue>,
   ): GlyphHandle<Root> {
     const engine = this.#engine;
     if (engine === undefined) throw new Error('await glyph.init() before creating a Glyph handle');
@@ -120,18 +189,11 @@ class GlyphRuntime implements Glyph {
     if (typeof config !== 'object' || config === null || Array.isArray(config)) {
       throw new TypeError('Glyph handle config must be a GlyphConfig object');
     }
-    for (const key of ['encode', 'resolve', 'renderer'] as const) {
-      if (typeof config[key] !== 'function') throw new TypeError(`GlyphConfig.${key} must be a function`);
-    }
+    if (typeof config.encode !== 'function') throw new TypeError('GlyphConfig.encode must be a function');
     if (typeof config.root !== 'object' || config.root === null || typeof config.root.create !== 'function') {
       throw new TypeError('GlyphConfig.root must define create');
     }
-    if (typeof config.schema !== 'object' || config.schema === null) {
-      throw new TypeError('GlyphConfig.schema must be an object');
-    }
-    for (const key of ['program', 'buffer', 'material', 'transform', 'batch', 'instance', 'instanceSpan'] as const) {
-      if (typeof config.schema[key] !== 'function') throw new TypeError(`GlyphConfig.schema must define ${key}`);
-    }
+    if (!('legacyHandle' in config)) assertDevice(config.device);
     if (config.fonts !== undefined) {
       if (
         typeof config.fonts !== 'object' ||
@@ -159,7 +221,9 @@ class GlyphRuntime implements Glyph {
 
     const handle = (() => {
       try {
-        return createConfiguredGlyphHandle(context, config);
+        return 'legacyHandle' in config
+          ? config.legacyHandle(context, config)
+          : createConfiguredGlyphHandle(context, config);
       } catch (error) {
         fonts?.dispose();
         throw error;

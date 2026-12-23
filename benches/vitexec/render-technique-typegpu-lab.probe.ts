@@ -3,16 +3,13 @@ const labPath = '/src/benchmark/labs/render-technique-typegpu.ts';
 const { runRenderTechniqueTypeGpuLab } = await import(/* @vite-ignore */ labPath);
 const report = await runRenderTechniqueTypeGpuLab();
 if (
-  report.initialDraws < 1 ||
-  report.updatedDraws < 1 ||
   report.initialVisiblePixels < 1 ||
   report.updatedVisiblePixels < 1 ||
   report.changedPixels < 1 ||
   report.coldMismatchPixels !== 0 ||
-  report.recoveredDraws < 1 ||
   report.recoveredVisiblePixels < 1 ||
-  report.idleGpuSubmissions !== 0 ||
-  report.clearGpuSubmissions !== 1 ||
+  report.publicationUploads < 1 ||
+  report.idleUploads !== 0 ||
   report.clearedVisiblePixels !== 0 ||
   report.submissionMedianMs <= 0 ||
   report.submissionP95Ms < report.submissionMedianMs

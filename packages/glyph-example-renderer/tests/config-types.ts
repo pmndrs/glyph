@@ -1,35 +1,22 @@
-import { glyph, type Font, type GlyphConfigBindings, type PortableResource, msdf } from '@pmndrs/glyph';
+import { defineRasterFormat } from '@pmndrs/glyph/core';
+import { glyph, msdf } from '@pmndrs/glyph';
 import { glyphExample } from '@pmndrs/glyph-example-raster';
-import {
-  defineExampleConfig,
-  type ExampleDrawBindings,
-  type ExampleResolvedResource,
-  type ExampleText,
-  type RecordingPendingSubmission,
-} from '../src/index.js';
+import type { TypeGpuConfigOptions, TypeGpuText } from '@pmndrs/glyph/typegpu';
+import { defineExampleConfig } from '../src/index.js';
 
-const config = defineExampleConfig();
+declare const options: TypeGpuConfigOptions;
+const config = defineExampleConfig(options);
 const handle = glyph.handle('example:type-proof', config);
-const face = glyph.fontFace('/fonts/Inter.font.glb', {
-  format: glyphExample({ paletteSeed: 17 }),
-});
 
+const face = glyph.fontFace('/fonts/Inter.font.glb', { format: glyphExample({ paletteSeed: 17 }) });
 const text = handle.createText({ font: face, text: 'inferred' });
-text satisfies ExampleText<typeof face>;
+text satisfies TypeGpuText<typeof face>;
 
-declare const resolved: ExampleResolvedResource;
-resolved.resource satisfies PortableResource;
-declare const drawBindings: ExampleDrawBindings;
-drawBindings.resources satisfies ReadonlyMap<string, PortableResource>;
-declare const pending: RecordingPendingSubmission;
-pending.activeResources satisfies ReadonlyMap<ExampleResolvedResource, PortableResource>;
-declare const inferredBindings: GlyphConfigBindings<typeof config>;
-inferredBindings.resource satisfies ExampleResolvedResource;
+// The formats of the config it was made from still draw.
+handle.createText({ font: glyph.fontFace('/fonts/Inter.font.glb', { format: msdf }), text: 'msdf' });
 
-const unsupported = glyph.fontFace('/fonts/Inter.font.glb', { format: msdf });
-// @ts-expect-error the example config exposes only its declared glyphExample RasterFormat
-handle.createText({ font: unsupported, text: 'unsupported' });
-
-declare const rawFont: Font<typeof glyphExample>;
-// @ts-expect-error the new example path accepts a FontFace selection and owns its immutable Font lease internally
-handle.createText({ font: rawFont, text: 'parallel low-level path' });
+declare const otherFormat: ReturnType<
+  typeof defineRasterFormat<'studio.other', 'other', undefined, Record<string, never>, { readonly other: true }>
+>;
+// @ts-expect-error a format that the config does not declare
+handle.createText({ font: glyph.fontFace('/fonts/Inter.font.glb', { format: otherFormat }), text: 'unsupported' });

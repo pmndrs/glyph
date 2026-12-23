@@ -16,15 +16,6 @@ sources:
   - id: example-config
     resource: ../../../packages/glyph-example-renderer/src/config.ts
     title: Example renderer GlyphConfig
-  - id: example-text
-    resource: ../../../packages/glyph-example-renderer/src/engine.ts
-    title: Example retained Text
-  - id: example-device
-    resource: ../../../packages/glyph-example-renderer/src/device.ts
-    title: Example renderer decoder
-  - id: example-webgpu-device
-    resource: ../../../packages/glyph-example-renderer/src/webgpu-device.ts
-    title: Concrete TypeGPU and WebGPU realization
   - id: example-typegpu-format
     resource: ../../../packages/glyph-example-raster/src/typegpu.ts
     title: TypeGPU shader realization
@@ -34,6 +25,11 @@ generated:
 ---
 
 # Integrate a renderer with Glyph
+
+> **Out of date.** This guide describes the display-list interface of 0.2.0, which 0.3.0 removes. A renderer is now made of
+> the `device` parts of a `GlyphConfig`, usually by overriding a part of an existing config. See the
+> [plan](../planning/glyph-config-device.md) and the [example](../packages/glyph-example-renderer.md). The guide is
+> rewritten once Three and PixiJS 3D have moved.
 
 This guide builds a renderer adapter with `GlyphConfig`, then follows one publication through the repository's real
 TypeGPU 0.12 example. The finished adapter:

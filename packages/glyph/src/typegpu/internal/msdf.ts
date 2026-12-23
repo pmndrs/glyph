@@ -22,6 +22,7 @@ import {
   drawGlyph,
   publishesGlyphInfo,
   recordDraw,
+  requiredLane,
   sceneFunctions,
   shaderRoot,
   type SceneLayout,
@@ -555,11 +556,7 @@ export function msdfResource(
       },
       bind(lanes) {
         const b = msdfSchema.buffers;
-        const lane = (id: CodecBufferId): GPUBuffer => {
-          const buffer = lanes.buffers.get(id);
-          if (buffer === undefined) throw new Error('TypeGPU MSDF draw is missing one of its lanes');
-          return buffer;
-        };
+        const lane = (id: CodecBufferId): GPUBuffer => requiredLane(lanes, id);
         // Rebuilt with its pipelines whenever the atlas grows into a new texture.
         let generation = -1;
         let group: TgpuBindGroup | undefined;

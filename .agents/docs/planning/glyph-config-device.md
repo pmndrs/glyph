@@ -14,8 +14,8 @@ sources:
     resource: ../../../packages/glyph/src/internal/glyph-plan-target.ts
     title: Where decode, commit and discard are called
   - id: typegpu-renderer
-    resource: ../../../packages/glyph/src/typegpu/internal/renderer.ts
-    title: TypeGPU renderer, the first to move
+    resource: ../../../packages/glyph/src/typegpu/internal/host.ts
+    title: TypeGPU host behind the device parts, the first to move
   - id: three-config
     resource: ../../../packages/glyph/src/three/internal/define-config.ts
     title: Three config
@@ -83,7 +83,8 @@ defineGlyphConfig({
     write, // copy borrowed bytes into a buffer
     draw, // create or change a host draw
     order, // put draws in order; called only when the order changes
-    transform, // move without shaping (today's `syncTransforms`)
+    transform, // optional: place a text's transform, or move it without shaping (today's `syncTransforms`)
+    finish, // optional: once, after a publication that changed something
   },
 });
 ```
@@ -159,9 +160,8 @@ Rules:
    logical order of a draw. Three works out its culling bounds from the buffers. If culling by the engine's bounds is
    added later, they come as a record of their own.
 2. **Transform belongs to the paragraph,** not to each draw.
-3. **A replaced buffer does not mention its draws.** Core knows which draws use it. If the `buffer` part returns another
-   value than before, core calls `draw` again for those draws, with the previous value. A host that grows a buffer in
-   place returns the same value and nothing is rebound. The same holds for a replaced resource.
+3. **A replaced buffer does not mention its draws.** Core knows which draws use it. Core makes the new
+   buffer, calls `draw` again for those draws, and then releases the old values. The same holds for a replaced resource.
 4. **Rows and row counts are 32 bits.** A draw is one contiguous range of rows; long draws are not split.
 5. **One id is mentioned once per publication.** Edits between two publications are added up. A draw added and dropped in
    between is never named. "Changed" may include a draw where nothing changed; core does not compare.
@@ -210,19 +210,26 @@ Each step ends committed, with its checks green.
 
 Kept up to date while the parts are written; the codemod is made from it.
 
-| 0.2.0                                          | 0.3.0                                                                     | Automatic?                                  |
-| ---------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------- |
-| `resolve(context)`                             | `device.resource(boundary, context)`; a `resourceLease` is still accepted | yes; readers of the value then use `.value` |
-| `schema.program`, `material`, `transform`      | gone: parts get the program, material and transform themselves            | only when the callback returns its argument |
-| `schema.buffer(boundary, input)`               | `device.buffer(boundary, input, previous)`, which makes the host buffer   | no: marked                                  |
-| `schema.batch`, `instance`, `instanceSpan`     | `device.draw(boundary, input, previous)`                                  | no: marked                                  |
-| `schema.preservesHostTopology`                 | gone                                                                      | yes: removed                                |
-| `renderer().decode`, `commit`, `discard`       | `device.write`, `draw`, `order`, `finish`                                 | no: marked                                  |
-| `renderer().syncTransforms`                    | `device.transform`                                                        | an empty body is removed, otherwise marked  |
-| `renderer().dispose`                           | `dispose()` of each value, and `dispose` in the root's create options     | no: marked                                  |
-| `defaultRenderer` in the root's create options | gone; the root's host state is its `boundary`                             | no: marked                                  |
-| `shape.accepted(result)`                       | `shape.accepted()`; read the result from the boundary                     | only when the hook takes no argument        |
-| Three raster variant without `read(instance)`  | must add `read(instance)` (step 5)                                        | to be decided in step 5                     |
+| 0.2.0                                                                                  | 0.3.0                                                                   | Automatic?                                         |
+| -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------- |
+| `resolve(context)`                                                                     | `device.resource(boundary, input)`; a `resourceLease` is still accepted | yes; readers of the value then use `.value`        |
+| `schema.program`, `material`, `transform`                                              | gone: parts get the program, material and transform themselves          | only when the callback returns its argument        |
+| `schema.buffer(boundary, input)`                                                       | `device.buffer(boundary, input)`, which makes the host buffer           | no: marked                                         |
+| `schema.batch`, `instance`, `instanceSpan`                                             | `device.draw(boundary, input)`                                          | no: marked                                         |
+| `schema.preservesHostTopology`                                                         | gone                                                                    | yes: removed                                       |
+| `defineGlyphSchema`                                                                    | gone                                                                    | yes when its config is converted, otherwise marked |
+| `renderer().decode`, `commit`, `discard`                                               | `device.write`, `draw`, `order`, `finish`                               | no: marked                                         |
+| `renderer().syncTransforms`                                                            | `device.transform`                                                      | an empty body is removed, otherwise marked         |
+| `renderer().dispose`                                                                   | `dispose()` of each value, and `dispose` in the root's create options   | no: marked                                         |
+| `defaultRenderer` in the root's create options                                         | gone; the root's host state is its `boundary`                           | no: marked                                         |
+| `shape.accepted(result)`                                                               | `shape.accepted()`; read the result from the boundary                   | only when the hook takes no argument               |
+| `GlyphConfigBindings`, `CommandBufferView`, `DisplayList` and other display-list types | gone                                                                    | no: marked                                         |
+| a spread of `defineTypeGpuConfig(…)` that replaces `renderer`                          | the same spread, replacing one part of `device`                         | no: marked                                         |
+| Three raster variant without `read(instance)`                                          | must add `read(instance)` (step 5)                                      | to be decided in step 5                            |
+
+**How users run it (proposal, for the owner).** `@pmndrs/glyph` already ships `npx glyph migrate`, which did 0.1 to 0.2, with
+`MIGRATION-0.2.md` beside it. Add the 0.3 rules to that command and a `MIGRATION-0.3.md`. Nothing new is published and users
+know the command. The repository recipe and the command must share their test cases, so that they cannot disagree.
 
 ## Done means
 
@@ -249,9 +256,25 @@ Add dated notes here: decisions, failures, measurements. Keep failed attempts.
 - 2026-12-23: design choices for the parts, where the sketch above left room:
   - A part returns a value with `dispose()`. That is the matching release, and it travels with the value, so an override
     that wraps a value wraps its release too. A `resourceLease` fits this, which lets `resolve` migrate unchanged.
-  - `buffer`, `resource` and `draw` take the previous value last. Returning it keeps it; returning another releases the
-    previous one after nothing draws from it. Create and change are therefore one function to override, not two.
+  - Failed attempt: `buffer`, `resource` and `draw` took the previous value last, so that a part could keep it. A part that
+    names its own return type among its inputs makes TypeScript give up inferring an override. Removed. A part always
+    returns a new value, and core releases the old one after nothing draws from it. Whether Three needs to change a draw
+    in place is decided in step 5, as a separate optional part.
   - Every part gets the root's `boundary` first, as the schema callbacks did. That is the public home of host state.
   - A seventh part, `finish`, is optional and runs once at the end of a publication that changed something. TypeGPU merges
     draws and loads newly seen glyphs there, once instead of per write.
 - 2026-12-23: the flat engine agent agreed to the format and added rules 8 to 13.
+- 2026-12-23, step 2, TypeGPU on device parts:
+  - Three and PixiJS 3D keep working over `config/legacy-glyph.ts`. Its `defineGlyphConfig` adds `legacyHandle`, the old
+    path, so only a bundle with such a config carries it. All of it is deleted in steps 5 and 6.
+  - After a part failed, the root draws nothing until something invalidates it again, such as a text update. There is no
+    automatic retry, as before.
+  - An override by spreading infers its types. An engine written from nothing should name its draw input type or its whole
+    config type, because TypeScript cannot infer the material from a destructured input.
+  - A config that adds a raster format needs its handle to accept that format: `defineTypeGpuConfig<typeof myFormat>(…)`.
+- 2026-12-23, step 3, the example engine is now an override of the TypeGPU config: its own fonts, codec program and
+  `device.resource`, nothing else. This needed public pieces of a TypeGPU program (`createTypeGpuSceneGroup`,
+  `typeGpuScene`, `typeGpuShaderRoot`, `typeGpuColorTarget`, `typeGpuLane`, `typeGpuPipelineInPass`,
+  `createTypeGpuCodecProgram`). They are the functions the shipped programs use themselves.
+  - A shape-only import briefly loaded the text codecs, because the scene group stood in `pipeline.ts`. The entry test
+    found it; it is in `scene.ts` now.

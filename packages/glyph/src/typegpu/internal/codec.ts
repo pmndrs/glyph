@@ -1,8 +1,15 @@
-import type { CodecBufferId, CodecCapabilitySet, CodecDescriptor, CodecIdFactory } from '../../index.js';
+import type {
+  CodecBufferId,
+  CodecDescriptor,
+  CodecIdFactory,
+  CodecProgram,
+  RasterCodec,
+  RasterFormatMetadata,
+} from '../../index.js';
 import { id } from '../../config/codec.js';
-import { defineCodecBuffers } from '../../config/schema.js';
+import { defineCodecBuffers, type TechniqueSchemaMetadata } from '../../config/schema.js';
 import { createDecorationCodecProgram, decorationSchema } from '../../config/decoration.js';
-import { createHostRasterCodecProgram } from '../../config/raster-host.js';
+import { createHostRasterCodecProgram, type RasterCodecHostOptions } from '../../config/raster-host.js';
 import { bitmapCodec } from '../../raster/bitmap.js';
 import { msdfCodec } from '../../raster/msdf.js';
 import { slugCodec } from '../../raster/slug.js';
@@ -35,30 +42,41 @@ const capabilities = {
   fragmentationBudget: 8,
   wholeBufferThresholdBasisPoints: 7500,
 } as const;
+/** How every raster program of a TypeGPU config is assembled. `glyphInfoLanes` adds the glyph info lane. */
+function programOptions(ids: CodecIdFactory, glyphInfoLanes: boolean): RasterCodecHostOptions {
+  return {
+    ids,
+    namespace: 'typegpu',
+    // Batched programs read each Text's offset from the transform table, so many Texts share one draw.
+    system: glyphInfoLanes ? { ...system, ...glyphInfo } : system,
+    // Bitmap's six vertex lanes plus the placement-slot and transform-index storage lanes, and the glyph info
+    // lane when published; stableGlyphId is published but never bound.
+    capabilitySet: { ...capabilities, maxBuffersPerDraw: glyphInfoLanes ? 10 : 9 },
+    transformMode: 'indexed',
+  };
+}
+/**
+ * The program of one more raster format, for the `encode` of a config that draws it: append it to the programs of the
+ * config's descriptor. `glyphInfoLanes` is the
+ * `glyphInfo` option the config was created with.
+ */
+export function createTypeGpuCodecProgram<Format extends RasterFormatMetadata, Schema extends TechniqueSchemaMetadata>(
+  codec: RasterCodec<Format, Schema>,
+  ids: CodecIdFactory,
+  glyphInfoLanes = false,
+): CodecProgram {
+  return createHostRasterCodecProgram(codec, programOptions(ids, glyphInfoLanes));
+}
 /**
  * `glyphInfoLanes` adds the glyph info lane a config publishes when one of its callbacks declares the
  * glyph parameters. A config that asks for neither publishes, uploads and binds exactly what it did without them.
  */
 export function codecDescriptor(ids: CodecIdFactory, glyphInfoLanes = false): CodecDescriptor {
-  const capabilitySet: CodecCapabilitySet = {
-    ...capabilities,
-    // Bitmap's six vertex lanes plus the placement-slot and transform-index storage lanes, and the glyph info
-    // lane when published; stableGlyphId is published but never bound.
-    maxBuffersPerDraw: glyphInfoLanes ? 10 : 9,
-  };
-  // Batched programs read each Text's offset from the transform table, so many Texts share one draw.
-  const lanes = glyphInfoLanes ? { ...system, ...glyphInfo } : system;
+  const options = programOptions(ids, glyphInfoLanes);
   // A decoration rectangle is written in its paragraph's space, so its rows have no placement to look up.
-  const { placementSlot: _placementSlot, ...decorationLanes } = lanes;
-  const options = {
-    ids,
-    namespace: 'typegpu',
-    system: lanes,
-    capabilitySet,
-    transformMode: 'indexed',
-  } as const;
+  const { placementSlot: _placementSlot, ...decorationLanes } = options.system;
   return {
-    capabilitySets: [capabilitySet],
+    capabilitySets: [options.capabilitySet],
     programs: [
       createHostRasterCodecProgram(bitmapCodec, options),
       createHostRasterCodecProgram(msdfCodec, options),

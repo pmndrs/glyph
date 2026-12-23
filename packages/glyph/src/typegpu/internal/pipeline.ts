@@ -15,7 +15,7 @@ import type { TypeGpuConfigOptions } from '../config.js';
 /** What every program binds: the lanes of one buffer set, and the table that places the texts they belong to. */
 export interface TextLanes {
   readonly buffers: ReadonlyMap<CodecBufferId, GPUBuffer>;
-  /** The renderer's retained copy of each lane; current only from the frame's commit onwards. */
+  /** The rows of each lane whose buffer keeps a copy of them, once their publication finished. */
   readonly bytes: ReadonlyMap<CodecBufferId, Uint8Array>;
   /** One `vec2f` text offset per transform record, indexed by the instance's transformIndex lane. */
   readonly transformTable: GPUBuffer;
@@ -33,7 +33,7 @@ export interface BatchDrawBinding {
   /** Lanes whose contents `variant` reads (MSDF effect colors and glyph rows); a write to one re-reads its spans. */
   readonly watchedLanes: readonly Uint8Array[];
   /**
-   * The program variant records `[start, start + count)` need. Runs at commit over committed lane bytes, and may
+   * The program variant records `[start, start + count)` need. Runs when a publication finishes, and may
    * prepare what those records draw (MSDF makes their glyphs resident).
    */
   variant(start: number, count: number): number;
@@ -105,6 +105,7 @@ function colorCall(options: PipelineOptions): ColorCall {
     return callback(color, fragmentPosition, drawnGlyph.$.index, drawnGlyph.$.origin);
   };
 }
+/** The root to create a program's pipeline from, with the config's `transformPosition` and `transformColor`. */
 export function shaderRoot(options: PipelineOptions): WithBinding {
   return options.root.with(positionTransform, positionCall(options)).with(colorTransform, colorCall(options));
 }
@@ -121,27 +122,11 @@ function projectWithScene(position: d.v3f, viewport: d.v2f, offset: d.v2f): d.v4
   const pixel = d.vec2f(position.x, -position.y).add(offset);
   return positionTransform.$(d.vec3f(pixel, position.z), viewport);
 }
-/** Session tables every batched program reads: placements, the per-instance transform index and the offsets. */
-const scene = tgpu.bindGroupLayout({
-  viewport: { uniform: d.vec2f },
-  placementSlots: { storage: d.arrayOf(d.u32), access: 'readonly', visibility: ['vertex'] },
-  placements: { storage: d.arrayOf(d.vec2f), access: 'readonly', visibility: ['vertex'] },
-  transformIndices: { storage: d.arrayOf(d.u32), access: 'readonly', visibility: ['vertex'] },
-  transforms: { storage: d.arrayOf(d.vec2f), access: 'readonly', visibility: ['vertex'] },
-});
-export function createSceneGroup(
-  root: TgpuRoot,
-  lanes: BatchLanes,
-  placementSlots: GPUBuffer,
-  transformIndices: GPUBuffer,
-): TgpuBindGroup {
-  return root.createBindGroup(scene, {
-    viewport: lanes.viewport,
-    placementSlots,
-    placements: lanes.placementTable,
-    transformIndices,
-    transforms: lanes.transformTable,
-  });
+/** The buffer of one lane that a program declares. */
+export function requiredLane(lanes: TextLanes, id: CodecBufferId): GPUBuffer {
+  const buffer = lanes.buffers.get(id);
+  if (buffer === undefined) throw new Error('TypeGPU draw is missing one of its lanes');
+  return buffer;
 }
 /** What a layout must hold to place an instance's text: the transform table and the viewport. */
 export interface TextLayout {
@@ -197,8 +182,7 @@ export function sceneFunctions(layout: SceneLayout): SceneFunctions {
     },
   };
 }
-/** Bitmap's scene. */
-export const textScene: SceneFunctions = sceneFunctions(scene as unknown as SceneLayout);
+/** The color target of the config's passes, blended as text. */
 export function target(options: PipelineOptions): GPUColorTargetState {
   return {
     format: options.format,
@@ -208,6 +192,17 @@ export function target(options: PipelineOptions): GPUColorTargetState {
     },
   };
 }
+/** A pipeline ready to draw in the caller's pass, with the bind groups the caller gave its draw. */
+export function pipelineInPass(
+  root: TgpuRoot,
+  pipeline: TgpuRenderPipeline,
+  pass: TgpuRenderPass | GPURenderPassEncoder,
+  bindGroups: readonly TgpuBindGroup[],
+): TgpuRenderPipeline {
+  let bound = pipeline;
+  for (const group of bindGroups) bound = bound.with(group);
+  return bound.with('resourceType' in pass ? root.unwrap(pass) : pass);
+}
 export function recordDraw(
   root: TgpuRoot,
   pipeline: TgpuRenderPipeline,
@@ -216,7 +211,5 @@ export function recordDraw(
   start: number,
   count: number,
 ): void {
-  let bound = pipeline;
-  for (const group of bindGroups) bound = bound.with(group);
-  bound.with('resourceType' in pass ? root.unwrap(pass) : pass).draw(6, count, 0, start);
+  pipelineInPass(root, pipeline, pass, bindGroups).draw(6, count, 0, start);
 }

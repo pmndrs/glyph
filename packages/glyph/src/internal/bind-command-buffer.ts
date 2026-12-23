@@ -1,4 +1,4 @@
-import type { BufferPatch, Retirement } from '../config/glyph.js';
+import type { BufferPatch, Retirement } from '../config/legacy-glyph.js';
 import type { TypedPatchCommand, TypedRetirementCommand } from './typed-command-tree.js';
 import type { TypedBuffer, TypedResource } from './typed-command-identity.js';
 

@@ -10,6 +10,7 @@ import {
   drawGlyph,
   publishesGlyphInfo,
   recordDraw,
+  requiredLane,
   shaderRoot,
   target,
   textFunctions,
@@ -143,11 +144,7 @@ export function decorationResource(options: PipelineOptions): TypeGpuResource<Te
   return {
     dispose() {},
     bind(lanes) {
-      const lane = (id: CodecBufferId): GPUBuffer => {
-        const buffer = lanes.buffers.get(id);
-        if (buffer === undefined) throw new Error('TypeGPU decoration draw is missing one of its lanes');
-        return buffer;
-      };
+      const lane = (id: CodecBufferId): GPUBuffer => requiredLane(lanes, id);
       const b = decorationSchema.buffers;
       const group = root.createBindGroup(text, {
         viewport: lanes.viewport,

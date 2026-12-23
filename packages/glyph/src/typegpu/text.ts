@@ -19,6 +19,7 @@ import type {
   BorrowedGlyphLayout,
   ParagraphLayoutSummary,
   GlyphLayoutInspection,
+  RasterFormatMetadata,
   RasterFormatRequest,
   TextStyle,
   ParagraphLayout,
@@ -31,29 +32,30 @@ import { TextFontFaceLeases, type FontFaceResolvedText } from '../config/font-fa
 import type { bitmap } from '../raster/bitmap.js';
 import type { msdf } from '../raster/msdf.js';
 import type { slug } from '../raster/slug.js';
-import { pixelSnappedMaterial, type Bindings } from './internal/bindings.js';
-import type { TypeGpuTransform } from './internal/renderer.js';
+import { pixelSnappedMaterial, type TypeGpuTransform } from './internal/host.js';
 import { reuseOrCreateTextPropertySnapshot, reuseOrCreateTextStyleSnapshot } from '../config/text-property.js';
 import { normalizeTextFlow } from '../text-properties.js';
 import { GlyphInputError, glyphInputError, PostCommitError, validatingInput } from '../glyph-error.js';
 import { sameConstraintSizes } from '../text-anchor.js';
 import { layoutCallbackFailure, type RenderFailures } from '../render-failures.js';
 
-type TypeGpuFontFace = FontFaceSelection<
-  | typeof bitmap
-  | typeof msdf
-  | typeof slug
-  | RasterFormatRequest<typeof bitmap>
-  | RasterFormatRequest<typeof msdf>
-  | RasterFormatRequest<typeof slug>
-  | undefined
+/** The raster formats a TypeGPU config draws without an override. */
+export type TypeGpuRasterFormat = typeof bitmap | typeof msdf | typeof slug;
+type FormatRequest<Format extends RasterFormatMetadata> = Format extends RasterFormatMetadata
+  ? RasterFormatRequest<Format>
+  : never;
+type TypeGpuFontFace<Format extends RasterFormatMetadata> = FontFaceSelection<
+  Format | FormatRequest<Format> | undefined
 >;
-type TypeGpuRasterFormat = typeof bitmap | typeof msdf | typeof slug;
 /** A FontFace selection, or a font stack mixing them with Fonts; each face resolves to a Font from the handle. */
-export type TypeGpuFontSelection =
-  | TypeGpuFontFace
-  | FontStack<TypeGpuRasterFormat, Font<TypeGpuRasterFormat> | TypeGpuFontFace>;
-export interface TypeGpuTextOptions<Selection extends TypeGpuFontSelection = TypeGpuFontSelection> {
+export type TypeGpuFontSelection<Format extends RasterFormatMetadata = TypeGpuRasterFormat> =
+  | TypeGpuFontFace<Format>
+  | FontStack<Format, Font<Format> | TypeGpuFontFace<Format>>;
+/** A selection of any format; the root's own type names the formats its config draws. */
+type AnyFormatSelection =
+  | FontFaceSelection
+  | FontStack<RasterFormatMetadata, Font<RasterFormatMetadata> | FontFaceSelection>;
+export interface TypeGpuTextOptions<Selection extends AnyFormatSelection = TypeGpuFontSelection> {
   readonly font: Selection;
   /** A string, or `txt` with `span`s that change the style or font of part of it. */
   readonly text: TextInput<FontSelectionInputRaster<Selection>>;
@@ -77,14 +79,14 @@ export interface TypeGpuTextOptions<Selection extends TypeGpuFontSelection = Typ
 }
 
 /** A layout callback: the text and what its `measure()` returns. */
-export type TypeGpuLayoutCallback<Selection extends TypeGpuFontSelection = TypeGpuFontSelection> = (
+export type TypeGpuLayoutCallback<Selection extends AnyFormatSelection = TypeGpuFontSelection> = (
   text: TypeGpuText<Selection>,
   layout: ParagraphLayoutSummary,
 ) => void;
-export type TypeGpuTextUpdate<Selection extends TypeGpuFontSelection = TypeGpuFontSelection> = Partial<
+export type TypeGpuTextUpdate<Selection extends AnyFormatSelection = TypeGpuFontSelection> = Partial<
   Omit<TypeGpuTextOptions<Selection>, 'onLayout' | 'pixelSnapping'>
 >;
-type TypeGpuSemanticTextOptions<Selection extends TypeGpuFontSelection> = Omit<
+type TypeGpuSemanticTextOptions<Selection extends AnyFormatSelection> = Omit<
   TypeGpuTextOptions<Selection>,
   'position' | 'onLayout' | 'pixelSnapping'
 >;
@@ -99,7 +101,7 @@ const semanticUpdateKeys = {
   rasterPixelRatio: 'rasterPixelRatio',
 } as const satisfies { readonly [Key in TypeGpuSemanticTextKey]: Key };
 
-function ownedSemanticState<Selection extends TypeGpuFontSelection>(
+function ownedSemanticState<Selection extends AnyFormatSelection>(
   previous: TypeGpuSemanticTextOptions<Selection> | undefined,
   next: TypeGpuSemanticTextOptions<Selection>,
 ): TypeGpuSemanticTextOptions<Selection> {
@@ -140,7 +142,7 @@ function ownedFlow(previous: TextFlow | undefined, next: TextFlow): TextFlow {
 }
 
 /** Retained text. Create with a configured TypeGPU handle's createText(). */
-export interface TypeGpuText<Selection extends TypeGpuFontSelection = TypeGpuFontSelection> {
+export interface TypeGpuText<Selection extends AnyFormatSelection = TypeGpuFontSelection> {
   readonly disposed: boolean;
   /**
    * Called with this text and what `measure()` returns, after the text is first prepared and whenever that
@@ -173,7 +175,7 @@ export interface TypeGpuText<Selection extends TypeGpuFontSelection = TypeGpuFon
 }
 
 /** @internal Private host publication hooks; the application sees only text. */
-export interface TypeGpuTextPublication<Selection extends TypeGpuFontSelection = TypeGpuFontSelection> {
+export interface TypeGpuTextPublication<Selection extends AnyFormatSelection = TypeGpuFontSelection> {
   readonly text: TypeGpuText<Selection>;
   prepare(): void;
   /** Runs the layout callback if the summary is new; its exception is deferred to the root's draw, never thrown. */
@@ -183,9 +185,9 @@ export interface TypeGpuTextPublication<Selection extends TypeGpuFontSelection =
 }
 
 /** @internal Construct a private publication owner; the public root exposes only its text. */
-export function createText<Selection extends TypeGpuFontSelection>(
+export function createText<Selection extends AnyFormatSelection>(
   fonts: GlyphHandleFonts,
-  services: GlyphRootServices<Bindings, void, void>,
+  services: GlyphRootServices<object, TypeGpuTransform>,
   transform: TypeGpuTransform,
   options: TypeGpuTextOptions<Selection>,
   failures: RenderFailures,
@@ -462,7 +464,7 @@ function assertLayoutCallback(value: unknown): void {
     throw new TypeError('TypeGPU text onLayout must be a function');
 }
 
-function coreTextState<Selection extends TypeGpuFontSelection>(
+function coreTextState<Selection extends AnyFormatSelection>(
   next: TypeGpuSemanticTextOptions<Selection>,
   selected: FontSelection<FontSelectionInputRaster<Selection>>,
   content: FontFaceResolvedText<FontSelectionInputRaster<Selection>>,
@@ -503,7 +505,7 @@ function plainText(input: string | { readonly text: string }): string {
 }
 
 /** The position an update asks for: its own when it names `position` (absent means the origin), else the current one. */
-function updatedPosition<Selection extends TypeGpuFontSelection>(
+function updatedPosition<Selection extends AnyFormatSelection>(
   update: TypeGpuTextUpdate<Selection>,
   x: number,
   y: number,
@@ -514,7 +516,7 @@ function updatedPosition<Selection extends TypeGpuFontSelection>(
 }
 
 /** Whether `next` differs from `previous` only by its constraints' anchor. */
-function isAnchorOnlyChange<Selection extends TypeGpuFontSelection>(
+function isAnchorOnlyChange<Selection extends AnyFormatSelection>(
   previous: TypeGpuSemanticTextOptions<Selection>,
   next: TypeGpuSemanticTextOptions<Selection>,
 ): boolean {
@@ -568,7 +570,7 @@ function writePosition(transform: TypeGpuTransform, value: [number, number], x: 
   transform.position.write(value);
 }
 
-function hasSemanticUpdate<Selection extends TypeGpuFontSelection>(update: TypeGpuTextUpdate<Selection>): boolean {
+function hasSemanticUpdate<Selection extends AnyFormatSelection>(update: TypeGpuTextUpdate<Selection>): boolean {
   return (
     Object.hasOwn(update, semanticUpdateKeys.font) ||
     Object.hasOwn(update, semanticUpdateKeys.text) ||

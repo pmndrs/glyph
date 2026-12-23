@@ -1,4 +1,4 @@
-import { defineGlyphConfig, resourceLease, type RendererContext } from '../../config/glyph.js';
+import { defineGlyphConfig, resourceLease, type RendererContext } from '../../config/legacy-glyph.js';
 import { normalizeBitmapFilter } from '../../raster/bitmap.js';
 import { normalizeGlyphBufferCapacity } from '../../text-properties.js';
 import { threeCodecDescriptor } from '../codec.js';

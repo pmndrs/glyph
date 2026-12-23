@@ -1,6 +1,7 @@
 import tgpu, { d, std, type TgpuRenderPipeline, type TgpuRoot } from 'typegpu';
 import type { CodecBufferId, PortableResource, PortableLeafResource } from '../../index.js';
 import { bitmapSchema } from '../../raster/bitmap.js';
+import { msdfSchema } from '../../raster/msdf.js';
 import { slugSchema } from '../../raster/slug.js';
 import { SLUG_RESIDENT_BAND_CURVE_WIDTH } from '../../raster/internal/slug-residency.js';
 import { ResidentSlugBands } from './slug-bands.js';
@@ -31,20 +32,27 @@ import { msdfResource } from './msdf.js';
 import {
   colorTransform,
   corner,
-  createSceneGroup,
   drawGlyph,
   publishesGlyphInfo,
   recordDraw,
+  requiredLane,
   shaderRoot,
   sceneFunctions,
-  textScene,
   target,
   type SceneLayout,
   type PipelineOptions,
   type TypeGpuResource,
 } from './pipeline.js';
+import { createSceneGroup, textScene } from './scene.js';
 
 export type { TypeGpuResource } from './pipeline.js';
+
+/** Lanes whose rows decide on the CPU what a draw needs: its program variant and the glyphs that must be resident. */
+export const LANES_READ_ON_CPU: ReadonlySet<CodecBufferId> = new Set([
+  msdfSchema.buffers.effectColor.id,
+  msdfSchema.buffers.effect.id,
+  slugSchema.buffers.glyph.id,
+]);
 
 /** One row of a Slug page's `glyphs` table: the em quad and band transform, then the table bases and band counts. */
 const SlugGlyphRow = d.struct({ quad: d.vec4f, band: d.vec4f, starts: d.vec4u, counts: d.vec4u });
@@ -229,18 +237,9 @@ function bitmapResource(options: PipelineOptions, payload: PortableResource): Ty
     return {
       dispose: () => atlas.destroy(),
       bind(lanes) {
-        const lane = (id: CodecBufferId): GPUBuffer => {
-          const buffer = lanes.buffers.get(id);
-          if (buffer === undefined) throw new Error('TypeGPU bitmap draw is missing one of its lanes');
-          return buffer;
-        };
+        const lane = (id: CodecBufferId): GPUBuffer => requiredLane(lanes, id);
         const b = bitmapSchema.buffers;
-        const scene = createSceneGroup(
-          root,
-          lanes,
-          lane(TYPEGPU_PLACEMENT_SLOT_BUFFER_ID),
-          lane(TYPEGPU_TRANSFORM_INDEX_BUFFER_ID),
-        );
+        const scene = createSceneGroup(root, lanes);
         const withLanes = (unbound: TgpuRenderPipeline): TgpuRenderPipeline => {
           const bound = unbound
             .with(scene)
@@ -420,11 +419,7 @@ function slugResource(
         bands.dispose();
       },
       bind(lanes) {
-        const lane = (id: CodecBufferId): GPUBuffer => {
-          const buffer = lanes.buffers.get(id);
-          if (buffer === undefined) throw new Error('TypeGPU Slug draw is missing one of its lanes');
-          return buffer;
-        };
+        const lane = (id: CodecBufferId): GPUBuffer => requiredLane(lanes, id);
         const b = slugSchema.buffers;
         const glyphLane = lanes.bytes.get(b.glyph.id)!;
         // Rebuilt whenever the band curves grow into a new texture.

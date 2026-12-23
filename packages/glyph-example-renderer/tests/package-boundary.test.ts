@@ -21,19 +21,12 @@ describe('package boundary', () => {
   // literals it forbids.
   const threeImport = new RegExp(`from '${'three'}|from "${'three'}`);
 
-  test('integrates only through root application types and public config leaves', async () => {
+  test('integrates only through public entry points', async () => {
     for (const [file, source] of await packageSources()) {
       const glyphImports = [...source.matchAll(/from ['"](@pmndrs\/glyph(?=\/|['"])(?:\/[A-Za-z0-9_.-]+)*)/g)].map(
         ([, specifier]) => specifier!,
       );
-      const allowed = new Set([
-        '@pmndrs/glyph',
-        '@pmndrs/glyph/core',
-        '@pmndrs/glyph/core',
-        '@pmndrs/glyph/core',
-        '@pmndrs/glyph/core',
-        '@pmndrs/glyph/core',
-      ]);
+      const allowed = new Set(['@pmndrs/glyph', '@pmndrs/glyph/core', '@pmndrs/glyph/typegpu']);
       for (const specifier of glyphImports) expect(allowed, `${file}: ${specifier}`).toContain(specifier);
       // No scene-graph integration or Three dependency.
       expect(source, file).not.toMatch(threeImport);

@@ -1,18 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { headlessDevice } from '../support/headless-device.mjs';
 import test, { after, before } from 'node:test';
 import { gunzipSync } from 'node:zlib';
 
 import { glyph, msdf } from '@pmndrs/glyph';
-import {
-  id,
-  defineGlyphConfig,
-  defineGlyphSchema,
-  resourceLease,
-  createRasterCodecProgram,
-  defineCodecBuffers,
-  msdfCodec,
-} from '@pmndrs/glyph/core';
+import { id, defineGlyphConfig, createRasterCodecProgram, defineCodecBuffers, msdfCodec } from '@pmndrs/glyph/core';
 
 import { GlyphIdScope, registeredGlyphIdCount } from '../../dist/internal/glyph-id.js';
 
@@ -37,17 +30,7 @@ const MAX_PARAGRAPHS = 8;
 
 /** A headless config with a small paragraph limit, so a leak of pending entries is reached in a few cycles. */
 function defineHeadlessConfig() {
-  const schema = defineGlyphSchema({
-    program: () => ({}),
-    buffer: () => ({}),
-    material: () => ({}),
-    transform: () => ({}),
-    batch: () => ({}),
-    instance: (_boundary, input) => ({ recordCount: input.instance.recordCount }),
-    instanceSpan: () => ({}),
-  });
   return defineGlyphConfig({
-    schema,
     fonts: { default: 'msdf', formats: { msdf } },
     commands: {
       limits: {
@@ -75,13 +58,7 @@ function defineHeadlessConfig() {
         ],
       },
     }),
-    resolve: ({ payload }) => resourceLease({ payload }, () => undefined),
-    renderer: ({ defaultRenderer }) =>
-      defaultRenderer ?? {
-        decode: () => ({ result: undefined, commit: () => undefined, discard: () => undefined }),
-        syncTransforms: () => undefined,
-        dispose: () => undefined,
-      },
+    device: headlessDevice,
     root: {
       create: (context) => context.create({ fonts: context.fonts, services: context.services }, { boundary: {} }),
     },

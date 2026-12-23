@@ -1,5 +1,6 @@
-import type { Codec, GlyphConfigFor, GlyphHandle, GlyphHandleFonts, GlyphRoot } from '../index.js';
-import { defineGlyphConfig, resourceLease } from '../config/glyph.js';
+import type { Codec, GlyphHandle, GlyphHandleFonts, GlyphRoot } from '../index.js';
+import type { GlyphConfigFor } from '../config/legacy-glyph.js';
+import { defineGlyphConfig, resourceLease } from '../config/legacy-glyph.js';
 import { bitmap, normalizeBitmapFilter } from '../raster/bitmap.js';
 import { msdf } from '../raster/msdf.js';
 import { slug } from '../raster/slug.js';

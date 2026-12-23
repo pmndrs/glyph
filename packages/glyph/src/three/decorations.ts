@@ -1,7 +1,7 @@
 import type { LayoutPoint } from '../layout.js';
 import * as THREE from 'three/webgpu';
 
-import type { GlyphCopy } from '../config/glyph.js';
+import type { GlyphCopy } from '../config/legacy-glyph.js';
 import { ThreeCommandBufferRenderer, type ThreeRendererHost } from './command-buffer-renderer.js';
 import type { ThreePublicationBoundary } from './internal/publication-boundary.js';
 import type { ThreeRendererResources } from './internal/renderer-resources.js';

@@ -9,8 +9,8 @@ import {
   type ResolveContext,
   type ResourceLease,
   type TransformUpdate,
-} from '../config/glyph.js';
-import type { Codec } from '../config/glyph.js';
+} from '../config/legacy-glyph.js';
+import type { Codec } from '../config/legacy-glyph.js';
 import type { HandleMaterialBinding, HandleTransformBinding } from './handle-state.js';
 import type { PlanAcceptance, PlanCandidate, PlanTarget } from './render-planner.js';
 import type { BorrowedTypedCommandTree } from './typed-command-tree.js';

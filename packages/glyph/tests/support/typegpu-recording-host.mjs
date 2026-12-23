@@ -1,10 +1,10 @@
 import { defineTypeGpuConfig } from '@pmndrs/glyph/typegpu';
-import { resourceLease, msdfSchema } from '@pmndrs/glyph/core';
+import { msdfSchema } from '@pmndrs/glyph/core';
 import {
   TYPEGPU_PLACEMENT_SLOT_BUFFER_ID,
   TYPEGPU_TRANSFORM_INDEX_BUFFER_ID,
 } from '../../dist/typegpu/internal/codec.js';
-import { TypeGpuTransform } from '../../dist/typegpu/internal/renderer.js';
+import { TypeGpuTransform } from '../../dist/typegpu/internal/host.js';
 
 globalThis.GPUBufferUsage ??= { VERTEX: 32, COPY_DST: 8, STORAGE: 128 };
 
@@ -13,10 +13,30 @@ export function recordingHost(rasterSchema = msdfSchema) {
   const allocations = new Set();
   const recorded = [];
   const uploads = [];
-  const projectedBuffers = [];
+  /** Every value a device part made that core has not disposed. */
+  const owned = new Set();
   const codecIdByGpu = new WeakMap();
   const transformTables = new WeakSet();
-  const stats = { allocations: 0, preparations: 0, publications: 0, transformWrites: 0, reject: false };
+  const stats = {
+    allocations: 0,
+    preparations: 0,
+    publications: 0,
+    transformWrites: 0,
+    /** Calls of each device part. */
+    calls: { resource: 0, buffer: 0, write: 0, transform: 0, draw: 0, order: 0, finish: 0 },
+    /** The device part that throws when it is called next, if any. */
+    failIn: undefined,
+  };
+  const own = (value) => {
+    const { dispose } = value;
+    const token = {};
+    owned.add(token);
+    value.dispose = () => {
+      if (!owned.delete(token)) throw new Error('A device value was disposed twice');
+      dispose();
+    };
+    return value;
+  };
   function buffer(size, usage = 0) {
     const value = {
       bytes: new Uint8Array(size),
@@ -63,60 +83,19 @@ export function recordingHost(rasterSchema = msdfSchema) {
   const base = defineTypeGpuConfig({ root, format: 'rgba8unorm' });
   const config = {
     ...base,
-    renderer: ({ defaultRenderer }) => ({
-      decode(frame) {
-        stats.publications++;
-        projectedBuffers.push({
-          updates: Array.from(frame.updates.buffers, (command) => command.buffer),
-          retirements: Array.from(frame.updates.retirements)
-            .filter((command) => command.kind === 'buffer')
-            .map((command) => command.buffer),
-        });
-        const prepared = defaultRenderer.decode(frame);
-        if (stats.reject) {
-          prepared.discard();
-          throw new Error('Injected renderer rejection');
-        }
-        return prepared;
-      },
-      syncTransforms: () => defaultRenderer.syncTransforms(),
-      dispose: () => defaultRenderer.dispose(),
-    }),
-    resolve: () =>
-      resourceLease(
-        {
-          // MSDF and bitmap draws are batched: one draw covers consecutive Texts. It is recorded as one entry per
-          // Text (per run of one transform record), with that Text's offset read back from the transform table.
-          bind(lanes) {
-            stats.preparations++;
-            const { buffers, placementTable, transformTable, viewport } = lanes;
-            transformTables.add(transformTable);
-            for (const [codecId, gpu] of buffers) codecIdByGpu.set(gpu, codecId);
-            return {
-              watchedLanes: [],
-              variant: () => 0,
-              draw(_pass, _bindGroups, _variant, first, count) {
-                const indices = new DataView(buffers.get(TYPEGPU_TRANSFORM_INDEX_BUFFER_ID).bytes.buffer);
-                const table = new DataView(transformTable.bytes.buffer);
-                let start = first;
-                while (start < first + count) {
-                  const record = indices.getUint32(start * 4, true);
-                  let end = start + 1;
-                  while (end < first + count && indices.getUint32(end * 4, true) === record) end++;
-                  recorded.push(
-                    recordedDraw(buffers, placementTable, viewport, start, end - start, [
-                      table.getFloat32(record * 8, true),
-                      table.getFloat32(record * 8 + 4, true),
-                    ]),
-                  );
-                  start = end;
-                }
-              },
-            };
-          },
+    device: Object.fromEntries(
+      Object.entries({ ...base.device, resource: recordingResource }).map(([part, run]) => [
+        part,
+        (...inputs) => {
+          stats.calls[part]++;
+          const clearing = part === 'order' && inputs[1].length === 0;
+          if (stats.failIn === part && !clearing) throw new Error(`Injected failure in ${part}`);
+          if (part === 'finish') stats.publications++;
+          const value = run(...inputs);
+          return value === undefined ? undefined : own(value);
         },
-        () => {},
-      ),
+      ]),
+    ),
     root: {
       create(context) {
         const selected = base.root.create(context);
@@ -154,6 +133,40 @@ export function recordingHost(rasterSchema = msdfSchema) {
       },
     },
   };
+  function recordingResource() {
+    return {
+      dispose() {},
+      // MSDF and bitmap draws are batched: one draw covers consecutive Texts. It is recorded as one entry per
+      // Text (per run of one transform record), with that Text's offset read back from the transform table.
+      bind(lanes) {
+        stats.preparations++;
+        const { buffers, placementTable, transformTable, viewport } = lanes;
+        transformTables.add(transformTable);
+        for (const [codecId, gpu] of buffers) codecIdByGpu.set(gpu, codecId);
+        return {
+          watchedLanes: [],
+          variant: () => 0,
+          draw(_pass, _bindGroups, _variant, first, count) {
+            const indices = new DataView(buffers.get(TYPEGPU_TRANSFORM_INDEX_BUFFER_ID).bytes.buffer);
+            const table = new DataView(transformTable.bytes.buffer);
+            let start = first;
+            while (start < first + count) {
+              const record = indices.getUint32(start * 4, true);
+              let end = start + 1;
+              while (end < first + count && indices.getUint32(end * 4, true) === record) end++;
+              recorded.push(
+                recordedDraw(buffers, placementTable, viewport, start, end - start, [
+                  table.getFloat32(record * 8, true),
+                  table.getFloat32(record * 8 + 4, true),
+                ]),
+              );
+              start = end;
+            }
+          },
+        };
+      },
+    };
+  }
   function recordedDraw(buffers, placementTable, viewport, start, count, position) {
     const placementSlots = buffers.get(TYPEGPU_PLACEMENT_SLOT_BUFFER_ID).bytes.slice(start * 4, (start + count) * 4);
     const placementTableBytes = placementTable.bytes.slice();
@@ -181,5 +194,5 @@ export function recordingHost(rasterSchema = msdfSchema) {
       count,
     };
   }
-  return { config, allocations, recorded, uploads, projectedBuffers, stats };
+  return { config, allocations, recorded, uploads, owned, stats };
 }

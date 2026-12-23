@@ -1,10 +1,10 @@
+import type { LayoutPoint } from '../../index.js';
 import type {
   BufferPatch,
   CommandBufferView,
   GlyphRenderer,
-  LayoutPoint,
   PreparedRendererCommit,
-} from '../../index.js';
+} from '../../config/legacy-glyph.js';
 import type { Container3D, Mesh3D } from '@pixi/3d';
 
 import { Pixi3DMeshPool } from './mesh-pool.js';

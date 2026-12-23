@@ -8,7 +8,7 @@ import {
   type TransformUpdate,
   type GlyphRenderer,
   type PreparedRendererCommit,
-} from '../config/glyph.js';
+} from '../config/legacy-glyph.js';
 import type { ThreeGlyphGeometrySource } from './glyph-measurement.js';
 import type { ThreeBindings, ThreeBufferBinding, ThreeResolvedResourceBinding } from './schema.js';
 import type { ThreeRendererResources } from './internal/renderer-resources.js';
