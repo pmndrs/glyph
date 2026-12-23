@@ -2,15 +2,16 @@
 //! and their flags come out. The core behind it is HarfRust today, and none of its types pass
 //! this file, so another core replaces this file alone.
 //!
-//! `Window` and `Lanes` mean what the bytecode shaper's `program::{Text, Lanes}` mean: clusters
-//! are UTF-16 offsets, flags have the same bits, and right-to-left glyphs come out in visual
-//! order. All text is horizontal, so no lane holds a vertical advance.
+//! `Window` and `Lanes` mean what the bytecode shaper's `program::{Text, Lanes}` mean, except that
+//! a grapheme goes in as one cluster: clusters are UTF-16 offsets, flags have the same bits, and
+//! right-to-left glyphs come out in visual order. All text is horizontal, so no lane holds a
+//! vertical advance.
 
 use alloc::vec::Vec;
 
 use harfrust::{
-    BufferClusterLevel, BufferFlags, Direction, Feature, FontRef, GlyphExtents, Language,
-    ShapeOptions, ShapePlan, ShaperData, SimpleTextPlan, Tag, UnicodeBuffer,
+    BufferFlags, Direction, Feature, FontRef, GlyphExtents, Language, ShapeOptions, ShapePlan,
+    ShaperData, SimpleTextPlan, Tag, UnicodeBuffer,
     font::{BuiltinFontFuncs, FontFuncs},
 };
 use read_fonts::TableProvider;
@@ -45,8 +46,10 @@ pub(crate) struct Plan<'a> {
 pub(crate) struct Window<'a> {
     /// An unpaired surrogate is read as U+FFFD.
     pub units: &'a [u16],
-    /// The cluster of the first unit; the others count from it.
-    pub first_cluster: u32,
+    /// Where the units start in the text.
+    pub start: u32,
+    /// Where the text's graphemes start: each is one cluster.
+    pub graphemes: &'a [u32],
     /// The text before and after, which letters can join; the core reads five characters of it.
     pub around: [&'a [u16]; 2],
     /// Starts text 1, ends text 2, report unsafe to concatenate 0x40, and beyond pairs 0x100.
@@ -94,32 +97,6 @@ impl Lanes {
             self.y_offsets.push(position.y_offset);
         }
         Ok(())
-    }
-
-    /// Turns the core's clusters, the finest it has, into the graphemes that start at `starts`.
-    /// A grapheme has the flags of the glyphs at its start: no line ends inside it and no text is
-    /// joined there. One that starts inside a cluster has all three.
-    pub(crate) fn join_graphemes(&mut self, starts: &[u32]) {
-        // Clusters rise or fall steadily, so one walk from the first finds every grapheme.
-        let first = self.clusters.first().copied().unwrap_or(0);
-        let mut at = starts.partition_point(|start| *start <= first) - 1;
-        let mut from = 0;
-        while let Some(&cluster) = self.clusters.get(from) {
-            while starts.get(at + 1).is_some_and(|next| *next <= cluster) {
-                at += 1;
-            }
-            while starts[at] > cluster {
-                at -= 1;
-            }
-            let own = starts[at]..starts.get(at + 1).copied().unwrap_or(u32::MAX);
-            let glyphs = self.clusters[from..].iter();
-            let to = from + glyphs.take_while(|cluster| own.contains(cluster)).count();
-            let leading = (from..to).filter(|glyph| self.clusters[*glyph] == own.start);
-            let flags = leading.map(|glyph| self.flags[glyph]).reduce(|a, b| a | b);
-            self.clusters[from..to].fill(own.start);
-            self.flags[from..to].fill(flags.unwrap_or(7));
-            from = to;
-        }
     }
 
     fn reserve(&mut self, count: usize) -> Option<()> {
@@ -251,8 +228,8 @@ impl Core {
             assert!(
                 same_glyphs(&shaped, &reference),
                 "simple-text shaping differs from HarfRust for units {}..{}",
-                window.first_cluster,
-                window.first_cluster as usize + window.units.len(),
+                window.start,
+                window.start as usize + window.units.len(),
             );
         }
         #[cfg(not(any(test, feature = "oracle")))]
@@ -379,10 +356,12 @@ impl Core {
         }
 
         buffer.clear();
-        let mut at = 0;
+        let (mut at, starts) = (0, window.graphemes);
+        let mut next = starts.partition_point(|start| *start < window.start);
         while at < window.units.len() {
             let (character, consumed) = decode_scalar(window.units, at);
-            buffer.add(character, window.first_cluster + at as u32);
+            next += usize::from(starts.get(next) == Some(&(window.start + at as u32)));
+            buffer.add(character, starts[next - 1]);
             at += consumed;
         }
         let [before, after] = window.around;
@@ -399,7 +378,6 @@ impl Core {
         if let Some(language) = language {
             buffer.set_language(language);
         }
-        buffer.set_cluster_level(BufferClusterLevel::MonotoneCharacters);
         buffer.set_flags(BufferFlags::from_bits(window.flags).ok_or(STATUS_INVALID_REQUEST)?);
         Ok(())
     }
@@ -486,7 +464,7 @@ fn shape_features(
     output
         .try_reserve_cold(plan.features.len())
         .map_err(|_| STATUS_RESULT_TOO_LARGE)?;
-    let start = window.first_cluster;
+    let start = window.start;
     let end = start + window.units.len() as u32;
     output.extend(plan.features.iter().map(|feature| {
         let global = feature.start <= start && feature.end >= end;

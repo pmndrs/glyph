@@ -165,7 +165,7 @@ pub(crate) struct ShapeRunRef<'a> {
     pub language: Option<&'a [u8]>,
     pub features: &'a [FeatureRecord],
     pub direction: u8,
-    /// Where the text's graphemes start. Clusters come out as graphemes.
+    /// Where the text's graphemes start. Each is one cluster.
     pub graphemes: &'a [u32],
     pub flags: u32,
 }
@@ -326,7 +326,8 @@ impl ShaperRegistry {
         let context = |start: u32, end: u32| units(start.min(end), end);
         let window = shaping::Window {
             units: units(range.item_start, range.item_end)?,
-            first_cluster: range.item_start,
+            start: range.item_start,
+            graphemes: run.graphemes,
             around: [
                 context(range.context_start, range.item_start)?,
                 context(range.item_end, range.context_end)?,
@@ -351,7 +352,6 @@ impl ShaperRegistry {
         };
         self.core
             .shape(shaping, ink, plan, window, &mut self.lanes)?;
-        self.lanes.join_graphemes(run.graphemes);
         consume(&self.lanes)
     }
 
@@ -621,29 +621,6 @@ mod tests {
         assert_eq!(shape(5, 5), Err(STATUS_INVALID_REQUEST));
         assert_eq!(shape(3, 5), Err(STATUS_INVALID_REQUEST));
         assert_eq!(shape(3, 4), Ok(alloc::vec![1, 2]));
-    }
-
-    #[test]
-    fn a_grapheme_has_the_flags_of_the_glyphs_at_its_start() {
-        // Graphemes start at 0, 1 and 4, and the glyph at 1 has reached into the last of them.
-        let joined = |clusters: &[u32], flags: &[u8]| {
-            let mut lanes = shaping::Lanes {
-                clusters: clusters.to_vec(),
-                flags: flags.to_vec(),
-                ..Default::default()
-            };
-            lanes.join_graphemes(&[0, 1, 4, 6]);
-            (lanes.clusters, lanes.flags)
-        };
-        assert_eq!(
-            joined(&[0, 1, 1, 3, 5], &[0, 2, 0, 1, 0]),
-            (alloc::vec![0, 1, 1, 1, 4], alloc::vec![0, 2, 2, 2, 7])
-        );
-        assert_eq!(
-            joined(&[5, 3, 1, 1, 0], &[0, 1, 0, 2, 0]),
-            (alloc::vec![4, 1, 1, 1, 0], alloc::vec![7, 2, 2, 2, 0])
-        );
-        assert_eq!(joined(&[], &[]), (alloc::vec![], alloc::vec![]));
     }
 
     #[test]
