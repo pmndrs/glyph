@@ -14,7 +14,7 @@ import {
   optsOutOfCulling,
   registerCullingScope,
 } from './internal/culling-scope.js';
-import { markStorageAttributeUpdated } from './internal/host-buffer.js';
+import { disposeStorageAttribute, markStorageAttributeUpdated } from './internal/host-buffer.js';
 import type { ThreePublicationBoundary } from './internal/publication-boundary.js';
 import type { ThreeRendererResources } from './internal/renderer-resources.js';
 import { copyCurrentLocalTransform } from './detached-object.js';
@@ -251,7 +251,7 @@ export class Glyphs extends THREE.Object3D {
       copy?.dispose();
       if (copy === undefined) target?.dispose();
       for (const storage of this.#storages.values()) {
-        storage.transforms.dispose();
+        disposeStorageAttribute(storage.transforms);
       }
       this.#storages.clear();
       throw error;
@@ -366,7 +366,7 @@ export class Glyphs extends THREE.Object3D {
     }
     for (const storage of this.#storages.values()) {
       try {
-        storage.transforms.dispose();
+        disposeStorageAttribute(storage.transforms);
       } catch (error) {
         failure ??= error;
       }
