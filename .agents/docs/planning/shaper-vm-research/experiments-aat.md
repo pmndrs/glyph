@@ -80,8 +80,22 @@ functions only Apple's tables use return at once.
 | `cea4b24cc` | 11 kinds of actions for 18, and HarfBuzz's allowance no longer counted                                  | 53,573 | 5,540      |
 | `7c0e35de8` | One shape for all actions, single glyphs as a machine, the glyphs that keep a machine from idling a set | 52,044 | 4,190      |
 
-At `349db1723`, with core `89e51a3b8` merged, the runtime has 52,279 bytes; that core has 52,955 with the same script. The
-Apple part was not measured again.
+At `349db1723`, with core `89e51a3b8` merged, the runtime has 52,279 bytes; that core has 52,955 with the same script.
+
+At `a4c4877d9`, with core `80c9f8291` merged, it has 52,172 bytes, and the Apple part is 5,104. With one part at a time
+made to return at once, the runtime is smaller by:
+
+| Part                                         | Bytes |
+| -------------------------------------------- | ----- |
+| `act`, which runs machines, with its actions | 2,692 |
+| Loading machines                             | 757   |
+| Whether a standing machine changes anything  | 537   |
+| Going through the passes that change glyphs  | 515   |
+| Loading passes                               | 430   |
+| Which passes the features switch on          | 402   |
+| Going through the passes that place glyphs   | 210   |
+
+The third is part of the first.
 
 Tried and left out: flags of ranged features worked out at each glyph (26 bytes more), one function for the fields along
 and across the line (87 more), a class for each glyph and each kind (217 more than a remainder).
