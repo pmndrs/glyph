@@ -486,6 +486,26 @@ fn amiri() {
     }
 }
 
+/// A font that attaches marks keeps Hebrew letters and points apart, but not if it only attaches those
+/// of other scripts, which HarfBuzz leaves unused for Hebrew.
+#[test]
+fn hebrew_without_positions_of_its_own() {
+    let path = "benches/fixtures/fonts/fredoka-issue-216/Fredoka-Regular.ttf";
+    let data = fs::read(repository(path)).unwrap();
+    let font = FontRef::new(&data).unwrap();
+    let mut table = font
+        .table_data(Tag::new(b"GPOS"))
+        .unwrap()
+        .as_bytes()
+        .to_vec();
+    let at = table.windows(4).position(|tag| tag == b"hebr").unwrap();
+    table[at..at + 4].copy_from_slice(b"hebq");
+    let changed = with_tables(&font, &[(*b"GPOS", &table)]);
+    let text = Request::new("\u{FB2E}\u{05B8}", 1, b"Hebr");
+    let (tally, _) = fuzz_program(&changed, 1, 2_000, &[text]).unwrap();
+    assert_eq!(tally.first, None);
+}
+
 fn big_endian(words: &[u16]) -> Vec<u8> {
     words.iter().flat_map(|w| w.to_be_bytes()).collect()
 }
