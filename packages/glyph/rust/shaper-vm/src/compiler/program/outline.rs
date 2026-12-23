@@ -188,6 +188,8 @@ pub struct Order {
 #[derive(Default)]
 pub struct Terms {
     pub all: Vec<Term>,
+    /// Whether HarfBuzz adds them up in double precision, as it does for cubic outlines.
+    pub is_fine: bool,
 }
 
 impl Terms {
@@ -269,7 +271,8 @@ impl<'a> Outlines<'a> {
             Self::Quadratic(outlines) => {
                 let outline = outlines.read(glyph, with_points)?;
                 let all = std::mem::take(&mut outlines.terms);
-                Some((outline, Terms { all }))
+                let is_fine = false;
+                Some((outline, Terms { all, is_fine }))
             }
             Self::Cubic(curves) => {
                 let points = match with_points {
@@ -281,7 +284,8 @@ impl<'a> Outlines<'a> {
                     sides: Default::default(),
                 };
                 let all = curves.regions.clone();
-                Some((outline, Terms { all }))
+                let is_fine = true;
+                Some((outline, Terms { all, is_fine }))
             }
         }
     }
@@ -297,6 +301,7 @@ impl<'a> Outlines<'a> {
             });
             all.extend(points);
             terms.all.extend(own.all);
+            terms.is_fine = own.is_fine;
         }
         Some((all, terms))
     }
@@ -721,7 +726,8 @@ mod tests {
             },
         };
         let all = vec![term(1, 0, false), term(2, 8192, false), term(2, 0, true)];
-        let terms = Terms { all };
+        let is_fine = false;
+        let terms = Terms { all, is_fine };
         assert_eq!(terms.least_early(GlyphId::new(2)), [1]);
     }
 }

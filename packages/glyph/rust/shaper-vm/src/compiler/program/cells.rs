@@ -175,7 +175,9 @@ impl Cells {
                 row.push(self.added(&term.tents, term.order.joins, by));
             }
         }
-        self.row(row)
+        // One alone comes to the same.
+        let is_fine = terms.is_fine && row.len() > 1;
+        self.all.add(Cell::Row(row, is_fine))
     }
 
     /// Adds a term that joins others only where one that is not late is reached too, even one that
