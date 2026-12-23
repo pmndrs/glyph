@@ -9,7 +9,13 @@ import { activityOf, observedErrors, resources, takeBackTrap, trapEngineAfter } 
 import { glyph, GlyphInputError, TextOffsetError, type TextPosition } from '@pmndrs/glyph';
 
 import { ACTIONS, type World } from './actions';
-import { checkCarets as judgeCarets, comparePixels, compareLayouts, type LayoutDifference } from './checks';
+import {
+  checkCarets as judgeCarets,
+  comparePixels,
+  compareLayouts,
+  missingLetter,
+  type LayoutDifference,
+} from './checks';
 import type { Backend, Format, Op, PageState, RendererName, Resources, TextModel } from './contract';
 import { plantedFault } from './faults';
 import { loadStacks } from './fonts';
@@ -96,6 +102,7 @@ let state: PageState = {
   layout: { compared: 0, structure: null, delta: 0, where: null },
   pixels: { checks: 0, lit: 0, different: 0, channel: 0, where: null, inexact: 0, largest: 0 },
   caret: { checked: 0, problem: null },
+  fonts: { checked: 0, problem: null },
   selection: null,
   errors: { uncaught: [], gpu: [], unexpected: [] },
   failures: { provoked: 0, problem: null },
@@ -338,6 +345,7 @@ async function frame(batch: readonly Pending[]): Promise<void> {
       });
     }
     publishState({ layout });
+    checkFonts();
   } finally {
     fresh.dispose();
   }
@@ -438,6 +446,51 @@ function compareAllLayouts(copies: readonly (readonly [number, StageText])[]): P
     if (found.delta > worst.delta) worst = named;
   }
   return { ...worst, compared: copies.length };
+}
+
+const alone = new Map<string, boolean>();
+/** Whether a letter group has no missing glyph when it is a whole text of the same fonts. */
+function drawnAlone({ format, order }: TextModel, grapheme: string): boolean {
+  const key = `${format} ${order} ${grapheme}`;
+  let drawn = alone.get(key);
+  if (drawn === undefined) {
+    const stage = createStage();
+    try {
+      const model: TextModel = {
+        id: 0,
+        text: grapheme,
+        spans: [],
+        format,
+        order,
+        style: {},
+        layout: {},
+        width: null,
+        x: 0,
+        y: 0,
+      };
+      drawn = mount(stage, model).object.glyphs().missingGlyphCount === 0;
+    } finally {
+      stage.dispose();
+    }
+    alone.set(key, drawn);
+  }
+  return drawn;
+}
+
+function checkFonts(): void {
+  let { checked, problem } = state.fonts;
+  for (const { model, text } of texts.values()) {
+    let layout = text.object.glyphs();
+    if (fault === 'lost-letter' && layout.glyphCount !== 0) {
+      layout = { ...layout, missingGlyphCount: 1, glyphIds: layout.glyphIds.with(0, 0) };
+    }
+    if (layout.missingGlyphCount === 0) continue;
+    checked += 1;
+    const joined = known.has('joiner-emoji-font') ? () => void avoids('joiner-emoji-font') : undefined;
+    const found = missingLetter(layout, model.text, (grapheme) => drawnAlone(model, grapheme), joined);
+    if (found !== null) problem ??= `text ${String(model.id)} ${JSON.stringify(model.text)}: ${found}`;
+  }
+  publishState({ fonts: { checked, problem } });
 }
 
 function checkCarets(): void {

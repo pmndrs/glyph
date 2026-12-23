@@ -119,6 +119,35 @@ const MARK_AFTER = /^\p{M}/u;
 const JOINER_BEFORE = /(?:[\p{M}\p{Co}]|(?![\p{sc=Latn}\p{sc=Grek}\p{sc=Cyrl}\p{sc=Arab}\p{sc=Hebr}])\p{L})\u200d$/u;
 const EMOJI_AFTER = /^\p{Extended_Pictographic}/u;
 
+/**
+ * A letter group that is drawn on its own must be drawn in any text of the same fonts: the first one that has a missing
+ * glyph here and none alone. `joined` is told of one before a joiner and an emoji (known fault `joiner-emoji-font`).
+ */
+export function missingLetter(
+  layout: GlyphLayoutInspection,
+  text: string,
+  drawnAlone: (grapheme: string) => boolean,
+  joined: (() => void) | undefined,
+): string | null {
+  if (layout.missingGlyphCount === 0) return null;
+  const stops = boundaries(text);
+  const clusters = [...new Set(layout.clusters)].sort((left, right) => left - right);
+  for (const start of new Set(Array.from(layout.clusters).filter((_, index) => layout.glyphIds[index] === 0))) {
+    const end = clusters.find((cluster) => cluster > start) ?? text.length;
+    // One cluster may hold several groups, and does not say which of them the glyph is for.
+    const groups = stops.flatMap((from, index) => {
+      const to = stops[index + 1];
+      return to !== undefined && to > start && from < end ? [[from, to] as const] : [];
+    });
+    if (groups.length === 0 || !groups.every(([from, to]) => drawnAlone(text.slice(from, to)))) continue;
+    const before = groups.some(([, to]) => text[to - 1] === '\u200d' && EMOJI_AFTER.test(text.slice(to)));
+    if (before && joined !== undefined) joined();
+    else
+      return `${JSON.stringify(text.slice(groups[0]![0], groups.at(-1)![1]))} at ${String(start)} is a missing glyph`;
+  }
+  return null;
+}
+
 export interface CaretQuestions {
   /** Ask about every position, not about one. */
   readonly every: boolean;

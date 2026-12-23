@@ -36,6 +36,10 @@ export const KNOWN_FAULTS = {
     avoids:
       'a move or a click missed the caret stop of a joiner between a letter, mark or icon and an emoji, which the shaper had joined',
   },
+  'joiner-emoji-font': {
+    renderers: EVERY,
+    avoids: 'a letter before a joiner and an emoji was drawn as the missing glyph, although a loaded font has it',
+  },
   'last-text-kept': {
     renderers: ['three'],
     loop: 'render',

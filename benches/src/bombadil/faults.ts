@@ -15,6 +15,8 @@ export const FAULTS = {
   'caret-drift': 'selection',
   /** Property 3: a hit answers with the next grapheme. */
   'hit-drift': 'caret',
+  /** Property 7: the first glyph of a text is reported missing. */
+  'lost-letter': 'fonts',
   /** Property 4 */
   'uncaught-error': 'errors',
   'rejected-promise': 'errors',

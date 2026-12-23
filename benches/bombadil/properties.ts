@@ -28,6 +28,7 @@ export const RULES = {
       ? `${String(pixels.different)} pixels differ, most at ${pixels.where}`
       : null,
   caret: ({ caret }) => caret.problem,
+  fonts: ({ fonts }) => fonts.problem,
   selection: ({ selection }) =>
     selection === null || (selection.onBoundary && Math.max(selection.anchor, selection.focus) <= selection.units)
       ? null

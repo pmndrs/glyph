@@ -24,6 +24,8 @@ export const pixelsEqualFresh = holds('pixels');
 /** 3. Caret answers are on grapheme boundaries, forward and back returns, and a hit on a caret finds its place. */
 export const caretAnswersAreValid = holds('caret');
 export const selectionIsInsideText = holds('selection');
+/** 7. A letter group that a loaded font can draw is never drawn as the missing glyph. */
+export const lettersFindTheirFont = holds('fonts');
 /** 4. No uncaught error, rejected promise, GPU error or unexpected exception. */
 export const noErrors = holds('errors');
 // Bombadil's own watch over the same page, which does not depend on what the page reports.

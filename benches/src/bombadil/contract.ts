@@ -96,6 +96,8 @@ export interface PageState {
     readonly largest: number;
   };
   readonly caret: { readonly checked: number; readonly problem: string | null };
+  /** Texts with a missing glyph, and the first that a loaded font could have drawn. */
+  readonly fonts: { readonly checked: number; readonly problem: string | null };
   readonly selection: {
     readonly id: number;
     readonly anchor: number;
