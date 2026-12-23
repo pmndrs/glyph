@@ -50,6 +50,17 @@ list of ligature scripts, but not the table: about 110 lines instead of 150.
 
 Level 1 gave the same glyphs as level 0 in the 14 texts tried. Clusters that reordering merges stay merged; C handles those.
 
+## A and B: one conversion
+
+Decided: a published glyph keeps the start of its grapheme as text position. Shaper units become graphemes once, where shaped
+glyphs enter the layout, as in row 4 of `PLAN.md`. The break flag belongs to the same step, because only there is it known
+whether a glyph starts its grapheme. So one function gives each glyph its grapheme and the flag that counts for it. Today three
+readers fold the flag themselves: `cluster_state/build.rs`, `inline_leaf.rs:433` and `flat.rs`. They will call it or read its
+result. The 138 references that only carry other numbers should then mostly stay equal; each one that does not needs a reason.
+
+To settle when building: the search for a safe place to cut an edit must see the same flags, so that it only cuts between
+graphemes.
+
 ## What the owner has to decide in C
 
 A caret would stop once inside conjuncts of Tamil, Kannada, Sinhala and Gurmukhi, because Unicode 17 calls them two graphemes.
@@ -124,7 +135,8 @@ check, on both shapers.
   move positions by at most 0.00025 px; 3 only change the old engine's storage. Eight change what a reader or a caller sees: six
   with flags in a row (each flag is its own cluster), one missing glyph that becomes a letter, one Bengali paragraph with 161
   lines instead of 167. List: `/Volumes/Depot/Developer/glyph-scratch/flat/ab/level1-references.md`.
-- The old engine folds the flag in a third place, `inline_leaf.rs:433`, which the trial missed. That probably explains (not yet tried) the 3 storage cases
-  and 3 Thai ones.
-- To decide: at level 1 the text position a published glyph carries can lie inside a grapheme, for example at a vowel sign.
+- The Bengali paragraph is set right to left at 188 px. Checked with `hb-shape` 15.2.0, each line shaped alone: all 161 lines of
+  the trial have HarfBuzz's glyphs and positions (within 0.02 px), none is too wide, and none had room for the next word. Of
+  the old 167 lines, 26 had room: a break before a word that begins with a conjunct was refused, because the flag inside the
+  conjunct counted.
 - No timing yet for any of this: it waits for the labs benches.
