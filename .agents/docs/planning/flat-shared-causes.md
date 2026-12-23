@@ -27,7 +27,7 @@ net source lines until built. Every commit will report its lines, Brotli bytes a
 | **A.** Clusters follow HarfBuzz's graphemes, which differ from Unicode's                                 | the letter before joiner and emoji that becomes a missing glyph; joined caret stops after tab + mark and in `点` + joiner + emoji | shape with separate characters (cluster level 1); the engine's own graphemes group them                                 | 0                        |
 | **B.** The flag of one position is spread over the whole grapheme                                        | character wrap in Devanagari and Bengali                                                                                          | a grapheme may start a line if a glyph starts there and none that does is flagged. If no glyph starts there, it may not | +5                       |
 | **C.** Glyphs decide where a caret may stand                                                             | lone virama + joiner + `कि`; all of A's caret faults again                                                                        | a caret stop is a grapheme boundary; glyphs give only its x                                                             | -110                     |
-| **D.** Corrected line edges only exist in paragraphs that are wholly left to right                       | lost breaks, lost or doubled letters in mixed and right-to-left text                                                              | an edge is a second source of glyphs for its clusters, placed by the same `place_run`                                   | -25                      |
+| **D.** Corrected line edges only exist in paragraphs that are wholly left to right                       | breaks moved before their space, lost or doubled letters in mixed and right-to-left text                                          | an edge is a second source of glyphs for its clusters, placed by the same `place_run`                                   | -25                      |
 | **E.** Two flags mean "a line ends here"                                                                 | last letter outside the box; `"a b"` under character wrap; `maxContentWidth`                                                      | only `CLUSTER_HARD_BREAK`                                                                                               | taken from main by merge |
 | **F.** The shaper compares a broken syllable with the last broken one, by a number that repeats after 15 | missing dotted circles after an edit                                                                                              | compare with the neighbour, in the shaper; delete flat's workaround                                                     | -45                      |
 | **G.** Float and integer fields share numbers                                                            | the layout index taken for the foreground's green                                                                                 | integer fields become 16 to 25                                                                                          | -11                      |
@@ -59,8 +59,10 @@ unit. I recommend it: Backspace and selection then use the same boundaries every
 
 ## D: what differs from today's engine on purpose
 
-- Breaks that today are dropped once a paragraph holds any right-to-left text are kept: `"A V A V"` gives four lines beside an
-  Arabic word too, not two.
+- Breaks that today are refused once a paragraph holds any right-to-left text are kept. Example: `"A V A V"` at 14 px, set at
+  16 px. Alone, its lines start at 0, 2, 4 and 6. Beside an Arabic word the break after a space is refused, because the
+  letters kern across it. The line is then cut at the nearest safe place, before the space: starts 0, 1, 4 and 5. There are
+  still four lines, but two begin with a space and their V stands 3.2 px too far right.
 - A letter at a line's edge in mixed or right-to-left text gets its shape for that line, once, in its run's direction.
 - `"a\tb"` set right to left breaks the same with and without a newline after it.
 
@@ -87,6 +89,10 @@ check, on both shapers.
 
 ## Open
 
+- Under character wrap a plain Latin `"A V A V"` at 14 px also starts at 0, 1, 4 and 5 today, so the same fault exists there
+  without any Arabic. Edge corrections run only under word wrap, so D as designed does not reach it. It has to: the change
+  should price an edge wherever a line may end, in both modes.
+- A and B need proof that the VM equals HarfBuzz at cluster level 1, joins and splices included, over the checks agent's fonts.
 - The experiment with A and B (three fault tests and all references) is still building. References may change where character
   wrap now breaks; each such change will be listed.
 - No timing yet for any of this: it waits for the labs benches.
