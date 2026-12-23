@@ -44,9 +44,9 @@ pub fn insert_dotted_circles(
     let mut last_syllable = 0;
     while buffer.idx < buffer.len {
         let syllable = buffer.cur(0).syllable();
-        if last_syllable != syllable && (syllable & 0x0F) == broken_syllable_type {
-            last_syllable = syllable;
-
+        // Serials wrap after 15, so the last syllable is the one before this glyph, not the last broken one.
+        let is_new = core::mem::replace(&mut last_syllable, syllable) != syllable;
+        if is_new && (syllable & 0x0F) == broken_syllable_type {
             let mut ginfo = dottedcircle;
             ginfo.cluster = buffer.cur(0).cluster;
             ginfo.mask = buffer.cur(0).mask;
