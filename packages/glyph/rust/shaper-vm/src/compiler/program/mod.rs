@@ -821,8 +821,9 @@ fn boxed_glyphs(
         let props = unicode.props(c);
         props & CHARACTER_MARK != 0 && props & IGNORABLE == 0
     };
-    // Text of a font without characters is that first glyph over and over, its marks included.
-    (!mapped.is_empty() || runs.is_empty()).then(|| metrics::Boxed {
+    // Even without characters, all of which are then missing.
+    let is_any = text.is_all() || !mapped.is_empty();
+    is_any.then(|| metrics::Boxed {
         glyphs: of(&|_| true),
         marks: of(&|c| unicode.props(c) & CHARACTER_MARK != 0),
         has_marks: runs.is_empty() || mapped.iter().any(|m| is_mark(m.0)),
