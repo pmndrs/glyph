@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { Scene } from 'three/webgpu';
 
@@ -18,8 +15,6 @@ import {
   span,
   txt,
 } from '@pmndrs/glyph';
-import { bakeFont } from '@pmndrs/glyph/bake';
-import msdfBaker from '@pmndrs/glyph/bakers/msdf';
 import {
   id,
   defineGlyphConfig,
@@ -827,76 +822,3 @@ test('a face stack refuses an unloaded face, a duplicate, and a face from no gly
     handle.dispose();
   }
 });
-
-test('a FontFace loads an MSDF font with either compression and clones the compressed one', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-msdf-storage-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const input = fileURLToPath(
-    new URL('../../../../benches/fixtures/fonts/noto-sans-cjk-showcase-v0/NotoSansCJKjp-Showcase.otf', import.meta.url),
-  );
-  const handle = glyph.handle('three:font-face-msdf-storage', defineThreeConfig({ defaultFontFormat: 'msdf' }));
-  t.after(() => handle.dispose());
-  const pages = [];
-  for (const compression of ['none', 'deflate']) {
-    const output = join(root, `${compression}.font.glb`);
-    await bakeFont({
-      input,
-      output,
-      font: { fontFaceIndex: 0 },
-      rasters: [{ baker: msdfBaker, packaging: { artifact: 'embedded' }, options: { emSize: 32, pixelRange: 4 } }],
-      compression,
-    });
-    const baked = await readFile(output);
-    // Declaring no format discovers it from what the file advertises.
-    const face = glyph.fontFace(new Blob([baked]), { family: `MsdfStorage-${compression}` });
-    try {
-      await face.load();
-      const format = msdf({ emSize: 32, pixelRange: 4 });
-      const source = glyph.fontFace(new Blob([baked]), { format });
-      await source.msdf.load();
-      const text = handle.createText({ font: source.msdf, text: 'A' });
-      const font = boundTextFont(text);
-      assert.equal(font.raster, msdf);
-      pages.push(font.variant().data.pages);
-      if (compression === 'deflate') {
-        const [snapshot, transfer] = await source.msdf.clone();
-        assert.equal(snapshot.rasters[0].version, 0);
-        const received = glyph.fontFace(structuredClone(snapshot, { transfer }), { format });
-        try {
-          await received.msdf.load();
-          const copy = handle.createText({ font: received.msdf, text: 'A' });
-          assert.deepEqual(boundTextFont(copy).variant().data.pages, font.variant().data.pages);
-          copy.dispose();
-        } finally {
-          received.dispose();
-        }
-      }
-      text.dispose();
-      // Other options miss the key. The carried raster is decoded before that is reported, with either compression, so a
-      // readable one reports the generation failure and an unreadable one reports why it cannot be read.
-      for (const [carried, cause] of [
-        [baked, /runtime generation requires retained source bytes/],
-        [damageFirstPage(baked), /invalid KTX2|invalid compressed MSDF page/],
-      ]) {
-        const other = glyph.fontFace(new Blob([carried]), { format: msdf({ emSize: 48 }) });
-        await assert.rejects(other.msdf.load(), (error) => cause.test(`${error.message} ${error.cause?.message}`));
-        other.dispose();
-      }
-      source.dispose();
-    } finally {
-      face.dispose();
-    }
-  }
-  assert.deepEqual(pages[1], pages[0]);
-});
-
-/** Flips the first byte of the first MSDF page: the KTX2 identifier, or the zlib header. */
-function damageFirstPage(baked) {
-  const damaged = new Uint8Array(baked);
-  const jsonLength = new DataView(damaged.buffer).getUint32(12, true);
-  const document = JSON.parse(new TextDecoder().decode(damaged.subarray(20, 20 + jsonLength)));
-  const [page] = document.extensions.PMNDRS_font_distance_field.pages;
-  const view = document.bufferViews[page.variants[0].source.bufferView];
-  damaged[20 + jsonLength + 8 + view.byteOffset] ^= 0xff;
-  return damaged;
-}
