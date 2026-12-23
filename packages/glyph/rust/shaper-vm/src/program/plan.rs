@@ -351,7 +351,7 @@ impl Plan {
         let crosses = kerns && program.kern_table & HAS_KERN_CROSS != 0;
         let keeps_places = !setup.positions && !crosses;
         let has_machine = kerns && program.kern_table & HAS_KERN_STATES != 0;
-        let is_anchored = first(b"mark") != 0;
+        let is_anchored = setup.positions && first(b"mark") != 0;
         Some(Self {
             direction,
             is_plain: direction == Direction::LeftToRight
