@@ -65,6 +65,9 @@ pub struct Options {
     pub vertical: bool,
     /// Variation regions, deltas and feature variations.
     pub variations: bool,
+    /// What the library says of all scripts, and not only of those the font has characters of or
+    /// lists. Text of others is shaped as common characters are. For programs only.
+    pub every_script: bool,
 }
 
 /// Word counts of a compiled font's sections, in section order.

@@ -38,6 +38,9 @@ pub(super) struct Transducer {
     is_writer: bool,
     /// Where the list of glyphs that sums stand for starts.
     sums: usize,
+    /// Whether some list changes glyphs or their order, and whether some moves them.
+    pub changes: bool,
+    pub places: bool,
 }
 
 impl Automaton {
@@ -199,7 +202,13 @@ pub(super) fn scan(automaton: &Automaton, [before, after]: [Option<u32>; 2], run
 
 impl Transducer {
     /// Reads one, whose lists go to the code. `classes` of glyphs repeat for each of `kinds`.
-    pub fn read(r: &mut Reader, classes: usize, kinds: usize, code: &mut Vec<u32>) -> Option<Self> {
+    /// Lists are checked, for they are trusted later: what they write has to be one of `glyphs`.
+    pub fn read(
+        r: &mut Reader,
+        [classes, kinds, glyphs]: [usize; 3],
+        code: &mut Vec<u32>,
+    ) -> Option<Self> {
+        let is_glyph = |glyph: &u32| (*glyph as usize) < glyphs || *glyph == GONE;
         let is_writer = r.num() != 0;
         let gone = r.num();
         let mut automaton = Automaton::read(r)?;
@@ -212,6 +221,7 @@ impl Transducer {
         // The class of glyphs of no class.
         automaton.classes.push(gone);
         let mut maps = [Vec::new(), Vec::new()];
+        let mut are_glyphs = [Vec::new(), Vec::new()];
         for (points, places) in maps.iter_mut().enumerate() {
             for _ in 0..r.count() {
                 places.push(code.len() as u32);
@@ -224,6 +234,7 @@ impl Transducer {
                         *x = *x & 0xFFFF | y << 16;
                     }
                 }
+                are_glyphs[points].push(values.iter().all(is_glyph));
                 code.extend(values);
             }
         }
@@ -231,11 +242,15 @@ impl Transducer {
         let n = r.count();
         code.push(n as u32);
         code.extend(r.deltas(n));
+        let are_sums = code[sums + 1..].iter().all(is_glyph);
+        let (mut changes, mut places) = (is_writer, false);
         let mut lists = Vec::new();
         for _ in 0..r.count() {
             lists.push(code.len() as u32);
+            let mut has_marked = false;
             loop {
                 let action = r.num();
+                let at = code.len();
                 code.push(action);
                 if action == DONE {
                     break;
@@ -266,6 +281,25 @@ impl Transducer {
                         }
                     }
                 }
+                changes |= matches!(action, SWAP | REPLACE | PUT_IN | FOLD);
+                places |= matches!(action, SHIFT | RETRACE | HANG | HANG_BY);
+                let words = &code[at + 1..];
+                // A place marked at the end of the text is not that of a glyph yet.
+                let is_sound = match action {
+                    REPLACE => {
+                        let map = maps[0].iter().position(|map| *map == words[1])?;
+                        are_glyphs[0][map] && !(has_marked && words[0] & AT_MARK != 0)
+                    }
+                    PUT_IN => is_writer && words[2..].iter().all(is_glyph),
+                    FOLD => is_writer && are_sums,
+                    SHIFT => words[0] as usize <= FEW,
+                    HANG | HANG_BY => !has_marked,
+                    _ => true,
+                };
+                if !is_sound {
+                    return None;
+                }
+                has_marked |= action == MARK;
             }
         }
         automaton.link(&lists)?;
@@ -274,6 +308,8 @@ impl Transducer {
             gone,
             is_writer,
             sums,
+            changes,
+            places,
         })
     }
 

@@ -9,13 +9,24 @@ use super::Error;
 use alloc::vec;
 use alloc::vec::Vec;
 
-/// Reads LEB128 numbers in the shapes the compiler writes. Reading past the end sets `short`.
+/// Reads LEB128 numbers in the shapes the compiler writes. `short` is set by reading past the end,
+/// and by numbers that say something impossible.
 pub(super) struct Reader<'a> {
     pub bytes: &'a [u8],
     pub short: bool,
+    /// Words that tables larger than what they are read from may still take.
+    room: usize,
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    pub fn new(bytes: &'a [u8]) -> Self {
+        Self {
+            bytes,
+            short: false,
+            room: bytes.len().saturating_mul(64).saturating_add(1 << 20),
+        }
+    }
+
     // Loading is rare and its code is shipped, so nothing here is inlined.
     #[inline(never)]
     pub fn num(&mut self) -> u32 {
@@ -42,6 +53,17 @@ impl Reader<'_> {
             n
         }
     }
+    /// Room for a table of so many rows and columns.
+    #[inline(never)]
+    fn table(&mut self, rows: usize, columns: usize) -> Option<usize> {
+        let words = rows.checked_mul(columns)?;
+        self.room = self.room.checked_sub(words)?;
+        Some(words)
+    }
+    /// Notes whether what was read is possible.
+    fn check(&mut self, is_sound: bool) {
+        self.short |= !is_sound;
+    }
     pub fn signed(&mut self) -> i32 {
         let v = self.num();
         (v >> 1) as i32 ^ -((v & 1) as i32)
@@ -50,12 +72,19 @@ impl Reader<'_> {
     #[inline(never)]
     pub fn column(&mut self, n: usize, shape: Shape, to: &mut Vec<u32>) {
         let mut last = 0u32;
+        if n > self.bytes.len() {
+            self.short = true;
+            return;
+        }
         to.reserve(n);
         for _ in 0..n {
             let value = self.num();
             last = match shape {
                 Shape::Plain => value,
-                Shape::Ascending => last.wrapping_add(value),
+                Shape::Ascending => {
+                    self.short |= last.checked_add(value).is_none();
+                    last.wrapping_add(value)
+                }
                 Shape::Deltas => last.wrapping_add(value >> 1 ^ (value & 1).wrapping_neg()),
             };
             to.push(last);
@@ -190,6 +219,10 @@ pub(super) struct System {
     pub tests: Vec<(u32, Vec<u32>)>,
 }
 
+/// How many characters there are.
+const CHARACTERS: u32 = 0x110000;
+/// How many classes a packed glyph has room for, below `SPECIAL`.
+const CLASSES: usize = 1 << 15;
 /// Characters a page holds.
 const PAGE: usize = 256;
 /// A character the plain path does not handle.
@@ -262,6 +295,10 @@ pub struct Program {
     pub(super) triggers: Vec<Vec<Trigger>>,
     /// Operations of the legacy kern table, and whether each is for lines across.
     pub(super) kerns: Vec<(u32, bool)>,
+    /// How many operations change glyphs. The others, after them, move them.
+    substitutions: u32,
+    /// How many operations rules and features run. The others are those of passes and of `kerns`.
+    rules: u32,
     pub(super) kern_table: u32,
     pub(super) transducers: Vec<Transducer>,
     pub(super) rewriting: Vec<Pass>,
@@ -282,10 +319,7 @@ pub struct Program {
 impl Program {
     /// Unpacks a compiled font.
     pub fn new(bytes: &[u8]) -> Result<Self, Error> {
-        let r = &mut Reader {
-            bytes,
-            short: false,
-        };
+        let r = &mut Reader::new(bytes);
         if r.num() != VERSION {
             return Err(Error::Version);
         }
@@ -296,7 +330,15 @@ impl Program {
         let count = r.count();
         let classes = r.count();
         let kinds = r.num() as usize;
-        let glyphs = (0..count).map(|g| g as u32 | r.num() << 16).collect();
+        // A deleted glyph can have the class after the last.
+        let all = classes.checked_mul(kinds).filter(|all| *all < CLASSES)? + 1;
+        if !(1..=1 << 16).contains(&count) {
+            return None;
+        }
+        let of = r.all(count);
+        r.check(of.iter().all(|class| (*class as usize) < classes));
+        let numbered = (0u32..).zip(of);
+        let glyphs = numbered.map(|(g, class)| g | class << 16).collect();
         let facts = Facts {
             units_per_em: r.num() as u16,
             ascender: r.signed() as i16,
@@ -313,6 +355,9 @@ impl Program {
         let advances = r.deltas(count + 1);
         let upright = Upright::read(r, count + 1);
         let extents = extents(r);
+        if r.short || extents.len() > count {
+            return None;
+        }
         let vertical = upright.map_or(Vec::new(), |upright| upright.place(count + 1, &extents));
         let mut program = Self {
             unicode: Unicode::new(),
@@ -326,7 +371,7 @@ impl Program {
             advances,
             vertical,
             extents,
-            pages: vec![0; 0x110000 / PAGE],
+            pages: vec![0; CHARACTERS as usize / PAGE],
             chars: vec![MISSING; PAGE],
             props: Vec::new(),
             categories: Vec::new(),
@@ -335,8 +380,7 @@ impl Program {
             steps: Vec::new(),
             sequences: Vec::new(),
             sets: Vec::new(),
-            // A deleted glyph can have the class after the last.
-            stride: (classes * kinds + 1).div_ceil(32),
+            stride: all.div_ceil(32),
             kern_class: Vec::new(),
             columns: Vec::new(),
             cells: Vec::new(),
@@ -349,6 +393,8 @@ impl Program {
             starts: Vec::new(),
             triggers: Vec::new(),
             kerns: Vec::new(),
+            substitutions: 0,
+            rules: 0,
             kern_table: 0,
             transducers: Vec::new(),
             rewriting: Vec::new(),
@@ -369,12 +415,15 @@ impl Program {
             runs.push((gap, 0));
         }
         for run in &mut runs {
-            run.1 = r.num() + 1;
+            run.1 = r.num().checked_add(1)?;
         }
         let mut glyph = 0i32;
         for (gap, n) in runs {
-            end += gap;
-            glyph += r.signed();
+            end = end.checked_add(gap)?;
+            glyph = glyph.wrapping_add(r.signed());
+            if end.checked_add(n)? > CHARACTERS {
+                return None;
+            }
             for _ in 0..n {
                 program.map(end, *program.glyphs.get(glyph as usize)?);
                 end += 1;
@@ -387,15 +436,19 @@ impl Program {
                 .push([r.num(), r.num(), *program.glyphs.get(r.num() as usize)?]);
         }
         let sets = r.count();
-        program.sets = vec![0; sets * program.stride];
+        program.sets = vec![0; r.table(sets, program.stride)?];
+        r.check(sets > BASES);
         for set in 0..sets {
             let n = r.count();
             for class in r.ascending(n) {
+                if class as usize >= all {
+                    return None;
+                }
                 program.sets[set * program.stride + class as usize / 32] |= 1 << (class % 32);
             }
         }
-        program.kerning(r);
-        program.operations(r)?;
+        let most = program.kerning(r)?;
+        program.operations(r, sets as u32, &most)?;
         for _ in 0..program.ops.len() {
             let triggers = (0..r.count()).map(|_| {
                 let n = r.count();
@@ -406,12 +459,19 @@ impl Program {
                     next: r.ascending(n),
                 }
             });
-            let triggers = triggers.collect();
+            let triggers: Vec<Trigger> = triggers.collect();
+            let is_known = |t: &Trigger| {
+                let last = [&t.start, &t.next].map(|list| list.last().map_or(0, |c| *c as usize));
+                last.iter().all(|class| *class < all)
+            };
+            // A round has a bit for each.
+            r.check(triggers.len() <= 32 && triggers.iter().all(is_known));
             program.triggers.push(triggers);
         }
         // They come last.
         let kerns = r.count();
-        let first = program.ops.len().saturating_sub(kerns) as u32;
+        let first = program.ops.len().checked_sub(kerns)? as u32;
+        r.check(first >= program.rules && (first..).take(kerns).all(|op| program.places(op)));
         program.kerns = (first..)
             .zip(r.all(kerns))
             .map(|(op, across)| (op, across != 0))
@@ -420,8 +480,11 @@ impl Program {
         program.passes(r)?;
         program.languages(r);
         program.behaviour(r)?;
+        if r.short || !r.bytes.is_empty() || !program.is_linked() {
+            return None;
+        }
         program.settle_characters();
-        (!r.short && r.bytes.is_empty()).then_some(program)
+        Some(program)
     }
 
     pub fn facts(&self) -> Facts {
@@ -482,33 +545,48 @@ impl Program {
     /// Record properties of a character.
     #[inline(always)]
     pub(super) fn props(&self, c: u32) -> u32 {
-        match self.pages[c as usize / PAGE] {
+        match self.pages.get(c as usize / PAGE).copied().unwrap_or(0) {
             0 => self.unicode.props(c),
             page => self.props[page as usize * PAGE + c as usize % PAGE],
         }
     }
 
-    fn kerning(&mut self, r: &mut Reader) {
+    /// Values of pairs. Returns the greatest number of a value each entry gives.
+    fn kerning(&mut self, r: &mut Reader) -> Option<Vec<u32>> {
         let classes = r.count();
-        self.kern_class = (0..self.glyphs.len()).map(|_| r.num() as u16).collect();
+        let count = self.glyphs.len();
+        self.kern_class = r.all(count).into_iter().map(|c| c as u16).collect();
+        r.check(
+            self.kern_class
+                .iter()
+                .all(|c| (*c as usize) < classes || classes == 0),
+        );
         let maps = r.count();
-        self.columns = (0..maps * classes).map(|_| r.num() as u16).collect();
-        let rows: Vec<_> = (0..r.count())
-            .map(|_| {
-                let columns = r.num() * classes as u32;
-                let row = self.cells.len() as u32 + 1;
-                for _ in 0..r.count() {
-                    self.cells.push(r.num() as u16);
-                }
-                (row, columns)
-            })
-            .collect();
+        let cells = r.table(maps, classes)?;
+        self.columns = r.all(cells).into_iter().map(|c| c as u16).collect();
+        if r.short {
+            return None;
+        }
+        // Where the columns of each row start, and the greatest value in it.
+        let mut rows = Vec::new();
+        for _ in 0..r.count() {
+            let map = r.num() as usize;
+            let n = r.count();
+            let values = r.all(n);
+            let columns = self.columns.chunks_exact(classes.max(1)).nth(map)?;
+            r.check(classes != 0 && columns.iter().all(|c| (*c as usize) < n));
+            let most = values.iter().copied().max().unwrap_or(0);
+            rows.push((self.cells.len() as u32 + 1, (map * classes) as u32, most));
+            self.cells.extend(values.into_iter().map(|v| v as u16));
+        }
         let count = r.count();
+        let mut most = Vec::new();
         for row in r.all(count) {
-            let (row, columns) = match row.checked_sub(1) {
-                Some(row) => rows.get(row as usize).copied().unwrap_or_default(),
-                None => (0, 0),
+            let (row, columns, value) = match row.checked_sub(1) {
+                Some(row) => *rows.get(row as usize)?,
+                None => (0, 0, 0),
             };
+            most.push(value);
             self.entries.push(Entry {
                 row,
                 columns,
@@ -525,9 +603,14 @@ impl Program {
                 self.seconds.push((second as u16, 0));
             }
         }
-        self.seconds
-            .iter_mut()
-            .for_each(|second| second.1 = r.num() as u16);
+        for (entry, most) in self.entries.iter().zip(&mut most) {
+            let seconds = self.seconds.get_mut(entry.exceptions as usize..)?;
+            for second in seconds.get_mut(..entry.count as usize)? {
+                let value = r.num();
+                second.1 = value as u16;
+                *most = value.max(*most);
+            }
+        }
         self.values = vec![[0; 4]; r.count()];
         for side in 0..4 {
             self.values
@@ -536,12 +619,34 @@ impl Program {
         }
         let n = r.count();
         self.both = r.all(n).into_iter().zip(r.all(n)).collect();
+        let values = self.values.len() as u32;
+        r.check(self.both.iter().all(|b| b.0.max(b.1 >> 1) < values));
+        Some(most)
     }
 
-    fn operations(&mut self, r: &mut Reader) -> Option<()> {
-        for _ in 0..r.count() {
+    /// Reads the operations, and checks every number in them: the machine trusts them.
+    fn operations(&mut self, r: &mut Reader, sets: u32, most: &[u32]) -> Option<()> {
+        let glyphs = self.glyphs.len();
+        let are_glyphs = |list: &[u32]| list.iter().all(|glyph| (*glyph as usize) < glyphs);
+        let are_sets = |list: &[u32]| list.iter().all(|set| *set < sets);
+        let values = self.values.len() as u32;
+        self.substitutions = r.num();
+        self.rules = r.num();
+        // Operations that rules run, and those rules.
+        let mut runs = Vec::new();
+        for number in 0..r.count() as u32 {
             let kind = r.num() as u8;
             let skip = r.num();
+            r.check(skip < sets);
+            let changes = matches!(kind, SINGLE | ALTERNATE | MULTIPLE | REVERSE);
+            r.check(if number < self.rules {
+                kind < KERN && (kind == MATCH || changes == (number < self.substitutions))
+            } else {
+                matches!(kind, SINGLE | KERN | MACHINE)
+            });
+            if r.short {
+                return None;
+            }
             let mut op = Op {
                 kind,
                 skip,
@@ -554,7 +659,12 @@ impl Program {
                     let n = r.count();
                     code.push(n as u32);
                     r.column(n, Shape::Ascending, code);
+                    let to = code.len();
                     r.column(n, Shape::Deltas, code);
+                    // Passes delete glyphs too.
+                    let is_pass = number >= self.rules;
+                    let is = |glyph: &u32| are_glyphs(&[*glyph]) || is_pass && *glyph == GONE;
+                    r.check(code[to..].iter().all(is));
                 }
                 ALTERNATE | MULTIPLE => {
                     let n = r.count();
@@ -567,54 +677,68 @@ impl Program {
                     } else {
                         code[code.len() - 1] as usize
                     };
+                    let to = code.len();
                     r.column(all, Shape::Deltas, code);
+                    r.check(are_glyphs(&code[to..]));
                 }
                 POSITION => {
                     let n = r.count();
                     code.push(n as u32);
                     r.column(n, Shape::Ascending, code);
+                    let from = code.len();
                     r.column(n, Shape::Plain, code);
+                    r.check(code[from..].iter().all(|value| *value < values));
                 }
                 PAIR | PAIR_BOTH | KERN => {
                     if kind == KERN {
                         code.push(r.num());
                     }
-                    self.starts.resize(op.starts + self.glyphs.len(), 0);
+                    self.starts.resize(op.starts + r.table(1, glyphs)?, 0);
+                    let limit = if kind == PAIR_BOTH {
+                        self.both.len() as u32
+                    } else {
+                        values
+                    };
                     let n = r.count();
                     let firsts = r.ascending(n);
                     let starts = &mut self.starts[op.starts..];
                     for (first, entry) in firsts.into_iter().zip(r.deltas(n)) {
-                        let Some(start) = starts.get_mut(first as usize) else {
-                            r.short = true;
-                            break;
-                        };
-                        *start = entry as u16 + 1;
+                        r.check(*most.get(entry as usize)? < limit);
+                        *starts.get_mut(first as usize)? = u16::try_from(entry + 1).ok()?;
                     }
                 }
                 MATCH => {
-                    let sets = r.count();
+                    let count = r.count();
                     let table = code.len();
-                    code.resize(table + sets, 0);
-                    for set in 0..sets {
+                    code.resize(table + count, 0);
+                    for set in 0..count {
                         code[table + set] = code.len() as u32;
                         let kind = r.num();
                         code.push(kind);
                         let filtered = kind == Kind::LigatureFiltered as u32;
-                        code.push(if filtered { r.num() } else { 0 });
-                        let rules = r.num();
-                        code.push(rules);
+                        let filter = if filtered { r.num() } else { 0 };
+                        r.check(filter < sets);
+                        code.push(filter);
+                        let rules = r.count();
+                        code.push(rules as u32);
                         for _ in 0..rules {
-                            r.column(3, Shape::Plain, code);
+                            let counts = [0; 3].map(|_| r.count());
+                            r.check(counts[0] < LONGEST);
+                            code.extend(counts.map(|n| n as u32));
                             let action = code.len();
-                            let operands = code[action - 3..].iter().sum::<u32>() as usize;
                             code.push(0);
-                            r.column(operands, Shape::Plain, code);
+                            r.column(counts.iter().sum(), Shape::Plain, code);
+                            r.check(are_sets(&code[action + 1..]));
                             let what = r.num();
                             if what & 1 != 0 {
+                                r.check(are_glyphs(&[what >> 1]) && number < self.substitutions);
                                 code[action] = LIGATE | what >> 1;
                             } else {
                                 code[action] = what >> 1;
+                                let from = code.len();
                                 r.column(what as usize, Shape::Plain, code);
+                                let records = code[from..].chunks_exact(2);
+                                runs.extend(records.map(|record| (number, record[1])));
                             }
                         }
                     }
@@ -626,13 +750,16 @@ impl Program {
                         // `size backs aheads`, sets, then glyphs and what they become.
                         let head = code.len();
                         code.push(0);
-                        r.column(2, Shape::Plain, code);
-                        let sets = code[head + 1] as usize + code[head + 2] as usize;
-                        r.column(sets, Shape::Plain, code);
+                        let around = [0; 2].map(|_| r.count());
+                        code.extend(around.map(|n| n as u32));
+                        r.column(around.iter().sum(), Shape::Plain, code);
+                        r.check(are_sets(&code[head + 3..]));
                         let n = r.count();
                         code.push(n as u32);
                         r.column(n, Shape::Ascending, code);
+                        let to = code.len();
                         r.column(n, Shape::Deltas, code);
+                        r.check(are_glyphs(&code[to..]));
                         code[head] = (code.len() - head) as u32;
                     }
                 }
@@ -652,7 +779,9 @@ impl Program {
                 MACHINE => code.push(r.num()),
                 _ => {
                     // The set a mark is looked for past.
-                    code.push(if kind == MARK_MARK { r.num() } else { 0 });
+                    let past = if kind == MARK_MARK { r.num() } else { 0 };
+                    r.check(past < sets);
+                    code.push(past);
                     let tables = r.count();
                     code.push(tables as u32);
                     for _ in 0..tables {
@@ -676,10 +805,14 @@ impl Program {
                         }
                         let mut end = 0;
                         for parts in &mut code[first..] {
-                            end += parts.saturating_sub(1) * classes as u32;
-                            *parts |= end << 8;
+                            let points = (parts.saturating_sub(1) as usize).checked_mul(classes)?;
+                            end += points;
+                            if *parts > 255 || end >= 1 << 24 {
+                                return None;
+                            }
+                            *parts |= (end as u32) << 8;
                         }
-                        points(r, end as usize, code);
+                        points(r, end, code);
                         code[head] = (code.len() - head) as u32;
                         code[head + 1] = marks as u32;
                         code[head + 2] = classes as u32;
@@ -692,45 +825,77 @@ impl Program {
             }
             self.ops.push(op);
         }
+        let rules = self.rules;
+        let is_near = |(rule, op): &(u32, u32)| {
+            *op < rules && (*rule < self.substitutions) == (*op < self.substitutions)
+        };
+        r.check(runs.iter().all(is_near));
         for op in &mut self.ops {
             if op.kind == MACHINE {
                 op.starts = self.transducers.len();
-                let transducer = Transducer::read(r, self.classes, self.kinds, &mut self.code)?;
+                let transducer =
+                    Transducer::read(r, [self.classes, self.kinds, glyphs], &mut self.code)?;
                 self.transducers.push(transducer);
             }
             if op.kind != MATCH {
                 continue;
             }
             op.starts = self.starts.len();
-            self.starts.resize(op.starts + self.classes * self.kinds, 0);
+            self.starts
+                .resize(op.starts + r.table(self.kinds, self.classes)?, 0);
             let n = r.count();
             let classes = r.ascending(n);
+            let mut lists_named = 0;
             for (class, list) in classes.into_iter().zip(r.all(n)) {
+                lists_named = lists_named.max(list as usize + 1);
+                let list = u16::try_from(list + 1).ok()?;
                 for kind in 0..self.kinds {
-                    self.starts[op.starts + kind * self.classes + class as usize] = list as u16 + 1;
+                    let start = op.starts + kind * self.classes + class as usize;
+                    *self.starts.get_mut(start)? = list;
                 }
             }
             // Lists follow a table of their places, each a count and the places of its sets.
             let sets = op.at;
             op.at = self.code.len();
             let lists = r.count();
+            r.check(lists_named <= lists);
             self.code.resize(op.at + lists, 0);
             for list in 0..lists {
                 self.code[op.at + list] = self.code.len() as u32;
                 let n = r.count();
                 self.code.push(n as u32);
                 for set in r.ascending(n) {
-                    self.code.push(self.code[sets + set as usize]);
+                    let set = self.code[sets..op.at].get(set as usize)?;
+                    self.code.push(*set);
                 }
             }
         }
-        Some(())
+        (!r.short).then_some(())
+    }
+
+    /// Whether an operation that is not a rule's changes glyphs, or only moves them.
+    fn changes(&self, op: u32) -> bool {
+        let is_own = op >= self.rules;
+        self.ops.get(op as usize).is_some_and(|op| match op.kind {
+            SINGLE => is_own,
+            MACHINE => !self.transducers[op.starts].places,
+            _ => false,
+        })
+    }
+
+    fn places(&self, op: u32) -> bool {
+        self.ops.get(op as usize).is_some_and(|op| match op.kind {
+            KERN => true,
+            MACHINE => !self.transducers[op.starts].changes,
+            _ => false,
+        })
     }
 
     fn passes(&mut self, r: &mut Reader) -> Option<()> {
         let sets = self.sets.len() / self.stride;
         let groups = r.count();
-        for list in [&mut self.rewriting, &mut self.placing] {
+        for is_placing in [false, true] {
+            let mut list = Vec::new();
             for _ in 0..r.count() {
                 let [op, starts, needs, says, group, bits] = [0; 6].map(|_| r.num());
                 let is = |bit: u32| says & bit != 0;
@@ -745,12 +910,19 @@ impl Program {
                     group: group as usize,
                     bits,
                 });
-                let kind = self.ops.get(op as usize)?.kind;
-                if !matches!(kind, SINGLE | KERN | MACHINE)
-                    || starts.max(needs.saturating_sub(1)) as usize >= sets
-                {
+                let is_right = if is_placing {
+                    self.places(op)
+                } else {
+                    self.changes(op)
+                };
+                if !is_right || starts.max(needs.saturating_sub(1)) as usize >= sets {
                     return None;
                 }
+            }
+            if is_placing {
+                self.placing = list;
+            } else {
+                self.rewriting = list;
             }
         }
         if self.rewriting.iter().any(|pass| pass.group >= groups) {
@@ -776,6 +948,60 @@ impl Program {
         }
         self.tracking = [0; 2].map(|_| r.signed());
         Some(())
+    }
+
+    /// Whether everything a request can name is there.
+    fn is_linked(&self) -> bool {
+        let is_slot = |slot: &u32| (*slot as usize) < self.features.len();
+        let sets = self.sets.len() / self.stride;
+        let (steps, tables) = (self.steps.len() as u32, self.tables.len() as u32);
+        let split_ends = |(c, _): &(u32, u32), table: &[(u32, u32)]| {
+            let next = |c: &u32| match script::find(table, *c) {
+                Some(0) => None,
+                Some(first) => Some(first),
+                None => self.unicode.split(*c).map(|halves| halves.0),
+            };
+            core::iter::successors(Some(*c), next).nth(16).is_none()
+        };
+        let is_style = |style: &Style| {
+            let table = (style.splits as usize).wrapping_sub(1);
+            let splits = self.tables.get(table).map_or(&[][..], |table| table);
+            style.steps.iter().all(|step| *step <= steps)
+                && style.splits.max(style.joins_pairs) <= tables
+                && splits.iter().all(|entry| split_ends(entry, splits))
+        };
+        let is_system = |system: &System| {
+            let is_op = |(op, slots): &(u32, Vec<u32>)| {
+                let limit = if slots.is_empty() {
+                    steps + 1
+                } else {
+                    self.rules
+                };
+                *op < limit && slots.iter().all(is_slot)
+            };
+            let is_test = |test: &(u32, Vec<u32>)| test.1.iter().all(|set| (*set as usize) < sets);
+            system.ops.iter().all(is_op) && system.tests.iter().all(is_test)
+        };
+        // Substitutions and what moves glyphs are kept apart.
+        let is_of = |system: u32, table: usize| {
+            self.systems.get(system as usize).is_some_and(|system| {
+                let ops = system.ops.iter().filter(|op| !op.1.is_empty());
+                let mut changes = ops.map(|op| op.0 < self.substitutions);
+                changes.all(|changes| changes == (table == 0))
+            })
+        };
+        let is_setup = |setup: &Setup| {
+            let mut both = setup.systems.iter().enumerate();
+            setup.style < self.styles.len()
+                && both.all(|(table, (default, others))| {
+                    is_of(*default, table) && others.iter().all(|other| is_of(other.1, table))
+                })
+        };
+        let mut setups = self.scripts.iter().flat_map(|script| script.2);
+        self.styles.iter().all(is_style)
+            && self.systems.iter().all(is_system)
+            && self.setups.iter().all(is_setup)
+            && setups.all(|setup| setup <= self.setups.len())
     }
 
     fn languages(&mut self, r: &mut Reader) {
@@ -896,6 +1122,7 @@ impl Program {
                     b'v' => word & 1 != 0 || (word as usize >> 1) < REGISTERS,
                     b'f' => word < FIELDS,
                     b't' => word < TESTS,
+                    b'o' => (ADD..=WITHOUT).contains(&word),
                     b'a' => (word as usize) < self.automata.len(),
                     b'l' => (word as usize) < self.tables.len(),
                     b'n' => {
@@ -942,7 +1169,8 @@ impl Program {
 
     #[inline(always)]
     pub(super) fn char(&self, c: u32) -> u32 {
-        self.chars[self.pages[c as usize / PAGE] as usize * PAGE + c as usize % PAGE]
+        let page = self.pages.get(c as usize / PAGE).copied().unwrap_or(0);
+        self.chars[page as usize * PAGE + c as usize % PAGE]
     }
 
     /// The packed glyph of a character.
@@ -1045,19 +1273,22 @@ fn mostly_one(r: &mut Reader, count: usize) -> Vec<u32> {
 
 const NO_BOX: [i32; 4] = [i32::MIN; 4];
 
-/// Which glyphs have boxes, then those, side by side.
+/// Which glyphs have boxes and which of these can be marks, then the boxes, side by side.
 #[inline(never)]
 fn extents(r: &mut Reader) -> Vec<[i32; 4]> {
     let n = r.count();
-    let mut boxes = vec![NO_BOX; n];
     let present = r.all(n);
-    let count = present.iter().sum::<u32>() as usize;
-    for side in 0..4 {
-        let glyphs = boxes.iter_mut().zip(&present).filter(|b| *b.1 != 0);
-        for ((extents, _), value) in glyphs.zip(r.deltas(count)) {
-            extents[side] = value as i32;
+    let exists = |p: &u32| if *p == 0 { NO_BOX } else { [0; 4] };
+    let mut boxes: Vec<_> = present.iter().map(exists).collect();
+    // Top and bottom, then the sides of those that may be marks.
+    for (side, least) in [(1, 1), (3, 1), (0, 2), (2, 2)] {
+        let glyphs = boxes.iter_mut().zip(&present);
+        for (extents, _) in glyphs.filter(|b| *b.1 >= least) {
+            extents[side] = r.signed();
         }
     }
+    let there = boxes.iter_mut().zip(&present).filter(|b| *b.1 != 0);
+    there.for_each(|(extents, _)| extents[3] = extents[3].wrapping_sub(extents[1]));
     boxes
 }
 
@@ -1084,7 +1315,7 @@ fn pairs(r: &mut Reader, n: usize) -> alloc::vec::IntoIter<u32> {
 #[inline(never)]
 fn points(r: &mut Reader, n: usize, code: &mut Vec<u32>) {
     let present = r.all(n);
-    let mut points = pairs(r, present.iter().sum::<u32>() as usize);
+    let mut points = pairs(r, present.iter().filter(|p| **p != 0).count());
     code.extend(present.into_iter().map(|p| {
         if p != 0 {
             points.next().unwrap_or(0)

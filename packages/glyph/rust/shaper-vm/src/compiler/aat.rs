@@ -1094,7 +1094,6 @@ fn kerning(
     glyphs: u32,
 ) -> Result<Kerning> {
     use kerx::SubtableKind::*;
-    let of = GlyphId::new;
     // With tuples a distance says where in the subtable its own are, of which the first is that of
     // the font as it is.
     let settled = |list: usize, value: i32| {

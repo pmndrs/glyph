@@ -343,7 +343,8 @@ impl<'a> Ir<'a> {
         for at in &order {
             self.subtable(*at, &covers[at], &mut work)?;
         }
-        let work = work.unwrap_or(Work::Single(BTreeMap::new()));
+        // A lookup without tables is one without rules, whichever table it is in.
+        let work = work.unwrap_or(Work::Match(Vec::new()));
         if (self.w(record + L_REVERSE) != 0) != matches!(work, Work::Reverse(_)) {
             return refuse("a lookup whose direction is not that of its subtables");
         }

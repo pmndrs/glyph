@@ -2,6 +2,7 @@
 //! scripts use, so that it is a whole program.
 
 use super::grammar;
+use super::own::Own;
 use super::scripts::{Style, FORMS, TRAITS};
 use super::steps;
 use super::{Out, Pool};
@@ -43,7 +44,8 @@ const NO_POSITION: u32 = 14;
 
 // Grammars. The longest match wins, and of equals the first. `=> n` is a syllable of type `n`.
 
-/// Types: consonant 0, vowel 1, standalone 2, symbol 3, broken 4, other 5.
+/// Types: consonant 0, vowel 1, standalone 2, symbol 3, broken 4, other 5, and plain 6 for a letter
+/// with no more than a nukta, a matra or halant and a sign.
 const INDIC: &str = "
     modified = ((ZWNJ? RS)? (N N?)?)
     joiner = (ZWJ | ZWNJ)
@@ -54,6 +56,7 @@ const INDIC: &str = "
     signs = ((joiner? sign sign? ZWNJ?)? A*)
     halant = (joiner? H (ZWJ N?)?)
     tail = ((halant consonant)* CM? (halant | H ZWNJ | matra*) signs)
+    => 6 (C | Ra | V) N? (M | H)? SM?
     => 0 (Repha | CS)? consonant tail
     => 1 reph? V modified (ZWJ | tail)
     => 2 ((Repha | CS)? PLACEHOLDER | reph? DOTTEDCIRCLE) modified tail
@@ -234,11 +237,12 @@ fn syllabic_category(c: u32) -> u32 {
     }
 }
 
-/// What characters are, by runs, but for those that are `other`.
-fn runs(out: &mut Out, other: u32, of: impl Fn(u32) -> u32) {
+/// What the characters a font's scripts are written with are, by runs, but for those that are
+/// `other`.
+fn runs(out: &mut Out, own: &Own, other: u32, of: impl Fn(u32) -> u32) {
     let mut runs: Vec<[u32; 3]> = Vec::new();
     for c in 0..0x110000 {
-        let value = of(c);
+        let value = if own.writes(c) { of(c) } else { other };
         match runs.last_mut() {
             _ if value == other => {}
             Some([_, last, v]) if *last + 1 == c && *v == value => *last = c,
@@ -398,7 +402,10 @@ fn table(name: &str) -> Vec<(u32, u32)> {
                 let pair = move |p: &(u16, u16)| (high | (p.0 as u32) << 16 | p.1 as u32, script);
                 pairs.iter().map(pair).collect::<Vec<_>>()
             };
-            CONSTRAINTS.iter().flat_map(of).collect()
+            let deva = u32::from_be_bytes(*b"Deva");
+            // Only before a third: the step looks at that.
+            let ra = [(0x930 << 16 | 0x94D, deva)];
+            CONSTRAINTS.iter().flat_map(of).chain(ra).collect()
         }
         "EARLY_MARKS" => EARLY.map(|c| (c, 0)).into(),
         "THAI_MOVED" => {
@@ -476,14 +483,14 @@ impl Linked {
         self.steps.iter().position(|s| s.0 == name).unwrap() as u32 + 1
     }
 
-    pub fn write(&self, out: &mut Out, styles: &[Style]) {
+    pub fn write(&self, out: &mut Out, styles: &[Style], own: &Own) {
         let [classes, automata, tables] = &self.used;
         out.num(classes.1.len() as u32);
         for number in &classes.1 {
             match CLASSES[*number as usize] {
-                "SYLLABIC_LETTERS" => runs(out, NO_POSITION << 8, syllabic_category),
-                "UNIVERSAL_LETTERS" => runs(out, 0, universal_category),
-                _ => runs(out, 0, |c| is_in_word(c) as u32),
+                "SYLLABIC_LETTERS" => runs(out, own, NO_POSITION << 8, syllabic_category),
+                "UNIVERSAL_LETTERS" => runs(out, own, 0, universal_category),
+                _ => runs(out, own, 0, |c| is_in_word(c) as u32),
             }
         }
         out.num(automata.1.len() as u32);
@@ -565,7 +572,7 @@ mod tests {
         for script in scripts::all() {
             for vertical in [false, true] {
                 let style = script.style(None, vertical);
-                Linked::new(&[style]).write(&mut Out::default(), &[style]);
+                Linked::new(&[style]).write(&mut Out::default(), &[style], &Own::all());
             }
         }
     }

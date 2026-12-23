@@ -887,6 +887,32 @@ pub fn repository(path: &str) -> String {
     format!("{}/../../../../{path}", env!("CARGO_MANIFEST_DIR"))
 }
 
+/// Every font of the repository.
+const FONTS: &[&str] = &[
+    "amiri-1.002/Amiri-Regular.ttf",
+    "dancing-script-3.000/DancingScript-Regular.otf",
+    "dot-gothic-16/DotGothic16-Regular.ttf",
+    "font-awesome-free-6.7.2/fa-solid-900.ttf",
+    "fredoka-issue-216/Fredoka-Regular.ttf",
+    "inter-v4.1/Inter-Regular.ttf",
+    "noto-sans-cjk-2.004/NotoSansCJKjp-Regular.otf",
+    "noto-sans-cjk-showcase-v0/NotoSansCJKjp-Showcase.otf",
+    "noto-sans-devanagari/NotoSansDevanagari.ttf",
+    "source-serif-4.005/SourceSerif4-Regular.ttf",
+];
+
+/// The fonts `GLYPH_VM_FONTS` lists, or else those of the repository, so that a run without a list
+/// checks something; and whether there is a list.
+pub fn listed_fonts() -> (Vec<String>, bool) {
+    match env::var("GLYPH_VM_FONTS") {
+        Ok(paths) => (paths.split(':').map(String::from).collect(), true),
+        Err(_) => {
+            let path = |name: &&str| repository(&format!("benches/fixtures/fonts/{name}"));
+            (FONTS.iter().map(path).collect(), false)
+        }
+    }
+}
+
 /// The committed shaping cases of a font, in every cluster level and split at every boundary.
 pub fn corpus(name: &str) -> Vec<Request> {
     let path = repository(&format!("benches/fixtures/shaping/{name}/cases.json"));
@@ -926,12 +952,20 @@ pub const PROGRAM_OPTIONS: vm::compiler::Options = vm::compiler::Options {
     extents: true,
     vertical: true,
     variations: false,
+    every_script: true,
 };
 
 /// Compiles a font to a shaping program.
-/// `aat` is where they are compared.
 pub fn load_program(font: &FontRef) -> Result<vm::program::Program, String> {
-    let bytes = vm::compiler::program::compile(font, PROGRAM_OPTIONS).map_err(|e| e.to_string())?;
+    load_with(font, true)
+}
+
+pub fn load_with(font: &FontRef, every_script: bool) -> Result<vm::program::Program, String> {
+    let options = vm::compiler::Options {
+        every_script,
+        ..PROGRAM_OPTIONS
+    };
+    let bytes = vm::compiler::program::compile(font, options).map_err(|e| e.to_string())?;
     vm::program::Program::new(&bytes).map_err(|e| e.to_string())
 }
 

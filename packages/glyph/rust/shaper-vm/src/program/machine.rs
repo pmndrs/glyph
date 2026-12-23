@@ -11,10 +11,11 @@ use super::unicode::*;
 use super::wire::*;
 use super::Error;
 
-/// Glyphs a rule can match, its first included.
-const LONGEST: usize = 64;
 const ANY: u32 = u32::MAX;
 const NOWHERE: (usize, usize) = (usize::MAX, 0);
+
+/// Rules nested deeper run nothing.
+const DEEPEST: u32 = 64;
 
 struct Machine<'a> {
     program: &'a Program,
@@ -33,6 +34,8 @@ struct Machine<'a> {
     /// Whether the running operation stays in the syllable it starts in, and that syllable.
     per_syllable: bool,
     within: u32,
+    /// How many rules the running operation is nested in.
+    depth: u32,
     /// Where a rule found its input.
     places: [u32; LONGEST],
     /// What failed rules at the current glyph looked at, where marking it once says the same as
@@ -272,6 +275,7 @@ impl<'a> Machine<'a> {
             is_random: false,
             per_syllable: false,
             within: 0,
+            depth: 0,
             places: [0; LONGEST],
             looked: NOWHERE,
             base: (None, 0),
@@ -930,7 +934,12 @@ impl<'a> Machine<'a> {
                 self.within = self.run.side[self.run.read] & 255;
             }
             self.run.spend(1);
-            let applied = self.run.work != 0 && self.apply(&op);
+            let applied = self.depth < DEEPEST && self.run.work != 0 && {
+                self.depth += 1;
+                let applied = self.apply(&op);
+                self.depth -= 1;
+                applied
+            };
             self.skip = skip;
             let mut grown = self.run.len() as isize - length as isize;
             if !applied || grown == 0 {

@@ -35,6 +35,9 @@ const MACHINE: &[(&str, i64)] = &[
     ("LIGATED", bits::LIGATED as i64),
     ("MULTIPLIED", bits::MULTIPLIED as i64),
     ("WHOLE", WHOLE as i64),
+    ("OR", OR as i64),
+    ("LEAST", MIN as i64),
+    ("WITHOUT", WITHOUT as i64),
     ("KEEPS_CLUSTERS", KEEPS_CLUSTERS as i64),
     ("NO_DOTTED_CIRCLE", bits::NO_DOTTED_CIRCLE as i64),
 ];
@@ -628,7 +631,8 @@ impl Code<'_> {
                 (b'n', Some(argument)) => feature(argument),
                 (b'v', Some(argument)) => self.operand(argument),
                 (b'v', None) if name == "would" => immediate(-1),
-                (b'a' | b'c' | b'l', Some(Expr::Number(number))) => *number as u32,
+                (b'f', Some(Expr::Name(name))) => field(name),
+                (b'a' | b'c' | b'l' | b'o', Some(Expr::Number(number))) => *number as u32,
                 (_, argument) => panic!("{name} of {argument:?}"),
             });
         words.collect()
@@ -668,6 +672,7 @@ impl Code<'_> {
                     "advance" => ADVANCE_OF,
                     "around" => AROUND,
                     "properties" => PROPERTIES,
+                    "paired" => PAIRED,
                     name => panic!("no function {name}"),
                 };
                 let mut words = vec![op, to];
@@ -807,6 +812,7 @@ impl Code<'_> {
             "classify" => CLASSIFY,
             "select" => SELECT,
             "forget" => FORGET,
+            "each" => EACH,
             name => panic!("no function {name}"),
         };
         let operands = self.operands(SHAPES[op as usize], name, arguments);

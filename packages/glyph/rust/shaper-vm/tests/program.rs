@@ -637,17 +637,16 @@ fn rules_that_fail_mark_what_they_saw() {
     assert!(tally.first.is_none(), "{}", tally.first.unwrap());
 }
 
-/// Shapes `GLYPH_VM_FONTS`, printing which fonts and scripts are refused. Fonts with Apple's
-/// tables are compared without them, as the reference here is built, and listed apart: `aat`
-/// compares them with those.
+/// Shapes `GLYPH_VM_FONTS`, or the fonts of the repository, printing which fonts and scripts are
+/// refused, and failing if one should not be. Fonts with Apple's tables are compared without them,
+/// as the reference here is built, and listed apart: `aat` compares them with those.
 #[test]
 fn other_fonts() {
-    let Ok(paths) = env::var("GLYPH_VM_FONTS") else {
-        return;
-    };
-    let mut failed = 0;
+    let (paths, is_list) = listed_fonts();
+    let most = if is_list { 6_000 } else { 600 };
+    let (mut failed, mut unexpected) = (0, 0);
     let (mut cases, mut all_refused) = (0, Refused::new());
-    for path in paths.split(':') {
+    for path in &paths {
         let name = path.rsplit('/').next().unwrap();
         let mut data = fs::read(path).unwrap();
         // Tables to leave out, so that scripts a font covers without listing them are tried too.
@@ -659,7 +658,7 @@ fn other_fonts() {
         match fuzz_program(
             &data,
             number("GLYPH_VM_SEED", 1),
-            number("GLYPH_VM_CASES", 6_000) as usize,
+            number("GLYPH_VM_CASES", most) as usize,
             &[],
         ) {
             Ok((tally, refused)) => {
@@ -681,9 +680,16 @@ fn other_fonts() {
                     }
                 }
             }
-            Err(reason) => println!("{name}: REFUSED {reason}"),
+            Err(reason) => {
+                println!("{name}: REFUSED {reason}");
+                unexpected += !(is_list && may_refuse(&reason)) as usize;
+            }
         }
     }
     println!("all fonts: {cases} cases, refused {all_refused:?}");
-    assert_eq!(failed, 0);
+    assert_eq!(
+        (failed, unexpected),
+        (0, 0),
+        "fonts that differ, or are refused"
+    );
 }
