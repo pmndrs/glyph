@@ -187,13 +187,17 @@ fn spaces(program: &Program, run: &mut Run, horizontal: bool) {
 fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) -> Result<(), Error> {
     let tracking = program.tracking[!horizontal as usize];
     if tracking != 0 {
-        for (i, (glyph, position)) in run.glyphs.iter().zip(&mut run.positions).enumerate() {
-            if i == 0 || glyph.props & CONTINUES == 0 {
+        for i in 0..run.glyphs.len() {
+            if i == 0 || run.glyphs[i].props & CONTINUES == 0 {
+                let position = &mut run.positions[i];
                 *(if horizontal {
                     &mut position.x_advance
                 } else {
                     &mut position.y_advance
                 }) += tracking;
+            } else {
+                // Where text starts with a sign that moved before its letter, the sign has it too.
+                run.unsafe_to_break(i - 1, i + 1);
             }
         }
     }

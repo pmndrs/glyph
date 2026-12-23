@@ -41,7 +41,7 @@ pub enum Error {
     Malformed,
     /// The text takes more work than any that ends would.
     Endless,
-    /// The text becomes more glyphs than a run may have: 64 for each unit, but at least 65,536 and
+    /// The text becomes more glyphs than a run may have: 64 for each unit, but at least 98,304 and
     /// at most 1,048,576.
     TooLong,
     /// The plan was made for a position where other features apply.
