@@ -524,10 +524,11 @@ export async function verifyTour(tour: TourUnderTest): Promise<TourReport> {
     new Frame(await tour.capture(seconds), layout.width, layout.height);
   const frame = await capture(0);
 
-  // The same time drawn twice is the same frame: nothing animates on its own clock.
+  // The same time drawn twice is the same frame: nothing animates on its own clock. One step of a channel is blending
+  // that rounds differently, as PixiJS on WebGL2 does in one pixel of its first frames.
   const again = await capture(0);
   expect(
-    frame.pixels.every((value, at) => value === again.pixels[at]),
+    frame.pixels.every((value, at) => Math.abs(value - (again.pixels[at] ?? Number.NaN)) <= 1),
     'tour',
     'two frames of one time differ',
   );

@@ -61,7 +61,7 @@ the Three tours render without an output transform and their text material appli
 `vite.ts` ships the font licenses, and `scripts/run-live-check.mts` builds a tour and runs its probe once per page.
 
 `verifyTour(tour)` asks a tour for a text by key (with the canvas position of its paragraph box) and for one opaque RGBA
-frame per requested time at one pixel per layout unit. It requires two frames of one time to be identical, nothing drawn
+frame per requested time at one pixel per layout unit. It requires two frames of one time to be identical within one step of a channel, nothing drawn
 outside the panels, and every plain text's drawn ink box within 2 px of `measure().inkBounds` (grown by the style's
 outline and shadow). Per panel it then checks: equal ink coverage across the three formats (under 1.1x), justified
 lines ending at the margin, an empty column gutter, nothing drawn below a fixed-height box, the outline and shadow
