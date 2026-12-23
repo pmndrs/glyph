@@ -69,12 +69,15 @@ impl Out {
             last = v;
         }
     }
-    /// Fractions: a mark, and then whole numbers, or the bits of those that are not all whole.
+    /// Fractions: whole numbers after their length, or zero and the bits of those that are not all
+    /// whole.
     pub fn fractions(&mut self, values: impl Iterator<Item = f32> + Clone) {
         let is_whole = |v: f32| v == v as i32 as f32;
         if values.clone().all(is_whole) {
-            self.num(1);
-            values.for_each(|v| self.signed(v as i32));
+            let mut wholes = Self::default();
+            values.for_each(|v| wholes.signed(v as i32));
+            self.num(wholes.0.len() as u32);
+            self.0.append(&mut wholes.0);
         } else {
             self.num(0);
             values.for_each(|v| self.0.extend(v.to_bits().to_le_bytes()));

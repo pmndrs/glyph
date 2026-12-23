@@ -80,7 +80,7 @@ impl<'a> Reader<'a> {
         }
         to.reserve(n);
         for _ in 0..n {
-            let value = self.num();
+            let value = self.small();
             last = match shape {
                 Shape::Plain => value,
                 Shape::Ascending => {
@@ -201,22 +201,29 @@ impl<'a> Reader<'a> {
     pub fn lane(&mut self, n: usize) -> Vec<i32> {
         self.deltas(n).into_iter().map(|v| v as i32).collect()
     }
-    /// Fractions: a mark, and then whole numbers, or the bits of those that are not all whole.
-    pub fn fractions(&mut self, n: usize) -> Option<Vec<f32>> {
-        if self.num() != 0 {
-            return Some(self.wholes(n));
+    /// A number, most of which take one byte.
+    #[inline(always)]
+    pub fn small(&mut self) -> u32 {
+        match self.bytes.split_first() {
+            Some((byte, rest)) if *byte < 128 => {
+                self.bytes = rest;
+                *byte as u32
+            }
+            _ => self.num(),
         }
-        let (bits, rest) = self.bytes.split_at_checked(n.checked_mul(4)?)?;
-        self.bytes = rest;
-        let bits = bits.chunks_exact(4);
-        let fraction = |b: &[u8]| f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-        Some(bits.map(fraction).collect())
     }
-    fn wholes(&mut self, n: usize) -> Vec<f32> {
-        let plain = self.all(n).into_iter();
-        plain
-            .map(|v| ((v >> 1) as i32 ^ -((v & 1) as i32)) as f32)
-            .collect()
+    /// Fractions: the length of whole numbers, or zero and the bits of those that are not all
+    /// whole. The first is whether they are whole.
+    pub fn fractions(&mut self, n: usize) -> Option<(bool, Self)> {
+        let length = self.num() as usize;
+        let size = if length == 0 {
+            n.checked_mul(4)?
+        } else {
+            length
+        };
+        let (column, rest) = self.bytes.split_at_checked(size)?;
+        self.bytes = rest;
+        Some((length != 0, Self::new(column)))
     }
     /// Runs of characters: starts as gaps from the end before, lengths, and values.
     #[inline(never)]
@@ -451,7 +458,7 @@ impl Program {
         };
         // Some fonts have their default where numbers vary already.
         let position = program.design.places(&[]);
-        let walked = position.and_then(|position| program.walk(&position));
+        let walked = position.and_then(|position| program.walk(&position, true));
         walked.map(|()| program).ok_or(Error::Malformed)
     }
 
