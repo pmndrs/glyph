@@ -139,8 +139,10 @@ export function createUseFont<Handle>({
 
   function useFont(input: FontFaceSource, config: DefaultHookFontConfig = {}): Font<RasterFormatMetadata> {
     const resource = fontFaceResource(useSelectedFonts(), input, config);
-    resource.markPendingMount();
-    if (resource.status !== 'fulfilled') suspend(loadFontResource, resource.suspenseKey);
+    if (resource.status !== 'fulfilled') {
+      resource.markPendingMount();
+      suspend(loadFontResource, resource.suspenseKey);
+    }
     const store = useMemo(() => createMountedFontStore(resource), [resource]);
     useHold(store.retain);
     return useSyncExternalStore(neverChanges, store.getSnapshot, store.getSnapshot);
@@ -235,7 +237,7 @@ export function createUseFont<Handle>({
         return status;
       },
       markPendingMount(): void {
-        if (!retention.held && status !== 'rejected') pendingMount = true;
+        if (status !== 'rejected') pendingMount = true;
       },
       pinPreload(): void {
         preloadPinned = true;
@@ -272,6 +274,8 @@ interface MountedFontStore {
  * it holds, and the last release returns the lease and then the resource.
  */
 function createMountedFontStore(resource: FontFaceResource): MountedFontStore {
+  // The commit can come after the last mounted user has left.
+  resource.markPendingMount();
   const source = resource.fonts.peek(resource.face);
   let mounted: Font<RasterFormatMetadata> | undefined;
   let releaseResource: (() => void) | undefined;

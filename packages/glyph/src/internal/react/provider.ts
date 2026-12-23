@@ -47,12 +47,15 @@ export function withProviderBoundaries(
 export interface ProviderFontFaces {
   readonly byName: ReadonlyMap<string, FontFace>;
   readonly disposed: boolean;
+  /** Keeps the faces for a provider that has rendered with them and not committed yet. */
+  readonly expectMount: () => void;
   readonly retain: () => () => void;
 }
 
 const noProviderFontFaces: ProviderFontFaces = {
   byName: emptyFontFaces,
   disposed: false,
+  expectMount: () => undefined,
   retain: () => () => undefined,
 };
 // A render React abandons before it commits never retains its faces; the table's collection disposes them.
@@ -66,16 +69,21 @@ const providerFontFaceFinalizer = new FinalizationRegistry<readonly FontFace[]>(
  */
 export type DeclaredFontFaces = WeakMap<ProviderFontFaceTable, ProviderFontFaces>;
 
-/** One declaration per table object, so StrictMode's second render and a remount reuse the faces. */
+/**
+ * One declaration per table object, so StrictMode's second render and a remount reuse the faces. Called once per mounting
+ * provider, which retains them when it commits.
+ */
 export function providerFontFaces(
   declared: DeclaredFontFaces,
   table: ProviderFontFaceTable | undefined,
 ): ProviderFontFaces {
   if (table === undefined) return noProviderFontFaces;
-  const existing = declared.get(table);
-  if (existing !== undefined && !existing.disposed) return existing;
-  const resource = declareFontFaces(table);
-  declared.set(table, resource);
+  let resource = declared.get(table);
+  if (resource === undefined || resource.disposed) {
+    resource = declareFontFaces(table);
+    declared.set(table, resource);
+  }
+  resource.expectMount();
   return resource;
 }
 
@@ -93,6 +101,7 @@ function declareFontFaces(table: ProviderFontFaceTable): ProviderFontFaces {
     get disposed(): boolean {
       return disposed;
     },
+    expectMount: () => retention.expectMount(),
     retain(): () => void {
       if (disposed) throw new Error('GlyphProvider cannot retain disposed fontFaces');
       return retention.retain();
