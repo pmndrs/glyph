@@ -2,7 +2,7 @@
 //! program has numbers only for those a list can come to, and only sums that can come of them.
 
 use super::{Action, Edge, Machine, Map, Push, Term, DELETED};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 /// Remembered places that are followed one by one, from the last. Any glyph is taken to be at those
@@ -67,6 +67,8 @@ struct Remembered<'a, C, L> {
     needs_any: bool,
     maps: &'a mut Vec<Map>,
     sums: &'a mut Map,
+    /// By edge and term: what can be where a sum is written, and the glyphs it can stand for.
+    wholes: BTreeMap<(usize, usize), (Bits, BTreeSet<u16>)>,
 }
 
 /// Fills in what a ligature machine adds up. `component` is what a glyph adds in a map, by the
@@ -93,9 +95,21 @@ pub(super) fn fill(
         needs_any: false,
         maps: &mut all_maps,
         sums: &mut sums,
+        wholes: BTreeMap::new(),
     };
     remembered.follow(machine);
-    (machine.maps, machine.sums) = (all_maps, sums);
+    let wholes = std::mem::take(&mut remembered.wholes).into_values();
+    let mut wholes: Vec<_> = wholes
+        .map(|(places, wholes)| {
+            let places = places
+                .iter()
+                .flat_map(|symbol| remembered.glyphs_of(symbol));
+            (places.collect(), wholes)
+        })
+        .collect();
+    wholes.sort_unstable();
+    wholes.dedup();
+    (machine.maps, machine.sums, machine.wholes) = (all_maps, sums, wholes);
 }
 
 fn add(to: &mut Places, from: &Places) -> bool {
@@ -119,7 +133,7 @@ where
         });
         let count = lengths.max().unwrap_or(0).min(FOLLOWED);
         // Columns with the same edge are taken together.
-        let rows: Vec<Vec<(&Edge, Bits)>> = machine
+        let rows: Vec<Vec<(usize, &Edge, Bits)>> = machine
             .table
             .iter()
             .map(|row| {
@@ -129,14 +143,15 @@ where
                 }
                 let mut edges: Vec<_> = edges.into_iter().collect();
                 edges.sort_unstable_by_key(|edge| edge.0);
-                let edges = edges.into_iter().map(|(i, bits)| (&machine.edges[i], bits));
-                edges.filter(|(edge, _)| !edge.halts).collect()
+                let edges = edges
+                    .into_iter()
+                    .map(|(i, bits)| (i, &machine.edges[i], bits));
+                edges.filter(|(_, edge, _)| !edge.halts).collect()
             })
             .collect();
-        for (edge, columns) in rows.iter().flatten() {
+        for (_, edge, columns) in rows.iter().flatten() {
             if edge.actions.contains(&Action::Push(Push::Once)) {
                 self.any.add(columns);
-                self.any.insert(self.glyphs.len() + DELETED as usize);
             }
         }
         // By state, and whether the last place can be that of the glyph it reads.
@@ -151,25 +166,22 @@ where
                 is_waiting[0] = true;
             }
             let any = self.any.clone();
-            for (edge, columns) in &rows[state] {
+            for (number, edge, columns) in &rows[state] {
                 let pushes = edge.actions.contains(&Action::Push(Push::Once));
                 let mut now = places.clone();
                 if pushes && count != 0 {
-                    // A glyph that a sum took away still has its class.
-                    let mut read = columns.clone();
-                    read.insert(self.glyphs.len() + DELETED as usize);
-                    now.insert(0, read.clone());
+                    now.insert(0, columns.clone());
                     now.truncate(count);
                     if is_here {
                         let mut same = places.clone();
-                        same[0] = read;
+                        same[0] = columns.clone();
                         add(&mut now, &same);
                     }
                 }
                 let mut after = now.clone();
                 for action in &edge.actions {
                     if let Action::Fold(terms, _) = action {
-                        self.fold(terms, &now, &mut after);
+                        self.fold(*number, terms, &now, &mut after);
                     }
                 }
                 let next = &mut states[edge.next];
@@ -186,7 +198,7 @@ where
     }
 
     /// Adds up all that a list can, and adds what can be remembered after it.
-    fn fold(&mut self, terms: &[Term], places: &Places, after: &mut Places) {
+    fn fold(&mut self, edge: usize, terms: &[Term], places: &Places, after: &mut Places) {
         // Sums are numbers of sixteen bits, which wrap.
         let mut sums = Bits::default();
         sums.insert(0);
@@ -220,6 +232,13 @@ where
                 }
             }
             self.any.add(&whole);
+            let of = self.wholes.entry((edge, i)).or_default();
+            of.0.add(&place);
+            of.1.extend(
+                whole
+                    .iter()
+                    .map(|symbol| (symbol - self.glyphs.len()) as u16),
+            );
             let mut left = vec![whole];
             left.extend(places.iter().skip(i + 1).cloned());
             left.resize(places.len(), beyond.clone());
@@ -227,20 +246,19 @@ where
         }
     }
 
+    /// The glyphs of a column, or one; none for the place of any.
+    fn glyphs_of(&self, symbol: usize) -> impl Iterator<Item = u16> + '_ {
+        let column = self.glyphs.get(symbol).into_iter().flatten().copied();
+        let one = symbol.checked_sub(self.glyphs.len());
+        column.chain(one.and_then(|glyph| u16::try_from(glyph).ok()))
+    }
+
     fn numbers(&mut self, map: usize, symbol: usize) -> Rc<Vec<u16>> {
         if let Some(numbers) = self.numbers.get(&(map, symbol)) {
             return numbers.clone();
         }
-        let one;
-        let glyphs = match symbol.checked_sub(self.glyphs.len()) {
-            None => &self.glyphs[symbol],
-            Some(glyph) => {
-                one = vec![glyph as u16];
-                &one
-            }
-        };
-        let number = |glyph: &u16| Some((*glyph, (self.component)(map, *glyph)?));
-        let of: Vec<_> = glyphs.iter().filter_map(number).collect();
+        let number = |glyph: u16| Some((glyph, (self.component)(map, glyph)?));
+        let of: Vec<_> = self.glyphs_of(symbol).filter_map(number).collect();
         let mut all: Vec<_> = of.iter().map(|of| of.1).collect();
         self.maps[map].extend(of);
         all.sort_unstable();

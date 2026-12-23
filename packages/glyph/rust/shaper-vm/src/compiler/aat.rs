@@ -133,6 +133,8 @@ pub struct Machine {
     pub points: Vec<Points>,
     /// Glyphs by sum.
     pub sums: Map,
+    /// Glyphs whose place a sum can take, and what it can stand for there.
+    pub wholes: Vec<(BTreeSet<u16>, BTreeSet<u16>)>,
     /// Cells of the table in the font that can be reached, before merging.
     pub cells: usize,
     /// The reference leaves it out for text without any of these, if they can be listed.

@@ -108,8 +108,10 @@ A separate simulation of the tables, outside the compiler and the VM, looked for
 | TestMORXFourteen   | State 1 stays and turns the range until A reaches the place read; without A before E it never does | E after 1 step, BE after 2, BCE after 3 | AE, ABCDE |
 
 Machines that keep changing the text stay an error, and HarfBuzz can answer there: in 14 of 5,568 texts of TestMORXFourteen
-(seeds 1 to 8, 600 cases, a build of `3c67a6be7` with the uncommitted box steps), such as "AEAB". Whether its answer
-then depends on an odd or even limit is not known yet.
+(seeds 1 to 8, 600 cases, a build of `3c67a6be7` with the uncommitted box steps), such as "AEAB". HarfBuzz has
+no real answer there. The checks agent built it with allowances of 524,289 and 524,291 in place of 524,288: for "AEAB",
+"AEAD", "AE E" and "AE D" the buffer fails, and holds the two glyphs in the other order. "E" gives the same glyph with
+each of seven allowances.
 
 HarfBuzz's own suite takes any result (`*`) for ABCDE in the first font and for one long text in the second.
 
@@ -126,6 +128,34 @@ The compiler follows these. Each was found by a difference in a font or in made 
 - Once its allowance is used up, HarfBuzz inserts nothing more. A machine that it leaves out of a text does not end that.
 - The sum of a ligature list goes on after a ligature was stored, and wraps at sixteen bits.
 - `ltag` names languages by prefix, and a setting without a name counts for text without a language.
+
+## Boxes of glyphs that Apple's tables make
+
+Marks without anything that places them are placed by the boxes of glyphs. A program keeps those of glyphs that text can
+come to. `Passes::becomes` says what Apple's tables make of glyphs, and `Machine::wholes` which glyphs' places a ligature
+can take, and which ligature.
+
+`MADE_BOXED=1` did not test this at first. The made tables gave only glyphs of the eight letters of the texts, and those
+have characters, so their boxes are kept anyway. 1,200 fonts of the agent of `spike/shaper-vm-boxes` and the first runs
+here say nothing for that reason. Four mistakes were planted in a copy, and none was noticed. The tables now also use six
+glyphs without a character, and can start a ligature at a deleted glyph, so seeds make other tables than before.
+
+Fonts that differ, of 300 from seed 8000 with `mort` off, 33 of them refused:
+
+| Planted mistake                                        | Differ | Caught by                                         |
+| ------------------------------------------------------ | ------ | ------------------------------------------------- |
+| None                                                   | 0      |                                                   |
+| Glyphs that are put in left out                        | 17     | made tables                                       |
+| All ligatures left out                                 | 4      | made tables                                       |
+| Ligatures at a place that can hold the accent left out | 4      | made tables                                       |
+| Ligatures at the place of a deleted glyph left out     | 0      | `a_mark_is_placed_on_what_a_deleted_glyph_became` |
+
+The last needs a text that starts with a deleted glyph: marks look past hidden glyphs, so elsewhere they go to the glyph
+before it. Two forms of that test passed with the mistake in place, and were wrong: in one the font had no vertical
+tables, which keeps all boxes, and in one the letter before was the base.
+
+The same runs found one fault that has nothing to do with boxes (seed 8138): a machine that HarfBuzz leaves out was taken
+to have acted, because it put in no glyphs at all. The machines after it then went on where they should have stayed.
 
 ## Dropped
 

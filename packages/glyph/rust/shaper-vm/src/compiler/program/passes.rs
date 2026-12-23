@@ -98,6 +98,46 @@ impl Passes {
         last
     }
 
+    /// What records can come to with the glyphs of each set, and those that come up beside any.
+    pub fn becomes(&self) -> Vec<(Set, Vec<u16>)> {
+        let mut all = Vec::new();
+        // Those of deleted glyphs too, as any glyph may have been deleted.
+        let mut anywhere = Vec::new();
+        let mut follow = |map: &Map, anywhere: &mut Vec<u16>| {
+            all.extend(map.iter().map(|(from, to)| (Set::of([*from]), vec![*to])));
+            anywhere.extend(map.get(&DELETED));
+        };
+        let mut sums = Vec::new();
+        for (_, pass) in self.rewriting() {
+            let machine = &pass.rewrite;
+            let mut maps = BTreeSet::new();
+            for action in machine.edges.iter().flat_map(|edge| &edge.actions) {
+                match action {
+                    Action::Replace(_, map) => {
+                        maps.insert(*map);
+                    }
+                    Action::Insert(_, _, glyphs) => anywhere.extend(glyphs),
+                    _ => {}
+                }
+            }
+            for map in maps {
+                follow(&machine.maps[map], &mut anywhere);
+            }
+            for (places, wholes) in &machine.wholes {
+                if places.contains(&DELETED) {
+                    anywhere.extend(wholes);
+                }
+                let places = places.iter().copied().filter(|glyph| *glyph < self.glyphs);
+                sums.push((Set::of(places), wholes.iter().copied().collect()));
+            }
+        }
+        all.extend(sums);
+        all.push((Set::of(0..self.glyphs), anywhere));
+        all.iter_mut()
+            .for_each(|(_, to)| to.retain(|g| *g < self.glyphs));
+        all
+    }
+
     fn placing(&self) -> impl Iterator<Item = &aat::Placement> {
         self.placements.iter().filter(|p| !p.starts.is_empty())
     }
