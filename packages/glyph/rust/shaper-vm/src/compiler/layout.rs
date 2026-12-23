@@ -4,6 +4,7 @@ use super::lookups::{Anchors, LookupSource};
 use super::out::{push_d, Out};
 use super::variations::Deltas;
 use super::{OrRefuse, Result};
+use crate::format::NEVER;
 use read_fonts::tables::gpos::Gpos;
 use read_fonts::tables::gsub::Gsub;
 use read_fonts::tables::layout::{
@@ -24,7 +25,6 @@ pub(super) struct Table<'a> {
 }
 
 /// Offsets of a conditions blob that never holds.
-const NEVER: u16 = 0xFFFF;
 
 impl<'a> Table<'a> {
     pub fn gsub(t: &Gsub<'a>, variations: bool) -> Self {

@@ -95,6 +95,9 @@ pub const OP_MARK_MARK: u16 = 14;
 /// As above; bases d points at ligature offsets d…, each `components anchors…`.
 pub const OP_MARK_LIG: u16 = 15;
 
+/// Condition count of a feature variation that never applies.
+pub const NEVER: u16 = 0xFFFF;
+
 /// Context matching modes.
 pub const MODE_GLYPH: u16 = 0;
 pub const MODE_CLASS: u16 = 1;
@@ -106,6 +109,9 @@ pub const V_YP: u16 = 2;
 pub const V_XA: u16 = 4;
 pub const V_YA: u16 = 8;
 pub const V_VAR: u16 = 0xF0;
+
+/// Marks a delta row whose deltas take two words.
+pub const ROW_WIDE: u16 = 0x8000;
 
 /// Legacy kern subtable flags and kinds.
 pub const KERN_HORIZONTAL: u16 = 1;

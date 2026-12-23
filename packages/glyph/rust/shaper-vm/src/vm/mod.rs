@@ -26,6 +26,8 @@ pub mod buffer;
 pub mod common;
 pub mod face;
 pub(crate) mod font_funcs;
+#[cfg(feature = "variations")]
+pub mod instance;
 mod kerning;
 mod machine_cursor;
 mod ot;

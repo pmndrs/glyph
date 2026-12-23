@@ -94,7 +94,8 @@ pub fn compile_with_sizes(font: &FontRef, options: Options) -> Result<(Vec<u16>,
         .ok()
         .filter(|_| !blocklist::is_gdef_blocklisted(len(b"GDEF"), len(b"GSUB"), len(b"GPOS")));
 
-    let mut deltas = variations::Deltas::new(gdef.as_ref(), options.variations);
+    let store = gdef.as_ref().and_then(|gdef| gdef.item_var_store()?.ok());
+    let mut deltas = variations::Deltas::new(store, options.variations);
     let mut flags = 0;
 
     let metrics = metrics::Basics::new(font);
@@ -134,8 +135,8 @@ pub fn compile_with_sizes(font: &FontRef, options: Options) -> Result<(Vec<u16>,
     }
     measure(&out, "extents and vertical");
     if options.variations {
-        sections[S_VAR] = deltas.write(&mut out)?;
-        sections[S_HVAR] = variations::advances(&mut out, font, metrics.num_glyphs)?;
+        sections[S_HVAR] = deltas.advances(&mut out, font, metrics.num_glyphs)?;
+        sections[S_VAR] = deltas.write(&mut out, font)?;
     }
     measure(&out, "variations");
 

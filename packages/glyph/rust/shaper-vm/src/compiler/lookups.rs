@@ -79,10 +79,10 @@ struct Subtable {
     words: Vec<u16>,
 }
 
-struct Compiler<'c> {
+struct Compiler<'c, 'd> {
     out: &'c mut Out,
     anchors: &'c mut Anchors,
-    deltas: &'c mut Deltas,
+    deltas: &'c mut Deltas<'d>,
     nested: BTreeSet<u16>,
 }
 
@@ -448,7 +448,7 @@ macro_rules! chain_rules {
 type Coverages<'a> = ArrayOfOffsets<'a, CoverageTable<'a>>;
 type Anchor<'a> = Option<std::result::Result<AnchorTable<'a>, ReadError>>;
 
-impl Compiler<'_> {
+impl Compiler<'_, '_> {
     fn with_map(&mut self, mut words: Vec<u16>, map: &Map) -> Result<Vec<u16>> {
         push_d(&mut words, self.out.map(map)?);
         Ok(words)

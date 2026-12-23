@@ -86,6 +86,37 @@ fn decode(units: &[u16], first: usize) -> Vec<(char, u32)> {
 }
 
 pub fn harfrust(shaper: &harfrust::Shaper, r: &Request) -> Shaped {
+    harfrust_with(shaper, r, None)
+}
+
+/// Glyph boxes a host supplies to both shapers, in the engine's layout.
+#[derive(Clone, Copy)]
+pub struct Boxes<'a>(pub &'a [u8], pub &'a [u8]);
+
+impl harfrust::font::FontFuncs for Boxes<'_> {
+    fn extents(
+        &mut self,
+        _: &harfrust::font::BuiltinFontFuncs,
+        glyph: read_fonts::types::GlyphId,
+    ) -> Option<harfrust::GlyphExtents> {
+        let glyph = glyph.to_u32() as usize;
+        if self.1.get(glyph / 8)? >> (glyph % 8) & 1 == 0 {
+            return None;
+        }
+        let side = |i: usize| {
+            let at = glyph * 8 + i * 2;
+            i16::from_le_bytes([self.0[at], self.0[at + 1]]) as i32
+        };
+        Some(harfrust::GlyphExtents {
+            x_bearing: side(0),
+            y_bearing: side(3),
+            width: side(2) - side(0),
+            height: side(1) - side(3),
+        })
+    }
+}
+
+pub fn harfrust_with(shaper: &harfrust::Shaper, r: &Request, boxes: Option<Boxes>) -> Shaped {
     use harfrust::{BufferClusterLevel as Level, Direction};
     let direction = [
         Direction::LeftToRight,
@@ -137,6 +168,11 @@ pub fn harfrust(shaper: &harfrust::Shaper, r: &Request) -> Shaped {
     let options = harfrust::ShapeOptions::new()
         .plan(Some(&plan))
         .features(&features);
+    let mut boxes = boxes;
+    let options = match &mut boxes {
+        Some(boxes) => options.font_funcs(Some(boxes)),
+        None => options,
+    };
     let out = shaper.shape(buffer, options);
     let glyphs = out.glyph_infos().iter().zip(out.glyph_positions());
     Shaped {
@@ -500,15 +536,128 @@ pub fn fuzz(
     let shaper_data = harfrust::ShaperData::new(&font);
     let mut inventory = Inventory::new(&font);
     inventory.vertical = options.vertical;
+    run(&inventory, seed, cases, extra, |r, buffer, gap| {
+        let shaper = shaper_data.shaper(&font).build();
+        (
+            harfrust(&shaper, r),
+            compiled(&compiled_font, buffer, r, gap),
+        )
+    })
+}
+
+/// Shapes a variable font at seeded instances, both shapers reading the same glyph boxes. `None`
+/// for a font that does not vary.
+#[cfg(feature = "variations")]
+pub fn fuzz_instances(
+    data: &[u8],
+    index: u32,
+    seed: u64,
+    cases: usize,
+) -> Result<Option<Tally>, String> {
+    use read_fonts::types::{F2Dot14, Fixed, GlyphId};
+    let font = FontRef::from_index(data, index).map_err(|e| e.to_string())?;
+    let Ok(fvar) = font.fvar() else {
+        return Ok(None);
+    };
+    let options = vm::compiler::Options {
+        variations: true,
+        ..Default::default()
+    };
+    let words = vm::compiler::compile(&font, options).map_err(|e| e.to_string())?;
+    let compiled_font = vm::Font::new(&words).ok_or("the compiled font does not load")?;
+    let shaper_data = harfrust::ShaperData::new(&font);
+    let inventory = Inventory::new(&font);
+    let glyphs = font.maxp().map_err(|e| e.to_string())?.num_glyphs() as usize;
+    let (mut records, mut available) = (vec![0; glyphs * 8], vec![0; glyphs.div_ceil(8)]);
+    if let (Ok(loca), Ok(glyf)) = (font.loca(None), font.glyf()) {
+        for glyph in 0..glyphs {
+            if let Ok(Some(g)) = loca.get_glyf(GlyphId::new(glyph as u32), &glyf) {
+                available[glyph / 8] |= 1 << (glyph % 8);
+                for (i, v) in [g.x_min(), g.y_min(), g.x_max(), g.y_max()]
+                    .iter()
+                    .enumerate()
+                {
+                    records[glyph * 8 + i * 2..][..2].copy_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+    }
+    let boxes = Boxes(&records, &available);
+    let host = vm::HostExtents {
+        records: &records,
+        availability: &available,
+    };
+    let axes = fvar.axes().map_err(|e| e.to_string())?;
+    let mut rng = Rng(seed);
+    let mut total = Tally::default();
+    const INSTANCES: usize = 24;
+    for i in 0..INSTANCES {
+        let settings: Vec<_> = axes
+            .iter()
+            .filter_map(|axis| {
+                let range = [axis.min_value(), axis.default_value(), axis.max_value()];
+                let span = (range[2].to_bits() as i64 - range[0].to_bits() as i64).max(1);
+                let value = match rng.below(5) {
+                    0 => return None,
+                    1 => *rng.pick(&range),
+                    // Past either end now and then.
+                    _ => {
+                        let offset = rng.below(span as usize * 11 / 10) as i64;
+                        Fixed::from_bits((range[0].to_bits() as i64 + offset) as i32)
+                    }
+                };
+                Some((axis.axis_tag(), value))
+            })
+            .collect();
+        let ours: Vec<_> = settings
+            .iter()
+            .map(|(tag, v)| (vm::Tag::new(&tag.to_be_bytes()), v.to_bits()))
+            .collect();
+        let coords = compiled_font.normalize(&ours);
+        let mut expected = vec![F2Dot14::ZERO; axes.len()];
+        fvar.user_to_normalized(font.avar().ok().as_ref(), settings.clone(), &mut expected);
+        let expected: Vec<i16> = expected.iter().map(|c| c.to_bits()).collect();
+        if coords != expected {
+            return Err(format!(
+                "{settings:?} normalizes to {coords:?}, not {expected:?}"
+            ));
+        }
+        let there = harfrust::ShaperInstance::from_coords(
+            &font,
+            coords.iter().map(|c| F2Dot14::from_bits(*c)),
+        );
+        let here = compiled_font.instance(&coords).ok_or("no instance")?;
+        let varied = compiled_font.at(&here).with_extents(host);
+        let tally = run(
+            &inventory,
+            seed + i as u64,
+            cases / INSTANCES,
+            &[],
+            |r, buffer, gap| {
+                let shaper = shaper_data.shaper(&font).instance(Some(&there)).build();
+                let expected = harfrust_with(&shaper, r, Some(boxes));
+                (expected, compiled(&varied, buffer, r, gap))
+            },
+        )?;
+        total.merge(tally);
+    }
+    Ok(Some(total))
+}
+
+fn run(
+    inventory: &Inventory,
+    seed: u64,
+    cases: usize,
+    extra: &[Request],
+    both: impl Fn(&Request, &mut vm::Buffer, usize) -> (Shaped, Shaped) + Sync,
+) -> Result<Tally, String> {
+    let both = &both;
     let threads = 6;
     let mut total = Tally::default();
     std::thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
             .map(|worker| {
-                let (font, compiled_font, inventory, shaper_data) =
-                    (&font, &compiled_font, &inventory, &shaper_data);
                 scope.spawn(move || {
-                    let shaper = shaper_data.shaper(font).build();
                     let mut rng = Rng(seed ^ (worker as u64) << 40);
                     let mut buffer = vm::Buffer::default();
                     let mut tally = Tally::default();
@@ -521,8 +670,7 @@ pub fn fuzz(
                             None => inventory.request(&mut rng),
                         };
                         let gap = rng.below(request.text.len() + 1);
-                        let expected = harfrust(&shaper, &request);
-                        let actual = compiled(compiled_font, &mut buffer, &request, gap);
+                        let (expected, actual) = both(&request, &mut buffer, gap);
                         tally.cases += 1;
                         tally.glyphs += expected.glyphs.len();
                         if let Some(class) = difference(&expected, &actual) {

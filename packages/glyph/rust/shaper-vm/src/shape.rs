@@ -102,7 +102,8 @@ pub fn shape<'a>(
     features: &[Feature],
     buffer: &'a mut Buffer,
 ) -> Option<Glyphs<'a>> {
-    if !plan.direction.is_horizontal() && !font.has_vertical_metrics() {
+    // Vertical metrics are compiled for the default instance only.
+    if !plan.direction.is_horizontal() && (!font.has_vertical_metrics() || font.varies()) {
         return None;
     }
     let inner = &mut buffer.0;

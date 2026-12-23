@@ -32,14 +32,13 @@ pub struct hb_font_t<'a> {
     pub(crate) units_per_em: u16,
     pub(crate) flags: u16,
     pub(crate) layout: [Layout; 2],
-    pub(crate) feature_variations: [Option<u32>; 2],
     advances: usize,
     advance_count: usize,
     ascii: usize,
     glyph_props: usize,
     pub(crate) kern: usize,
     #[cfg(feature = "variations")]
-    pub(crate) coords: &'a [i16],
+    pub(crate) instance: Option<&'a super::instance::Instance>,
 }
 
 /// Glyph ink boxes a host already holds: four little-endian `i16` per glyph (x min, y min, x max,
@@ -76,14 +75,13 @@ impl<'a> hb_font_t<'a> {
             units_per_em: 0,
             flags: 0,
             layout: [Layout::default(); 2],
-            feature_variations: [None; 2],
             advances: 0,
             advance_count: 0,
             ascii: 0,
             glyph_props: 0,
             kern: 0,
             #[cfg(feature = "variations")]
-            coords: &[],
+            instance: None,
         };
         if font.w(0) != MAGIC || font.w(1) != VERSION || font.d(H_LEN) != w.len() {
             return None;
@@ -455,6 +453,28 @@ impl<'a> LayoutTable<'a> {
         self.find_tag(self.table.features, tag)
     }
 
+    /// The feature substitutions that apply at normalized coordinates.
+    #[cfg(feature = "variations")]
+    pub(crate) fn variation(&self, coords: &[i16]) -> Option<u32> {
+        let at = self.table.variations;
+        let count = if at == 0 { 0 } else { self.f.w(at) as usize };
+        let holds = |record: &usize| {
+            let conditions = self.f.d(at + 1 + record * 4);
+            let count = self.f.w(conditions);
+            conditions == 0
+                || count != NEVER
+                    && self
+                        .f
+                        .words(conditions + 1, count as usize * 3)
+                        .chunks_exact(3)
+                        .all(|c| {
+                            let coord = coords.get(c[0] as usize).copied().unwrap_or(0);
+                            (c[1] as i16..=c[2] as i16).contains(&coord)
+                        })
+        };
+        (0..count).find(holds).map(|record| record as u32)
+    }
+
     /// Lookups of a feature, after any substitution the variation coordinates select.
     pub(crate) fn feature_lookups(&self, index: u16, variation: Option<u32>) -> &'a [u16] {
         let f = self.f;
@@ -483,6 +503,17 @@ impl<'a> LayoutTable<'a> {
 }
 
 impl<'a> hb_font_t<'a> {
+    #[cfg(feature = "variations")]
+    pub(crate) fn feature_variation(&self, table: TableIndex, coords: &[i16]) -> Option<u32> {
+        self.layout_table(table)?.variation(coords)
+    }
+    /// Whether the font is at an instance other than its default.
+    pub(crate) fn varies(&self) -> bool {
+        #[cfg(feature = "variations")]
+        return self.instance.is_some();
+        #[cfg(not(feature = "variations"))]
+        false
+    }
     pub(crate) fn has_trak(&self) -> bool {
         false
     }
