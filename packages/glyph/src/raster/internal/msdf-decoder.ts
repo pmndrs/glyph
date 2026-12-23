@@ -1,8 +1,12 @@
-import { MSDF_RGBA8, msdfPageContainer } from '../../internal/msdf-atlas.js';
-import { inflateRecords, inflateRowFilteredPage } from '../../internal/raster-inflate.js';
+import { MSDF_RGBA8 } from '../../internal/msdf-atlas.js';
+import { inflateRaster } from '../../internal/raster-inflate.js';
+import { readPayloadStorage } from '../../internal/raster-storage.js';
+import { mergeBytes, unfilterRows } from '../../internal/raster-unfilter.js';
 import type { RasterDecodeFont } from '../../font.js';
 import {
   MSDF_EXTENSION,
+  MSDF_FILTERED_ENCODING,
+  MSDF_FORMAT_VERSION,
   MSDF_KIND,
   MSDF_MAX_EM_SIZE,
   MSDF_MAX_PIXEL_RANGE,
@@ -32,8 +36,7 @@ export async function decodeMsdfData(
   raster: RasterDecodeArtifact,
   signal?: AbortSignal,
 ): Promise<MsdfData> {
-  const container = msdfPageContainer(raster.version);
-  if (raster.kind !== MSDF_KIND || raster.extension !== MSDF_EXTENSION || container === undefined) {
+  if (raster.kind !== MSDF_KIND || raster.extension !== MSDF_EXTENSION || raster.version !== MSDF_FORMAT_VERSION) {
     throw new TypeError('MSDF raster is not bound to the supplied font');
   }
   const extension = jsonObject(raster.extensionData, 'MSDF extension');
@@ -75,9 +78,16 @@ export async function decodeMsdfData(
       'MSDF raster key does not match its generation descriptor; a font baked by an earlier Glyph has to be baked again',
     );
   }
+  const storage = readPayloadStorage(extension, MSDF_FILTERED_ENCODING, 'MSDF');
+  if ('problem' in storage) {
+    if (storage.unknown) throw new GlyphFontError('BAKED_FONT_INCOMPATIBLE', storage.problem);
+    throw new TypeError(storage.problem);
+  }
+  const { compressed } = storage;
   const recordView = raster.view(nonnegativeSafeInteger(extension.recordBufferView, 'MSDF recordBufferView'));
-  const records =
-    container === 'ktx2' ? recordView : await inflateRecords(recordView, font.glyphCount, RECORD_STRIDE, 'MSDF');
+  const records = compressed
+    ? mergeBytes(await inflateRaster(recordView, font.glyphCount * RECORD_STRIDE, 'MSDF records'), RECORD_STRIDE)
+    : recordView;
   if (records.byteLength !== font.glyphCount * RECORD_STRIDE) {
     throw new TypeError('MSDF record table does not match the registered glyph count');
   }
@@ -87,8 +97,8 @@ export async function decodeMsdfData(
   const encoded = pageValues.map((value, index) => {
     validateMsdfPageDirectory(value, index);
     const page = readEmbeddedLosslessAtlasPage(raster, value, `MSDF page ${index}`, 'rgba8unorm');
-    if (page.container !== container) {
-      throw new TypeError(`MSDF version ${raster.version} page ${index} must use the ${container} container`);
+    if (page.container !== (compressed ? undefined : 'ktx2')) {
+      throw new TypeError(`MSDF page ${index} container does not match the payloadEncoding`);
     }
     return page;
   });
@@ -103,10 +113,13 @@ export async function decodeMsdfData(
   const pages: MsdfPageData[] = [];
   for (const [index, page] of encoded.entries()) {
     signal?.throwIfAborted();
-    const bytes =
-      container === 'ktx2'
-        ? decodeNativeAtlasPage(page, `MSDF page ${index}`, MSDF_RGBA8).bytes
-        : await inflateRowFilteredPage(page.bytes, page.width, page.height, 'MSDF page');
+    const bytes = compressed
+      ? unfilterRows(
+          await inflateRaster(page.bytes, page.width * page.height * 4, 'MSDF page'),
+          page.width,
+          page.height,
+        )
+      : decodeNativeAtlasPage(page, `MSDF page ${index}`, MSDF_RGBA8).bytes;
     pages.push({ width: page.width, height: page.height, bytes, format: 'rgba8unorm' });
   }
   const binding = Object.freeze({ width, height, layers: pages.length });

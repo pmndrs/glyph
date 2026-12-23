@@ -1,5 +1,4 @@
 import {
-  MSDF_COMPRESSED_FORMAT_VERSION,
   MSDF_EXTENSION,
   MSDF_FORMAT_VERSION,
   MSDF_KIND,
@@ -14,7 +13,6 @@ import {
   type RasterFormat,
   type RasterFormatId,
 } from '../config/raster-format.js';
-import { registerAdditionalRasterVersion } from '../internal/raster-format-registry.js';
 
 export {
   MSDF_EM_SIZE,
@@ -76,7 +74,6 @@ export const msdf: RasterFormat<
     releaseMsdfBakedPages(data);
   },
 });
-registerAdditionalRasterVersion(msdf, MSDF_COMPRESSED_FORMAT_VERSION);
 
 import { f32, techniqueProgram, u32 } from '../config/codec-program.js';
 import { id, type CodecBufferId } from '../config/codec.js';

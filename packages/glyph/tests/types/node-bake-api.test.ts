@@ -55,3 +55,15 @@ void bakeFont({
     },
   ],
 });
+
+void bakeFont({
+  input: '/tmp/Inter.ttf',
+  output: '/tmp/Inter.font.glb',
+  font: { fontFaceIndex: 0 },
+  compression: 'none',
+});
+void bakeProject({ compression: 'deflate' });
+// @ts-expect-error `ktx2` names how data is arranged, not a compression.
+void bakeProject({ compression: 'ktx2' });
+// @ts-expect-error Compression is named, not switched.
+void bakeProject({ compression: false });

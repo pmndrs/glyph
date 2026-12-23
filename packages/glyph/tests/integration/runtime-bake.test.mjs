@@ -336,6 +336,8 @@ test('the Worker prepares once and matches the Node canonical GLB for every buil
     unicodeRanges,
     layoutFeatures,
     rasters: rasterPlans,
+    // The Worker writes uncompressed rasters.
+    compression: 'none',
   });
   const expected = await readFile(output);
 

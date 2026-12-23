@@ -6,12 +6,14 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
 
-import { bitmap, glyph, slug } from '@pmndrs/glyph';
+import { bitmap, glyph, GlyphFontError, msdf, slug } from '@pmndrs/glyph';
 import { bakeFont } from '@pmndrs/glyph/bake';
 import { bitmapBaker } from '@pmndrs/glyph/bakers/bitmap';
 import { slugBaker } from '@pmndrs/glyph/bakers/slug';
+import { msdfBaker } from '@pmndrs/glyph/bakers/msdf';
 import { defineThreeConfig } from '@pmndrs/glyph/three';
 import { BitmapArtifactValidationError, validateBitmapArtifact } from '../../dist/bakers/bitmap-validator.js';
+import { MsdfArtifactValidationError, validateMsdfArtifact } from '../../dist/bakers/msdf-validator.js';
 import { SlugArtifactValidationError, validateSlugArtifact } from '../../dist/bakers/slug-validator.js';
 import { encodeGlb } from '../../dist/internal/compose-bake.js';
 import { fingerprint128, fingerprintDomain } from '../../dist/internal/content-digest.js';
@@ -26,14 +28,37 @@ const GLYPHS = 155;
 
 await glyph.init();
 
-/** One built-in raster's compressed format: where each of its streams lives and what its document declares. */
+/** One built-in raster's compressed data: where each of its streams lives and what its document declares. */
 const formats = [
+  {
+    format: msdf,
+    baker: msdfBaker,
+    options: { emSize: 16 },
+    request: () => msdf({ emSize: 16 }),
+    extension: 'PMNDRS_font_distance_field',
+    encoding: 'rows-up',
+    validate: validateMsdfArtifact,
+    ValidationError: MsdfArtifactValidationError,
+    variant: (raster) => raster.pages[0].variants[0],
+    streams: [
+      [
+        'page',
+        (raster) => raster.pages[0].variants[0].source,
+        (raster) => raster.pages[0].width * raster.pages[0].height * 4,
+      ],
+      ['records', (raster) => ({ bufferView: raster.recordBufferView }), () => GLYPHS * 20],
+    ],
+    pageStreams: (raster) => raster.pages.map((page) => [page.variants[0].source]),
+    enlarge: (raster) => Object.assign(raster.pages[0], { width: 16_384, height: 16_384 }),
+  },
   {
     format: slug,
     baker: slugBaker,
     options: undefined,
     request: () => slug,
     extension: 'PMNDRS_font_slug',
+    encoding: 'delta-split',
+    variant: (raster) => raster.pages[0].curve.variants[0],
     validate: validateSlugArtifact,
     ValidationError: SlugArtifactValidationError,
     streams: [
@@ -42,17 +67,12 @@ const formats = [
       ['reference', (raster) => raster.pages[0].referenceResource.source, (raster) => referenceBytes(raster.pages[0])],
       ['records', (raster) => ({ bufferView: raster.recordBufferView }), () => GLYPHS * 40],
     ],
-    mismatches: [
-      ['VARIANT_CONTRACT', (raster, other) => (raster.pages[0].curve.variants[0].container = other.container)],
-      ['RESOURCE_ENCODING', (raster, other) => assignEncoding(raster.pages[0].headerResource, other.header)],
-      ['RESOURCE_ENCODING', (raster, other) => assignEncoding(raster.pages[0].referenceResource, other.reference)],
-    ],
-    plain: { container: 'ktx2', header: undefined, reference: undefined },
-    compressed: {
-      container: 'xy-delta-split-deflate',
-      header: 'delta-split-deflate',
-      reference: 'zigzag-delta-split-deflate',
-    },
+    pageStreams: (raster) =>
+      raster.pages.map((page) => [
+        page.curve.variants[0].source,
+        page.headerResource.source,
+        page.referenceResource.source,
+      ]),
     enlarge: (raster) => Object.assign(raster.pages[0].curve, { width: 16_384, height: 16_384 }),
   },
   {
@@ -61,6 +81,8 @@ const formats = [
     options: { strikes: [16, 32] },
     request: () => bitmap({ strikes: [16, 32] }),
     extension: 'PMNDRS_font_bitmap',
+    encoding: 'split',
+    variant: (raster) => raster.strikes[0].pages[0].variants[0],
     validate: validateBitmapArtifact,
     ValidationError: BitmapArtifactValidationError,
     streams: [
@@ -71,11 +93,7 @@ const formats = [
       ],
       ['records', (raster) => ({ bufferView: raster.strikes[0].recordBufferView }), () => GLYPHS * 20],
     ],
-    mismatches: [
-      ['VARIANT_CONTRACT', (raster, other) => (raster.strikes[0].pages[0].variants[0].container = other.container)],
-    ],
-    plain: { container: 'ktx2' },
-    compressed: { container: 'deflate' },
+    pageStreams: (raster) => raster.strikes.flatMap((strike) => strike.pages.map((page) => [page.variants[0].source])),
     enlarge: (raster) => Object.assign(raster.strikes[0].pages[0], { width: 16_384, height: 16_384 }),
   },
 ];
@@ -92,9 +110,10 @@ for (const spec of formats) {
     };
     const packaging = { artifact: 'external' };
     const plan = await resolveRasterBakePlan({ baker: spec.baker, packaging, options: spec.options });
-    const [compressedPlan] = compressRasterPlans([plan], 'default');
+    const [compressedPlan] = compressRasterPlans([plan], 'deflate');
     assert.equal(compressedPlan.rasterKey, plan.rasterKey);
-    assert.equal(compressedPlan.baker.version, 1);
+    assert.equal(compressedPlan.baker.version, 0);
+    assert.deepEqual(compressRasterPlans([plan], 'none'), [plan]);
     const request = {
       font: { ...font, source, fontFaceIndex: 0 },
       packaging,
@@ -104,7 +123,7 @@ for (const spec of formats) {
     const plain = await plan.baker.bake(request);
     const compressed = await compressedPlan.baker.bake(request);
     const artifact = compressed.artifacts[0];
-    assert.equal(compressed.version, 1);
+    assert.equal(compressed.version, 0);
     assert.equal(compressed.rasterKey, plain.rasterKey);
     assert.equal(compressed.report.gpuBytes, plain.report.gpuBytes);
     assert.equal(compressed.report.serializedBytes, artifact.bytes.byteLength);
@@ -122,7 +141,7 @@ for (const spec of formats) {
           error.issues.some((issue) => issue.code === code && issue.message.includes(message)),
       );
 
-    async function decode(bytes, version = glb(bytes).document.extensions[spec.extension].version) {
+    async function decode(bytes, version = 0) {
       const { document, views } = glb(bytes);
       const data = await spec.format.decode(
         { handle: 7, ...font },
@@ -146,6 +165,13 @@ for (const spec of formats) {
     assert.deepEqual(await decode(artifact.bytes), await decode(plain.artifacts[0].bytes));
 
     const extension = glb(artifact.bytes).document.extensions[spec.extension];
+    const { views: streams } = glb(artifact.bytes);
+    assert.deepEqual(
+      compressed.report.pages.map(({ encodedBytes }) => encodedBytes),
+      spec
+        .pageStreams(extension)
+        .map((page) => page.reduce((total, { bufferView }) => total + streams[bufferView].length, 0)),
+    );
     for (const [name, select, length] of spec.streams) {
       const view = select(extension).bufferView;
       const expected = length(extension);
@@ -168,21 +194,81 @@ for (const spec of formats) {
       }
     }
 
-    // Each version stores one encoding of each payload.
-    for (const [bytes, other] of [
-      [artifact.bytes, spec.plain],
-      [plain.artifacts[0].bytes, spec.compressed],
-    ]) {
-      for (const [code, apply] of spec.mismatches) {
-        const mismatched = rewrite(bytes, (document) => apply(document.extensions[spec.extension], other));
-        await rejectsValidation(mismatched, code);
-        await assert.rejects(decode(mismatched), TypeError);
-      }
-    }
-    await assert.rejects(
-      decode(artifact.bytes, 0),
-      /identity does not match|does not match the fixed runtime contract/,
+    // The two ids differ in nothing but the two storage fields, the page container and the payloads.
+    const declared = (bytes) => glb(bytes).document.extensions[spec.extension];
+    assert.deepEqual(
+      [declared(plain.artifacts[0].bytes), declared(artifact.bytes)].map(
+        ({ payloadEncoding, compression, fingerprint }) => ({ payloadEncoding, compression, fingerprint }),
+      ),
+      [
+        { payloadEncoding: 'ktx2', compression: 'none', fingerprint: extension.fingerprint },
+        { payloadEncoding: spec.encoding, compression: 'deflate', fingerprint: extension.fingerprint },
+      ],
     );
+
+    const edit = (bytes, change) => rewrite(bytes, (document) => change(document.extensions[spec.extension]));
+    const inconsistent = [TypeError, /declares its compression inconsistently/];
+    const unreadable = (field, value) => [
+      GlyphFontError,
+      new RegExp(`^this Glyph version cannot read this font's compression \\(\\w+ ${field} ${value}\\)$`),
+    ];
+    /** Each edit of a well-formed artifact, the validator's code for it and the loader's error. */
+    const cases = [
+      ...[plain.artifacts[0].bytes, artifact.bytes].flatMap((bytes) => [
+        [edit(bytes, (raster) => delete raster.payloadEncoding), 'PAYLOAD_STORAGE', ...inconsistent],
+        [edit(bytes, (raster) => delete raster.compression), 'PAYLOAD_STORAGE', ...inconsistent],
+        [
+          edit(bytes, (raster) => (raster.compression = 'zstd')),
+          'PAYLOAD_STORAGE',
+          ...unreadable('compression', '"zstd"'),
+        ],
+        [edit(bytes, (raster) => (raster.compression = 1)), 'PAYLOAD_STORAGE', ...unreadable('compression', '1')],
+        [
+          edit(bytes, (raster) => (raster.payloadEncoding = 'rle')),
+          'PAYLOAD_STORAGE',
+          ...unreadable('payloadEncoding', '"rle"'),
+        ],
+        [
+          edit(bytes, (raster) => (raster.payloadEncoding = null)),
+          'PAYLOAD_STORAGE',
+          ...unreadable('payloadEncoding', 'null'),
+        ],
+      ]),
+      [
+        edit(plain.artifacts[0].bytes, (raster) => (raster.compression = 'deflate')),
+        'PAYLOAD_STORAGE',
+        ...inconsistent,
+      ],
+      [
+        edit(plain.artifacts[0].bytes, (raster) => (raster.payloadEncoding = spec.encoding)),
+        'PAYLOAD_STORAGE',
+        ...inconsistent,
+      ],
+      [edit(artifact.bytes, (raster) => (raster.compression = 'none')), 'PAYLOAD_STORAGE', ...inconsistent],
+      [edit(artifact.bytes, (raster) => (raster.payloadEncoding = 'ktx2')), 'PAYLOAD_STORAGE', ...inconsistent],
+      // The page container has to agree with the payload encoding.
+      [edit(plain.artifacts[0].bytes, (raster) => delete spec.variant(raster).container), 'SCHEMA_REQUIRED', TypeError],
+      [edit(artifact.bytes, (raster) => (spec.variant(raster).container = 'ktx2')), 'SCHEMA_NOT', TypeError],
+      [edit(artifact.bytes, (raster) => (raster.version = 1)), 'SCHEMA_ENUM', TypeError],
+    ];
+    for (const [bytes, code, ErrorType, message = /./] of cases) {
+      await rejectsValidation(bytes, code);
+      await assert.rejects(decode(bytes), (error) => {
+        assert.ok(error instanceof ErrorType, String(error));
+        assert.match(error.message, message);
+        if (ErrorType === GlyphFontError) assert.equal(error.reason, 'BAKED_FONT_INCOMPATIBLE');
+        return true;
+      });
+    }
+    await assert.rejects(decode(artifact.bytes, 1), /not bound to the supplied font/);
+
+    // A file without the two fields predates them: the loader reads it as uncompressed KTX2, the schema does not.
+    const older = edit(plain.artifacts[0].bytes, (raster) => {
+      delete raster.payloadEncoding;
+      delete raster.compression;
+    });
+    assert.deepEqual(await decode(older), await decode(plain.artifacts[0].bytes));
+    await rejectsValidation(older, 'SCHEMA_REQUIRED');
 
     // The budget is checked before anything is inflated: a damaged stream is never reached.
     const [, select] = spec.streams[0];
@@ -192,24 +278,30 @@ for (const spec of formats) {
     await assert.rejects(decode(oversized), /memory limit/);
   });
 
-  test(`a FontFace loads a ${kind} font in either raster version and clones the compressed one`, async (t) => {
-    const root = await mkdtemp(join(tmpdir(), `pmndrs-glyph-${kind}-versions-`));
+  test(`a FontFace loads a ${kind} font with either compression or from before the fields, and clones it`, async (t) => {
+    const root = await mkdtemp(join(tmpdir(), `pmndrs-glyph-${kind}-storage-`));
     t.after(() => rm(root, { recursive: true, force: true }));
-    const handle = glyph.handle(`three:font-face-${kind}-versions`, defineThreeConfig({ defaultFontFormat: kind }));
+    const handle = glyph.handle(`three:font-face-${kind}-storage`, defineThreeConfig({ defaultFontFormat: kind }));
     t.after(() => handle.dispose());
     const loaded = [];
-    for (const compress of [false, true]) {
-      const output = join(root, `${compress}.font.glb`);
+    for (const compression of ['none', 'deflate', 'older']) {
+      const output = join(root, `${compression}.font.glb`);
       await bakeFont({
         input: fontPath,
         output,
         font: { fontFaceIndex: 0 },
         rasters: [{ baker: spec.baker, packaging: { artifact: 'embedded' }, options: spec.options }],
-        compress,
+        ...(compression === 'older' ? { compression: 'none' } : { compression }),
       });
-      const baked = await readFile(output);
-      // Declaring no format discovers it from the version the file advertises.
-      const discovered = glyph.fontFace(new Blob([baked]), { family: `${kind}Version-${compress}` });
+      let baked = await readFile(output);
+      if (compression === 'older') {
+        baked = rewrite(baked, (document) => {
+          delete document.extensions[spec.extension].payloadEncoding;
+          delete document.extensions[spec.extension].compression;
+        });
+      }
+      // Declaring no format discovers it from what the file advertises.
+      const discovered = glyph.fontFace(new Blob([baked]), { family: `${kind}Storage-${compression}` });
       t.after(() => discovered.dispose());
       await discovered.load();
       const format = spec.request();
@@ -220,9 +312,9 @@ for (const spec of formats) {
       t.after(() => text.dispose());
       const data = boundTextFont(text).variant().data;
       loaded.push(data);
-      if (compress) {
+      if (compression === 'deflate') {
         const [snapshot, transfer] = await source[kind].clone();
-        assert.equal(snapshot.rasters[0].version, 1);
+        assert.equal(snapshot.rasters[0].version, 0);
         const received = glyph.fontFace(structuredClone(snapshot, { transfer }), { format });
         t.after(() => received.dispose());
         await received[kind].load();
@@ -230,6 +322,49 @@ for (const spec of formats) {
         t.after(() => copy.dispose());
         assert.deepEqual(boundTextFont(copy).variant().data, data);
       }
+    }
+    assert.deepEqual(loaded[1], loaded[0]);
+    assert.deepEqual(loaded[2], loaded[0]);
+  });
+
+  test(`a split ${kind} core loads beside a companion baked with the other compression`, async (t) => {
+    const root = await mkdtemp(join(tmpdir(), `pmndrs-glyph-${kind}-split-`));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const bakes = {};
+    for (const compression of ['none', 'deflate']) {
+      const report = await bakeFont({
+        input: fontPath,
+        output: join(root, compression, 'split.font.glb'),
+        font: { fontFaceIndex: 0 },
+        rasters: [{ baker: spec.baker, packaging: { artifact: 'external' }, options: spec.options }],
+        compression,
+      });
+      const files = report.execution.outputs;
+      bakes[compression] = {
+        core: await readFile(files.find(({ role }) => role !== 'raster').file),
+        raster: await readFile(files.find(({ role }) => role === 'raster').file),
+      };
+    }
+    assert.deepEqual(bakes.deflate.core, bakes.none.core);
+
+    const originalFetch = globalThis.fetch;
+    t.after(() => (globalThis.fetch = originalFetch));
+    const loaded = [];
+    for (const compression of ['none', 'deflate']) {
+      const served = `https://fonts.test/${kind}/${compression}/`;
+      globalThis.fetch = async (input) =>
+        new Response(String(input).endsWith('split.font.glb') ? bakes.none.core : bakes[compression].raster);
+      const face = glyph.fontFace(`${served}split.font.glb`, {
+        format: spec.request(),
+        family: `${kind}Split-${compression}`,
+      });
+      t.after(() => face.dispose());
+      await face[kind].load();
+      const handle = glyph.handle(`three:split-${kind}-${compression}`, defineThreeConfig({ defaultFontFormat: kind }));
+      t.after(() => handle.dispose());
+      const text = handle.createText({ font: face[kind], text: 'A' });
+      t.after(() => text.dispose());
+      loaded.push(boundTextFont(text).variant().data);
     }
     assert.deepEqual(loaded[1], loaded[0]);
   });
@@ -245,11 +380,6 @@ function headerBytes(page) {
 
 function referenceBytes(page) {
   return page.referenceWidth * page.referenceHeight * 2;
-}
-
-function assignEncoding(resource, encoding) {
-  if (encoding === undefined) delete resource.encoding;
-  else resource.encoding = encoding;
 }
 
 function glb(bytes) {

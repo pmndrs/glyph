@@ -7,32 +7,14 @@ import { fingerprint128, fingerprintDomain } from '../internal/content-digest.js
 import { readBufferViews } from '../internal/font-artifact-reader.js';
 import { readGlb } from '../internal/glb-reader.js';
 import { MSDF_RGBA8 } from '../internal/msdf-atlas.js';
-import {
-  MSDF_COMPRESSED_CONTAINER,
-  MSDF_COMPRESSED_FORMAT_VERSION,
-  MSDF_EXTENSION,
-  MSDF_FORMAT_VERSION,
-} from '../internal/msdf-contract.js';
+import { MSDF_EXTENSION, MSDF_FILTERED_ENCODING } from '../internal/msdf-contract.js';
 import { NodeBakeError } from '../internal/node-bake-error.js';
 import { asArray, asInteger, requireNonArrayObject } from '../internal/raster-artifact-validation.js';
 import type { ResolvedRasterBakePlan } from '../internal/raster-bake-plan.js';
-import { compatibilityFingerprint } from '../internal/raster-identity.js';
 import { validateNativeKtx2 } from '../internal/raster-ktx.js';
-import {
-  SLUG_COMPRESSED_CURVE_CONTAINER,
-  SLUG_COMPRESSED_FORMAT_VERSION,
-  SLUG_COMPRESSED_HEADER_ENCODING,
-  SLUG_COMPRESSED_REFERENCE_ENCODING,
-  SLUG_EXTENSION,
-  SLUG_FORMAT_VERSION,
-  SLUG_GLYPH_RECORD_STRIDE,
-} from '../internal/slug-contract.js';
-import {
-  BITMAP_COMPRESSED_CONTAINER,
-  BITMAP_COMPRESSED_FORMAT_VERSION,
-  BITMAP_EXTENSION,
-  BITMAP_FORMAT_VERSION,
-} from '../internal/bitmap-contract.js';
+import type { Compression, PayloadEncoding } from '../internal/raster-storage.js';
+import { SLUG_EXTENSION, SLUG_FILTERED_ENCODING, SLUG_GLYPH_RECORD_STRIDE } from '../internal/slug-contract.js';
+import { BITMAP_EXTENSION, BITMAP_FILTERED_ENCODING } from '../internal/bitmap-contract.js';
 import {
   KHR_DF_CHANNEL_RGBSDA_ALPHA,
   KHR_DF_CHANNEL_RGBSDA_BLUE,
@@ -43,10 +25,9 @@ import {
 } from '../internal/ktx2-constants.js';
 import { DENSE_GLYPH_RECORD_STRIDE } from '../internal/raster-records.js';
 
-/** The named compressions; `compress: true` and a bare `--compress` mean `'default'`, a filter and zlib. */
-export type Compression = 'default';
+export type { Compression };
 
-export const COMPRESSIONS: readonly Compression[] = ['default'];
+const COMPRESSIONS: readonly Compression[] = ['deflate', 'none'];
 const R8_FORMAT = {
   vkFormat: VK_FORMAT_R8_UNORM,
   blockWidth: 1,
@@ -74,15 +55,14 @@ export function compressionNamed(name: unknown): Compression | undefined {
   return COMPRESSIONS.find((compression) => compression === name);
 }
 
-/** Reads the caller's `compress` value once; everything after reads the result. */
-export function normalizeCompression(value: unknown): Compression | undefined {
-  if (value === undefined || value === false) return undefined;
-  if (value === true) return 'default';
+/** Reads the caller's `compression` value once; everything after reads the result. */
+export function normalizeCompression(value: unknown): Compression {
+  if (value === undefined) return 'deflate';
   const named = compressionNamed(value);
   if (named !== undefined) return named;
   throw new NodeBakeError(
     'UNKNOWN_COMPRESSION',
-    `unknown compression ${JSON.stringify(value)}; accepted: ${COMPRESSIONS.join(', ')}`,
+    `unknown compression ${JSON.stringify(value)}; accepted: "deflate" (the default) and "none" (uncompressed)`,
   );
 }
 
@@ -91,14 +71,14 @@ interface Payload {
   readonly view: number;
   /** The filtered bytes to deflate, from the plain view. */
   filter(plain: Uint8Array): Uint8Array;
-  /** Names the encoding where the document declares one. */
-  declare(): void;
+  /** The page variant whose KTX2 container the filtered bytes no longer have. */
+  readonly variant?: Record<string, unknown>;
 }
 
 interface RasterCompressor {
   readonly extension: string;
-  readonly version: number;
-  readonly compressedVersion: number;
+  /** The `payloadEncoding` that `filter` produces. */
+  readonly encoding: PayloadEncoding;
   /** Every view to compress, grouped as the bake report's pages are, then the views no page reports. */
   payloads(extension: Record<string, unknown>): {
     readonly pages: readonly (readonly Payload[])[];
@@ -109,16 +89,15 @@ interface RasterCompressor {
 const COMPRESSORS: readonly RasterCompressor[] = [
   {
     extension: MSDF_EXTENSION,
-    version: MSDF_FORMAT_VERSION,
-    compressedVersion: MSDF_COMPRESSED_FORMAT_VERSION,
+    encoding: MSDF_FILTERED_ENCODING,
     payloads: (msdf) => ({
       pages: asArray(msdf.pages, 'pages').map((value) => {
         const { variant, view, width, height } = texturePage(value);
         return [
           {
             view,
+            variant,
             filter: (plain) => filterRows(validateNativeKtx2(plain, width, height, MSDF_RGBA8), width),
-            declare: () => void (variant.container = MSDF_COMPRESSED_CONTAINER),
           },
         ];
       }),
@@ -127,8 +106,7 @@ const COMPRESSORS: readonly RasterCompressor[] = [
   },
   {
     extension: SLUG_EXTENSION,
-    version: SLUG_FORMAT_VERSION,
-    compressedVersion: SLUG_COMPRESSED_FORMAT_VERSION,
+    encoding: SLUG_FILTERED_ENCODING,
     payloads: (slug) => ({
       pages: asArray(slug.pages, 'pages').map(slugPage),
       records: [recordPayload(slug.recordBufferView, SLUG_GLYPH_RECORD_STRIDE)],
@@ -136,8 +114,7 @@ const COMPRESSORS: readonly RasterCompressor[] = [
   },
   {
     extension: BITMAP_EXTENSION,
-    version: BITMAP_FORMAT_VERSION,
-    compressedVersion: BITMAP_COMPRESSED_FORMAT_VERSION,
+    encoding: BITMAP_FILTERED_ENCODING,
     payloads: (bitmap) => {
       const strikes = asArray(bitmap.strikes, 'strikes').map((value) => requireNonArrayObject(value, 'strike'));
       return {
@@ -149,23 +126,31 @@ const COMPRESSORS: readonly RasterCompressor[] = [
 ];
 
 function compressorFor({ baker }: ResolvedRasterBakePlan): RasterCompressor | undefined {
-  return COMPRESSORS.find(({ extension, version }) => baker.extension === extension && baker.version === version);
-}
-
-/** Whether a plan writes a built-in raster; a third-party raster is left as it is. */
-export function isCompressible(plan: ResolvedRasterBakePlan): boolean {
-  return compressorFor(plan) !== undefined;
+  return COMPRESSORS.find(({ extension }) => baker.extension === extension && baker.version === 0);
 }
 
 /**
- * Turns each built-in plan into one that writes compressed payloads. The raster key is already resolved and stays; the
- * version and the compatibility fingerprint name the written format.
+ * The storage fields a plan's raster declares when baked with `compression`; `undefined` for a third-party raster,
+ * which is left as it is.
+ */
+export function plannedStorage(
+  plan: ResolvedRasterBakePlan,
+  compression: Compression,
+): { readonly payloadEncoding: PayloadEncoding; readonly compression: Compression } | undefined {
+  const compressor = compressorFor(plan);
+  if (compressor === undefined) return undefined;
+  return { payloadEncoding: compression === 'none' ? 'ktx2' : compressor.encoding, compression };
+}
+
+/**
+ * Turns each built-in plan into one that writes compressed payloads. Only the payloads and the two storage fields
+ * change: the data, its raster key and its compatibility fingerprint are the same.
  */
 export function compressRasterPlans(
   plans: readonly ResolvedRasterBakePlan[],
-  compression: Compression | undefined,
+  compression: Compression,
 ): readonly ResolvedRasterBakePlan[] {
-  if (compression === undefined) return plans;
+  if (compression === 'none') return plans;
   return plans.map((plan) => {
     const compressor = compressorFor(plan);
     if (compressor === undefined) return plan;
@@ -173,36 +158,22 @@ export function compressRasterPlans(
       ...plan,
       baker: {
         ...plan.baker,
-        version: compressor.compressedVersion,
-        bake: async (request: RasterBakeRequest<JsonValue>) =>
-          compressBake(compressor, request, await plan.baker.bake(request)),
+        bake: async (request: RasterBakeRequest<JsonValue>) => compressBake(compressor, await plan.baker.bake(request)),
       },
     };
   });
 }
 
-function compressBake(
-  compressor: RasterCompressor,
-  request: RasterBakeRequest<JsonValue>,
-  result: RasterBakeArtifact,
-): RasterBakeArtifact {
+function compressBake(compressor: RasterCompressor, result: RasterBakeArtifact): RasterBakeArtifact {
   const artifact = result.artifacts[0]!;
   const { document, views } = readArtifact(artifact.bytes);
   const extension = extensionOf(document, compressor.extension);
-  extension.version = compressor.compressedVersion;
-  extension.fingerprint = compatibilityFingerprint({
-    glyphCount: request.font.glyphCount,
-    glyphIdWidth: 16,
-    kind: result.kind,
-    rasterKey: result.rasterKey,
-    shaping: request.font.shapingFingerprint,
-    source: request.font.sourceFingerprint,
-    version: compressor.compressedVersion,
-  });
+  extension.payloadEncoding = compressor.encoding;
+  extension.compression = 'deflate';
   const compress = (payload: Payload): number => {
     const stream = deflateSync(payload.filter(views[payload.view]!), { level: constants.Z_BEST_COMPRESSION });
     views[payload.view] = stream;
-    payload.declare();
+    delete payload.variant?.container;
     return stream.byteLength;
   };
   const payloads = compressor.payloads(extension);
@@ -214,7 +185,6 @@ function compressBake(
   const bytes = repack(document, views);
   return {
     ...result,
-    version: compressor.compressedVersion,
     artifacts: [{ ...artifact, bytes, fingerprint: fingerprint128(bytes, fingerprintDomain.artifact) }],
     report: { ...result.report, pages, serializedBytes: bytes.byteLength },
   };
@@ -241,7 +211,7 @@ function inflateArtifact(bytes: Uint8Array): Uint8Array {
     const extensions = requireNonArrayObject(document.extensions, '/extensions');
     if (extensions[compressor.extension] === undefined) continue;
     const extension = extensionOf(document, compressor.extension);
-    if (extension.version !== compressor.compressedVersion) continue;
+    if (extension.compression !== 'deflate') continue;
     const { pages, records } = compressor.payloads(extension);
     for (const { view } of [...pages.flat(), ...records]) {
       views[view] = inflateSync(views[view]!, { maxOutputLength: MAX_INFLATED_BYTES });
@@ -282,13 +252,7 @@ function texturePage(value: unknown) {
 /** A Bitmap page is deflated as it is: every image filter tried made these coverage texels larger. */
 function bitmapPage(value: unknown): readonly Payload[] {
   const { variant, view, width, height } = texturePage(value);
-  return [
-    {
-      view,
-      filter: (plain) => validateNativeKtx2(plain, width, height, R8_FORMAT),
-      declare: () => void (variant.container = BITMAP_COMPRESSED_CONTAINER),
-    },
-  ];
+  return [{ view, variant, filter: (plain) => validateNativeKtx2(plain, width, height, R8_FORMAT) }];
 }
 
 /** A Slug page's curve texture, band headers and curve references. */
@@ -298,22 +262,16 @@ function slugPage(value: unknown): readonly Payload[] {
   const variant = requireNonArrayObject(asArray(curve.variants, 'variants')[0], 'variant');
   const width = asInteger(curve.width, 'width', 1, 16_384);
   const height = asInteger(curve.height, 'height', 1, 16_384);
-  const binary = (entry: unknown, encoding: string, filter: (plain: Uint8Array) => Uint8Array): Payload => {
-    const resource = requireNonArrayObject(entry, 'resource');
-    return {
-      view: viewIndex(requireNonArrayObject(resource.source, 'source').bufferView),
-      filter,
-      declare: () => void (resource.encoding = encoding),
-    };
-  };
+  const view = (entry: unknown): number =>
+    viewIndex(requireNonArrayObject(requireNonArrayObject(entry, 'resource').source, 'source').bufferView);
   return [
     {
-      view: viewIndex(requireNonArrayObject(variant.source, 'source').bufferView),
+      view: view(variant),
+      variant,
       filter: (plain) => filterCurves(validateNativeKtx2(plain, width, height, CURVE_FORMAT)),
-      declare: () => void (variant.container = SLUG_COMPRESSED_CURVE_CONTAINER),
     },
-    binary(page.headerResource, SLUG_COMPRESSED_HEADER_ENCODING, filterHeaders),
-    binary(page.referenceResource, SLUG_COMPRESSED_REFERENCE_ENCODING, filterReferences),
+    { view: view(page.headerResource), filter: filterHeaders },
+    { view: view(page.referenceResource), filter: filterReferences },
   ];
 }
 
@@ -341,9 +299,9 @@ function filterReferences(plain: Uint8Array): Uint8Array {
   return splitBytes(new Uint8Array(values.buffer), 2);
 }
 
-/** Records are byte-transposed by their stride; the raster version alone names that. */
+/** Records are byte-transposed by their stride. */
 function recordPayload(bufferView: unknown, stride: number): Payload {
-  return { view: viewIndex(bufferView), filter: (plain) => splitBytes(plain, stride), declare: () => {} };
+  return { view: viewIndex(bufferView), filter: (plain) => splitBytes(plain, stride) };
 }
 
 /** Preserve the original view indices, including records and optional coverage. */

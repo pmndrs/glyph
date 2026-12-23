@@ -12,7 +12,6 @@ const requests = new WeakSet<object>();
 const descriptors = new WeakMap<object, () => JsonValue>();
 const operations = new WeakMap<object, RasterFormatOperation>();
 const formats = new Set<RasterFormatMetadata>();
-const additionalVersions = new WeakMap<RasterFormatMetadata, number>();
 
 /** A visitor that re-enters the concrete types captured when a raster format was defined. */
 export interface RasterFormatOperationVisitor<Result> {
@@ -37,18 +36,6 @@ export function registerRasterFormat(
   descriptors.set(format, descriptor);
   operations.set(format, operation);
   formats.add(format);
-}
-
-/**
- * Lets a built-in format's decoder also read a second artifact version. `format.version` stays the one that names its
- * raster keys and that its runtime baker writes.
- */
-export function registerAdditionalRasterVersion(format: RasterFormatMetadata, version: number): void {
-  additionalVersions.set(format, version);
-}
-
-export function readsRasterVersion(format: RasterFormatMetadata, version: number): boolean {
-  return format.version === version || additionalVersions.get(format) === version;
 }
 
 export function isRasterFormat(value: unknown): value is RasterFormatMetadata {
@@ -107,7 +94,7 @@ export function rasterFormatForReference(reference: {
     if (
       raster.kind !== reference.kind ||
       raster.extension !== reference.extension ||
-      !readsRasterVersion(raster, reference.version)
+      raster.version !== reference.version
     ) {
       continue;
     }

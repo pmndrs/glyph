@@ -58,7 +58,6 @@ import {
   isRasterFormatRequest,
   rasterFormatDescriptor,
   rasterFormatForReference,
-  readsRasterVersion,
   rasterFormatOperation,
   type RasterFormatOperation,
 } from './internal/raster-format-registry.js';
@@ -1680,7 +1679,7 @@ async function decodeCarriedFormat<
 >(font: RegisteredFont, format: RasterFormat<Id, Kind, Options, Descriptor, Data>, signal: AbortSignal): Promise<void> {
   for (const reference of font.rasterReferences) {
     if (reference.kind !== format.kind || reference.extension !== format.extension) continue;
-    if (!readsRasterVersion(format, reference.version)) continue;
+    if (reference.version !== format.version) continue;
     const raster = await font.loadRaster({ rasterKey: reference.rasterKey, kind: format.kind }, { signal });
     try {
       format.dispose(await format.decode(font, raster, signal));

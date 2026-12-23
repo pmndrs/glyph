@@ -831,27 +831,27 @@ test('a face stack refuses an unloaded face, a duplicate, and a face from no gly
   }
 });
 
-test('a FontFace loads an MSDF font in either raster version and clones the compressed one', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-msdf-versions-'));
+test('a FontFace loads an MSDF font with either compression and clones the compressed one', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-msdf-storage-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const input = fileURLToPath(
     new URL('../../../../benches/fixtures/fonts/noto-sans-cjk-showcase-v0/NotoSansCJKjp-Showcase.otf', import.meta.url),
   );
-  const handle = glyph.handle('three:font-face-msdf-versions', defineThreeConfig({ defaultFontFormat: 'msdf' }));
+  const handle = glyph.handle('three:font-face-msdf-storage', defineThreeConfig({ defaultFontFormat: 'msdf' }));
   t.after(() => handle.dispose());
   const pages = [];
-  for (const compress of [false, true]) {
-    const output = join(root, `${compress}.font.glb`);
+  for (const compression of ['none', 'deflate']) {
+    const output = join(root, `${compression}.font.glb`);
     await bakeFont({
       input,
       output,
       font: { fontFaceIndex: 0 },
       rasters: [{ baker: msdfBaker, packaging: { artifact: 'embedded' }, options: { emSize: 32, pixelRange: 4 } }],
-      compress,
+      compression,
     });
     const baked = await readFile(output);
-    // Declaring no format discovers it from the version the file advertises.
-    const face = glyph.fontFace(new Blob([baked]), { family: `MsdfVersion-${compress}` });
+    // Declaring no format discovers it from what the file advertises.
+    const face = glyph.fontFace(new Blob([baked]), { family: `MsdfStorage-${compression}` });
     try {
       await face.load();
       const format = msdf({ emSize: 32, pixelRange: 4 });
@@ -861,9 +861,9 @@ test('a FontFace loads an MSDF font in either raster version and clones the comp
       const font = boundTextFont(text);
       assert.equal(font.raster, msdf);
       pages.push(font.variant().data.pages);
-      if (compress) {
+      if (compression === 'deflate') {
         const [snapshot, transfer] = await source.msdf.clone();
-        assert.equal(snapshot.rasters[0].version, 1);
+        assert.equal(snapshot.rasters[0].version, 0);
         const received = glyph.fontFace(structuredClone(snapshot, { transfer }), { format });
         try {
           await received.msdf.load();
@@ -875,7 +875,7 @@ test('a FontFace loads an MSDF font in either raster version and clones the comp
         }
       }
       text.dispose();
-      // Other options miss the key. The carried raster is decoded before that is reported, in either version, so a
+      // Other options miss the key. The carried raster is decoded before that is reported, with either compression, so a
       // readable one reports the generation failure and an unreadable one reports why it cannot be read.
       for (const [carried, cause] of [
         [baked, /runtime generation requires retained source bytes/],

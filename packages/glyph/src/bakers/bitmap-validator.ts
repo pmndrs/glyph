@@ -47,14 +47,15 @@ import {
 import { canonicalJson, compatibilityFingerprint } from '../internal/raster-identity.js';
 import {
   BITMAP_EXTENSION,
-  BITMAP_COMPRESSED_CONTAINER,
-  BITMAP_COMPRESSED_FORMAT_VERSION,
+  BITMAP_FILTERED_ENCODING,
   BITMAP_FORMAT_VERSION,
   bitmapDescriptorRasterKey,
   canonicalizeBitmapDescriptor,
   type BitmapDescriptor,
 } from '../internal/bitmap-contract.js';
-import { inflateRaster, inflateRecords } from '../internal/raster-inflate.js';
+import { inflateRaster } from '../internal/raster-inflate.js';
+import { readPayloadStorage } from '../internal/raster-storage.js';
+import { mergeBytes } from '../internal/raster-unfilter.js';
 
 const RECORD_STRIDE = 20;
 
@@ -206,6 +207,9 @@ async function validateBitmapSemantics(
     );
   }
   const extension = requireNonArrayObject(extensions[BITMAP_EXTENSION], `/extensions/${BITMAP_EXTENSION}`);
+  const storage = readPayloadStorage(extension, BITMAP_FILTERED_ENCODING, 'bitmap');
+  if ('problem' in storage) fail('PAYLOAD_STORAGE', storage.problem, `/extensions/${BITMAP_EXTENSION}`);
+  const { compressed } = storage;
   const schemaIssues = evaluateExtensionSchema(
     extension,
     withSchemaId(bitmapSchema, 'extensions/PMNDRS_font_bitmap/schema/glTF.PMNDRS_font_bitmap.schema.json'),
@@ -226,11 +230,9 @@ async function validateBitmapSemantics(
     ],
   );
   if (schemaIssues.length !== 0) throw new BitmapArtifactValidationError(schemaIssues);
-  const compressed = extension.version === BITMAP_COMPRESSED_FORMAT_VERSION;
-  const version = compressed ? BITMAP_COMPRESSED_FORMAT_VERSION : BITMAP_FORMAT_VERSION;
-  const container = compressed ? BITMAP_COMPRESSED_CONTAINER : 'ktx2';
+  const container = compressed ? undefined : 'ktx2';
   if (
-    extension.version !== version ||
+    extension.version !== BITMAP_FORMAT_VERSION ||
     extension.rasterKey !== context.rasterKey ||
     extension.fingerprint !==
       compatibilityFingerprint({
@@ -240,7 +242,7 @@ async function validateBitmapSemantics(
         rasterKey: context.rasterKey,
         shaping: context.shapingFingerprint as string,
         source: context.sourceFingerprint as string,
-        version,
+        version: BITMAP_FORMAT_VERSION,
       })
   ) {
     fail(
@@ -378,7 +380,10 @@ async function validateBitmapSemantics(
     let records = sliceRasterView(parsed, views[recordView]!);
     if (compressed) {
       try {
-        records = await inflateRecords(records, context.glyphCount, RECORD_STRIDE, 'bitmap');
+        records = mergeBytes(
+          await inflateRaster(records, context.glyphCount * RECORD_STRIDE, 'bitmap records'),
+          RECORD_STRIDE,
+        );
       } catch (error) {
         fail('DEFLATE_INVALID', String(error), `${path}/recordBufferView`);
       }

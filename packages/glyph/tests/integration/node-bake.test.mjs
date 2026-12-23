@@ -43,6 +43,7 @@ test('bakeFont writes exact combined embedded and external artifacts with comple
     input,
     output: embeddedOutput,
     font: { fontFaceIndex: 0 },
+    compression: 'none',
     rasters: [
       {
         baker: bitmapBaker,
@@ -71,6 +72,7 @@ test('bakeFont writes exact combined embedded and external artifacts with comple
     input,
     output: externalOutput,
     font: { fontFaceIndex: 0 },
+    compression: 'none',
     rasters: [
       {
         baker: bitmapBaker,
@@ -797,7 +799,39 @@ async function projectFixture(secondStrike = 16, options = {}) {
       options.thirdParty
         ? `
           import bitmapBaker from ${JSON.stringify(pathToFileURL(await realpath(new URL('../../dist/bakers/bitmap.js', import.meta.url))).href)}
-          export default { ...bitmapBaker, extension: 'EXT_fixture_raster' }
+          import { fingerprint128, fingerprintDomain } from ${JSON.stringify(pathToFileURL(await realpath(new URL('../../dist/internal/content-digest.js', import.meta.url))).href)}
+          import { compatibilityFingerprint, deriveRasterKey } from ${JSON.stringify(pathToFileURL(await realpath(new URL('../../dist/internal/raster-identity.js', import.meta.url))).href)}
+          export default {
+            ...bitmapBaker,
+            extension: 'EXT_fixture_raster',
+            // Bakes as Bitmap, then renames the extension and restates the identities that depend on its name. Each
+            // replacement has the length of what it replaces, so the GLB keeps its layout.
+            bake: async (request) => {
+              const { kind, extension, version } = bitmapBaker
+              const rasterKey = deriveRasterKey({ descriptor: request.descriptor, extension, kind, version })
+              const result = await bitmapBaker.bake({ ...request, rasterKey })
+              const identity = (key) =>
+                compatibilityFingerprint({
+                  glyphCount: request.font.glyphCount,
+                  glyphIdWidth: 16,
+                  kind,
+                  rasterKey: key,
+                  shaping: request.font.shapingFingerprint,
+                  source: request.font.sourceFingerprint,
+                  version,
+                })
+              const artifacts = result.artifacts.map((artifact) => {
+                const renamed = Buffer.from(artifact.bytes)
+                  .toString('latin1')
+                  .replaceAll(extension, 'EXT_fixture_raster')
+                  .replaceAll(identity(rasterKey), identity(request.rasterKey))
+                  .replaceAll(rasterKey, request.rasterKey)
+                const bytes = new Uint8Array(Buffer.from(renamed, 'latin1'))
+                return { ...artifact, bytes, fingerprint: fingerprint128(bytes, fingerprintDomain.artifact) }
+              })
+              return { ...result, rasterKey: request.rasterKey, extension: 'EXT_fixture_raster', artifacts }
+            },
+          }
         `
         : options.rejectRepeatedDescriptor
           ? `
@@ -918,127 +952,184 @@ test('a bake is skipped only when the artifact on disk is the whole result the r
   assert.equal(await hasOutlines(), false);
 });
 
-for (const { flags, companion, extension, containers } of [
-  { flags: ['--msdf'], companion: 'msdf', extension: 'PMNDRS_font_distance_field', containers: ['rows-up-deflate'] },
-  { flags: ['--slug'], companion: 'slug', extension: 'PMNDRS_font_slug', containers: ['xy-delta-split-deflate'] },
-  { flags: ['--bitmap', '16'], companion: 'bitmap', extension: 'PMNDRS_font_bitmap', containers: ['deflate'] },
-]) {
-  test(`--compress writes a compressed ${companion} raster, and freshness and --check follow the flag`, async (t) => {
-    const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-compress-'));
+/** The storage each built-in raster declares under its default compression. */
+const compressedRasters = [
+  { flags: ['--msdf'], companion: 'msdf', extension: 'PMNDRS_font_distance_field', encoding: 'rows-up' },
+  { flags: ['--slug'], companion: 'slug', extension: 'PMNDRS_font_slug', encoding: 'delta-split' },
+  { flags: ['--bitmap', '16'], companion: 'bitmap', extension: 'PMNDRS_font_bitmap', encoding: 'split' },
+];
+
+for (const { flags, companion, extension, encoding } of compressedRasters) {
+  test(`a ${companion} bake is compressed by default, and freshness and --check follow --compression`, async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-compression-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     const input = join(root, 'Inter-Regular.ttf');
     await writeFile(input, await readFile(fontUrl));
     const output = join(root, 'Inter.font.glb');
     const argv = ['bake', '--input', input, '--output', output, '--unicodes', 'U+0041-0043', ...flags];
-    const written = (bytes) => rasterContainers(bytes, extension);
+    const written = (bytes) => rasterStorage(bytes, extension);
+    const DEFLATE = [0, encoding, 'deflate', []];
+    const NONE = [0, 'ktx2', 'none', ['ktx2']];
     const cli = async (extra, expected = 0) => {
       const io = captureIo();
       assert.equal(await runCli([...argv, ...extra], io.io), expected, io.stderr());
       return io;
     };
+    const stale = async (extra) => assert.match((await cli([...extra, '--check'], 1)).stderr(), /STALE_OUTPUT/);
 
     await cli([]);
-    const plain = await readFile(output);
-    assert.deepEqual(written(plain), [0, ['ktx2']]);
-    assert.match((await cli(['--compress', '--check'], 1)).stderr(), /STALE_OUTPUT/);
-
-    assert.doesNotMatch((await cli(['--compress'])).stdout(), /is up to date/);
     const compressed = await readFile(output);
-    assert.deepEqual(written(compressed), [1, containers]);
+    assert.deepEqual(written(compressed), DEFLATE);
+    for (const spelling of [['--compression=deflate'], ['--compression', 'deflate']]) {
+      assert.match((await cli(spelling)).stdout(), /is up to date/);
+      await cli([...spelling, '--force']);
+      assert.deepEqual(await readFile(output), compressed, 'the default is deflate');
+    }
+    await cli(['--check']);
+    await stale(['--compression=none']);
+
+    assert.doesNotMatch((await cli(['--compression=none'])).stdout(), /is up to date/);
+    const plain = await readFile(output);
+    assert.deepEqual(written(plain), NONE);
     assert.ok(compressed.byteLength < plain.byteLength);
-    assert.match((await cli(['--compress'])).stdout(), /is up to date/);
-    await cli(['--compress', '--check']);
-    assert.match((await cli(['--check'], 1)).stderr(), /STALE_OUTPUT/);
+    assert.match((await cli(['--compression', 'none'])).stdout(), /is up to date/);
+    await cli(['--compression=none', '--check']);
+    await stale([]);
+    assert.doesNotMatch((await cli([])).stdout(), /is up to date/);
+    assert.deepEqual(await readFile(output), compressed);
+
+    // A file from before the storage fields holds the same data as `none`, but is not what a bake writes now.
+    const older = rewriteDocument(plain, (document) => {
+      delete document.extensions[extension].payloadEncoding;
+      delete document.extensions[extension].compression;
+    });
+    for (const [asked, expected] of [
+      [['--compression=none'], plain],
+      [[], compressed],
+    ]) {
+      await writeFile(output, older);
+      await stale(asked);
+      assert.doesNotMatch((await cli(asked)).stdout(), /is up to date/);
+      assert.deepEqual(await readFile(output), expected);
+    }
 
     // The same filtered bytes deflated at another level are the same bake.
     const recompressed = redeflate(compressed, (filtered) => deflateSync(filtered, { level: 1 }));
     assert.ok(!recompressed.equals(compressed));
     await writeFile(output, recompressed);
-    await cli(['--compress', '--check']);
+    await cli(['--check']);
     let changed = false;
     const otherData = redeflate(compressed, (filtered) => {
       if (!changed) filtered[filtered.length >> 1] ^= 1;
       changed = true;
       return deflateSync(filtered, { level: 9 });
     });
-    for (const stale of [otherData, redeflate(compressed, () => Buffer.from('not a stream')), Buffer.from('garbage')]) {
-      await writeFile(output, stale);
-      assert.match((await cli(['--compress', '--check'], 1)).stderr(), /STALE_OUTPUT/);
+    for (const bytes of [otherData, redeflate(compressed, () => Buffer.from('not a stream')), Buffer.from('garbage')]) {
+      await writeFile(output, bytes);
+      await stale([]);
     }
 
-    await writeFile(output, compressed);
-    assert.doesNotMatch((await cli([])).stdout(), /is up to date/);
-    assert.deepEqual(await readFile(output), plain, 'a bake without the flag writes the same bytes as before');
-
-    await cli(['--compress', '--split']);
-    assert.deepEqual(written(await readFile(join(root, `Inter.${companion}.glb`))), [1, containers]);
-    const core = (await validateFontArtifact(await readFile(output))).document.extensions.PMNDRS_font;
-    assert.deepEqual(
-      core.rasters.map(({ version, source }) => [version, source.type]),
-      [[1, 'external']],
-    );
-
-    // The default has three spellings, and each leaves the others nothing to do.
-    await cli(['--compress', '--force']);
-    const spelled = await readFile(output);
-    for (const spelling of [['--compress=default'], ['--compress', 'default'], ['--compress=default', '--force']]) {
-      await cli(['--force']);
-      await cli(spelling);
-      assert.deepEqual(await readFile(output), spelled);
-      assert.match((await cli(['--compress'])).stdout(), /is up to date/);
+    for (const [asked, storage] of [
+      [[], DEFLATE],
+      [['--compression=none'], NONE],
+    ]) {
+      await cli([...asked, '--split']);
+      assert.deepEqual(written(await readFile(join(root, `Inter.${companion}.glb`))), storage);
+      const core = (await validateFontArtifact(await readFile(output))).document.extensions.PMNDRS_font;
+      assert.deepEqual(
+        core.rasters.map(({ version, source }) => [version, source.type]),
+        [[0, 'external']],
+      );
     }
-    // A bare --compress may be followed by another option.
-    await cli(['--compress', '--check']);
-    for (const spelling of [['--compress=gzip'], ['--compress', 'gzip'], ['--compress=']]) {
-      assert.match((await cli(spelling, 2)).stderr(), /--compress accepts: default/);
+
+    for (const spelling of [
+      ['--compression=ktx2'],
+      ['--compression', 'zstd'],
+      ['--compression='],
+      ['--compression'],
+      ['--compression', '--force'],
+      ['--compression=none', '--compression=none'],
+    ]) {
+      assert.match(
+        (await cli(spelling, 2)).stderr(),
+        /--compression takes "deflate" \(the default\) or "none" \(uncompressed\), once/,
+      );
     }
-    assert.match((await cli(['--compress', '--compress'], 2)).stderr(), /--compress may be provided only once/);
   });
 }
 
-test('a project bake with --compress compresses every built-in raster', async (t) => {
+test('a project bake compresses every built-in raster unless told not to', async (t) => {
   const root = await projectFixture(16, { msdf: true });
   t.after(() => rm(root, { recursive: true, force: true }));
   const outputRoot = join(root, 'generated');
   const output = join(outputRoot, 'fonts', 'Inter-Regular.font.glb');
   const project = ['bake', '--project-root', root, '--output-root', outputRoot];
-  const bitmapPages = async () => {
-    const { document } = await validateFontArtifact(await readFile(output));
-    return document.extensions.PMNDRS_font_bitmap.strikes[0].pages.map(({ variants }) => variants[0].container);
+  const written = async () => {
+    const bytes = await readFile(output);
+    return ['PMNDRS_font_distance_field', 'PMNDRS_font_bitmap'].map((extension) =>
+      rasterStorage(bytes, extension).slice(1, 3),
+    );
   };
+  const DEFLATE = [
+    ['rows-up', 'deflate'],
+    ['split', 'deflate'],
+  ];
+  const NONE = [
+    ['ktx2', 'none'],
+    ['ktx2', 'none'],
+  ];
 
   assert.equal(await runCli(project, captureIo().io), 0);
-  const plain = await readFile(output);
-  assert.deepEqual(await bitmapPages(), ['ktx2']);
+  const compressed = await readFile(output);
+  assert.deepEqual(await written(), DEFLATE);
+  await bakeProject({ projectRoot: root, outputRoot, compression: 'deflate' });
+  assert.deepEqual(await readFile(output), compressed);
   const io = captureIo();
-  assert.equal(await runCli([...project, '--compress'], io.io), 0, io.stderr());
-  assert.deepEqual(rasterContainers(await readFile(output), 'PMNDRS_font_distance_field'), [1, ['rows-up-deflate']]);
-  assert.deepEqual(await bitmapPages(), ['deflate']);
+  assert.equal(await runCli([...project, '--compression=none'], io.io), 0, io.stderr());
+  assert.deepEqual(await written(), NONE);
   await bakeProject({ projectRoot: root, outputRoot });
-  assert.deepEqual(await readFile(output), plain);
-  await bakeProject({ projectRoot: root, outputRoot, compress: true });
-  assert.deepEqual(rasterContainers(await readFile(output), 'PMNDRS_font_distance_field'), [1, ['rows-up-deflate']]);
+  assert.deepEqual(await readFile(output), compressed);
+  await bakeProject({ projectRoot: root, outputRoot, compression: 'none' });
+  assert.deepEqual(await written(), NONE);
 });
 
-test('a project bake with compress and only third-party rasters writes nothing and says why', async (t) => {
+test('a project bake with only third-party rasters leaves them as their baker wrote them', async (t) => {
   const root = await projectFixture(16, { thirdParty: true });
   t.after(() => rm(root, { recursive: true, force: true }));
   const outputRoot = join(root, 'generated');
-  await assert.rejects(bakeProject({ projectRoot: root, outputRoot, compress: true }), {
-    reason: 'NOTHING_TO_COMPRESS',
-  });
-  await assert.rejects(readdir(outputRoot), { code: 'ENOENT' });
+  const output = join(outputRoot, 'fonts', 'Inter-Regular.font.glb');
+  await bakeProject({ projectRoot: root, outputRoot });
+  const written = await readFile(output);
+  assert.deepEqual(rasterStorage(written, 'EXT_fixture_raster'), [0, 'ktx2', 'none', ['ktx2']]);
+  await bakeProject({ projectRoot: root, outputRoot, compression: 'none' });
+  assert.deepEqual(await readFile(output), written);
 });
 
 function glbDocument(bytes) {
   return JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)));
 }
 
-/** A raster's version and the distinct page containers it declares. */
-function rasterContainers(bytes, extension) {
+/** A raster's version, its storage fields and the distinct page containers it declares. */
+function rasterStorage(bytes, extension) {
   const raster = glbDocument(bytes).extensions[extension];
   const declared = JSON.stringify(raster).matchAll(/"container":"([^"]+)"/g);
-  return [raster.version, [...new Set([...declared].map(([, container]) => container))]];
+  return [
+    raster.version,
+    raster.payloadEncoding,
+    raster.compression,
+    [...new Set([...declared].map(([, container]) => container))],
+  ];
+}
+
+/** The GLB with its JSON edited and its binary chunk kept. */
+function rewriteDocument(bytes, edit) {
+  const document = glbDocument(bytes);
+  edit(document);
+  const binary = bytes.subarray(
+    28 + bytes.readUInt32LE(12),
+    28 + bytes.readUInt32LE(12) + document.buffers[0].byteLength,
+  );
+  return Buffer.from(encodeGlb(document, binary));
 }
 
 /** Rewrites every zlib stream as `deflate(inflated)`, keeping the view order. */
@@ -1072,45 +1163,38 @@ function redeflate(bytes, deflate) {
   );
 }
 
-test('compress names one compression, and true means default', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-compress-option-'));
+test('compression names one of two values and defaults to deflate', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-compression-option-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const input = join(root, 'Inter-Regular.ttf');
   await writeFile(input, await readFile(fontUrl));
-  const bake = async (compress, rasters) => {
-    const output = join(root, `${String(compress)}.font.glb`);
+  const bake = async (compression, rasters) => {
+    const output = join(root, `${String(compression)}.font.glb`);
     await bakeFont({
       input,
       output,
       font: { fontFaceIndex: 0 },
       unicodeRanges: [{ start: 65, end: 67 }],
       rasters,
-      compress,
+      compression,
     });
     return readFile(output);
   };
   const msdfRaster = [{ baker: msdfBaker, packaging: { artifact: 'embedded' }, options: { emSize: 16 } }];
-  const plain = await bake(false, msdfRaster);
-  assert.deepEqual(await bake(undefined, msdfRaster), plain);
-  const compressed = await bake(true, msdfRaster);
-  assert.notDeepEqual(compressed, plain);
-  assert.deepEqual(await bake('default', msdfRaster), compressed);
-  for (const compress of ['gzip', 1, null]) {
+  const compressed = await bake(undefined, msdfRaster);
+  assert.deepEqual(await bake('deflate', msdfRaster), compressed);
+  assert.notDeepEqual(await bake('none', msdfRaster), compressed);
+  for (const compression of ['ktx2', 'zstd', true, false, 1, null]) {
     await assert.rejects(
-      bake(compress, msdfRaster),
-      (error) => error.reason === 'UNKNOWN_COMPRESSION' && /accepted: default/.test(error.message),
+      bake(compression, msdfRaster),
+      (error) =>
+        error.reason === 'UNKNOWN_COMPRESSION' &&
+        error.message.endsWith('accepted: "deflate" (the default) and "none" (uncompressed)'),
     );
-    await assert.rejects(bakeProject({ projectRoot: root, compress }), { reason: 'UNKNOWN_COMPRESSION' });
+    await assert.rejects(bakeProject({ projectRoot: root, compression }), { reason: 'UNKNOWN_COMPRESSION' });
   }
+  // A bake with no raster has nothing to compress and is an ordinary bake.
   for (const rasters of [[], undefined]) {
-    await assert.rejects(bake(true, rasters), { reason: 'NOTHING_TO_COMPRESS', message: /has no raster/ });
+    assert.deepEqual(await bake(undefined, rasters), await bake('none', rasters));
   }
-  const thirdParty = [
-    {
-      baker: { ...msdfBaker, extension: 'EXT_fixture_raster' },
-      packaging: { artifact: 'embedded' },
-      options: { emSize: 16 },
-    },
-  ];
-  await assert.rejects(bake(true, thirdParty), { reason: 'NOTHING_TO_COMPRESS', message: /Glyph can compress/ });
 });

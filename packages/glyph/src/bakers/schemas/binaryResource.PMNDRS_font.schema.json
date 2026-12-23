@@ -3,12 +3,7 @@
   "title": "PMNDRS font binary resource",
   "type": "object",
   "properties": {
-    "source": { "$ref": "resourceSource.PMNDRS_font.schema.json" },
-    "encoding": {
-      "description": "How the bytes are stored, in a compressed raster version; absent means the raw integers.",
-      "type": "string",
-      "enum": ["delta-split-deflate", "zigzag-delta-split-deflate"]
-    }
+    "source": { "$ref": "resourceSource.PMNDRS_font.schema.json" }
   },
   "required": ["source"],
   "additionalProperties": false

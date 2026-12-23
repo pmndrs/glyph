@@ -6,13 +6,8 @@ import { deriveRasterKey } from './raster-identity.js';
 export const BITMAP_KIND = 'bitmap' as const;
 export const BITMAP_EXTENSION = 'PMNDRS_font_bitmap' as const;
 export const BITMAP_FORMAT_VERSION = 0 as const;
-/**
- * The raster version of a Bitmap whose payloads are compressed. It versions the written bytes only: the raster key is
- * derived from `BITMAP_FORMAT_VERSION` for both, so one request finds either artifact.
- */
-export const BITMAP_COMPRESSED_FORMAT_VERSION = 1 as const;
-/** Page container of the compressed version: the R8 texels, unfiltered, in one zlib stream. */
-export const BITMAP_COMPRESSED_CONTAINER = 'deflate' as const;
+/** Bitmap `payloadEncoding` of compressed data: R8 texels as they are; split records. */
+export const BITMAP_FILTERED_ENCODING = 'split' as const;
 export const BITMAP_GENERATOR_VERSION = '0.0.0' as const;
 export const MAX_BITMAP_PPEM = 1022 as const;
 

@@ -7,8 +7,10 @@ import {
   type ParsedGlb,
 } from '../font-baker/validator.js';
 import { GlyphError } from '../glyph-error.js';
-import { MSDF_RGBA8, msdfPageContainer, type MsdfPageContainer } from '../internal/msdf-atlas.js';
-import { inflateRecords, inflateRowFilteredPage } from '../internal/raster-inflate.js';
+import { MSDF_RGBA8 } from '../internal/msdf-atlas.js';
+import { inflateRaster } from '../internal/raster-inflate.js';
+import { readPayloadStorage } from '../internal/raster-storage.js';
+import { mergeBytes, unfilterRows } from '../internal/raster-unfilter.js';
 
 import msdfSchema from './schemas/glTF.PMNDRS_font_distance_field.schema.json' with { type: 'json' };
 import sourceSchema from './schemas/resourceSource.PMNDRS_font.schema.json' with { type: 'json' };
@@ -40,6 +42,8 @@ import { canonicalJson, compatibilityFingerprint } from '../internal/raster-iden
 import { normalizeRasterCoverage } from '../raster-coverage.js';
 import {
   MSDF_EXTENSION,
+  MSDF_FILTERED_ENCODING,
+  MSDF_FORMAT_VERSION,
   msdfDescriptorConfiguration,
   msdfDescriptor,
   msdfDescriptorRasterKey,
@@ -67,7 +71,6 @@ export interface MsdfArtifactValidationContext {
 }
 
 export interface ValidatedMsdfPage {
-  readonly container: MsdfPageContainer;
   readonly width: number;
   readonly height: number;
   readonly bytes: Uint8Array;
@@ -168,6 +171,9 @@ async function validateMsdfSemantics(
   }
   const extensionPath = `/extensions/${MSDF_EXTENSION}`;
   const extension = requireNonArrayObject(extensions[MSDF_EXTENSION], extensionPath);
+  const storage = readPayloadStorage(extension, MSDF_FILTERED_ENCODING, 'MSDF');
+  if ('problem' in storage) fail('PAYLOAD_STORAGE', storage.problem, extensionPath);
+  const { compressed } = storage;
   const schemaIssues = evaluateExtensionSchema(
     extension,
     withSchemaId(
@@ -187,9 +193,8 @@ async function validateMsdfSemantics(
     ],
   );
   if (schemaIssues.length !== 0) throw new MsdfArtifactValidationError(schemaIssues);
-  const container = msdfPageContainer(extension.version);
   if (
-    container === undefined ||
+    extension.version !== MSDF_FORMAT_VERSION ||
     extension.rasterKey !== context.rasterKey ||
     extension.fingerprint !==
       compatibilityFingerprint({
@@ -199,7 +204,7 @@ async function validateMsdfSemantics(
         rasterKey: context.rasterKey,
         shaping: context.shapingFingerprint as string,
         source: context.sourceFingerprint as string,
-        version: extension.version as number,
+        version: MSDF_FORMAT_VERSION,
       })
   ) {
     fail(
@@ -237,7 +242,7 @@ async function validateMsdfSemantics(
   const recordView = asInteger(extension.recordBufferView, `${extensionPath}/recordBufferView`, 0, views.length - 1);
   claimRasterView(claimedViews, views, recordView, `${extensionPath}/recordBufferView`, 'MSDF');
   const expectedRecordBytes = checkedProduct(context.glyphCount, RECORD_STRIDE, `${extensionPath}/records`);
-  if (container === 'ktx2' && views[recordView]?.byteLength !== expectedRecordBytes) {
+  if (!compressed && views[recordView]?.byteLength !== expectedRecordBytes) {
     fail(
       'RECORD_LENGTH',
       'record view must contain exactly glyphCount × 20 bytes',
@@ -251,11 +256,11 @@ async function validateMsdfSemantics(
   const pageValues = asArray(extension.pages, `${extensionPath}/pages`);
   for (let pageIndex = 0; pageIndex < pageValues.length; pageIndex += 1) {
     const pagePath = `${extensionPath}/pages/${pageIndex}`;
-    const { source, variantPath, width, height } = msdfPage(pageValues[pageIndex], pagePath, container, limits);
+    const { source, variantPath, width, height } = msdfPage(pageValues[pageIndex], pagePath, compressed, limits);
     textureArrayWidth = Math.max(textureArrayWidth, width);
     textureArrayHeight = Math.max(textureArrayHeight, height);
     const resource = await resolveRasterPageSource(source, variantPath, parsed, views, claimedViews, 'MSDF');
-    pages.push({ width, height, container, ...resource });
+    pages.push({ width, height, ...resource });
   }
 
   const gpuBytes = checkedProduct(
@@ -272,12 +277,15 @@ async function validateMsdfSemantics(
   }
 
   for (const [index, page] of pages.entries()) {
-    await validateMsdfImage(page, `${extensionPath}/pages/${index}/variants/0`);
+    await validateMsdfImage(page, compressed, `${extensionPath}/pages/${index}/variants/0`);
   }
   let records = sliceRasterView(parsed, views[recordView]!);
-  if (container !== 'ktx2') {
+  if (compressed) {
     try {
-      records = await inflateRecords(records, context.glyphCount, RECORD_STRIDE, 'MSDF');
+      records = mergeBytes(
+        await inflateRaster(records, context.glyphCount * RECORD_STRIDE, 'MSDF records'),
+        RECORD_STRIDE,
+      );
     } catch (error) {
       fail('DEFLATE_INVALID', String(error), `${extensionPath}/recordBufferView`);
     }
@@ -303,12 +311,7 @@ async function validateMsdfSemantics(
   };
 }
 
-function msdfPage(
-  value: unknown,
-  pagePath: string,
-  container: MsdfPageContainer,
-  limits: MsdfArtifactValidationLimits,
-) {
+function msdfPage(value: unknown, pagePath: string, compressed: boolean, limits: MsdfArtifactValidationLimits) {
   const page = requireNonArrayObject(value, pagePath);
   const width = asInteger(page.width, `${pagePath}/width`, 1, limits.maxTextureDimension2D);
   const height = asInteger(page.height, `${pagePath}/height`, 1, limits.maxTextureDimension2D);
@@ -322,21 +325,25 @@ function msdfPage(
   const variantPath = `${pagePath}/variants/0`;
   const variant = requireNonArrayObject(variants[0], variantPath);
   if (
-    variant.container !== container ||
+    variant.container !== (compressed ? undefined : 'ktx2') ||
     variant.gpuFormat !== 'rgba8unorm' ||
     variant.requiredFeature !== undefined ||
     variant.quality !== 'lossless'
   ) {
-    fail('VARIANT_CONTRACT', `this MSDF version requires one lossless RGBA8 ${container} variant`, variantPath);
+    fail('VARIANT_CONTRACT', 'MSDF pages require one lossless RGBA8 variant', variantPath);
   }
   const source = requireNonArrayObject(variant.source, `${variantPath}/source`);
   return { width, height, source, variantPath } as const;
 }
 
-async function validateMsdfImage({ bytes, width, height, container }: ValidatedMsdfPage, path: string): Promise<void> {
-  if (container === 'ktx2') return validateNativeKtx2(bytes, width, height, MSDF_RGBA8, path);
+async function validateMsdfImage(
+  { bytes, width, height }: ValidatedMsdfPage,
+  compressed: boolean,
+  path: string,
+): Promise<void> {
+  if (!compressed) return validateNativeKtx2(bytes, width, height, MSDF_RGBA8, path);
   try {
-    await inflateRowFilteredPage(bytes, width, height, 'MSDF page');
+    unfilterRows(await inflateRaster(bytes, width * height * 4, 'MSDF page'), width, height);
   } catch (error) {
     fail('DEFLATE_INVALID', String(error), path);
   }

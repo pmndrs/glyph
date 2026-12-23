@@ -44,10 +44,7 @@ import {
 } from '../internal/raster-artifact-validation.js';
 import {
   SLUG_EXTENSION,
-  SLUG_COMPRESSED_CURVE_CONTAINER,
-  SLUG_COMPRESSED_FORMAT_VERSION,
-  SLUG_COMPRESSED_HEADER_ENCODING,
-  SLUG_COMPRESSED_REFERENCE_ENCODING,
+  SLUG_FILTERED_ENCODING,
   SLUG_FORMAT_VERSION,
   SLUG_GENERATOR_VERSION,
   SLUG_GLYPH_RECORD_STRIDE,
@@ -56,7 +53,9 @@ import {
   slugDescriptorRasterKey,
   type SlugDescriptor,
 } from '../internal/slug-contract.js';
-import { inflateDeltas, inflateRecords, inflateXyDeltas, inflateZigzagDeltas } from '../internal/raster-inflate.js';
+import { inflateRaster } from '../internal/raster-inflate.js';
+import { readPayloadStorage } from '../internal/raster-storage.js';
+import { mergeBytes, undoDeltas, undoXyDeltas, undoZigzagDeltas } from '../internal/raster-unfilter.js';
 import { compatibilityFingerprint } from '../internal/raster-identity.js';
 
 const CURVE_BYTES_PER_TEXEL = 8;
@@ -178,6 +177,9 @@ async function validateSlugSemantics(
 
   const extensionPath = `/extensions/${SLUG_EXTENSION}`;
   const extension = requireNonArrayObject(extensions[SLUG_EXTENSION], extensionPath);
+  const storage = readPayloadStorage(extension, SLUG_FILTERED_ENCODING, 'Slug');
+  if ('problem' in storage) fail('PAYLOAD_STORAGE', storage.problem, extensionPath);
+  const { compressed } = storage;
   const schemaIssues = evaluateExtensionSchema(
     extension,
     withSchemaId(slugSchema, 'extensions/PMNDRS_font_slug/schema/glTF.PMNDRS_font_slug.schema.json'),
@@ -198,10 +200,8 @@ async function validateSlugSemantics(
     ],
   );
   if (schemaIssues.length !== 0) throw new SlugArtifactValidationError(schemaIssues);
-  const compressed = extension.version === SLUG_COMPRESSED_FORMAT_VERSION;
-  const version = compressed ? SLUG_COMPRESSED_FORMAT_VERSION : SLUG_FORMAT_VERSION;
   if (
-    extension.version !== version ||
+    extension.version !== SLUG_FORMAT_VERSION ||
     extension.rasterKey !== context.rasterKey ||
     extension.fingerprint !==
       compatibilityFingerprint({
@@ -211,7 +211,7 @@ async function validateSlugSemantics(
         rasterKey: context.rasterKey,
         shaping: context.shapingFingerprint as string,
         source: context.sourceFingerprint as string,
-        version,
+        version: SLUG_FORMAT_VERSION,
       })
   ) {
     fail(
@@ -263,7 +263,9 @@ async function validateSlugSemantics(
   let records = sliceRasterView(parsed, views[recordViewIndex]!);
   if (compressed) {
     records = await inflated(
-      inflateRecords(records, context.glyphCount, SLUG_GLYPH_RECORD_STRIDE, 'Slug'),
+      inflateRaster(records, context.glyphCount * SLUG_GLYPH_RECORD_STRIDE, 'Slug records').then((split) =>
+        mergeBytes(split, SLUG_GLYPH_RECORD_STRIDE),
+      ),
       `${extensionPath}/recordBufferView`,
     );
   }
@@ -343,16 +345,12 @@ async function validatePage(
   const variantPath = `${pagePath}/curve/variants/0`;
   const variant = requireNonArrayObject(variants[0], variantPath);
   if (
-    variant.container !== (compressed ? SLUG_COMPRESSED_CURVE_CONTAINER : 'ktx2') ||
+    variant.container !== (compressed ? undefined : 'ktx2') ||
     variant.gpuFormat !== 'rgba16float' ||
     variant.requiredFeature !== undefined ||
     variant.quality !== 'lossless'
   ) {
-    fail(
-      'VARIANT_CONTRACT',
-      `this Slug version requires one lossless native RGBA16F ${compressed ? SLUG_COMPRESSED_CURVE_CONTAINER : 'KTX2'} curve variant`,
-      variantPath,
-    );
+    fail('VARIANT_CONTRACT', 'Slug curve pages require one lossless RGBA16F variant', variantPath);
   }
   const curveSource = requireNonArrayObject(variant.source, `${variantPath}/source`);
   const curveResource = await resolveRasterPageSource(
@@ -365,7 +363,7 @@ async function validatePage(
   );
   if (compressed) {
     const length = curveWidth * curveHeight * CURVE_BYTES_PER_TEXEL;
-    await inflated(inflateXyDeltas(curveResource.bytes, length, 'Slug curve'), variantPath);
+    await inflated(inflateRaster(curveResource.bytes, length, 'Slug curve').then(undoXyDeltas), variantPath);
   } else {
     validateNativeKtx2(curveResource.bytes, curveWidth, curveHeight, CURVE_FORMAT, variantPath);
   }
@@ -377,7 +375,6 @@ async function validatePage(
   let headerResource = await resolveBinaryResource(
     page.headerResource,
     `${pagePath}/headerResource`,
-    compressed ? SLUG_COMPRESSED_HEADER_ENCODING : undefined,
     parsed,
     views,
     claimedViews,
@@ -386,7 +383,7 @@ async function validatePage(
   if (compressed) {
     const length = headerCapacity * HEADER_BYTES_PER_TEXEL;
     const bytes = await inflated(
-      inflateDeltas(headerResource.bytes, length, 'Slug header'),
+      inflateRaster(headerResource.bytes, length, 'Slug header').then(undoDeltas),
       `${pagePath}/headerResource`,
     );
     headerResource = { ...headerResource, bytes };
@@ -411,7 +408,6 @@ async function validatePage(
   let referenceResource = await resolveBinaryResource(
     page.referenceResource,
     `${pagePath}/referenceResource`,
-    compressed ? SLUG_COMPRESSED_REFERENCE_ENCODING : undefined,
     parsed,
     views,
     claimedViews,
@@ -420,7 +416,7 @@ async function validatePage(
   if (compressed) {
     const length = referenceCapacity * REFERENCE_BYTES_PER_TEXEL;
     const bytes = await inflated(
-      inflateZigzagDeltas(referenceResource.bytes, length, 'Slug reference'),
+      inflateRaster(referenceResource.bytes, length, 'Slug reference').then(undoZigzagDeltas),
       `${pagePath}/referenceResource`,
     );
     referenceResource = { ...referenceResource, bytes };
@@ -451,16 +447,12 @@ async function validatePage(
 async function resolveBinaryResource(
   value: unknown,
   path: string,
-  encoding: string | undefined,
   parsed: ParsedGlb,
   views: readonly RasterBufferView[],
   claimedViews: Set<number>,
   label: string,
 ): Promise<ResolvedRasterPageSource> {
   const resource = requireNonArrayObject(value, path);
-  if (resource.encoding !== encoding) {
-    fail('RESOURCE_ENCODING', `${label} encoding does not match the raster version`, `${path}/encoding`);
-  }
   const source = requireNonArrayObject(resource.source, `${path}/source`);
   return resolveRasterPageSource(source, path, parsed, views, claimedViews, label);
 }

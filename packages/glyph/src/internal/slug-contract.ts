@@ -5,17 +5,8 @@ import { deriveRasterKey } from './raster-identity.js';
 export const SLUG_KIND = 'slug' as const;
 export const SLUG_EXTENSION = 'PMNDRS_font_slug' as const;
 export const SLUG_FORMAT_VERSION = 0 as const;
-/**
- * The raster version of a Slug whose payloads are compressed. It versions the written bytes only: the raster key is
- * derived from `SLUG_FORMAT_VERSION` for both, so one request finds either artifact.
- */
-export const SLUG_COMPRESSED_FORMAT_VERSION = 1 as const;
-/** Curve container of the compressed version: each u16 minus the one two before it, byte-transposed, then zlib. */
-export const SLUG_COMPRESSED_CURVE_CONTAINER = 'xy-delta-split-deflate' as const;
-/** Header encoding of the compressed version: each u32 minus the one before it, byte-transposed, then zlib. */
-export const SLUG_COMPRESSED_HEADER_ENCODING = 'delta-split-deflate' as const;
-/** Reference encoding of the compressed version: u16 deltas, zigzag-mapped, byte-transposed, then zlib. */
-export const SLUG_COMPRESSED_REFERENCE_ENCODING = 'zigzag-delta-split-deflate' as const;
+/** Slug `payloadEncoding` of compressed data: curves, headers and references as byte-split deltas; split records. */
+export const SLUG_FILTERED_ENCODING = 'delta-split' as const;
 export const SLUG_GENERATOR_VERSION = '0.0.0' as const;
 export const SLUG_PLANE_UNITS_PER_EM = 2048 as const;
 export const SLUG_GLYPH_RECORD_STRIDE = 40 as const;

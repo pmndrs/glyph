@@ -11,7 +11,8 @@ export interface RasterAtlasPage {
 }
 
 interface EmbeddedAtlasPage extends RasterAtlasPage {
-  readonly container: string;
+  /** Absent for a filtered `payloadEncoding`. */
+  readonly container: string | undefined;
 }
 
 export function readEmbeddedLosslessAtlasPage(
@@ -37,7 +38,7 @@ export function readEmbeddedLosslessAtlasPage(
     throw new TypeError(`${path} has no lossless ${gpuFormat} variant`);
   }
   const variant = jsonObject(baseline, `${path} ${gpuFormat} variant`);
-  if (typeof variant.container !== 'string' || variant.quality !== 'lossless') {
+  if (!['string', 'undefined'].includes(typeof variant.container) || variant.quality !== 'lossless') {
     throw new TypeError(`${path} ${gpuFormat} variant must be lossless`);
   }
   if (variant.requiredFeature !== undefined) {
@@ -48,7 +49,7 @@ export function readEmbeddedLosslessAtlasPage(
     throw new TypeError(`${path} uses an external page; lazy page residency is not available yet`);
   }
   const bytes = raster.view(nonnegativeSafeInteger(source.bufferView, `${path} bufferView`));
-  return { width, height, bytes, container: variant.container };
+  return { width, height, bytes, container: variant.container as string | undefined };
 }
 
 export function decodeNativeAtlasPage(

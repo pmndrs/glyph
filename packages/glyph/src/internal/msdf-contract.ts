@@ -5,13 +5,8 @@ import { deriveRasterKey } from './raster-identity.js';
 export const MSDF_KIND = 'msdf' as const;
 export const MSDF_EXTENSION = 'PMNDRS_font_distance_field' as const;
 export const MSDF_FORMAT_VERSION = 0 as const;
-/**
- * The raster version of an MSDF whose pages are compressed. It versions the written bytes only: the raster key is
- * derived from `MSDF_FORMAT_VERSION` for both, so one request finds either artifact.
- */
-export const MSDF_COMPRESSED_FORMAT_VERSION = 1 as const;
-/** Page container of the compressed version: R, G, B and A runs per row, each minus the row above, in one zlib stream. */
-export const MSDF_COMPRESSED_CONTAINER = 'rows-up-deflate' as const;
+/** MSDF `payloadEncoding` of compressed data: R, G, B and A runs per row, each minus the row above; split records. */
+export const MSDF_FILTERED_ENCODING = 'rows-up' as const;
 export const MSDF_GENERATOR_VERSION = '0.0.1' as const;
 export const MSDF_EM_SIZE = 64 as const;
 export const MSDF_PIXEL_RANGE = 8 as const;
