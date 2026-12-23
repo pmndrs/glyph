@@ -396,7 +396,7 @@ export async function createRawEngineSession({
   }
 
   function registerFont() {
-    const allocations = [validated.shapingSfnt, validated.glyphExtents, validated.glyphExtentsAvailability].map(
+    const allocations = [validated.shapingProgram, validated.glyphExtents, validated.glyphExtentsAvailability].map(
       (bytes) => ({ pointer: copyIntoAllocation(memory, fn.allocate, bytes), length: bytes.byteLength }),
     );
     requireStatus(

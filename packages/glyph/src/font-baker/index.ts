@@ -92,13 +92,8 @@ export interface BakeWarning {
 }
 
 export interface ShapingPayloadReport {
-  readonly format: 'opentype-sfnt-harfrust-v0';
-  readonly sfntDirectoryBytes: number;
-  readonly tables: readonly {
-    readonly tag: string;
-    readonly rawBytes: number;
-    readonly paddedBytes: number;
-  }[];
+  readonly format: 'glyph-program';
+  readonly programBytes: number;
   readonly extentsBytes: number;
   readonly extentsAvailabilityBytes: number;
   readonly totalRawBytes: number;
@@ -403,24 +398,13 @@ function isFontPayloadReport(value: unknown): value is FontBakePayloadReport {
 function isShapingPayloadReport(value: unknown): value is ShapingPayloadReport {
   return (
     isNonArrayObject(value) &&
-    value.format === 'opentype-sfnt-harfrust-v0' &&
-    isNonnegativeSafeInteger(value.sfntDirectoryBytes) &&
-    Array.isArray(value.tables) &&
-    value.tables.every(isShapingTableReport) &&
+    value.format === 'glyph-program' &&
+    isNonnegativeSafeInteger(value.programBytes) &&
     isNonnegativeSafeInteger(value.extentsBytes) &&
     isNonnegativeSafeInteger(value.extentsAvailabilityBytes) &&
     isNonnegativeSafeInteger(value.totalRawBytes) &&
     (value.gzipBytes === undefined || isNonnegativeSafeInteger(value.gzipBytes)) &&
     (value.brotliBytes === undefined || isNonnegativeSafeInteger(value.brotliBytes))
-  );
-}
-
-function isShapingTableReport(value: unknown): boolean {
-  return (
-    isNonArrayObject(value) &&
-    typeof value.tag === 'string' &&
-    isNonnegativeSafeInteger(value.rawBytes) &&
-    isNonnegativeSafeInteger(value.paddedBytes)
   );
 }
 

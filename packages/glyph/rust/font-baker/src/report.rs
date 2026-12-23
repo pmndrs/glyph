@@ -125,7 +125,6 @@ pub struct ProvenanceV0 {
     pub source_fingerprint: String,
     pub font_face_index: u32,
     pub baker_version: String,
-    pub harfrust_version: String,
     pub harfbuzz_reference_version: String,
     pub unicode_version: String,
 }
@@ -142,8 +141,7 @@ pub struct TablePayloadReport {
 #[serde(rename_all = "camelCase")]
 pub struct ShapingPayloadReportV0 {
     pub format: String,
-    pub sfnt_directory_bytes: usize,
-    pub tables: Vec<TablePayloadReport>,
+    pub program_bytes: usize,
     pub extents_bytes: usize,
     pub extents_availability_bytes: usize,
     pub total_raw_bytes: usize,

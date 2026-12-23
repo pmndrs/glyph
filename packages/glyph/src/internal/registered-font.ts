@@ -52,7 +52,7 @@ export interface RegisteredFontData {
   /** `sourceBytes` as the bake prepared them, rebuilt the first time a runtime raster needs them. */
   preparedSourceBytes?: Uint8Array;
   readonly sourceCandidates: RegisteredFontSourceCandidate[];
-  readonly shapingSfnt: Uint8Array;
+  readonly shapingProgram: Uint8Array;
   readonly glyphExtents: Uint8Array;
   readonly glyphExtentsAvailability: Uint8Array;
   /** Every glyph outline, decoded once when the font loaded; a later outlined bake of the same font adds it. */

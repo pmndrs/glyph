@@ -45,7 +45,7 @@ export interface KhronosValidationReport {
 
 export interface ValidatedFontArtifact {
   readonly document: Readonly<Record<string, unknown>>;
-  readonly shapingSfnt: Uint8Array;
+  readonly shapingProgram: Uint8Array;
   readonly glyphExtents: Uint8Array;
   readonly glyphExtentsAvailability: Uint8Array;
   readonly shapingFingerprint: Fingerprint;
@@ -269,8 +269,7 @@ async function validateFontSemantics(
   );
   if (
     provenance.bakerVersion !== FONT_BAKER_VERSION ||
-    provenance.harfrustVersion !== '0.12.0' ||
-    provenance.harfbuzzReferenceVersion !== '13.0.0' ||
+    provenance.harfbuzzReferenceVersion !== '15.2.0' ||
     provenance.unicodeVersion !== '17.0.0'
   ) {
     fail(
@@ -371,10 +370,10 @@ async function validateFontSemantics(
   }
   assertNonOverlappingZeroFilledViews(bufferViews, bin, declaredBinLength);
 
-  const shapingSfnt = sliceView(bin, shapingView);
+  const shapingProgram = sliceView(bin, shapingView);
   const glyphExtents = sliceView(bin, extentsView);
   const glyphExtentsAvailability = sliceView(bin, availabilityView);
-  validateShapingSfnt(shapingSfnt, metrics);
+  await validateShapingProgram(shapingProgram);
   validateExtents(glyphExtents, glyphExtentsAvailability, glyphCount);
   if (outlineIndex !== undefined) {
     const outlineSfnt = sliceView(bin, bufferViews[outlineIndex]!);
@@ -389,7 +388,7 @@ async function validateFontSemantics(
   validateRasterDirectory(font, extensions, extensionsUsed);
   return {
     document,
-    shapingSfnt,
+    shapingProgram,
     glyphExtents,
     glyphExtentsAvailability,
     shapingFingerprint: shapingFingerprint as Fingerprint,
@@ -465,16 +464,14 @@ function sliceView(bin: Uint8Array, view: ResolvedBufferView): Uint8Array {
 function readSfntTables(
   bytes: Uint8Array,
   profile: ReadonlySet<string>,
-  code: 'SFNT' | 'OUTLINE_SFNT',
-  label: string,
 ): Map<string, Uint8Array> {
-  if (bytes.byteLength < 12) fail(`${code}_HEADER`, `${label} is shorter than its offset table`);
+  if (bytes.byteLength < 12) fail('OUTLINE_SFNT_HEADER', 'outline SFNT is shorter than its offset table');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const scalerType = view.getUint32(0, false);
-  if (scalerType !== 0x0001_0000 && scalerType !== 0x4f54_544f) fail(`${code}_FLAVOR`, `unsupported ${label} flavor`);
+  if (scalerType !== 0x0001_0000 && scalerType !== 0x4f54_544f) fail('OUTLINE_SFNT_FLAVOR', 'unsupported outline SFNT flavor');
   const count = view.getUint16(4, false);
   const directoryBytes = 12 + count * 16;
-  if (directoryBytes > bytes.byteLength) fail(`${code}_DIRECTORY`, `${label} directory exceeds its view`);
+  if (directoryBytes > bytes.byteLength) fail('OUTLINE_SFNT_DIRECTORY', 'outline SFNT directory exceeds its view');
   const entrySelector = count === 0 ? 0 : Math.floor(Math.log2(count));
   const searchRange = count === 0 ? 0 : 16 * 2 ** entrySelector;
   if (
@@ -482,7 +479,7 @@ function readSfntTables(
     view.getUint16(8, false) !== entrySelector ||
     view.getUint16(10, false) !== count * 16 - searchRange
   ) {
-    fail(`${code}_SEARCH_FIELDS`, `${label} search fields are inconsistent`);
+    fail('OUTLINE_SFNT_SEARCH_FIELDS', 'outline SFNT search fields are inconsistent');
   }
   const tables = new Map<string, Uint8Array>();
   const ranges: [number, number][] = [];
@@ -498,23 +495,23 @@ function readSfntTables(
     const expectedChecksum = view.getUint32(record + 4, false);
     const offset = view.getUint32(record + 8, false);
     const byteLength = view.getUint32(record + 12, false);
-    if (!profile.has(tag)) fail(`${code}_TABLE_PROFILE`, `table ${tag} is outside the closed ${label} profile`);
-    if (previousTag >= tag) fail(`${code}_TABLE_ORDER`, `${label} table tags must be unique and sorted`);
+    if (!profile.has(tag)) fail('OUTLINE_SFNT_TABLE_PROFILE', `table ${tag} is outside the closed outline SFNT profile`);
+    if (previousTag >= tag) fail('OUTLINE_SFNT_TABLE_ORDER', 'outline SFNT table tags must be unique and sorted');
     if ((offset & 3) !== 0 || offset < directoryBytes || offset > bytes.byteLength - byteLength)
-      fail(`${code}_TABLE_RANGE`, `table ${tag} has an invalid range`);
+      fail('OUTLINE_SFNT_TABLE_RANGE', `table ${tag} has an invalid range`);
     const table = bytes.subarray(offset, offset + byteLength);
     // Buffer overrides Uint8Array#slice with an aliasing view. Always make an
     // explicit typed-array copy before zeroing checksumAdjustment so validation
     // is observationally pure for bytes read through Node's filesystem APIs.
     const checksumInput = tag === 'head' ? new Uint8Array(table) : table;
     if (tag === 'head') {
-      if (checksumInput.byteLength < 12) fail(`${code}_HEAD_LENGTH`, 'head table is too short');
+      if (checksumInput.byteLength < 12) fail('OUTLINE_SFNT_HEAD_LENGTH', 'head table is too short');
       checksumInput.fill(0, 8, 12);
     }
-    if (checksum(checksumInput) !== expectedChecksum) fail(`${code}_TABLE_CHECKSUM`, `table ${tag} checksum mismatch`);
+    if (checksum(checksumInput) !== expectedChecksum) fail('OUTLINE_SFNT_TABLE_CHECKSUM', `table ${tag} checksum mismatch`);
     const paddedEnd = align4(offset + byteLength);
     if (paddedEnd > bytes.byteLength || !allZero(bytes.subarray(offset + byteLength, paddedEnd)))
-      fail(`${code}_TABLE_PADDING`, `table ${tag} padding is invalid`);
+      fail('OUTLINE_SFNT_TABLE_PADDING', `table ${tag} padding is invalid`);
     tables.set(tag, table);
     ranges.push([offset, paddedEnd]);
     previousTag = tag;
@@ -522,63 +519,24 @@ function readSfntTables(
   ranges.sort((left, right) => left[0] - right[0]);
   let end = directoryBytes;
   for (const range of ranges) {
-    if (range[0] < end) fail(`${code}_TABLE_OVERLAP`, `${label} tables overlap`);
+    if (range[0] < end) fail('OUTLINE_SFNT_TABLE_OVERLAP', 'outline SFNT tables overlap');
     end = range[1];
   }
-  if (end !== bytes.byteLength) fail(`${code}_TRAILING_DATA`, `${label} has unaccounted trailing bytes`);
-  if (checksum(bytes) !== 0xb1b0_afba) fail(`${code}_CHECKSUM_ADJUSTMENT`, `${label} whole-font checksum is invalid`);
+  if (end !== bytes.byteLength) fail('OUTLINE_SFNT_TRAILING_DATA', 'outline SFNT has unaccounted trailing bytes');
+  if (checksum(bytes) !== 0xb1b0_afba) fail('OUTLINE_SFNT_CHECKSUM_ADJUSTMENT', 'outline SFNT whole-font checksum is invalid');
   return tables;
 }
 
-function validateShapingSfnt(bytes: Uint8Array, metrics: Readonly<Record<string, unknown>>): void {
-  const tables = readSfntTables(
-    bytes,
-    new Set([
-      'BASE',
-      'GDEF',
-      'GPOS',
-      'GSUB',
-      'OS/2',
-      'VORG',
-      'cmap',
-      'head',
-      'hhea',
-      'hmtx',
-      'kern',
-      'maxp',
-      'vhea',
-      'vmtx',
-    ]),
-    'SFNT',
-    'shaping SFNT',
-  );
-  for (const tag of ['OS/2', 'cmap', 'head', 'hhea', 'hmtx', 'maxp']) {
-    if (!tables.has(tag)) fail('SFNT_REQUIRED_TABLE', `shaping SFNT is missing ${tag}`);
-  }
-
-  const head = tableDataView(tables, 'head', 20);
-  const maxp = tableDataView(tables, 'maxp', 6);
-  const hhea = tableDataView(tables, 'hhea', 10);
-  const os2 = tableDataView(tables, 'OS/2', 74);
-  if (
-    head.getUint16(18, false) !== metrics.unitsPerEm ||
-    maxp.getUint16(4, false) !== metrics.glyphCount ||
-    metrics.glyphIdWidth !== 16
-  ) {
-    fail('SFNT_METRICS_IDENTITY', 'serialized font identity does not match the shaping SFNT');
-  }
-  const useTypoMetrics = (os2.getUint16(62, false) & 0x80) !== 0;
-  const ascender = useTypoMetrics ? os2.getInt16(68, false) : hhea.getInt16(4, false);
-  const descender = useTypoMetrics ? os2.getInt16(70, false) : hhea.getInt16(6, false);
-  const lineGap = useTypoMetrics ? os2.getInt16(72, false) : hhea.getInt16(8, false);
-  if (metrics.ascender !== ascender || metrics.descender !== descender || metrics.lineGap !== lineGap) {
-    fail('SFNT_LINE_METRICS', 'serialized line metrics do not match the V0 selection policy');
+async function validateShapingProgram(program: Uint8Array): Promise<void> {
+  const { isShapingProgram } = await import('../internal/glyph-outline-decoder.js');
+  if (!(await isShapingProgram(program))) {
+    fail('SHAPING_PROGRAM', 'the shaping program is malformed', '/extensions/PMNDRS_font/shaping/bufferView');
   }
 }
 
 function tableDataView(tables: ReadonlyMap<string, Uint8Array>, tag: string, minimumLength: number): DataView {
   const table = tables.get(tag);
-  if (table === undefined || table.byteLength < minimumLength) fail('SFNT_TABLE_LENGTH', `table ${tag} is too short`);
+  if (table === undefined || table.byteLength < minimumLength) fail('OUTLINE_SFNT_TABLE_LENGTH', `table ${tag} is too short`);
   return new DataView(table.buffer, table.byteOffset, table.byteLength);
 }
 
@@ -596,12 +554,7 @@ function validateExtents(extents: Uint8Array, availability: Uint8Array, glyphCou
 }
 
 function validateOutlineSfnt(bytes: Uint8Array, metrics: Readonly<Record<string, unknown>>): void {
-  const tables = readSfntTables(
-    bytes,
-    new Set(['CFF ', 'glyf', 'head', 'loca', 'maxp']),
-    'OUTLINE_SFNT',
-    'outline SFNT',
-  );
+  const tables = readSfntTables(bytes, new Set(['CFF ', 'glyf', 'head', 'loca', 'maxp']));
   const tags = [...tables.keys()].join();
   if (tags !== 'CFF ,head,maxp' && tags !== 'glyf,head,loca,maxp') {
     fail(

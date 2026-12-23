@@ -39,7 +39,7 @@ test('the shaper registers only the exact shaping views retained from the valida
   });
   shaper.registerFont(font);
   const expectedBytes =
-    validated.shapingSfnt.byteLength +
+    validated.shapingProgram.byteLength +
     validated.glyphExtents.byteLength +
     validated.glyphExtentsAvailability.byteLength;
   assert.equal(expectedBytes, 171_056);

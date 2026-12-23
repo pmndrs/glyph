@@ -106,8 +106,8 @@ pub unsafe extern "C" fn pmndrs_glyph_shaper_dealloc(pointer: u32, length: u32) 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pmndrs_glyph_shaper_register_font(
     handle: u32,
-    sfnt_pointer: u32,
-    sfnt_length: u32,
+    program_pointer: u32,
+    program_length: u32,
     extents_pointer: u32,
     extents_length: u32,
     availability_pointer: u32,
@@ -121,7 +121,7 @@ pub unsafe extern "C" fn pmndrs_glyph_shaper_register_font(
             allocations,
             ..
         } = state;
-        let Some(sfnt) = owned_bytes(allocations, sfnt_pointer, sfnt_length) else {
+        let Some(program) = owned_bytes(allocations, program_pointer, program_length) else {
             return 2;
         };
         let Some(extents) = owned_bytes(allocations, extents_pointer, extents_length) else {
@@ -134,7 +134,7 @@ pub unsafe extern "C" fn pmndrs_glyph_shaper_register_font(
         };
         registry.register_font(
             handle,
-            sfnt,
+            program,
             extents,
             availability,
             underline_packed,

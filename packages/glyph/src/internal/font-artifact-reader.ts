@@ -12,7 +12,7 @@ export interface RuntimeFontArtifact {
   readonly parsed: ParsedGlb;
   readonly extension: PmndrsFontExtension;
   readonly bufferViews: readonly RegisteredBufferView[];
-  readonly shapingSfnt: Uint8Array;
+  readonly shapingProgram: Uint8Array;
   readonly glyphExtents: Uint8Array;
   readonly glyphExtentsAvailability: Uint8Array;
   readonly glyphOutlines?: Uint8Array;
@@ -39,13 +39,18 @@ export function readRuntimeFontArtifact(bytes: Uint8Array): RuntimeFontArtifact 
   requireExtensionName(parsed.document.extensionsRequired, 'extensionsRequired');
   const extensions = record(parsed.document.extensions, 'extensions');
   const extension = record(extensions[FONT_EXTENSION], FONT_EXTENSION) as PmndrsFontExtension;
+  if ((extension.shaping?.format as string) === 'opentype-sfnt-harfrust-v0') {
+    throw new RuntimeFontArtifactError(
+      'FONT_REBAKE_REQUIRED',
+      'this font was baked before @pmndrs/glyph 0.3.0; bake its source font again',
+    );
+  }
   if (
     (extension.version !== 0 && extension.version !== 1) ||
     extension.shaping?.format !== 'glyph-program' ||
     extension.metrics?.glyphIdWidth !== 16 ||
     extension.provenance?.bakerVersion !== FONT_BAKER_VERSION ||
-    extension.provenance?.harfrustVersion !== '0.12.0' ||
-    extension.provenance?.harfbuzzReferenceVersion !== '13.0.0' ||
+    extension.provenance?.harfbuzzReferenceVersion !== '15.2.0' ||
     extension.provenance?.unicodeVersion !== '17.0.0'
   ) {
     throw new RuntimeFontArtifactError('FONT_VERSION_INCOMPATIBLE', 'PMNDRS_font uses an unsupported runtime format');
@@ -67,7 +72,7 @@ export function readRuntimeFontArtifact(bytes: Uint8Array): RuntimeFontArtifact 
     parsed,
     extension,
     bufferViews,
-    shapingSfnt: shaping,
+    shapingProgram: shaping,
     glyphExtents: extents,
     glyphExtentsAvailability: availability,
     ...(outlines === undefined

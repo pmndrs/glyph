@@ -5,7 +5,7 @@ use crate::{
     error::{BakeError, BakeErrorCode},
     outline::OutlinePayload,
     report::ProvenanceV0,
-    sfnt::ShapingPayload,
+    sfnt::{SHAPING_FORMAT, ShapingPayload},
 };
 
 pub(crate) struct GlbArtifact {
@@ -27,7 +27,7 @@ pub(crate) fn build_font_glb(
     provenance: ProvenanceV0,
 ) -> Result<GlbArtifact, BakeError> {
     let mut sections: Vec<(&[u8], Option<usize>)> = vec![
-        (&shaping.sfnt, None),
+        (&shaping.program, None),
         (&shaping.extents, Some(8)),
         (&shaping.extents_availability, None),
     ];
@@ -55,7 +55,7 @@ pub(crate) fn build_font_glb(
     let mut font = json!({
         "version": 0,
         "shaping": {
-            "format": "opentype-sfnt-harfrust-v0",
+            "format": SHAPING_FORMAT,
             "bufferView": 0,
             "fingerprint": shaping.shaping_fingerprint,
             "fontFunctions": {

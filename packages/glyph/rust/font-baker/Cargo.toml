@@ -50,6 +50,7 @@ serde = { version = "1.0.229", default-features = false, features = ["alloc", "d
 serde_json = { version = "1.0.145", default-features = false, features = ["alloc"] }
 pmndrs-glyph-raster-artifact = { path = "../raster-artifact", default-features = false }
 pmndrs-glyph-outline = { path = "../glyph-outline" }
+pmndrs-glyph-shaper-vm = { path = "../shaper-vm", features = ["compiler"] }
 skera = { version = "=0.5.1", default-features = false, optional = true }
 skrifa = { version = "0.45.1", default-features = false, features = ["libm"] }
 thiserror = { version = "2.0.19", default-features = false }

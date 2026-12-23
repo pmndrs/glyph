@@ -4,7 +4,7 @@
 export type PmndrsFontExtension = {
   readonly version: 0 | 1;
   readonly shaping: {
-    readonly format: "opentype-sfnt-harfrust-v0";
+    readonly format: "glyph-program";
     readonly bufferView: number;
     readonly fingerprint: string;
     readonly fontFunctions: {
@@ -29,7 +29,6 @@ export type PmndrsFontExtension = {
     readonly sourceFingerprint: string;
     readonly fontFaceIndex: number;
     readonly bakerVersion: string;
-    readonly harfrustVersion: string;
     readonly harfbuzzReferenceVersion: string;
     readonly unicodeVersion: string;
   };

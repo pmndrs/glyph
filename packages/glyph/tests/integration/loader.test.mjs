@@ -473,7 +473,7 @@ test('registries isolate generations, own their bytes, enforce limits, and inval
   assert.notEqual(first.key, second.key);
   assert.notEqual(first.handle, second.handle);
   assert.equal(first.shapingFingerprint, second.shapingFingerprint);
-  assert.equal(getRegisteredFontData(first).shapingSfnt[0], 0);
+  assert.equal(getRegisteredFontData(first).shapingProgram[0], 0);
 
   first.dispose();
   assert.equal(firstRegistry.get(first.key), undefined);

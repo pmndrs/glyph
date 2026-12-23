@@ -26,7 +26,7 @@
         "format": {
           "type": "string",
           "enum": [
-            "opentype-sfnt-harfrust-v0"
+            "glyph-program"
           ]
         },
         "bufferView": {
@@ -163,10 +163,6 @@
           "type": "string",
           "minLength": 1
         },
-        "harfrustVersion": {
-          "type": "string",
-          "minLength": 1
-        },
         "harfbuzzReferenceVersion": {
           "type": "string",
           "minLength": 1
@@ -180,7 +176,6 @@
         "sourceFingerprint",
         "fontFaceIndex",
         "bakerVersion",
-        "harfrustVersion",
         "harfbuzzReferenceVersion",
         "unicodeVersion"
       ]

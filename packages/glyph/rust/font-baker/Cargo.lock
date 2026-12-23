@@ -204,6 +204,7 @@ dependencies = [
  "harfrust",
  "pmndrs-glyph-outline",
  "pmndrs-glyph-raster-artifact",
+ "pmndrs-glyph-shaper-vm",
  "pmndrs-glyph-wasm-abi",
  "read-fonts 0.42.1",
  "serde",
@@ -230,6 +231,16 @@ dependencies = [
  "ktx2",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "pmndrs-glyph-shaper-vm"
+version = "0.0.0"
+dependencies = [
+ "bitflags",
+ "bytemuck",
+ "read-fonts 0.41.0",
+ "smallvec",
 ]
 
 [[package]]

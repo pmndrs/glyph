@@ -9,7 +9,7 @@ export interface LayoutBox {
   readonly height: number;
 }
 
-/** Named bits of `GlyphLayout.glyphFlags` — HarfRust's own flags, carried through unchanged. Test against `produced` (union of settable bits) to tell "shaper said no" from "engine never asked"; unproducible bits (e.g. `SAFE_TO_INSERT_TATWEEL`) have no name here. */
+/** Named bits of `GlyphLayout.glyphFlags` — HarfBuzz's own flags, carried through unchanged. Test against `produced` (union of settable bits) to tell "shaper said no" from "engine never asked"; unproducible bits (e.g. `SAFE_TO_INSERT_TATWEEL`) have no name here. */
 export const glyphFlags: {
   /** A line break before this glyph may change how the surrounding text shapes. */
   readonly unsafeToBreak: number;

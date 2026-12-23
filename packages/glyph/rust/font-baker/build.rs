@@ -17,10 +17,7 @@ fn main() {
         "versions": {
             "baker": abi_contract::BAKER_VERSION,
             "fontFormat": abi_contract::FONT_FORMAT_VERSION,
-            "harfrust": abi_contract::HARFRUST_VERSION,
-            "harfrustCommit": abi_contract::HARFRUST_COMMIT,
             "harfbuzzReference": abi_contract::HARFBUZZ_REFERENCE_VERSION,
-            "harfbuzzReferenceCommit": abi_contract::HARFBUZZ_REFERENCE_COMMIT,
             "unicode": abi_contract::UNICODE_VERSION,
             "gltfSpec": abi_contract::GLTF_SPEC_VERSION,
             "gltfSchemaRevision": abi_contract::GLTF_SCHEMA_REVISION,
@@ -71,6 +68,11 @@ fn main() {
                 "export": abi_contract::RESULT_LEN_EXPORT,
                 "parameters": [],
                 "result": "byteLength",
+            },
+            "checkProgram": {
+                "export": abi_contract::CHECK_PROGRAM_EXPORT,
+                "parameters": ["programPointer", "programByteLength"],
+                "result": "accepted",
             },
             "glyphOutline": {
                 "export": abi_contract::GLYPH_OUTLINE_EXPORT,

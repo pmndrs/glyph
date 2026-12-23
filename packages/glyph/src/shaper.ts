@@ -116,7 +116,7 @@ class RuntimeShaperImpl implements RuntimeShaper {
     const data = getRegisteredFontData(font);
     this.#registerFontBytes(
       font.handle,
-      data.shapingSfnt,
+      data.shapingProgram,
       data.glyphExtents,
       data.glyphExtentsAvailability,
       packDecorationMetrics(font.metrics.underlinePosition, font.metrics.underlineThickness),
@@ -126,23 +126,23 @@ class RuntimeShaperImpl implements RuntimeShaper {
 
   #registerFontBytes(
     handle: FontHandle,
-    shapingSfnt: Uint8Array,
+    shapingProgram: Uint8Array,
     glyphExtents: Uint8Array,
     glyphExtentsAvailability: Uint8Array,
     underlinePacked: number,
     strikeoutPacked: number,
   ): void {
-    let sfnt: { readonly pointer: number; readonly length: number } | undefined;
+    let program: { readonly pointer: number; readonly length: number } | undefined;
     let extents: { readonly pointer: number; readonly length: number } | undefined;
     let availability: { readonly pointer: number; readonly length: number } | undefined;
     try {
-      sfnt = copyIntoWasm(this.#exports, shapingSfnt);
+      program = copyIntoWasm(this.#exports, shapingProgram);
       extents = copyIntoWasm(this.#exports, glyphExtents);
       availability = copyIntoWasm(this.#exports, glyphExtentsAvailability);
       const status = this.#exports.registerFont(
         handle,
-        sfnt.pointer,
-        sfnt.length,
+        program.pointer,
+        program.length,
         extents.pointer,
         extents.length,
         availability.pointer,
@@ -156,7 +156,7 @@ class RuntimeShaperImpl implements RuntimeShaper {
         this.#exports.deallocate(availability.pointer, availability.length);
       }
       if (extents !== undefined) this.#exports.deallocate(extents.pointer, extents.length);
-      if (sfnt !== undefined) this.#exports.deallocate(sfnt.pointer, sfnt.length);
+      if (program !== undefined) this.#exports.deallocate(program.pointer, program.length);
     }
   }
 

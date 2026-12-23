@@ -353,7 +353,7 @@ export class FontRegistry {
                 ...(context.fetch === undefined ? {} : { fetch: context.fetch }),
               },
             ],
-      shapingSfnt: artifact.shapingSfnt,
+      shapingProgram: artifact.shapingProgram,
       glyphExtents: artifact.glyphExtents,
       glyphExtentsAvailability: artifact.glyphExtentsAvailability,
       ...(glyphOutlines === undefined ? {} : { glyphOutlines }),
@@ -2756,7 +2756,7 @@ function assertMatchingShapingShape(existing: RegisteredFontImpl, candidate: Run
   const current = getRegisteredFontData(existing);
   if (
     existing.glyphCount !== candidate.extension.metrics.glyphCount ||
-    current.shapingSfnt.byteLength !== candidate.shapingSfnt.byteLength ||
+    current.shapingProgram.byteLength !== candidate.shapingProgram.byteLength ||
     current.glyphExtents.byteLength !== candidate.glyphExtents.byteLength ||
     current.glyphExtentsAvailability.byteLength !== candidate.glyphExtentsAvailability.byteLength
   ) {
