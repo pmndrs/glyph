@@ -35,9 +35,10 @@ const { values: options } = parseArgs({
   },
 });
 
-/** Without `--strict`, faults of character-wrap.test.mjs are counted, and do not fail the check. */
+/** Without `--strict`, known faults are counted, and do not fail the check. */
 const strict = options.strict;
 let knownGroups = 0;
+let knownEdges = 0;
 /** How far a place may be from HarfBuzz's, in pixels: the layout is in 32-bit floats. */
 const PLACE_ROUNDING = 0.02;
 /** How far a glyph may stand out of the column, for the same reason. */
@@ -116,6 +117,8 @@ interface Run {
   readonly text: string;
   /** How many spaces at its logical end were shaped with it, and are drawn elsewhere. */
   readonly without: number;
+  /** Whether it was shaped with more text after it, and gives only the glyphs the line still needs. */
+  readonly rest?: boolean;
 }
 /** A stretch of one level, font and script, in UTF-16 offsets. */
 interface Piece {
@@ -131,6 +134,8 @@ interface Line {
   readonly text: string;
   /** The runs in the order they are drawn, for each way the line may have been shaped. */
   readonly readings: readonly (readonly Run[])[];
+  /** The same runs with the next word still after them. */
+  readonly unbroken: readonly Run[] | undefined;
   readonly ids: readonly number[];
   readonly x: readonly number[];
   readonly y: readonly number[];
@@ -314,6 +319,15 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
         without: 0,
       };
     };
+    // Known fault `unsafe-line-end`: the glyphs the line would have if the next word were still on it.
+    const unbroken = (): readonly Run[] | undefined => {
+      const last = runs.at(-1);
+      const next = /^\S+/u.exec(item.text.slice(end))?.[0];
+      if (last?.end !== end || last.level % 2 === 1 || next === undefined) return undefined;
+      return runs.map((run) =>
+        run === last ? { ...shape({ ...run, end: end + next.length }), rest: true } : shape(run),
+      );
+    };
     // At the end of a line the bidi algorithm moves spaces to the side of the paragraph, after shaping. They may have
     // been shaped with the word before them, which can kern with a space.
     const hung = runs.find(
@@ -332,6 +346,7 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
               ),
             ]),
       ],
+      unbroken: unbroken(),
       ids: drawn.map((index) => view.glyphIds[index]!),
       x: drawn.map((index) => view.x[index]!),
       y: drawn.map((index) => view.y[index]!),
@@ -441,17 +456,30 @@ function shapeAll(runs: Iterable<Run>): void {
 function compare(line: Line): Fault | undefined {
   const [first, ...others] = line.readings;
   const fault = compareReading(line, first!);
-  return others.some((runs) => compareReading(line, runs) === undefined) ? undefined : fault;
+  if (others.some((runs) => compareReading(line, runs) === undefined)) return undefined;
+  const known = !strict && fault?.kind === 'glyphs' && line.unbroken !== undefined;
+  if (!known || compareReading(line, line.unbroken) !== undefined) return fault;
+  knownEdges += 1;
+  return undefined;
 }
 
 function compareReading(line: Line, runs: readonly Run[]): Fault | undefined {
-  const expected = runs.flatMap(({ key, text, without }) => {
+  let taken = 0;
+  const expected = runs.flatMap(({ key, text, without, rest }) => {
     const [name, , direction] = JSON.parse(key) as [FaceName, string, string];
     const scale = SIZE / unitsPerEm.get(name)!;
     const all = shaped.get(key + text)!;
-    return (direction === 'rtl' ? all.slice(without) : all.slice(0, all.length - without)).map(
-      ([id, advance, dx, dy]) => ({ id, advance: advance * scale, dx: dx * scale, dy: dy * scale }),
-    );
+    const kept =
+      direction === 'rtl'
+        ? all.slice(without)
+        : all.slice(0, rest === true ? line.ids.length - taken : all.length - without);
+    taken += kept.length;
+    return kept.map(([id, advance, dx, dy]) => ({
+      id,
+      advance: advance * scale,
+      dx: dx * scale,
+      dy: dy * scale,
+    }));
   });
   const ids = expected.map(({ id }) => id);
   if (String(ids) !== String(line.ids)) {
@@ -490,7 +518,11 @@ function check(cases: readonly Case[]): {
   readonly faults: (Fault & { item: Case })[];
 } {
   const layouts = cases.map((item) => ({ item, ...layout(item) }));
-  shapeAll(layouts.flatMap(({ lines }) => lines.flatMap(({ readings }) => readings.flat())));
+  shapeAll(
+    layouts.flatMap(({ lines }) =>
+      lines.flatMap(({ readings, unbroken }) => [...readings.flat(), ...(unbroken ?? [])]),
+    ),
+  );
   const faults = layouts.flatMap(({ item, lines, faults: own }) =>
     [...own, ...lines.map(compare).filter((fault) => fault !== undefined)].map((fault) => ({ ...fault, item })),
   );
@@ -612,6 +644,11 @@ handle.dispose();
 if (knownGroups > 0) {
   process.stdout.write(
     `known fault wide-letter-group, ${String(knownGroups)} times: a letter group stood out of its column\n`,
+  );
+}
+if (knownEdges > 0) {
+  process.stdout.write(
+    `known fault unsafe-line-end, ${String(knownEdges)} times: the end of a line kept the glyphs it had beside the next word\n`,
   );
 }
 process.exitCode = failed ? 1 : 0;

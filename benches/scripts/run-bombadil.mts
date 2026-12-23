@@ -46,7 +46,7 @@ function runs(): Run[] {
       ...(fault === 'nudged-glyph' ? { formats: 'msdf' } : {}),
     }));
   }
-  const each = mode === 'long' ? Number(option('minutes') ?? 10) * 60 : undefined;
+  const each = mode === 'long' ? Math.round(Number(option('minutes') ?? 10) * 60) : undefined;
   if (mode !== 'short' && mode !== 'long') throw new Error(`unknown mode ${mode}`);
   const all: Run[] = [
     { ...three, name: 'three-webgpu', seconds: each ?? 15 },
