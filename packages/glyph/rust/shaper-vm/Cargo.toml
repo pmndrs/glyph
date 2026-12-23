@@ -46,6 +46,10 @@ name = "differential"
 required-features = ["oracle"]
 
 [[test]]
+name = "vertical"
+required-features = ["oracle"]
+
+[[test]]
 name = "splice"
 required-features = ["oracle"]
 

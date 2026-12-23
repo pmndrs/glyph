@@ -1,6 +1,7 @@
 //! How far glyphs move the pen, where vertical text hangs them, and how far they reach.
 
 use super::cover::{cover, Cover};
+use super::pictures::Pictures;
 use super::Out;
 use read_fonts::ps::cff::CffFontRef;
 use read_fonts::ps::cs::CommandSink;
@@ -18,6 +19,9 @@ const MOST_DEPTH: usize = 16;
 /// Left, top, width, and height, which is negative.
 pub type Box = [i32; 4];
 
+/// Left, bottom, right and top.
+type Sides = [f32; 4];
+
 /// Heights and origins of the font's own glyphs, then those of the ones it only names, which are
 /// empty.
 pub fn vertical(font: &FontRef, shapes: &Shapes, em: i32, real: u32, all: u32, out: &mut Out) {
@@ -32,7 +36,7 @@ pub fn vertical(font: &FontRef, shapes: &Shapes, em: i32, real: u32, all: u32, o
     let origin = |g| match (&vorg, &vmtx) {
         (Some(vorg), _) => vorg.vertical_origin_y(GlyphId::new(g)) as i32,
         (None, Some(vmtx)) if shapes.outlines.is_some() => match shapes.outline(g) {
-            Some([_, top, ..]) => shapes.top(vmtx, g, MOST_DEPTH).unwrap_or(top),
+            Some([.., top]) => shapes.top(vmtx, g, MOST_DEPTH).unwrap_or(top as i32),
             None => em,
         },
         // In the middle of the line.
@@ -77,6 +81,7 @@ pub struct Shapes<'a> {
     hmtx: Option<Hmtx<'a>>,
     outlines: Option<(Loca<'a>, Glyf<'a>)>,
     curves: Option<CffFontRef<'a>>,
+    pictures: Pictures<'a>,
     has_colors: bool,
 }
 
@@ -95,36 +100,48 @@ impl<'a> Shapes<'a> {
             hmtx: font.hmtx().ok(),
             outlines: font.loca(None).ok().zip(font.glyf().ok()),
             curves: cff2().or_else(cff),
+            pictures: Pictures::new(font),
             has_colors: font.colr().is_ok(),
         }
     }
 
     pub fn shape(&self, glyph: u32) -> Option<Box> {
+        if let Some(shape) = self.pictures.shape(glyph) {
+            return Some(shape);
+        }
         let cover = self.has_colors.then(|| cover(self.font, glyph)).flatten();
-        let layers = match cover {
-            None => return self.outline(glyph),
-            Some(Cover::Box([left, bottom, right, top])) => {
-                return Some([left, top, right - left, bottom - top]);
+        let sides = match cover {
+            // The whole units around an outline.
+            None => {
+                let [left, bottom, right, top] = self.outline(glyph)?;
+                [left.floor(), bottom.floor(), right.ceil(), top.ceil()].map(|v| v as i32)
             }
-            Some(Cover::Glyphs(layers)) => layers,
+            Some(Cover::Box(sides)) => sides,
+            // Those nearest to what is painted.
+            Some(Cover::Glyphs(layers)) => {
+                let all = layers.iter().filter_map(|layer| self.outline(*layer));
+                let all = all.filter(|sides| *sides != [0.0; 4]).reduce(|a, b| {
+                    [
+                        a[0].min(b[0]),
+                        a[1].min(b[1]),
+                        a[2].max(b[2]),
+                        a[3].max(b[3]),
+                    ]
+                });
+                all.unwrap_or_default().map(|v| (v + 0.5).floor() as i32)
+            }
         };
-        let all = layers.iter().filter_map(|layer| self.outline(*layer));
-        let all = all.filter(|shape| *shape != [0; 4]).reduce(|a, b| {
-            let (left, top) = (a[0].min(b[0]), a[1].max(b[1]));
-            let right = (a[0] + a[2]).max(b[0] + b[2]);
-            let bottom = (a[1] + a[3]).min(b[1] + b[3]);
-            [left, top, right - left, bottom - top]
-        });
-        Some(all.unwrap_or_default())
+        let [left, bottom, right, top] = sides;
+        Some([left, top, right - left, bottom - top])
     }
 
-    fn outline(&self, glyph: u32) -> Option<Box> {
+    fn outline(&self, glyph: u32) -> Option<Sides> {
         let id = GlyphId::new(glyph);
         let Some((loca, glyf)) = &self.outlines else {
             return self.curve(id);
         };
         let Some(outline) = loca.get_glyf(id, glyf).ok()? else {
-            return Some([0; 4]);
+            return Some([0.0; 4]);
         };
         let [x_min, y_min, x_max, y_max] = [
             outline.x_min(),
@@ -135,12 +152,13 @@ impl<'a> Shapes<'a> {
         .map(i32::from);
         let (width, height) = ((x_max - x_min).abs(), (y_max - y_min).abs());
         if outline.number_of_contours() == 0 {
-            return Some([0; 4]);
+            return Some([0.0; 4]);
         }
         // Outlines are drawn from where the metrics say they start.
         let bearing = self.hmtx.as_ref().and_then(|t| t.side_bearing(id));
         let left = bearing.map_or(x_min.min(x_max), i32::from);
-        Some([left, y_max.max(y_min), width, -height])
+        let top = y_max.max(y_min);
+        Some([left, top - height, left + width, top].map(|v| v as f32))
     }
 
     /// Where a glyph is hung from: over its top, or where one of its parts is that gives the whole
@@ -164,28 +182,22 @@ impl<'a> Shapes<'a> {
         })
     }
 
-    fn curve(&self, glyph: GlyphId) -> Option<Box> {
+    fn curve(&self, glyph: GlyphId) -> Option<Sides> {
         let curves = self.curves.as_ref()?;
         let subfont = curves.subfont(curves.subfont_index(glyph)?, &[]).ok()?;
         let mut hull = Hull::default();
         let drawn = curves.evaluate_charstring(&subfont, glyph, &[], &mut hull);
         drawn.ok()?;
-        let Some(sides) = hull.sides else {
-            return Some([0; 4]);
-        };
-        let [(left, right), (bottom, top)] = sides.map(|(a, b)| (a.to_f32(), b.to_f32()));
-        let (x, y) = (left.round(), top.round());
-        let across = if left < right {
-            [x, (right - x).round()]
-        } else {
-            [0.0; 2]
-        };
-        let down = if bottom < top {
-            [y, (bottom - y).round()]
-        } else {
-            [0.0; 2]
-        };
-        Some([across[0], down[0], across[1], down[1]].map(|v| v as i32))
+        let sides = hull.sides.unwrap_or_default();
+        // What has no width or no height is at the origin.
+        let [(left, right), (bottom, top)] = sides.map(|(low, high)| {
+            if low < high {
+                (low.to_f32(), high.to_f32())
+            } else {
+                (0.0, 0.0)
+            }
+        });
+        Some([left, bottom, right, top])
     }
 }
 

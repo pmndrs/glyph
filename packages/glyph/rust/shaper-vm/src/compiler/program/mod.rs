@@ -7,6 +7,7 @@ mod ir;
 mod kern;
 mod library;
 mod metrics;
+mod pictures;
 mod scripts;
 mod steps;
 
