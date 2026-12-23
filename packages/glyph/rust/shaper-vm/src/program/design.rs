@@ -11,6 +11,7 @@ use super::load::{centered, Program, Reader};
 use super::wire::*;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::iter::repeat;
 
 const ONE: i32 = 1 << 16;
 
@@ -196,7 +197,8 @@ pub(super) struct Numbers {
     pub values: Vec<Value>,
     pub points: Vec<[f32; 2]>,
     /// Boxes of glyphs as `[left, top, width, height]`, for fonts whose marks or vertical origins
-    /// are placed by them; for the latter alone the first and third are zero. Heights are negative.
+    /// are placed by them. The first and third are zero for glyphs that are no marks. Heights are
+    /// negative.
     pub boxes: Vec<[i32; 4]>,
 }
 
@@ -350,8 +352,7 @@ impl Design {
         design.values = uses(r, numbers.values.len(), rows + 1)?;
         design.points = uses(r, numbers.points.len(), rows)?;
         design.cases = [0; 2].map(|_| (0..r.count()).map(|_| Case::read(r)).collect());
-        let is_sound = design.leans.iter().all(|row| *row <= rows)
-            && (!design.line.gives_origins || numbers.boxes.len() == numbers.lanes[ORIGINS].len());
+        let is_sound = design.leans.iter().all(|row| *row <= rows);
         (is_sound && !r.short).then_some(design)
     }
 
@@ -603,8 +604,9 @@ impl Program {
             self.heights.fill(line_height);
         }
         if line.gives_origins {
-            for (origin, shape) in self.origins.iter_mut().zip(&self.boxes) {
-                *origin = centered([above, below], *shape);
+            let boxes = self.boxes.iter().copied().chain(repeat(NO_BOX));
+            for (origin, shape) in self.origins.iter_mut().zip(boxes) {
+                *origin = centered([above, below], shape);
             }
         }
     }

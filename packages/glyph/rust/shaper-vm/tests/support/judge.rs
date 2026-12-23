@@ -68,7 +68,10 @@ pub fn compare_text(
     }
     let actual = program_shaped(run).glyphs;
     found.count(format!("texts {way}"));
-    if let Some(what) = differs(judge, r, &actual) {
+    let differs = differs(judge, r, &actual);
+    if differs == Some(CIRCLES) {
+        found.count(format!("texts {way}: {CIRCLES}"));
+    } else if let Some(what) = differs {
         found.count(format!("texts wrong, {way}: {what}"));
         let text = String::from_utf16_lossy(&r.text);
         let expected = judge.shape(&asked(r));
@@ -93,6 +96,8 @@ pub fn asked(r: &Request) -> hb::Request {
     }
 }
 
+const CIRCLES: &str = "circles that HarfBuzz leaves out";
+
 /// What a result falls short in. More flags than HarfBuzz sets are right.
 pub fn differs(font: &hb::Font, r: &Request, actual: &[Glyph]) -> Option<&'static str> {
     let request = asked(r);
@@ -105,6 +110,14 @@ pub fn differs(font: &hb::Font, r: &Request, actual: &[Glyph]) -> Option<&'stati
     };
     let actual: Vec<_> = actual.iter().map(glyph).collect();
     font.check(&request, &actual).err()?;
+    // HarfBuzz takes some syllables for one far away, and leaves their circles out. What it calls
+    // unsafe to concatenate depends on them too.
+    let mut lenient = actual.clone();
+    lenient.iter_mut().for_each(|g| g.flags |= 2);
+    let extra = font.check(&request, &lenient);
+    if extra.is_ok_and(|extra| extra.circles != 0) {
+        return Some(CIRCLES);
+    }
     let expected = font.shape(&request);
     let ids =
         |glyphs: &[hb::Glyph]| -> Vec<_> { glyphs.iter().map(|g| (g.id, g.cluster)).collect() };

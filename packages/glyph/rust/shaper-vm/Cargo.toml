@@ -42,6 +42,10 @@ serde_json = "1"
 pmndrs-glyph-harfbuzz-oracle = { path = "oracle" }
 
 [[test]]
+name = "same"
+required-features = ["oracle"]
+
+[[test]]
 name = "differential"
 required-features = ["oracle"]
 
@@ -63,6 +67,10 @@ required-features = ["oracle"]
 
 [[test]]
 name = "allocation"
+required-features = ["oracle"]
+
+[[test]]
+name = "hostile"
 required-features = ["oracle"]
 
 [[example]]

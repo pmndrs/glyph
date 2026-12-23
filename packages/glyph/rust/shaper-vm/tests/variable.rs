@@ -200,7 +200,7 @@ fn compare_numbers(font: &FontRef, program: &Program, data: &[u8], index: u32) -
     at.resize(axes, 0);
     let judge = &hb::Font::new(data, index).unwrap().at_normalized(&at);
     let from_outlines = font.hvar().is_err() || font.vvar().is_err();
-    let mut wrong = |found: &mut Counts, what: &str, details: String| {
+    let wrong = |found: &mut Counts, what: &str, details: String| {
         found.count(format!("glyphs or fonts wrong: {what}"));
         found.wrong.push(format!("{what} {details}"));
     };

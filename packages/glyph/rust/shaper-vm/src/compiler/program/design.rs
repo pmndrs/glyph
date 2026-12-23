@@ -6,7 +6,7 @@
 
 use super::ir::Ir;
 use super::layers::{cover, Cover};
-use super::metrics::{self, Shapes, Upright};
+use super::metrics::{self, Boxed, Shapes, Upright};
 use super::outline::{least, negated, tents_of, Form, Outlines, Place, Terms};
 use super::{advances, Out, Pool};
 use crate::compiler::variations::trimmed;
@@ -100,7 +100,9 @@ pub struct Design {
     moves: [Moves; LANES],
     /// The rows of the sides of the line.
     line: [usize; 2],
-    /// Left, top, width and height of glyphs, where they are known. Empty where nothing asks.
+    /// Glyphs that have a box.
+    boxed: Option<Boxed>,
+    /// Left, top, width and height of those, where they are known.
     boxes: Vec<Option<[i32; 4]>>,
     reaches: Vec<Reach>,
     /// Glyphs that are painted.
@@ -115,8 +117,8 @@ pub struct Asks {
     pub vertical: bool,
     /// Whether the font is to move from its default position.
     pub varies: bool,
-    /// Whether marks are placed by the boxes of glyphs.
-    pub places_marks: bool,
+    /// Glyphs whose boxes marks are placed by.
+    pub boxed: Option<Boxed>,
 }
 
 /// Whether the font has any axes. Those that cannot be read are none.
@@ -148,16 +150,23 @@ impl Design {
     /// glyphs are the font's own.
     pub fn new(font: &FontRef, ir: Ir, real: u32, asks: Asks) -> Result<Self> {
         let shapes = Shapes::new(font);
+        let mut boxed = asks.boxed;
         let upright = asks.vertical.then(|| {
             let count = [real, ir.glyphs() as u32];
-            let has_boxes = asks.places_marks || asks.varies;
+            let has_boxes = boxed.is_some() || asks.varies;
             metrics::vertical(font, &shapes, ir.w(H_UPEM) as i32, count, has_boxes)
         });
         let centers = upright.as_ref().is_some_and(|up| up.origins.is_none());
-        let shape = |g| shapes.shape(g);
-        let boxes = match asks.places_marks || centers {
-            true => (0..ir.glyphs() as u32).map(shape).collect(),
-            false => Vec::new(),
+        if centers {
+            boxed.get_or_insert_default().is_whole = true;
+        }
+        let shape = |g| match &boxed {
+            Some(boxed) if boxed.has(g) => shapes.shape(g),
+            _ => None,
+        };
+        let boxes = match &boxed {
+            Some(_) => (0..ir.glyphs() as u32).map(shape).collect(),
+            None => Vec::new(),
         };
         let mut design = Self {
             axes: Vec::new(),
@@ -169,6 +178,7 @@ impl Design {
             upright,
             moves: Default::default(),
             line: [0; 2],
+            boxed,
             boxes,
             reaches: Vec::new(),
             covers: BTreeMap::new(),
@@ -180,17 +190,11 @@ impl Design {
             design.axes(font, fvar.axes().unwrap_or_default());
             design.listed_advances(font, ir, real);
             design.listed_uprights(font, real);
-            design.shapes(font, ir, &shapes, real, asks.places_marks);
+            design.shapes(font, ir, &shapes, real);
             design.facts(font)?;
             design.carets(font);
             design.front_rows(ir)?;
             design.cases = [S_GSUB, S_GPOS].map(|table| cases(ir, table));
-        }
-        if !asks.places_marks {
-            // Only how high and deep glyphs reach is asked for.
-            for shape in design.boxes.iter_mut().flatten() {
-                (shape[0], shape[2]) = (0, 0);
-            }
         }
         Ok(design)
     }
@@ -332,11 +336,13 @@ impl Design {
 
     /// What outlines say: how glyphs move where no table does, how far they reach, and where
     /// their tops are.
-    fn shapes(&mut self, font: &FontRef, ir: Ir, shapes: &Shapes, real: u32, places_marks: bool) {
-        let has_boxes = !self.boxes.is_empty();
+    fn shapes(&mut self, font: &FontRef, ir: Ir, shapes: &Shapes, real: u32) {
+        let has_box =
+            |boxes: &[Option<_>], g: u32| boxes.get(g as usize).is_some_and(Option::is_some);
+        let has_boxes = self.boxes.iter().any(Option::is_some);
         if has_boxes {
             let covers = (0..real)
-                .filter(|g| !shapes.is_picture(*g))
+                .filter(|g| has_box(&self.boxes, *g) && !shapes.is_picture(*g))
                 .filter_map(|g| Some((g, cover(font, g)?)));
             self.covers = covers.collect();
         }
@@ -348,7 +354,7 @@ impl Design {
             advance: moves && has_widths && font.hvar().is_err(),
             height: moves && lists(|up| up.heights.is_some()) && font.vvar().is_err(),
             origin: lists(|up| up.origins.is_some()) && font.vorg().is_err(),
-            along: places_marks,
+            along: false,
             across: has_boxes,
         };
         if let (true, Some(mut outlines)) = (needs.any(), Outlines::new(font)) {
@@ -362,8 +368,11 @@ impl Design {
                 }
             }
             for glyph in 0..real {
+                let is_mark = |boxed: &Boxed| boxed.marks.has(glyph as u16);
+                let across = has_box(&self.boxes, glyph) && !shapes.is_picture(glyph);
                 let needs = Needs {
-                    across: needs.across && !shapes.is_picture(glyph),
+                    across,
+                    along: across && self.boxed.as_ref().is_some_and(is_mark),
                     ..needs
                 };
                 self.shape(&mut outlines, glyph, &needs);
@@ -615,7 +624,10 @@ impl Design {
             Some(upright) => upright.write(out),
             None => out.num(0),
         }
-        metrics::write_boxes(&self.boxes, out);
+        match &self.boxed {
+            Some(boxed) => metrics::write_boxes(&self.boxes, boxed, out),
+            None => out.num(0),
+        }
     }
 
     fn write_reaches(&self, out: &mut Out, places: &[u32]) {

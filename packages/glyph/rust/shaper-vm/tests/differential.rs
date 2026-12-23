@@ -13,6 +13,7 @@ const OPTIONS: Options = Options {
     extents: true,
     vertical: true,
     variations: false,
+    every_script: true,
 };
 
 fn check(name: &str, path: &str, cases: u64, extra: &[Request]) {

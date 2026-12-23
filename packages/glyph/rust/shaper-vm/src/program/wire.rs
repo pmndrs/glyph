@@ -1,7 +1,10 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
+
+/// Glyphs a rule can match, the first included.
+pub const LONGEST: usize = 64;
 
 // Kinds of operation.
 pub const SINGLE: u8 = 0;
@@ -196,15 +199,22 @@ pub const AROUND: u32 = 41;
 pub const PROPERTIES: u32 = 42;
 /// A range of places whose outcome could be another one with other text around it.
 pub const UNSAFE_TO_CONCAT: u32 = 43;
+/// A register, a place, a table and a value: the first place from there on for whose character and
+/// the next that is not ignored the table has the value, or the glyph count. A key is the low half
+/// of one character above that of the other, with the top bit set where both are of plane 1.
+pub const PAIRED: u32 = 44;
+/// A range, a field, an instruction with two values, and a value: does the instruction to the field
+/// of every record there and the value.
+pub const EACH: u32 = 45;
 
 /// What the words of each instruction are: `r`egister, `v`alue, `f`ield, feature `n`ame, `t`est,
-/// number of a `c`lass table, `a`utomaton or `l`ookup table, place to `g`o, number as `i`t is, and
-/// `s`everal names after their count.
-pub const SHAPES: [&[u8]; 44] = [
+/// number of a `c`lass table, `a`utomaton or `l`ookup table, place to `g`o, number as `i`t is,
+/// `s`everal names after their count, and `o`ne of the instructions with two values.
+pub const SHAPES: [&[u8]; 46] = [
     b"", b"g", b"ri", b"rv", b"rfv", b"fvv", b"rvv", b"rvv", b"rvv", b"rvv", b"rvv", b"rvv",
     b"rvv", b"rvv", b"rvv", b"rvv", b"rvv", b"vvg", b"vvg", b"vvg", b"vvg", b"vvvg", b"vvvg",
     b"rvvftvv", b"rvvftvv", b"vv", b"vv", b"vv", b"vvv", b"vv", b"vvv", b"vv", b"c", b"avv", b"s",
-    b"", b"rn", b"rnvvv", b"rlv", b"rv", b"rv", b"rvv", b"rv", b"vv",
+    b"", b"rn", b"rnvvv", b"rlv", b"rv", b"rv", b"rvv", b"rv", b"vv", b"rvlv", b"vvfov",
 ];
 
 pub const FIND_IN: u32 = 0;

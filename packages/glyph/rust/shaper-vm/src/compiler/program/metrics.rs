@@ -2,7 +2,7 @@
 
 use super::cover::cover;
 use super::pictures::Pictures;
-use super::Out;
+use super::{Out, Set};
 use crate::program::wire::{HAS_VERTICAL, LISTS_HEIGHTS, LISTS_ORIGINS};
 use read_fonts::ps::cff::CffFontRef;
 use read_fonts::ps::cs::CommandSink;
@@ -69,6 +69,24 @@ pub fn vertical(
     }
 }
 
+/// Glyphs that have a box.
+#[derive(Default)]
+pub struct Boxed {
+    pub glyphs: Set,
+    /// Those that may be marks, the glyph for missing characters among them.
+    pub marks: Set,
+    /// Whether the font has characters that are marks.
+    pub has_marks: bool,
+    /// Whether all glyphs have one, since vertical text is centered by them.
+    pub is_whole: bool,
+}
+
+impl Boxed {
+    pub fn has(&self, glyph: u32) -> bool {
+        self.is_whole || self.glyphs.has(glyph as u16)
+    }
+}
+
 impl Upright {
     pub fn write(&self, out: &mut Out) {
         let lists = [
@@ -126,13 +144,28 @@ fn line(font: &FontRef, em: i32) -> [i32; 2] {
     sides.map(i32::from)
 }
 
-/// Writes the boxes of all glyphs, or none at all.
-pub fn write_boxes(boxes: &[Option<Box>], out: &mut Out) {
-    out.num(boxes.len() as u32);
-    out.all(boxes.iter().map(|shape| shape.is_some() as u32));
-    for side in 0..4 {
-        out.deltas(boxes.iter().flatten().map(|shape| shape[side]));
+/// Top and bottom of glyphs, left and width where a mark may ask for them.
+pub fn write_boxes(boxes: &[Option<Box>], boxed: &Boxed, out: &mut Out) {
+    let drawn = (0..).zip(boxes);
+    let boxes: Vec<_> = drawn
+        .filter_map(|(g, shape)| Some((boxed.marks.has(g as u16), g, (*shape)?)))
+        .collect();
+    let count = boxes.last().map_or(0, |last| last.1 as usize + 1);
+    let mut present = vec![0; count];
+    for (is_mark, g, _) in &boxes {
+        present[*g as usize] = 1 + *is_mark as u32;
     }
+    out.num(count as u32);
+    out.all(present);
+    // Glyphs stand on few heights, so these say more than distances from the last glyph.
+    let mut side = |only_marks: bool, of: fn(&Box) -> i32| {
+        let boxes = boxes.iter().filter(|b| b.0 || !only_marks);
+        boxes.for_each(|(.., shape)| out.signed(of(shape)));
+    };
+    side(false, |shape| shape[1]);
+    side(false, |shape| shape[1] + shape[3]);
+    side(true, |shape| shape[0]);
+    side(true, |shape| shape[2]);
 }
 
 /// Finds the boxes of glyphs.

@@ -3,6 +3,7 @@
 //! Every table is read with the parser and the selection rules HarfRust uses, and written with the
 //! same meaning. Whatever cannot be written exactly is refused, never approximated.
 
+mod arabic_symbols;
 mod blocklist;
 mod charmap;
 mod kern;
@@ -63,6 +64,9 @@ pub struct Options {
     pub vertical: bool,
     /// Variation regions, deltas and feature variations.
     pub variations: bool,
+    /// What the library says of all scripts, and not only of those the font has characters of or
+    /// lists. Text of others is shaped as common characters are. For programs only.
+    pub every_script: bool,
 }
 
 /// Word counts of a compiled font's sections, in section order.
@@ -107,7 +111,7 @@ fn front(font: &FontRef, options: Options, with_metrics: bool) -> Result<(Vec<u1
     let metrics = metrics::Basics::new(font);
     sections[S_ADVANCES] = metrics.advances(&mut out)?;
     measure(&out, "advances");
-    (sections[S_CMAP], sections[S_UVS]) = charmap::write(&mut out, font.cmap().ok())?;
+    (sections[S_CMAP], sections[S_UVS]) = charmap::write(&mut out, font)?;
     measure(&out, "cmap");
     let (section, has_classes) = glyph_definitions(&mut out, gdef.as_ref())?;
     sections[S_GDEF] = section;

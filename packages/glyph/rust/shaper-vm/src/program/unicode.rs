@@ -43,10 +43,7 @@ fn slot(first: u32, second: u32, slots: usize) -> usize {
 
 impl Unicode {
     pub fn new() -> Self {
-        let r = &mut Reader {
-            bytes: PACKED,
-            short: false,
-        };
+        let r = &mut Reader::new(PACKED);
         let [marks, digits, pictographs, joining, letters] = [0; 5].map(|_| r.runs());
         let n = r.count();
         let mut mirrors: Vec<_> = r.ascending(n).into_iter().map(|c| (c, 0)).collect();

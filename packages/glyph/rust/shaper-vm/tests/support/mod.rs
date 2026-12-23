@@ -899,16 +899,25 @@ pub fn corpus(name: &str) -> Vec<Request> {
     requests
 }
 
-const PROGRAM_OPTIONS: vm::compiler::Options = vm::compiler::Options {
+pub const PROGRAM_OPTIONS: vm::compiler::Options = vm::compiler::Options {
     extents: true,
     vertical: true,
     variations: false,
+    every_script: true,
 };
 
 /// Lowers a font to a shaping program. The reference here is built without Apple's tables, so fonts
 /// that `program::compile` refuses for them are compared all the same.
 pub fn load_program(font: &FontRef) -> Result<vm::program::Program, String> {
-    let bytes = lower_program(font, false)?;
+    load_with(font, true)
+}
+
+pub fn load_with(font: &FontRef, every_script: bool) -> Result<vm::program::Program, String> {
+    let options = vm::compiler::Options {
+        every_script,
+        ..PROGRAM_OPTIONS
+    };
+    let bytes = vm::compiler::program::lower(font, options).map_err(|e| e.to_string())?;
     vm::program::Program::new(&bytes).map_err(|e| e.to_string())
 }
 
@@ -948,7 +957,7 @@ pub fn program_plan(font: &vm::program::Program, r: &Request) -> Option<vm::prog
 }
 
 /// Scripts no program has steps for yet. No other request may be refused.
-pub const UNFINISHED: [&[u8; 4]; 3] = [b"Khmr", b"Mymr", b"Qaag"];
+pub const UNFINISHED: [&[u8; 4]; 1] = [b"Qaag"];
 
 /// What a refused request is counted under. It fails for one that should have been shaped.
 pub fn refusal(font: &FontRef, r: &Request) -> String {

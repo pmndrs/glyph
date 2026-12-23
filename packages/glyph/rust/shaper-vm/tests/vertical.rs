@@ -2,7 +2,8 @@
 //! from, for every glyph of a font, then generated texts.
 //!
 //! `GLYPH_VM_FACES` names a file with a font on each line, as `path` or `path#face`, after a tab if
-//! something comes before it. `GLYPH_VM_CASES` and `GLYPH_VM_SEED` set the texts of each.
+//! something comes before it. `GLYPH_VM_CASES` and `GLYPH_VM_SEED` set the texts of each, and with
+//! `GLYPH_VM_ACROSS` they run across instead.
 
 #[path = "support/judge.rs"]
 mod judge;
@@ -53,9 +54,12 @@ fn check(data: &[u8], index: u32, seed: u64, cases: usize) -> Result<Counts, Str
     }
     let mut rng = Rng(seed);
     let mut run = program::Run::default();
+    let is_across = std::env::var_os("GLYPH_VM_ACROSS").is_some();
     for case in 0..cases {
         let mut r = inventory.request(&mut rng);
-        r.direction = 2 + (case % 2) as u8;
+        if !is_across {
+            r.direction = 2 + (case % 2) as u8;
+        }
         compare_text(&font, &compiled, &reference, &r, &mut run, &mut found);
     }
     Ok(found)
@@ -75,5 +79,7 @@ fn places_glyphs_like_harfbuzz() {
         0,
         "fonts that place glyphs otherwise"
     );
-    assert!(total.of("texts down") > 0 && total.of("texts up") > 0);
+    let is_across = std::env::var_os("GLYPH_VM_ACROSS").is_some();
+    let ways = if is_across { &WAYS[..2] } else { &WAYS[2..] };
+    assert!(ways.iter().all(|way| total.of(&format!("texts {way}")) > 0));
 }
