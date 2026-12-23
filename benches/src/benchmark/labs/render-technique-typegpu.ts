@@ -1,10 +1,11 @@
-import { glyph } from '@pmndrs/glyph';
+import { glyph, type GlyphHandle } from '@pmndrs/glyph';
 import type { TypeGpuText } from '@pmndrs/glyph/typegpu';
 import { glyphExample } from '@pmndrs/glyph-example-raster';
 import { defineExampleConfig, type ExampleHandle } from '@pmndrs/glyph-example-renderer';
 import { tgpu } from 'typegpu';
 
 import { sourceUrlForFixture } from '../../workloads/font-assets/runtime';
+import { defineStandaloneConfig, type StandaloneRoot } from './standalone-glyph-engine';
 
 const WIDTH = 768;
 const HEIGHT = 192;
@@ -18,6 +19,8 @@ export interface RenderTechniqueTypeGpuLabReport {
   readonly changedPixels: number;
   readonly coldMismatchPixels: number;
   readonly recoveredVisiblePixels: number;
+  /** Pixels that an engine reusing nothing draws differently from the override. */
+  readonly standaloneMismatchPixels: number;
   readonly publicationUploads: number;
   readonly idleUploads: number;
   readonly clearedVisiblePixels: number;
@@ -29,23 +32,23 @@ export interface RenderTechniqueTypeGpuLabReport {
 export async function runRenderTechniqueTypeGpuLab(): Promise<RenderTechniqueTypeGpuLabReport> {
   if (navigator.gpu === undefined) throw new Error('the TypeGPU renderer lab requires WebGPU');
   await glyph.init();
-  const stages: LabStage[] = [];
+  const stages: LabStage<LabHandle>[] = [];
   const fontFace = glyph.fontFace(sourceUrlForFixture('inter'), {
     format: glyphExample({ paletteSeed: 17, inset: 0.08 }),
   });
   try {
     await fontFace.glyphExample.load();
-    const createText = (handle: ExampleHandle, width: number) =>
-      handle.createText({
+    const textOptions = (width: number) =>
+      ({
         font: fontFace.glyphExample,
         text: 'Portable TypeGPU reflow',
         style: { fontSize: 64 },
         constraints: size(width),
         layout: { maxLines: 64 },
-      });
-    const primary = await LabStage.create('primary');
+      }) as const;
+    const primary = await LabStage.create('primary', overrideHandle);
     stages.push(primary);
-    const text = createText(primary.handle, 360);
+    const text = primary.handle.createText(textOptions(360));
     primary.publish('initial narrow layout');
     const initialPixels = await primary.readPixels();
     text.update({ constraints: size(720) });
@@ -53,11 +56,23 @@ export async function runRenderTechniqueTypeGpuLab(): Promise<RenderTechniqueTyp
     const updatedPixels = await primary.readPixels();
     primary.dispose();
 
-    const recovered = await LabStage.create('recovered');
+    const recovered = await LabStage.create('recovered', overrideHandle);
     stages.push(recovered);
-    const recoveredText: TypeGpuText<typeof fontFace.glyphExample> = createText(recovered.handle, 720);
+    const recoveredText: TypeGpuText<typeof fontFace.glyphExample> = recovered.handle.createText(textOptions(720));
     recovered.publish('cold wide layout');
     const recoveredPixels = await recovered.readPixels();
+    const standalone = await LabStage.create('standalone', (name, device) =>
+      glyph.handle(name, defineStandaloneConfig(device, 'rgba8unorm')),
+    );
+    stages.push(standalone);
+    const standaloneText = standalone.handle.createText(textOptions(360));
+    standalone.publish('standalone narrow layout');
+    const standaloneNarrow = await standalone.readPixels();
+    standaloneText.update({ constraints: size(720) });
+    standalone.publish('standalone reflow');
+    const standaloneWide = await standalone.readPixels();
+    standaloneText.dispose();
+    standalone.dispose();
     const samples: number[] = [];
     let publicationUploads = 0;
     for (let index = 0; index < SUBMISSION_WARMUP + SUBMISSION_SAMPLES; index += 1) {
@@ -78,6 +93,8 @@ export async function runRenderTechniqueTypeGpuLab(): Promise<RenderTechniqueTyp
       changedPixels: changedPixelCount(initialPixels, updatedPixels),
       coldMismatchPixels: changedPixelCount(updatedPixels, recoveredPixels),
       recoveredVisiblePixels: visiblePixelCount(recoveredPixels),
+      standaloneMismatchPixels:
+        changedPixelCount(initialPixels, standaloneNarrow) + changedPixelCount(updatedPixels, standaloneWide),
       publicationUploads,
       idleUploads,
       clearedVisiblePixels: visiblePixelCount(clearedPixels),
@@ -94,15 +111,21 @@ function size(width: number) {
   return { width: { mode: 'at-most', size: width }, height: { mode: 'at-most', size: HEIGHT } } as const;
 }
 
+type LabHandle = ExampleHandle | GlyphHandle<StandaloneRoot>;
+
+function overrideHandle(name: string, device: GPUDevice): ExampleHandle {
+  return glyph.handle(name, defineExampleConfig({ root: tgpu.initFromDevice({ device }), format: 'rgba8unorm' }));
+}
+
 /** One device, the target it draws to and the handle that draws there. */
-class LabStage {
-  readonly handle: ExampleHandle;
+class LabStage<Handle extends LabHandle> {
+  readonly handle: Handle;
   readonly #device: GPUDevice;
   readonly #target: GPUTexture;
   #uploads = 0;
   #disposed = false;
 
-  private constructor(name: string, device: GPUDevice) {
+  private constructor(name: string, device: GPUDevice, createHandle: (name: string, device: GPUDevice) => Handle) {
     this.#device = device;
     const { queue } = device;
     const writeBuffer = queue.writeBuffer.bind(queue);
@@ -115,14 +138,14 @@ class LabStage {
       format: 'rgba8unorm',
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
     });
-    this.handle = glyph.handle(
-      `benchmark:typegpu:${name}`,
-      defineExampleConfig({ root: tgpu.initFromDevice({ device }), format: 'rgba8unorm' }),
-    );
+    this.handle = createHandle(`benchmark:typegpu:${name}`, device);
   }
 
-  static async create(name: string): Promise<LabStage> {
-    return new LabStage(name, await requestGpuDevice());
+  static async create<Handle extends LabHandle>(
+    name: string,
+    createHandle: (name: string, device: GPUDevice) => Handle,
+  ): Promise<LabStage<Handle>> {
+    return new LabStage(name, await requestGpuDevice(), createHandle);
   }
 
   /** Publishes the pending changes, and returns how many buffer uploads that took. */

@@ -8,6 +8,7 @@ if (
   report.changedPixels < 1 ||
   report.coldMismatchPixels !== 0 ||
   report.recoveredVisiblePixels < 1 ||
+  report.standaloneMismatchPixels !== 0 ||
   report.publicationUploads < 1 ||
   report.idleUploads !== 0 ||
   report.clearedVisiblePixels !== 0 ||

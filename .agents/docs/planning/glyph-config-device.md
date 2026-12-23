@@ -278,3 +278,36 @@ Add dated notes here: decisions, failures, measurements. Keep failed attempts.
   `createTypeGpuCodecProgram`). They are the functions the shipped programs use themselves.
   - A shape-only import briefly loaded the text codecs, because the scene group stood in `pipeline.ts`. The entry test
     found it; it is in `scene.ts` now.
+- 2026-12-23, measurements of steps 2 and 3 against `7d2829ad0`:
+  - **Pictures.** TypeGPU: 0 changed pixels in 31 scenes. Three (Bitmap, MTSDF, Slug; WebGPU and WebGL2) and PixiJS 3D
+    pass their own picture checks over the bridge.
+  - **Custom engine.** The example engine went from 1,678 lines to 190 as an override. The smallest engine that reuses
+    nothing (plain WebGPU, one format, `/core` only) is 235 lines in
+    `benches/src/benchmark/labs/standalone-glyph-engine.ts`. Both draw the same pixels as the old example.
+  - **Size**, minified / gzip / Brotli. TypeGPU app 683,268 / 150,262 / 122,397 to 656,091 / 145,283 / 118,434. Three app
+    645,732 / 163,049 / 133,725 to 654,531 / 166,661 / 136,490: a miss, caused by carrying both paths. In that bundle the
+    old path is 7.0 kB gzip and the device parts with the adapter 3.2 kB. Estimate after step 6: about 3 kB gzip below the
+    branch point, before any saving inside the renderer itself.
+  - **Speed**, medians of 29 interleaved pairs, load average 39 to 73 on a machine shared with other agents; see the table.
+    Uploads and bytes are identical in every case. The Wasm is the same file, so native timings cannot differ and were not
+    run. The 5,000-letter edit runs at one of two speeds in each process, on both sides: near 390 or near 1,050
+    microseconds. The fast tenth is equal (389 before, 384 after, in 12 more pairs). Over all 41 pairs the slow speed came
+    19 times before and 23 times after, so the medians in the table do not show a difference. Cause not found.
+
+| Case                   | Step      | Before, median (best) µs | After, median (best) µs | Median of pair ratios |
+| ---------------------- | --------- | ------------------------ | ----------------------- | --------------------- |
+| 1 text, 90 letters     | first     | 447 (237)                | 449 (192)               | 0.78                  |
+| 1 text, 90 letters     | edit      | 80.1 (71.0)              | 67.6 (58.7)             | 0.87                  |
+| 1 text, 90 letters     | idle      | 0.1 (0.1)                | 0.1 (0.1)               | 1.00                  |
+| 1 text, 90 letters     | move      | 0.3 (0.3)                | 0.4 (0.3)               | 1.29                  |
+| 1 text, 90 letters     | direction | 95.3 (72.4)              | 69.2 (62.1)             | 0.88                  |
+| 1 text, 5,000 letters  | first     | 4,415 (1,831)            | 4,275 (1,679)           | 0.97                  |
+| 1 text, 5,000 letters  | edit      | 438 (397)                | 1,037 (384)             | 1.21                  |
+| 1 text, 5,000 letters  | idle      | 0.1 (0.1)                | 0.1 (0.1)               | 1.00                  |
+| 1 text, 5,000 letters  | move      | 0.2 (0.2)                | 0.2 (0.2)               | 1.25                  |
+| 1 text, 5,000 letters  | direction | 3,651 (1,512)            | 3,433 (1,515)           | 0.96                  |
+| 200 labels, 12 letters | first     | 17,434 (7,201)           | 17,759 (7,536)          | 0.93                  |
+| 200 labels, 12 letters | edit      | 213 (84.6)               | 73.4 (38.7)             | 0.40                  |
+| 200 labels, 12 letters | idle      | 0.1 (0.1)                | 0.1 (0.1)               | 1.00                  |
+| 200 labels, 12 letters | move      | 0.4 (0.2)                | 0.2 (0.2)               | 1.18                  |
+| 200 labels, 12 letters | direction | 206 (78.3)               | 41.3 (36.4)             | 0.43                  |

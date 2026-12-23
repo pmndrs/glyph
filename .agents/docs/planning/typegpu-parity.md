@@ -14,7 +14,7 @@ sources:
     resource: ../../../packages/glyph/src/three/typegpu.ts
     title: Three with TypeGPU shaders
   - id: direct-renderer
-    resource: ../../../packages/glyph/src/typegpu/internal/renderer.ts
+    resource: ../../../packages/glyph/src/typegpu/internal/host.ts
     title: Direct TypeGPU renderer
   - id: pixi-generator
     resource: ../../../packages/glyph/scripts/generate-pixi3d-shaders.mjs
