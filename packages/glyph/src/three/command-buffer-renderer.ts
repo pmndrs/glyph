@@ -20,6 +20,7 @@ import {
   bufferWrites,
   commitBufferMutations,
   commitTransforms,
+  disposeStorageAttribute,
   includeMutationRange,
   SHADOW_FLAGS_COMPONENT,
   transformCapacity,
@@ -311,8 +312,8 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
     for (const texture of this.#bitmapTextures.values()) texture.dispose();
     for (const atlas of this.#msdfAtlases.values()) atlas.dispose();
     for (const page of this.#slugPages.values()) page.dispose();
-    for (const buffer of this.#buffers.values()) buffer.attribute.dispose();
-    this.#transformAttribute.dispose();
+    for (const buffer of this.#buffers.values()) disposeStorageAttribute(buffer.attribute);
+    disposeStorageAttribute(this.#transformAttribute);
     this.#materials.clear();
     this.#bitmapTextures.clear();
     this.#msdfAtlases.clear();
@@ -530,8 +531,8 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
     }
     for (const material of prepared.retiredMaterials) attempt(() => material.dispose());
     for (const texture of prepared.retiredTextures) attempt(() => texture.dispose());
-    for (const buffer of retiredBuffers) attempt(() => buffer.attribute.dispose());
-    if (retiredTransformAttribute !== undefined) attempt(() => retiredTransformAttribute.dispose());
+    for (const buffer of retiredBuffers) attempt(() => disposeStorageAttribute(buffer.attribute));
+    if (retiredTransformAttribute !== undefined) attempt(() => disposeStorageAttribute(retiredTransformAttribute));
     if (prepared.transforms !== undefined) {
       for (const draw of this.#draws) {
         if (draw.parent !== prepared.draws.root) attempt(() => prepared.draws.root.add(draw));
@@ -801,7 +802,7 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
       for (const buffer of context.buffers.values()) {
         if (retainedBuffers.has(buffer)) continue;
         try {
-          buffer.attribute.dispose();
+          disposeStorageAttribute(buffer.attribute);
         } catch {
           // Candidate cleanup cannot replace the error that caused the rejection.
         }
@@ -809,7 +810,7 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
     }
     if (context.transformAttribute !== this.#transformAttribute) {
       try {
-        context.transformAttribute.dispose();
+        disposeStorageAttribute(context.transformAttribute);
       } catch {
         // Candidate cleanup cannot replace the error that caused the rejection.
       }

@@ -194,6 +194,12 @@ export function storageTexture(attribute: THREE.StorageInstancedBufferAttribute)
   return (attribute as THREE.StorageInstancedBufferAttribute & { pbo?: THREE.DataTexture }).pbo;
 }
 
+/** @internal Frees a storage attribute, and the texture behind it, which the WebGL2 fallback never lets go itself. */
+export function disposeStorageAttribute(attribute: THREE.StorageInstancedBufferAttribute): void {
+  attribute.dispose();
+  storageTexture(attribute)?.dispose();
+}
+
 /**
  * @internal Dirties the texture behind a texture-backed storage attribute and drops the update ranges that path never
  * reads. Returns whether the attribute is texture-backed.
