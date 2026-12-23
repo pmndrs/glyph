@@ -213,6 +213,25 @@ impl Terms {
         })
     }
 
+    /// Whether a term has a say even where it adds nothing. One that starts anew ends what came
+    /// before it, so those after that join do not join that, unless another starts anew between
+    /// them wherever this one does.
+    pub fn parts(&self, term: usize, adds: impl Fn(usize) -> bool) -> bool {
+        if self.all[term].order.joins {
+            return false;
+        }
+        for next in term + 1..self.all.len() {
+            if self.all[next].order.joins {
+                if adds(next) && self.can_meet(term, next) {
+                    return true;
+                }
+            } else if self.has_with_it(term, next) {
+                return false;
+            }
+        }
+        false
+    }
+
     /// Those that are not late, but for any that is only reached where another of them is.
     pub fn least_early(&self) -> Vec<usize> {
         let early: Vec<usize> = (0..self.all.len())

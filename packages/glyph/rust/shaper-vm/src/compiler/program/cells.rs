@@ -164,10 +164,7 @@ impl Cells {
         });
         let mut varies = false;
         for (i, term) in terms.all.iter().enumerate().take(count) {
-            // One that starts anew ends what came before it even where it adds nothing.
-            let parts =
-                !term.order.joins && terms.all.get(i + 1).is_some_and(|next| next.order.joins);
-            if !(adds(i) || parts && varies) {
+            if !(adds(i) || varies && terms.parts(i, adds)) {
                 continue;
             }
             varies = true;
