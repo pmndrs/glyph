@@ -230,7 +230,7 @@ pub(super) fn position(program: &Program, plan: &Plan, run: &mut Run, horizontal
         let [op, starts, says] = [0, 1, 2].map(|column| passes.at(row, column));
         // Beside lookups only pairs along the line count.
         let op = &program.ops[op as usize];
-        let is_simple = op.kind == KERN && program.code[op.at] & CROSSES == 0;
+        let is_simple = op.kind == KERN && op.at as u32 & CROSSES == 0;
         if is_along(says, horizontal)
             && (is_simple || !plan.adds_kerning)
             && run.seen.wants(program, &run.glyphs, [starts, says])

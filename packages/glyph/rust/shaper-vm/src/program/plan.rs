@@ -1,6 +1,6 @@
 //! Which operations a script, language, direction and set of features run, and under which masks.
 
-use super::load::Program;
+use super::load::{Op, Program};
 use super::passes::Chosen;
 use super::record::{JOINER, NON_JOINER};
 use super::wire::*;
@@ -120,42 +120,79 @@ struct Rounds<'a> {
 impl Rounds<'_> {
     fn add(&mut self, step: Step, positions: bool) {
         let Step { op, mask, .. } = step;
-        let triggers = self.program.table(TRIGGERS).at(op as usize, 0);
-        let triggers = self.program.table_at(triggers);
-        if self.used + triggers.len() > 32 {
+        let program = self.program;
+        let Op { kind, skip, at, .. } = program.ops[op as usize];
+        // Those that begin with the glyphs they are for, alone or as runs, start at these.
+        let has_keys = matches!(kind, SINGLE | ALTERNATE | MULTIPLE | POSITION);
+        let triggers = program.table_at(program.table(TRIGGERS).at(op as usize, 0));
+        let count = triggers.len() + has_keys as usize;
+        if self.used + count > 32 {
             self.used = 0;
             self.all.push(Round {
                 script: 0,
                 steps: Vec::new(),
                 positions,
-                triggers: vec![(0, 0); self.program.classes * self.program.kinds + 1],
+                triggers: vec![(0, 0); program.classes * program.kinds + 1],
             });
         }
         let Some(round) = self.all.last_mut() else {
             return;
         };
         // A pair that ends at a glyph without the feature says so, whatever that glyph is.
-        let kind = self.program.ops[op as usize].kind;
         let ends = mask & WHOLE == 0 && matches!(kind, PAIR | PAIR_BOTH);
-        let mut bits = 0;
+        let bits = ((1 << count) - 1) << self.used;
         for trigger in 0..triggers.len() {
-            let bit = 1 << self.used;
-            self.used += 1;
-            bits |= bit;
-            let [start, next] = [0, 1].map(|side| {
-                let classes = self.program.table_at(triggers.at(trigger, side));
-                classes.column(0)
-            });
-            for class in start {
-                round.triggers[*class as usize].0 |= bit;
+            let bit = 1 << (self.used + trigger);
+            let [start, next, starts_gone] = [0, 1, 2].map(|column| triggers.at(trigger, column));
+            for (class, round) in round.triggers.iter_mut().enumerate() {
+                let class = class as u32;
+                if program.has(start, class) {
+                    round.0 |= bit;
+                }
+                if ends || next == 0 || program.has(next - 1, class) {
+                    round.1 |= bit;
+                }
             }
-            for class in next {
-                round.triggers[*class as usize].1 |= bit;
-            }
-            if ends || next.is_empty() {
-                round.triggers.iter_mut().for_each(|t| t.1 |= bit);
+            if starts_gone != 0 {
+                round
+                    .triggers
+                    .iter_mut()
+                    .rev()
+                    .take(1)
+                    .for_each(|t| t.0 |= bit);
             }
         }
+        if has_keys {
+            let bit = 1 << self.used;
+            let table = &program.words[at..];
+            let keys = table[0] as usize;
+            let circle = program.glyph_of(0x25CC).map(|circle| circle & 0xFFFF);
+            for i in 1..=keys {
+                let first = table[i] as u32;
+                let count = if kind == SINGLE {
+                    table[keys + i] as u32
+                } else {
+                    1
+                };
+                for glyph in first..first + count {
+                    let Some(class) = program.class_of(glyph) else {
+                        continue;
+                    };
+                    // A circle put in has a class of its own.
+                    let put_in = (Some(glyph) == circle).then_some(program.put_in >> 16);
+                    for class in [Some(class), put_in].into_iter().flatten() {
+                        for kind in 0..program.kinds {
+                            let class = class + (kind * program.classes) as u32;
+                            if !program.has(skip, class) {
+                                round.triggers[class as usize].0 |= bit;
+                            }
+                        }
+                    }
+                }
+            }
+            round.triggers.iter_mut().for_each(|t| t.1 |= bit);
+        }
+        self.used += count;
         round.steps.push(Step { bits, ..step });
     }
 
@@ -434,7 +471,7 @@ impl Plan {
         for (op, _) in own.filter(|k| kerns && (*k.1 != 0) == horizontal) {
             let mask = named(name).0;
             let says = &program.ops[op];
-            let is_simple = says.kind == KERN && program.code[says.at] & CROSSES == 0;
+            let is_simple = says.kind == KERN && says.at as u32 & CROSSES == 0;
             // Beside lookups only pairs along the line count.
             let is_wanted = is_simple || from != FROM_LOOKUPS;
             if is_wanted && (mask != 0 || says.kind == MACHINE) {

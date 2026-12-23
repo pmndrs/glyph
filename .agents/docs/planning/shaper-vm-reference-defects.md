@@ -12,16 +12,18 @@ reference any more; it stays as a baseline for size and speed.
 
 ## Where the VM differs from HarfBuzz on purpose
 
-| Case                                                              | HarfBuzz 15.2.0                                                                      | The VM                                                                                         |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| Dotted circles in long texts                                      | Its syllable numbers repeat after 15, so a circle can depend on text far before it   | Compares neighbors only. No unflagged place joins wrongly                                      |
-| A glyph deleted inside a cluster                                  | Loses the flags of that glyph                                                        | Keeps them                                                                                     |
-| Places where tatweel can go                                       | Allows some that a break of the VM's own rules out                                   | Allows fewer                                                                                   |
-| Pairs within one cluster                                          | Sets unsafe-to-concat, which says nothing there                                      | The same or less. Required only where builds with and without its accelerators both set it     |
-| Characters no font has, in a program with only the font's scripts | Shapes them by their own script                                                      | Shapes them as common characters. Only clusters with a missing glyph differ                    |
-| State machines that never end (`TestMORXTwentyfour.ttf`)          | Stops after a number of steps that depends on the text's length, wherever it is then | `Error::Endless`                                                                               |
-| Layout tables with glyph numbers of 24 bits                       | Reads them                                                                           | Counts the table as broken, and leaves it out. Only a font made as a test is known to have one |
-| Text that becomes very long                                       | Stops growing at 512 glyphs for each unit, or 65,536, and returns what there is      | `Error::TooLong` at 64 for each unit, at least 98,304 and at most 1,048,576                    |
+| Case                                                                 | HarfBuzz 15.2.0                                                                      | The VM                                                                                         |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| Dotted circles in long texts                                         | Its syllable numbers repeat after 15, so a circle can depend on text far before it   | Compares neighbors only. No unflagged place joins wrongly                                      |
+| A glyph deleted inside a cluster                                     | Loses the flags of that glyph                                                        | Keeps them                                                                                     |
+| Places where tatweel can go                                          | Allows some that a break of the VM's own rules out                                   | Allows fewer                                                                                   |
+| Pairs within one cluster                                             | Sets unsafe-to-concat, which says nothing there                                      | The same or less. Required only where builds with and without its accelerators both set it     |
+| Characters no font has, in a program with only the font's scripts    | Shapes them by their own script                                                      | Shapes them as common characters. Only clusters with a missing glyph differ                    |
+| State machines that never end (`TestMORXTwentyfour.ttf`)             | Stops after a number of steps that depends on the text's length, wherever it is then | `Error::Endless`                                                                               |
+| Layout tables with glyph numbers of 24 bits                          | Reads them                                                                           | Counts the table as broken, and leaves it out. Only a font made as a test is known to have one |
+| Text that becomes very long                                          | Stops growing at 512 glyphs for each unit, or 65,536, and returns what there is      | `Error::TooLong` at 256 for each unit, at least 98,304 and at most 1,048,576                   |
+| Text shaped against its script's direction                           | Flags only what its rules looked at, and some of these places cut or join wrongly    | Unsafe to break and to concatenate everywhere                                                  |
+| Tracking, where text starts with a sign that moved before its letter | Sets no flag, though the sign has the tracking when the text is cut there            | Unsafe to break                                                                                |
 
 ## Where it differs and should not
 
@@ -55,3 +57,6 @@ The VM is as HarfBuzz in all of these. None has been reported upstream from here
 10. **Advances of marks in fonts with `morx`** depend on the address of a constant in some builds (upstream #736, fixed
     by #737).
 11. **`morx` substitution under features for part of the text** goes by the cluster of another glyph; right in 0.16.2.
+12. **Whether a feature would apply, in Indic scripts** (`zero_context` in `ot_shaper_indic.rs`, harfrust#606). In
+    HarfBuzz, rules with context count for fonts of the old specification and not for those of the new one. The fork
+    has it the other way round.

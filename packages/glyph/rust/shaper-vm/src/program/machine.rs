@@ -2,7 +2,7 @@
 
 use super::automaton;
 use super::design::round;
-use super::load::{Entry, Op, Program, ABSENT};
+use super::load::{split_words, Entry, Op, Program, ABSENT};
 use super::marks;
 use super::passes;
 use super::plan::{Direction, Plan, Round, Step, BY_CHANCE};
@@ -481,7 +481,7 @@ impl<'a> Machine<'a> {
             }
             return;
         }
-        if self.program.code[op.at] & MARKS_ALL == 0 {
+        if op.at as u32 & MARKS_ALL == 0 {
             // The legacy table, which marks what it might touch.
             if op.kind == MACHINE {
                 self.run.beyond_pairs(0, self.run.glyphs.len());
@@ -495,12 +495,12 @@ impl<'a> Machine<'a> {
     /// Runs an operation that is written for glyphs as they are seen, or the other way round.
     fn kerns(&mut self, op: &Op, is_turned: bool) {
         let program = self.program;
-        let crosses = program.code[op.at] & CROSSES != 0;
+        let says = op.at as u32;
+        let crosses = says & CROSSES != 0;
         let transducer = (op.kind == MACHINE).then(|| &program.transducers[op.starts]);
         if crosses {
             self.run.beyond_pairs(0, self.run.glyphs.len());
         }
-        let says = program.code[op.at];
         let does = |run: &Run| {
             says & IDLES == 0 || (run.seen).has(program, says >> DOES_SHIFT, says & DOES_GONE != 0)
         };
@@ -510,7 +510,7 @@ impl<'a> Machine<'a> {
             let link = if self.run.backward { 1 } else { -1 } * 2 + 1;
             self.run.positions.iter_mut().for_each(|p| p.link = link);
         }
-        let needs_mask = op.kind == KERN || program.code[op.at] & (CROSSES | UNASKED) == 0;
+        let needs_mask = op.kind == KERN || says & (CROSSES | UNASKED) == 0;
         if needs_mask && self.mask == 0 {
             return;
         }
@@ -541,28 +541,29 @@ impl<'a> Machine<'a> {
             self.within = self.run.side[at] & 255;
         }
         let mut rule = op.at + 1;
-        for _ in 0..program.code[op.at] {
-            let code = &program.code[rule..];
-            rule += code[0] as usize;
-            let (backs, rest) = code[3..].split_at(code[1] as usize);
-            let (aheads, rest) = rest.split_at(code[2] as usize);
+        for _ in 0..program.words[op.at] {
+            let code = &program.words[rule..];
+            rule += split_words(code, 0);
+            let (backs, rest) = code[6..].split_at(code[4] as usize);
+            let (aheads, rest) = rest.split_at(code[5] as usize);
             let (covered, new) = rest[1..].split_at(rest[0] as usize);
-            let Ok(i) = covered.binary_search(&glyph) else {
+            let Ok(i) = covered.binary_search(&(glyph as u16)) else {
                 continue;
             };
             let mut first = Ok(at);
             for set in backs {
-                first = first.and_then(|at| self.previous(at, self.in_context, ANY, Some(*set)));
+                first =
+                    first.and_then(|at| self.previous(at, self.in_context, ANY, Some(*set as u32)));
             }
             let mut last = Ok(at);
             for set in aheads {
-                last = last.and_then(|at| self.next(at, self.in_context, ANY, Some(*set)));
+                last = last.and_then(|at| self.next(at, self.in_context, ANY, Some(*set as u32)));
             }
             match (first, last) {
                 (Ok(first), Ok(last)) => {
                     self.run.unsafe_to_break(first, last + 1);
                     let glyph = &mut self.run.glyphs[at];
-                    glyph.id = program.over(new[i], glyph.class(), None);
+                    glyph.id = program.over(new[i] as u32, glyph.class(), None);
                     glyph.props |= SUBSTITUTED;
                     self.run.has_marks |= program.has(MARKS as u32, glyph.class());
                     self.retrigger(at);
@@ -590,7 +591,7 @@ impl<'a> Machine<'a> {
     #[inline(never)]
     fn apply_other(&mut self, op: &Op) -> bool {
         let program = self.program;
-        let code = &program.code[op.at..];
+        let code = &program.words[op.at..];
         let glyph = self.run.glyphs[self.run.read];
         match op.kind {
             MATCH => return self.rules(op),
@@ -600,34 +601,40 @@ impl<'a> Machine<'a> {
             REVERSE | KERN | MACHINE => return false,
             _ => {}
         }
+        if op.kind == SINGLE {
+            let new = single(code, glyph.id & 0xFFFF);
+            new.inspect(|new| self.replace(*new, SUBSTITUTED, None));
+            return new.is_some();
+        }
         let n = code[0] as usize;
-        let Ok(i) = code[1..=n].binary_search(&(glyph.id & 0xFFFF)) else {
+        let Ok(i) = code[1..=n].binary_search(&(glyph.id as u16)) else {
             return false;
         };
-        let found = code[1 + n + i];
+        // Where the lists of glyphs start and end, and the one of this glyph.
+        let list = || {
+            let ends = &code[1 + n..];
+            let first = if i == 0 { 0 } else { split_words(ends, i - 1) };
+            &ends[2 * n..][first..split_words(ends, i)]
+        };
         match op.kind {
-            SINGLE => self.replace(found, SUBSTITUTED, None),
             ALTERNATE => {
-                let first = if i == 0 { 0 } else { code[n + i] };
+                let list = list();
                 let mut choice = (glyph.mask & self.mask) >> self.mask.trailing_zeros();
-                if self.is_random && choice == BY_CHANCE && found > first {
+                if self.is_random && choice == BY_CHANCE && !list.is_empty() {
                     // Every later choice depends on how many there were before.
                     self.run.unsafe_to_break(0, self.run.glyphs.len());
                     let next = self.run.chance.wrapping_mul(48271) % i32::MAX as u32;
                     self.run.chance = next;
-                    choice = next % (found - first) + 1;
+                    choice = next % list.len() as u32 + 1;
                 }
-                if choice == 0 || choice > found - first {
+                let Some(new) = list.get((choice as usize).wrapping_sub(1)) else {
                     return false;
-                }
-                self.replace(code[2 * n + (first + choice) as usize], SUBSTITUTED, None);
+                };
+                self.replace(*new as u32, SUBSTITUTED, None);
             }
-            MULTIPLE => {
-                let first = if i == 0 { 0 } else { code[n + i] };
-                self.expand(&code[1 + 2 * n..][first as usize..found as usize]);
-            }
+            MULTIPLE => self.expand(list()),
             _ => {
-                self.adjust(self.run.read, found as usize);
+                self.adjust(self.run.read, code[1 + n + i] as usize);
                 self.run.seek(self.run.write + 1);
             }
         }
@@ -636,11 +643,11 @@ impl<'a> Machine<'a> {
 
     /// Writes several glyphs, or none, in place of the current one.
     #[inline(never)]
-    fn expand(&mut self, glyphs: &[u32]) {
+    fn expand(&mut self, glyphs: &[u16]) {
         let program = self.program;
         let at = self.run.write;
         if let [glyph] = glyphs {
-            return self.replace(*glyph, SUBSTITUTED, None);
+            return self.replace(*glyph as u32, SUBSTITUTED, None);
         }
         if glyphs.is_empty() {
             self.run.delete();
@@ -654,7 +661,7 @@ impl<'a> Machine<'a> {
             let is_ligature = program.has(LIGATURES as u32, old.class());
             for (i, glyph) in glyphs.iter().enumerate() {
                 let mut new = old;
-                new.id = program.over(*glyph, old.class(), is_ligature.then_some(AS_BASE));
+                new.id = program.over(*glyph as u32, old.class(), is_ligature.then_some(AS_BASE));
                 new.props |= SUBSTITUTED | MULTIPLIED;
                 if ligature(&old) == 0 {
                     number(&mut new, i as u32 & 15);
@@ -818,25 +825,25 @@ impl<'a> Machine<'a> {
 
     /// Tries the rules that start at the current glyph, in order.
     fn rules(&mut self, op: &Op) -> bool {
-        let code = &self.program.code;
+        let code = &self.program.words[op.at..];
         let class = self.run.glyphs[self.run.read].class();
-        let list = self.program.starts[op.starts + class as usize];
+        let list = self.program.start(op, class);
         let Some(list) = (list as usize).checked_sub(1) else {
             return false;
         };
-        let list = code[op.at + list] as usize;
-        let count = code[list] as usize;
-        let sets = &code[list + 1..=list + count];
-        let applied = sets.iter().any(|set| self.rule_set(*set as usize));
+        let list = &code[split_words(code, list)..];
+        let mut sets = 0..list[0] as usize;
+        let applied = sets.any(|set| self.rule_set(&code[split_words(&list[1..], set)..]));
         self.settle_looks();
         applied
     }
 
-    fn rule_set(&mut self, at: usize) -> bool {
+    fn rule_set(&mut self, code: &[u16]) -> bool {
         let program = self.program;
-        let kind = program.code[at];
-        let mut left = program.code[at + 2];
-        let mut at = at + 3;
+        let kind = code[0] as u32;
+        let filter = code[1] as u32;
+        let mut left = code[2];
+        let mut code = &code[3..];
         // What the next two glyphs rule out before a rule is tried.
         let mut looks = 0;
         let mut ahead = [None; 2];
@@ -845,7 +852,7 @@ impl<'a> Machine<'a> {
         if kind == Kind::LigatureFiltered as u32 {
             if let Some((next, false)) = self.peek(from) {
                 let class = self.run.glyphs[next].class();
-                if !program.has(program.code[at - 2], class) {
+                if !program.has(filter, class) {
                     self.look(next + 1);
                     return false;
                 }
@@ -871,16 +878,15 @@ impl<'a> Machine<'a> {
         let mut applied = false;
         while left > 0 && !applied {
             left -= 1;
-            let rule = at;
-            let code = &program.code[rule..];
-            let (input, lookahead) = (code[0] as usize, code[1] as usize);
+            let rule = code;
+            let (input, lookahead) = ((code[0] & !LIGATE) as usize, code[1] as usize);
             let operands = input + lookahead + code[2] as usize;
-            let records = if code[3] & LIGATE != 0 {
+            let records = if code[0] & LIGATE != 0 {
                 0
             } else {
                 code[3] as usize * 2
             };
-            at += 4 + operands + records;
+            code = &code[4 + operands + records..];
             if alone && (input > 1 || lookahead > 0) {
                 let end = self.next(from, self.in_context, ANY, None);
                 self.look(end.map_or_else(|end| end, |at| at + 1));
@@ -893,7 +899,7 @@ impl<'a> Machine<'a> {
             };
             let differs = |i: usize| {
                 let (place, class) = ahead[i].filter(|_| i < looks && i < compared)?;
-                (!program.has(code[4 + i], class)).then_some(place + 1)
+                (!program.has(rule[4 + i] as u32, class)).then_some(place + 1)
             };
             if let Some(end) = differs(0).or_else(|| differs(1)) {
                 // Before a later rule applies and moves on.
@@ -909,23 +915,23 @@ impl<'a> Machine<'a> {
     }
 
     /// Tries one rule: `inputs aheads backs action operands… records…`.
-    fn rule(&mut self, at: usize) -> bool {
-        let program = self.program;
-        let code = &program.code[at..];
-        let [inputs, aheads, backs, action] = [0, 1, 2, 3].map(|i| code[i] as usize);
+    fn rule(&mut self, code: &[u16]) -> bool {
+        let ligates = code[0] & LIGATE != 0;
+        let inputs = (code[0] & !LIGATE) as usize;
+        let [aheads, backs, action] = [1, 2, 3].map(|i| code[i] as usize);
         let from = self.run.read;
         let (input, rest) = code[4..].split_at(inputs);
         let (ahead, rest) = rest.split_at(aheads);
         let (back, rest) = rest.split_at(backs);
 
-        if action as u32 & LIGATE != 0 && inputs == 0 {
+        if ligates && inputs == 0 {
             self.settle_looks();
-            self.replace(action as u32 & !LIGATE, SUBSTITUTED, None);
+            self.replace(action as u32, SUBSTITUTED, None);
             return true;
         }
         let mut last = from;
         for (i, set) in input.iter().enumerate() {
-            match self.next(last, self.in_input, self.mask, Some(*set)) {
+            match self.next(last, self.in_input, self.mask, Some(*set as u32)) {
                 Ok(place) => last = place,
                 Err(end) => {
                     self.look(end);
@@ -940,7 +946,7 @@ impl<'a> Machine<'a> {
         }
         let end = last + 1;
         for set in ahead {
-            match self.next(last, self.in_context, ANY, Some(*set)) {
+            match self.next(last, self.in_context, ANY, Some(*set as u32)) {
                 Ok(place) => last = place,
                 Err(end) => {
                     self.look(end);
@@ -950,7 +956,7 @@ impl<'a> Machine<'a> {
         }
         let mut first = self.run.write;
         for set in back {
-            match self.previous(first, self.in_context, ANY, Some(*set)) {
+            match self.previous(first, self.in_context, ANY, Some(*set as u32)) {
                 Ok(place) => first = place,
                 Err(start) => {
                     self.look_within(start, last + 1);
@@ -961,8 +967,8 @@ impl<'a> Machine<'a> {
         self.settle_looks();
         self.places[0] = from as u32;
         let mut places = self.places;
-        if action as u32 & LIGATE != 0 {
-            self.ligate(&places[..=inputs], end, action as u32 & !LIGATE);
+        if ligates {
+            self.ligate(&places[..=inputs], end, action as u32);
         } else {
             // A rule without context starts where it is.
             let first = if backs == 0 { from } else { first };
@@ -978,7 +984,7 @@ impl<'a> Machine<'a> {
         places: &mut [u32; LONGEST],
         mut count: usize,
         end: usize,
-        records: &[u32],
+        records: &[u16],
     ) {
         // From here on glyphs are counted without the gap, since operations move it.
         let gap = self.run.read - self.run.write;
@@ -1189,7 +1195,7 @@ impl<'a> Machine<'a> {
 
     #[inline(always)]
     fn entry(&self, op: &Op, first: u32) -> Option<&Entry> {
-        let entry = self.program.starts[op.starts + first as usize];
+        let entry = self.program.start(op, first);
         self.program.entries.get((entry as usize).checked_sub(1)?)
     }
 
@@ -1197,7 +1203,7 @@ impl<'a> Machine<'a> {
     fn pair(&mut self, op: &Op, both: bool) -> bool {
         let program = self.program;
         let from = self.run.read;
-        let entry = program.starts[op.starts + (self.run.glyphs[from].id & 0xFFFF) as usize];
+        let entry = program.start(op, self.run.glyphs[from].id & 0xFFFF);
         let Some(entry) = (entry as usize).checked_sub(1) else {
             return false;
         };
@@ -1341,7 +1347,7 @@ impl<'a> Machine<'a> {
     }
 
     /// The nearest glyph before the current one that is no mark.
-    fn find_base(&mut self, to: u32, covered: &[u32]) -> Option<usize> {
+    fn find_base(&mut self, to: u32, covered: &[u16]) -> Option<usize> {
         let run = &*self.run;
         let program = self.program;
         let at = run.read;
@@ -1363,7 +1369,7 @@ impl<'a> Machine<'a> {
             if !is_on
                 || glyph.props & MULTIPLIED == 0
                 || !is_part
-                || covered.binary_search(&(glyph.id & 0xFFFF)).is_ok()
+                || covered.binary_search(&(glyph.id as u16)).is_ok()
             {
                 base = is_on.then_some(i);
                 break;
@@ -1414,21 +1420,23 @@ impl<'a> Machine<'a> {
     fn attach(&mut self, op: &Op) -> bool {
         let program = self.program;
         let at = self.run.read;
-        let [to, says, tables] = [0, 1, 2].map(|i| program.code[op.at + i]);
+        let [to, says, tables] = [0, 1, 2].map(|i| program.words[op.at + i] as u32);
         let mut table = op.at + 3;
         for _ in 0..tables {
-            let code = &program.code[table..];
-            table += code[0] as usize;
-            let [marks, classes, bases] = [1, 2, 3].map(|i| code[i] as usize);
-            let (covered, rest) = code[4..].split_at(marks);
-            let glyph_at = |run: &Run, place: usize| run.glyphs[place].id & 0xFFFF;
+            let code = &program.words[table..];
+            table += split_words(code, 0);
+            let before = split_words(code, 1) as u32;
+            let [marks, classes, bases] = [4, 5, 6].map(|i| code[i] as usize);
+            let (covered, rest) = code[7..].split_at(marks);
+            let glyph_at = |run: &Run, place: usize| run.glyphs[place].id as u16;
             let Ok(mark) = covered.binary_search(&glyph_at(self.run, at)) else {
                 continue;
             };
             let (class_of, rest) = rest.split_at(marks);
             let (points, rest) = rest.split_at(marks);
             let (covered, rest) = rest.split_at(bases);
-            let (parts, anchors) = rest.split_at(bases);
+            let (parts, rest) = rest.split_at(bases);
+            let (ends, anchors) = rest.split_at(bases);
             let base = match to {
                 TO_BASE | TO_PART => self.find_base(to, covered).ok_or(0),
                 TO_MARK => self.find_mark(says),
@@ -1442,10 +1450,10 @@ impl<'a> Machine<'a> {
                 }
             };
             let row = covered.binary_search(&glyph_at(self.run, base)).ok();
-            let count = row.map_or(1, |row| parts[row] & 255);
+            let count = row.map_or(1, |row| parts[row]) as u32;
             // Not in the table, or of no parts.
-            let has_parts = |_: &u32| count != 0 && count != 1;
-            let Some(parts) = row.map(|row| parts[row]).filter(has_parts) else {
+            let has_parts = |_: &u16| count != 0 && count != 1;
+            let Some(end) = row.map(|row| ends[row]).filter(has_parts) else {
                 self.run.unsafe_to_concat(base, at + 1);
                 continue;
             };
@@ -1458,13 +1466,13 @@ impl<'a> Machine<'a> {
                 }
             }
             let class = class_of[mark] as usize;
-            let row = (parts >> 8) as usize - before_end as usize * classes;
-            if class >= classes || anchors[row + class] == ABSENT {
+            let row = end as usize - before_end as usize * classes;
+            if class >= classes || anchors[row + class] as u32 == ABSENT {
                 self.run.unsafe_to_concat(base, at + 1);
                 continue;
             }
             let [point, anchor] =
-                [points[mark], anchors[row + class]].map(|p| self.program.point(p));
+                [points[mark], anchors[row + class]].map(|p| program.point(before + p as u32));
             self.run.unsafe_to_break(base, at + 1);
             if to < TO_LAST {
                 let offset = (round(anchor[0] - point[0]), round(anchor[1] - point[1]));
@@ -1494,7 +1502,7 @@ impl<'a> Machine<'a> {
     #[inline(never)]
     fn kern(&mut self, op: &Op, crosses: bool) {
         let count = self.run.glyphs.len();
-        let marks_all = self.program.code[op.at] & MARKS_ALL != 0;
+        let marks_all = op.at as u32 & MARKS_ALL != 0;
         let mut at = 0;
         while at < count {
             let glyph = self.run.glyphs[at];
@@ -1577,4 +1585,15 @@ pub(super) fn parts(program: &Program, glyph: &Glyph) -> u32 {
 
 fn number(glyph: &mut Glyph, parts: u32) {
     glyph.props = glyph.props & ((1 << LIGATURE_SHIFT) - 1) | parts << LIGATURE_SHIFT;
+}
+
+/// What stands in for a glyph, by the runs of an operation: the first glyph of each, how many there
+/// are, and what the first becomes.
+pub(super) fn single(code: &[u16], glyph: u32) -> Option<u32> {
+    let (firsts, rest) = code[1..].split_at(code[0] as usize);
+    let run = firsts
+        .partition_point(|first| *first as u32 <= glyph)
+        .checked_sub(1)?;
+    let past = glyph - firsts[run] as u32;
+    (past < rest[run] as u32).then(|| rest[firsts.len() + run] as u32 + past)
 }

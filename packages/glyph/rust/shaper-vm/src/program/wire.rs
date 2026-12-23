@@ -63,7 +63,7 @@ pub const TO_LAST: u32 = 3;
 /// with its size, and `a` and `b` go back to the first and third count in it. What is in brackets is
 /// a table for each row, elsewhere, and the column says where.
 pub const LAYOUTS: [&[u8]; 14] = [
-    b"N+~g",
+    b"N+=~g",
     b"N+E~g",
     b"",
     b"N+=v",
@@ -76,7 +76,7 @@ pub const LAYOUTS: [&[u8]; 14] = [
     b"*{NM=sN+~g",
     b"",
     b"",
-    b"w",
+    b"",
 ];
 
 /// Sections in the order they are written, as tables of the same kind: a count and columns as long.
@@ -90,7 +90,7 @@ pub const SECTIONS: [(&[u8], u8, u32); 15] = [
     (b"N=y===c(N==c)=d(N==d)", b'u', 1),
     (b"N======u=u=u", b'n', 0),
     (b"N=", b'n', 0),
-    (b"N(Nt(N+k)(N+k))", b'n', 0),
+    (b"N(Nt=s=j=)", b'n', 0),
     (b"N(N=c)", b'n', 0),
     (b"N(N=d)", b'n', 0),
     (b"N=(N===)", b'h', 0),
@@ -121,7 +121,9 @@ pub const SETUPS: usize = 5;
 pub const SCRIPTS: usize = 6;
 /// Whether each of the last operations, those of the legacy kern table, is for lines across.
 pub const KERNS: usize = 7;
-/// For each operation where it can start: classes, and those that may follow or none for any.
+/// For each operation where it can start: a set of glyphs, one more than the set of those that may
+/// follow or zero for any, and whether a deleted glyph starts it too. Those that begin with the
+/// glyphs they are for say nothing here.
 pub const TRIGGERS: usize = 8;
 /// For each of `SUBSTITUTING`, and then of `PLACING`, what stands in for it in each case of the
 /// design. Those after the last row have none.
@@ -142,8 +144,9 @@ pub const CHOICES: usize = 14;
 pub const MAPS: [&[u8]; 2] = [b"N(N+~g)", b"N(N+~)"];
 /// Its lists of actions.
 pub const LISTS: &[u8] = b"N(*wwwN=)";
-/// Set in a rule's action when it forms a ligature rather than running other operations.
-pub const LIGATE: u32 = 1 << 31;
+/// Set in how many glyphs a rule reads after the first when it forms a ligature rather than running
+/// other operations.
+pub const LIGATE: u16 = 1 << 15;
 
 /// The set of mark glyphs comes first, that of ligature glyphs second, and base glyphs third.
 pub const MARKS: usize = 0;

@@ -500,7 +500,7 @@ impl Steps<'_> {
     /// Whether a feature has a rule for just these glyphs, whatever is around them.
     fn would(&self, slot: u32, glyphs: [i32; 3]) -> bool {
         let program = self.program;
-        let class = |g: i32| Some(program.glyphs.get(usize::try_from(g).ok()?)? >> 16);
+        let class = |g: i32| program.class_of(g as u32);
         let classes = glyphs.map(class);
         let length = 2 + classes[2].is_some() as usize;
         let tests = program.table_at(self.plan.tests);

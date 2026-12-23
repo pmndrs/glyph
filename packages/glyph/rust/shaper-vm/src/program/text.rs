@@ -349,14 +349,14 @@ impl Rewrite<'_> {
             // A hyphen that does not break looks like one that does.
             self.program.glyph_of(0x2010).filter(|_| c == 0x2011)
         });
-        self.keep(id.unwrap_or(self.program.glyphs[0]));
+        self.keep(id.unwrap_or(self.program.packed(0)));
     }
 
     /// A base with its marks when some variation selector is among them.
     fn selected(&mut self, end: usize) {
         while self.at < end {
             let c = self.run.lane[self.at];
-            let nominal = self.program.glyph_of(c).unwrap_or(self.program.glyphs[0]);
+            let nominal = self.program.glyph_of(c).unwrap_or(self.program.packed(0));
             let next = self.run.lane.get(self.at + 1).filter(|_| self.at + 1 < end);
             let Some(selector) = next.copied().filter(|next| is_selector(*next)) else {
                 self.keep(nominal);
@@ -380,7 +380,7 @@ impl Rewrite<'_> {
 
     fn character_as_is(&mut self) {
         let id = self.program.glyph_of(self.run.lane[self.at]);
-        self.keep(id.unwrap_or(self.program.glyphs[0]));
+        self.keep(id.unwrap_or(self.program.packed(0)));
     }
 
     /// Merges the clusters of the current and the next character, and of whatever written
