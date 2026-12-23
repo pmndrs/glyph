@@ -109,7 +109,7 @@ const viewport = actions(() =>
 );
 
 export const everything = weighted([
-  [40, named(['insert', 'delete', 'paste', 'replace', 'breaks', 'retext', 'burst'])],
+  [40, named(['insert', 'delete', 'paste', 'replace', 'breaks', 'strays', 'retext', 'burst'])],
   [25, named(['style', 'span', 'font', 'direction', 'width', 'align'])],
   [10, named(['add', 'remove', 'move', 'read'])],
   [8, named(['refuse', 'layout-throws', 'trap'])],

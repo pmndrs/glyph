@@ -112,12 +112,23 @@ interface Case {
 interface Run {
   readonly key: string;
   readonly text: string;
+  /** How many spaces at its logical end were shaped with it, and are drawn elsewhere. */
+  readonly without: number;
+}
+/** A stretch of one level, font and script, in UTF-16 offsets. */
+interface Piece {
+  readonly start: number;
+  end: number;
+  readonly level: number;
+  readonly slot: number;
+  readonly script: string;
 }
 /** A run's glyphs in the order they are drawn: id, advance and offset in font units. */
 type Shaped = readonly (readonly [id: number, advance: number, dx: number, dy: number])[];
 interface Line {
   readonly text: string;
-  readonly runs: readonly Run[];
+  /** The runs in the order they are drawn, for each way the line may have been shaped. */
+  readonly readings: readonly (readonly Run[])[];
   readonly ids: readonly number[];
   readonly x: readonly number[];
   readonly y: readonly number[];
@@ -247,7 +258,7 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
     const drawn = Array.from({ length: count }, (_, at) => from + at);
     const logical = drawn.toSorted((a, b) => view.clusters[a]! - view.clusters[b]!);
     // The level and the font of a character are those of the glyph that holds it, or of its neighbour when none does.
-    const runs: { start: number; end: number; level: number; slot: number; script: string }[] = [];
+    const runs: Piece[] = [];
     let at = 0;
     for (let unit = start; unit < end; unit += 1) {
       if (HARD_BREAK.test(item.text[unit]!) || logical.length === 0) continue;
@@ -268,25 +279,42 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
         first = last;
       }
     }
+    const shape = (run: Piece): Run => {
+      // Only Arabic letters look at the text around a run, and a space stops them.
+      const joins = run.script === 'Arab';
+      const before = joins ? item.text.slice(Math.max(start, run.start - 5), run.start) : '';
+      const after = joins ? item.text.slice(run.end, Math.min(end, run.end + 5)) : '';
+      return {
+        key: JSON.stringify([
+          nameOf.get(view.fontHandles[run.slot]!)!,
+          run.script,
+          run.level % 2 === 1 ? 'rtl' : 'ltr',
+          item.language ?? '',
+          /\s$/u.test(before) ? '' : before,
+          /^\s/u.test(after) ? '' : after,
+        ]),
+        text: item.text.slice(run.start, run.end),
+        without: 0,
+      };
+    };
+    // At the end of a line the bidi algorithm moves spaces to the side of the paragraph, after shaping. They may have
+    // been shaped with the word before them, which can kern with a space.
+    const hung = runs.find(
+      (run) => run.end === end && run.start > start && /^\s+$/u.test(item.text.slice(run.start, run.end)),
+    );
+    const word = runs.find((run) => run.end === hung?.start);
     lines.push({
       text,
-      runs: runs.map((run) => {
-        // Only Arabic letters look at the text around a run, and a space stops them.
-        const joins = run.script === 'Arab';
-        const before = joins ? item.text.slice(Math.max(start, run.start - 5), run.start) : '';
-        const after = joins ? item.text.slice(run.end, Math.min(end, run.end + 5)) : '';
-        return {
-          key: JSON.stringify([
-            nameOf.get(view.fontHandles[run.slot]!)!,
-            run.script,
-            run.level % 2 === 1 ? 'rtl' : 'ltr',
-            item.language ?? '',
-            /\s$/u.test(before) ? '' : before,
-            /^\s/u.test(after) ? '' : after,
-          ]),
-          text: item.text.slice(run.start, run.end),
-        };
-      }),
+      readings: [
+        runs.map(shape),
+        ...(hung === undefined || word === undefined
+          ? []
+          : [
+              runs.map((run) =>
+                run === word ? { ...shape({ ...word, end: hung.end }), without: hung.end - hung.start } : shape(run),
+              ),
+            ]),
+      ],
       ids: drawn.map((index) => view.glyphIds[index]!),
       x: drawn.map((index) => view.x[index]!),
       y: drawn.map((index) => view.y[index]!),
@@ -394,11 +422,19 @@ function shapeAll(runs: Iterable<Run>): void {
 }
 
 function compare(line: Line): Fault | undefined {
-  const expected = line.runs.flatMap(({ key, text }) => {
-    const scale = SIZE / unitsPerEm.get((JSON.parse(key) as [FaceName])[0])!;
-    return shaped
-      .get(key + text)!
-      .map(([id, advance, dx, dy]) => ({ id, advance: advance * scale, dx: dx * scale, dy: dy * scale }));
+  const [first, ...others] = line.readings;
+  const fault = compareReading(line, first!);
+  return others.some((runs) => compareReading(line, runs) === undefined) ? undefined : fault;
+}
+
+function compareReading(line: Line, runs: readonly Run[]): Fault | undefined {
+  const expected = runs.flatMap(({ key, text, without }) => {
+    const [name, , direction] = JSON.parse(key) as [FaceName, string, string];
+    const scale = SIZE / unitsPerEm.get(name)!;
+    const all = shaped.get(key + text)!;
+    return (direction === 'rtl' ? all.slice(without) : all.slice(0, all.length - without)).map(
+      ([id, advance, dx, dy]) => ({ id, advance: advance * scale, dx: dx * scale, dy: dy * scale }),
+    );
   });
   const ids = expected.map(({ id }) => id);
   if (String(ids) !== String(line.ids)) {
@@ -437,7 +473,7 @@ function check(cases: readonly Case[]): {
   readonly faults: (Fault & { item: Case })[];
 } {
   const layouts = cases.map((item) => ({ item, ...layout(item) }));
-  shapeAll(layouts.flatMap(({ lines }) => lines.flatMap(({ runs }) => runs)));
+  shapeAll(layouts.flatMap(({ lines }) => lines.flatMap(({ readings }) => readings.flat())));
   const faults = layouts.flatMap(({ item, lines, faults: own }) =>
     [...own, ...lines.map(compare).filter((fault) => fault !== undefined)].map((fault) => ({ ...fault, item })),
   );

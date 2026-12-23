@@ -2,11 +2,13 @@
 import type { Format, Op, RefusedInput, TextModel, TextPatch } from './contract';
 import {
   boundaries,
+  hasStrays,
   paintSpan,
   paragraphLayout,
   paste,
-  snippet,
+  snippetFor,
   spanStyle,
+  strayText,
   textModel,
   textStyle,
   width,
@@ -39,7 +41,11 @@ function edit(kind: 'insert' | 'delete' | 'paste' | 'replace') {
     const [start, end] = range(choose, model.text);
     // A text that has grown long only shrinks, so a run keeps its pace.
     const insert =
-      kind === 'delete' || model.text.length > LONGEST_TEXT ? '' : kind === 'paste' ? paste(choose) : snippet(choose);
+      kind === 'delete' || model.text.length > LONGEST_TEXT
+        ? ''
+        : kind === 'paste'
+          ? paste(choose)
+          : snippetFor(choose, model.text);
     const shrink = model.text.length > LONGEST_TEXT;
     return {
       op: 'replace',
@@ -77,6 +83,11 @@ const ON_TEXT = {
     end: text.length,
     insert: text.length > LONGEST_TEXT ? 'x' : choose.pick(['\n', ' \n']).repeat(1 + choose.below(20)),
   }),
+  /** Edits a text that holds marks without a letter, or makes it one. */
+  strays: (world: World, model: TextModel): Op =>
+    hasStrays(model.text) && model.text.length <= LONGEST_TEXT
+      ? edit('replace')(world, model)
+      : { op: 'set', id: model.id, patch: { text: strayText(world.choose), spans: [] } },
   retext: set((choose) => ({ text: paste(choose), spans: [] })),
   style: set((choose, model) => ({ style: textStyle(choose, model.format) })),
   span: set((choose, model) => {
@@ -104,6 +115,7 @@ const PLAIN = [
   'paste',
   'replace',
   'breaks',
+  'strays',
   'retext',
   'style',
   'span',

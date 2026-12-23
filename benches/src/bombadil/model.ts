@@ -82,6 +82,34 @@ export const SCRIPTS: readonly string[] = Object.keys(SNIPPETS);
 export const snippet = (choose: Random, script: string = choose.pick(SCRIPTS)): string =>
   choose.pick(SNIPPETS[script]!);
 
+const OF_SCRIPT = [
+  ['arabic', /\p{sc=Arab}/gu],
+  ['indic', /\p{sc=Deva}/gu],
+  ['bengali', /\p{sc=Beng}/gu],
+  ['latin', /\p{sc=Latn}/gu],
+] as const;
+
+/** Mostly text of the script the model already has, so that one long run is edited again and again. */
+export function snippetFor(choose: Random, text: string): string {
+  const [script, count] = OF_SCRIPT.map(([name, letters]) => [name, text.match(letters)?.length ?? 0] as const).reduce(
+    (most, next) => (next[1] > most[1] ? next : most),
+  );
+  return count > 0 && choose.chance(0.6) ? snippet(choose, script) : snippet(choose);
+}
+
+/** Whether a text is one that `strayText` could have made: a few marks without a letter, in one script. */
+export const hasStrays = (text: string): boolean => (text.match(/(?:^|\s)\p{M}/gu)?.length ?? 0) >= 2;
+
+/** A run of one script with marks that have no letter, which the shaper numbers from the start of the run. */
+export function strayText(choose: Random): string {
+  const script = choose.pick(['indic', 'bengali']);
+  const parts = Array.from({ length: 8 + choose.below(12) }, () => snippet(choose, script));
+  for (let marks = 2 + choose.below(4); marks > 0; marks -= 1) {
+    parts.splice(choose.below(parts.length), 0, choose.pick(script === 'indic' ? STRAY_DEVANAGARI : STRAY_BENGALI));
+  }
+  return parts.join(' ');
+}
+
 export function paste(choose: Random): string {
   // A paste of one script is one long run for the shaper, where an edit can reach far.
   const script = choose.chance(0.4) ? choose.pick(SCRIPTS) : undefined;

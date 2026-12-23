@@ -1,7 +1,7 @@
 // The page Bombadil tests. It holds a model of every text, edits a retained Glyph scene to follow it, and after each
 // frame compares that scene with a fresh one made from the model. Everything a run chose is in `log`.
 //
-// ?renderer=three|typegpu|pixi3d &backend=webgpu|webgl2 &seed=N &formats=slug,bitmap,msdf &carets=all (default: a sample) &pixels=N (compare every Nth
+// ?renderer=three|typegpu|pixi3d &backend=webgpu|webgl2 &seed=N &formats=slug,bitmap,msdf &carets=all|none (default: a sample) &pixels=N (compare every Nth
 // frame) &loop=shape|render (Three: whether the page calls glyph.shape() itself) &fault=<name from faults.ts> &nudge=<pixels> &known=<names from known-faults.ts>
 // &log=1 (send the log and the state to the server that serves the page)
 import { activityOf, observedErrors, resources, takeBackTrap, trapEngineAfter } from './instrument';
@@ -341,7 +341,7 @@ async function frame(batch: readonly Pending[]): Promise<void> {
   } finally {
     fresh.dispose();
   }
-  checkCarets();
+  if (query.get('carets') !== 'none') checkCarets();
   if (log.length % IDLE_EVERY === 0) checkIdle();
 
   const errors = observedErrors();

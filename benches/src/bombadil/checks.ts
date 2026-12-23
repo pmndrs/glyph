@@ -121,10 +121,13 @@ export interface CaretQuestions {
   readonly every: boolean;
   /**
    * Accepts that a step passes over a stop beside a character no font draws, and is told each time (known fault
-   * `invisible-caret`). Every other question is still asked there.
+   * `invisible-caret`). A hit there may find the other side as well, so that is not asked either.
    */
   readonly passedInvisible?: (() => void) | undefined;
-  /** The same beside a mark without a letter, only where the shaper joined both sides (known fault `joined-caret`). */
+  /**
+   * The same beside a mark without a letter, only where the shaper joined both sides (known fault `joined-caret`). A
+   * click does not find the stop either.
+   */
   readonly passedJoined?: (() => void) | undefined;
 }
 
@@ -150,7 +153,8 @@ export function checkCarets(
   };
   for (const offset of questions.every ? stops : [choose.pick(stops)]) {
     for (const affinity of questions.every ? AFFINITIES : [choose.pick(AFFINITIES)]) {
-      const found = checkCaret(object, stops, passes, offset, affinity, choose);
+      const mayMissHit = passes(offset) !== undefined;
+      const found = checkCaret(object, stops, passes, offset, affinity, choose, mayMissHit);
       if (found !== null) return found;
     }
   }
@@ -164,6 +168,7 @@ function checkCaret(
   offset: number,
   affinity: (typeof AFFINITIES)[number],
   choose: Random,
+  mayMissHit: boolean,
 ): string | null {
   const position = { offset, affinity } as const;
   const at = `${affinity} ${String(offset)}`;
@@ -197,7 +202,7 @@ function checkCaret(
   }
 
   // A clipped caret is parked where its text is not, so a hit there finds other text.
-  if (!caret.clipped) {
+  if (!caret.clipped && !mayMissHit) {
     const hit = object.hitTest({ x: caret.rect.x, y: caret.rect.y + caret.rect.height / 2 });
     if (!stops.includes(hit.offset)) return `a hit on caret ${at} is ${String(hit.offset)}, inside a grapheme`;
     const found = object.caret(hit);
