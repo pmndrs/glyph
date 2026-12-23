@@ -30,7 +30,8 @@ unmounts under Fiber 9.7.0 and 10.0.0-alpha.6. `/pixi3d/react` holds in layout a
 
 React can hold a finished render back for up to 300 ms when it has just shown a Suspense fallback. A canvas waiting that way
 lost a provider's or hook's font when the last text using it left another canvas. A mounting component now keeps the font
-from its render on. If React abandons that render, the font stays until its next user leaves or `useFont.clear`.
+from its render on. If React abandons that render, the font stays until its next user leaves; `useFont.clear`
+releases a hook's, and collecting the table a provider's.
 
 A PixiJS `Text` whose fonts loaded while React waited to replay its render skipped a `use` the first pass had made. React
 then reported an error it had recovered from, and a text that names two fonts was built before the second had loaded and

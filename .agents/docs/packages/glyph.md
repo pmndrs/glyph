@@ -3757,7 +3757,8 @@ ends an insertion effect in a tree removed while hidden, so `/pixi3d/react` hold
 the last other user can leave before the passive one runs. `/react` applies props to a text or group only when they or
 the object changed, so what the application wrote through a ref outlives hiding.
 A mounting provider or font hook calls `expectMount` in its render, because the last mounted user can leave before React
-commits that render; an abandoned one keeps the font until its next user leaves or `useFont.clear`. `useFont`, `useMsdf`, `useBitmap` and `useSlug`, each with
+commits that render; an abandoned one keeps the font until its next user
+leaves, a hook's until `useFont.clear` and a provider's until its table is collected. `useFont`, `useMsdf`, `useBitmap` and `useSlug`, each with
 `preload` and `clear`, are `/react`'s implementation (`src/internal/react/`, below): one `suspend-react` resource per handle font store, source and format,
 loaded by the selected root's `fonts.load`, a borrowed `fonts.peek` source during render and an immutable `fonts.acquire`
 lease per mounted component, with `/react`'s shared pending load, StrictMode reuse, a rejection kept until a preload
