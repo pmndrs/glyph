@@ -449,7 +449,7 @@ const COMPILED_TABLE: read_fonts::types::Tag = read_fonts::types::Tag::new(b"GLV
 /// Reads the compiled font out of a shaping SFNT. Builds with the compiler compile an SFNT that has
 /// none; the shipped module refuses it.
 fn compiled_font(font: &FontRef<'_>) -> Option<Vec<u16>> {
-    let words = match font.table_data(COMPILED_TABLE) {
+    let words: Vec<u16> = match font.table_data(COMPILED_TABLE) {
         Some(table) => table
             .as_bytes()
             .chunks_exact(2)
