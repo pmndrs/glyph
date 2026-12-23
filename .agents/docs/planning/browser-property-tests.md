@@ -1,0 +1,223 @@
+---
+type: Report
+title: 'Browser property tests and the HarfBuzz line check'
+description: 'What the random browser tests of 0.3.0 require of every frame, what was run on Three.js, TypeGPU and PixiJS 3D, the faults they found, and what they do not cover.'
+status: draft
+sources:
+  - id: specification
+    resource: ../../../benches/bombadil/glyph.spec.ts
+    title: Bombadil specification
+  - id: properties
+    resource: ../../../benches/bombadil/properties.ts
+    title: Rules and tolerances
+  - id: page
+    resource: ../../../benches/src/bombadil/page.ts
+    title: Test page
+  - id: wrapped-lines
+    resource: ../../../benches/scripts/check-wrapped-lines.mts
+    title: HarfBuzz check of wrapped lines
+  - id: known-faults
+    resource: ../../../benches/src/bombadil/known-faults.ts
+    title: Known faults
+generated:
+  by: process:browser-property-tests
+  at: '2026-12-23T16:30:00Z'
+---
+
+# Browser property tests and the HarfBuzz line check
+
+[Bombadil](https://github.com/antithesishq/bombadil) 0.9.0 drives a page of up to seven texts through random edits, and
+after every frame the page compares its texts with new ones made from the same state. The page uses only the public API
+of `@pmndrs/glyph`, so the same suite judges today's engine, the flat engine, the shaping VM and refactored renderers.
+
+Two checks answer two questions, and a release needs both:
+
+- **Is an edited text the same as a fresh one?** The browser suite answers that, together with drawing, carets, failures
+  and release. **It cannot see a text that is wrong from the start:** both sides come from the same engine, so when both
+  are wrong in the same way, it passes. A clean run does not say that the shaping is right.
+- **Is a fresh text right?** `check-wrapped-lines.mts` lays texts out in Node and asks HarfBuzz 15.2.0 for the glyphs of
+  every line.
+
+## Run it
+
+| Command                                                               | Use                                                                                    |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `pnpm scripts run benchmark:bombadil`                                 | About a minute, for every change: Three.js on WebGPU and WebGL2, TypeGPU and PixiJS 3D |
+| `pnpm scripts run benchmark:bombadil -- --mode=long --strict`         | For a release: seven setups of ten minutes each; `--minutes` changes that              |
+| `pnpm scripts run benchmark:bombadil -- --mode=faults`                | Plants each fault and requires that its property breaks                                |
+| `pnpm scripts run benchmark:bombadil-replay -- --log=<file> --shrink` | Repeats a failed run without Bombadil and shortens it                                  |
+| `pnpm scripts run benchmark:wrapped-lines -- --bengali=<ttf>`         | Compares fresh wrapped lines with HarfBuzz; needs `hb-shape` 15.2.0 and no browser     |
+
+Build `@pmndrs/glyph` first. Each run writes a trace without screenshots, Bombadil's output, and the page's own log of
+every operation, which is enough to repeat it.
+
+`known-faults.ts` lists faults that are not fixed yet. A run avoids what triggers them, so that it can reach other
+faults, and prints each one with how often it came up. `--strict` avoids nothing, and `--mode=long` refuses to start
+without `--strict` or the names to avoid, as in `--known=joined-caret,joiner-emoji-caret`. Such a run is
+not a strict one, and the avoidance covers only that answer at that stop. An entry leaves the list together with its fix.
+
+## Properties
+
+| Name                                   | What must hold                                                                                                                                    |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `layoutEqualsFresh`                    | After any actions, glyphs, clusters, lines and sizes equal those of a new text made from the same state, and positions differ by at most 0.001 px |
+| `pixelsEqualFresh`                     | The frame on screen equals the first frame of a new scene: exactly for Slug and bitmap, within 1 step of 255 for a run with MSDF                  |
+| `caretAnswersAreValid`                 | A caret is accepted exactly on grapheme boundaries, moving forward and back returns, and a hit on a caret finds its place                         |
+| `lettersFindTheirFont`                 | A letter group that is drawn on its own is never the missing glyph in a longer text of the same fonts                                             |
+| `selectionIsInsideText`                | The selection stays on boundaries inside the text                                                                                                 |
+| `noErrors`, and four of Bombadil's own | No uncaught error, rejected promise, console error, failed request or GPU error                                                                   |
+| `failuresAreReported`                  | A refused input, or a layout callback that throws, reaches the caller exactly once; the first two properties show that nothing else changed       |
+| `idleDoesNothing`                      | Drawing an unchanged scene makes no engine call and no upload                                                                                     |
+| `releaseReturnsEverything`             | After a handle is disposed, the count and bytes of GPU buffers and textures are at most what they were the first time                             |
+| `framesFinish`, `pageStarts`           | The page finishes every frame within 20 s and starts within 60 s                                                                                  |
+
+Pixels are compared in every frame while a run is at its normal pace. The MSDF tolerance exists because its atlas packs
+glyphs in the order they first appear: after edits a glyph is sampled at another place than in a fresh atlas, and the
+GPU rounds its filter differently. Giving a retained text the fresh atlas removed the difference. Without the
+tolerance, 649 of 2,400 frames differed, each by exactly 1 step. It cannot hide a wrong position: a white letter moved by
+1/512 px already differs by 2 steps on all five renderer and backend pairs.
+
+## Each property can fail
+
+`--mode=faults` plants 17 faults, one at a time, and each must break the property it is meant for.
+
+| Planted fault                                                                                                         | Property that caught it    |
+| --------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| A style change keeps the old size; an edit loses its last unit; a refused update changes the text                     | `layoutEqualsFresh`        |
+| The frame is one pixel off; one MSDF letter is 1/64 px off; a removed text stays; a failing text moves its neighbours | `pixelsEqualFresh`         |
+| A hit answers with the next grapheme                                                                                  | `caretAnswersAreValid`     |
+| The first glyph of a text is reported missing                                                                         | `lettersFindTheirFont`     |
+| The caret lands one unit too far                                                                                      | `selectionIsInsideText`    |
+| An uncaught error; a rejected promise; an invalid GPU call                                                            | `noErrors`                 |
+| A refused input is reported as accepted                                                                               | `failuresAreReported`      |
+| An idle frame restates a text                                                                                         | `idleDoesNothing`          |
+| A handle is never disposed                                                                                            | `releaseReturnsEverything` |
+| The page stops finishing frames                                                                                       | `framesFinish`             |
+
+## The HarfBuzz check
+
+Each case is a random text of one font's scripts, or of all fonts in one stack, at a random width: left to right, right
+to left or automatic direction, `word` or `character` wrap, spaces, doubled spaces and line breaks, with or without a
+language. Each line is split into runs by script, level and font, and `hb-shape` gets the same script, direction and
+language for each run. The check then requires:
+
+| Kind       | What must hold                                                                               |
+| ---------- | -------------------------------------------------------------------------------------------- |
+| `glyphs`   | The glyph ids of the line equal HarfBuzz's, in the order they are drawn                      |
+| `advances` | Each advance differs by at most 0.02 px; a space that hangs at the end of a line is left out |
+| `places`   | Each glyph is where the advances and offsets before it put it, within 0.02 px                |
+| `column`   | No visible glyph is outside the column, unless the line could not break                      |
+| `text`     | The lines hold all of the text, in order                                                     |
+
+`--plant=<kind>` spoils every tenth layout, and each kind is then reported. The scripts are Latin, Greek, Cyrillic,
+Arabic, Devanagari, Bengali and Japanese, in Inter, Source Serif 4, Dancing Script, DotGothic16, Amiri and the Noto fonts
+of the repository. The repository has no Bengali source font, so its path is an option.
+
+Three things come from the engine and are not judged: which text a line holds, and the bidi level and the font of each
+character. A line that breaks too early, a wrong direction or a wrong fallback font would pass.
+
+One difference from HarfBuzz is deliberate and is counted, not reported as a fault. HarfBuzz numbers syllables 1 to 15 and
+starts over. A mark without a letter exactly 15 syllables after the last such mark is taken for the same one and gets no
+dotted circle; at 14 and 16 it gets one. Glyph on main has the same error in a fresh text, while an edited text may be
+right, so the browser suite saw a difference and could not tell which side was wrong. Every such mark must have its
+circle. The check has two extra sets of texts with marks 13 to 17 syllables apart, and accepts a circle that HarfBuzz
+gives when each word is shaped alone.
+
+## Faults found
+
+| Fault                                                                                                                                                      | Found by              | In 0.1.0           | State                                                                                                                                                                                       |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A text loses glyphs on screen when its placement buffer is replaced, as after many line breaks                                                             | Browser               | yes                | Fixed in `e5b87e105`                                                                                                                                                                        |
+| After an engine crash the next frame loses texts or keeps old styles                                                                                       | Browser               | does not apply     | Fixed in `758659c20`                                                                                                                                                                        |
+| Three.js draws the last removed text once more when the page never calls `glyph.shape()`                                                                   | Browser               | no                 | Fixed in `3ad2ef62a`                                                                                                                                                                        |
+| The caret skips the stop beside an invisible character                                                                                                     | Browser               | no `caret()` there | Known fault `invisible-caret`; the caret rule waits for a decision                                                                                                                          |
+| TypeGPU uploads 8 bytes in every idle frame                                                                                                                | Browser               | not checked        | Stays on main on purpose: harmless, and `spike/render-device` already has it right. The entry `viewport-upload` stays, and that branch must pass without avoiding it                        |
+| Three.js on WebGL2 keeps textures of a disposed handle                                                                                                     | Browser               | not checked        | Fixed in `1925f010d`                                                                                                                                                                        |
+| A step or a click misses the caret stop beside a mark without a letter, as in `"a\t\u0301"`                                                                | Browser               | no `caret()` there | Known fault `joined-caret`; the flat engine must be right                                                                                                                                   |
+| A step or a click misses the caret stop of a joiner between an emoji and a CJK, Indic, Hangul or Thai letter, a lone mark or an icon, as in `"点\u200d👍"` | Browser               | no `caret()` there | Known fault `joiner-emoji-caret`; the flat engine must be right                                                                                                                             |
+| A letter before a joiner and an emoji is drawn as the missing glyph, as in `"文\u200d👍"`                                                                  | Pictures of the suite | not checked        | Known fault `joiner-emoji-font`; the flat engine must be right                                                                                                                              |
+| A line that wraps after a letter whose form depends on the next word keeps that form, as `)` in Inter's `(12) apples`                                      | HarfBuzz check        | not checked        | Known fault `unsafe-line-end`. It stays on main on purpose, because Chrome 159 draws the same; the flat engine is to follow HarfBuzz                                                        |
+| A right-to-left paragraph with a line break draws the glyphs at the start of a line twice                                                                  | HarfBuzz check        | not checked        | Known fault `rtl-line-start-twice`, until the owner decides                                                                                                                                 |
+| With `character` wrap no line breaks before a letter group of several shaped clusters, as in `ककन्दी`                                                      | HarfBuzz check        | yes                | Known fault `wide-letter-group`; the flat engine must be right. A group takes the unsafe-to-break flags of all its glyphs, also of those inside it, so the place before it counts as unsafe |
+
+Both checks were also run on plain main (`7dd3586a0`), to show that they find faults first found in other ways: a dotted
+circle that differs after an edit (browser), and Bengali conjuncts, letters missing at a line's edge and a last letter
+outside the column (HarfBuzz). `fix/foundations` fixes these four in `eacc7ec3e`, `3edce02af`, `1768029ed` and
+`ad33b0b53`. Reduced tests are in `benches/bombadil/faults`.
+
+## Known gaps
+
+- The browser suite shows that an edited text and a fresh one differ, not which of them is wrong. The dotted circle was
+  first read the wrong way round for that reason.
+- PixiJS 3D on WebGL2: its own buffers and uniform uploads cannot be told from Glyph's, so buffers and uniforms are not
+  counted there. Elsewhere its own uniform writes and geometry atlas are left out by name.
+- WebGL2 counts objects, not bytes. Wasm memory is reported and not judged.
+- There is no colour emoji font and no Hebrew font, so emoji and Hebrew are drawn as missing glyphs.
+- No font of the browser suite has Hangul and nothing types it, so a fault there is not met. It would take a small subset of
+  `NotoSansCJKjp-Regular.otf`, which is in the repository and has Hangul, baked in each format, and Hangul texts in
+  `model.ts`.
+- MSDF has no icon font, and its Arabic font holds only the letters the suite types: the whole one is larger than
+  `glyph.fontFace()` loads. Japanese uses the showcase subset.
+- A wrong choice of font is seen only when it gives a missing glyph (`lettersFindTheirFont`). A letter drawn with another
+  font that also has it is not: the fresh copy makes the same choice, and the HarfBuzz check takes the font from the engine.
+- Only Chromium on macOS was used.
+
+## What Bombadil could not do
+
+- It has no seed for its own choices. The page therefore logs every operation, and a failure is repeated from that log.
+- An action of the page takes no arguments chosen by Bombadil, so the page chooses them from its own seed.
+- Its replay repeats the inputs, not their timing. The page's own replay does not depend on it.
+- A property has to answer quickly, so the page judges each frame itself and the specification reads the result.
+
+## Results
+
+All on 23 December 2026, on `fix/foundations` at `1925f010d` (main `5f54b399f` and eight fixes), in Chromium 149 on macOS.
+
+### The long run
+
+Ten minutes for each setup, seed 20261223, and 20261224 for TypeGPU. **It was not a strict run:** it avoided four known
+faults, and `viewport-upload` on TypeGPU. No property broke.
+
+| Setup                      | Actions    | Frames compared | Carets asked | Failures provoked |
+| -------------------------- | ---------- | --------------- | ------------ | ----------------- |
+| Three.js, WebGPU           | 15,035     | 17,691          | 101,976      | 852               |
+| Three.js, WebGL2           | 8,889      | 8,965           | 51,972       | 507               |
+| Three.js, render-only loop | 12,644     | 14,846          | 85,146       | 634               |
+| Three.js, WebGPU, MSDF too | 13,064     | 15,371          | 88,182       | 731               |
+| TypeGPU, WebGPU            | 17,695     | 20,864          | 120,696      | 986               |
+| PixiJS 3D, WebGPU          | 10,837     | 12,963          | 74,430       | 366               |
+| PixiJS 3D, WebGL2          | 13,195     | 15,718          | 90,288       | 450               |
+| **All**                    | **91,359** | **106,418**     | **612,690**  | **4,526**         |
+
+Every Slug and bitmap frame was equal to the fresh one. With MSDF, 2,103 of 15,371 frames were not, by 1 step of 255 at
+most. There were 26,601 idle checks and 1,432 release checks.
+
+What the avoiding hid, in times met:
+
+| Setup                      | `invisible-caret` and `joiner-emoji-caret` | `joined-caret` | `joiner-emoji-font` |
+| -------------------------- | ------------------------------------------ | -------------- | ------------------- |
+| Three.js, WebGPU           | 44 (29 and 15)                             | 5              | 13                  |
+| Three.js, WebGL2           | 20                                         | 0              | 0                   |
+| Three.js, render-only loop | 31                                         | 0              | 0                   |
+| Three.js, WebGPU, MSDF too | 39                                         | 0              | 64                  |
+| TypeGPU, WebGPU            | 67 (46 and 21)                             | 4              | 0                   |
+| PixiJS 3D, WebGPU          | 35                                         | 0              | 0                   |
+| PixiJS 3D, WebGL2          | 38                                         | 0              | 23                  |
+
+During the run the suite counted both caret faults of the second column as `invisible-caret`. It now tells them apart,
+and the two splits come from replaying those logs, which was clean as well. A letter lost to `joiner-emoji-font` is
+counted in every frame it stays on the page. Without avoiding, TypeGPU stopped after 3 actions: each of its idle frames
+uploads 8 bytes (5,216 of 5,216).
+
+### The other checks
+
+| Check          | What ran                                                                   | Result                                                                                                                 |
+| -------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Planted faults | 17 in the browser suite; 5 in the HarfBuzz check, on Inter                 | All 22 were caught                                                                                                     |
+| Short runs     | 20 s each, seed 1101                                                       | Six setups passed; TypeGPU stopped on its idle upload, which that run did not avoid                                    |
+| HarfBuzz check | 43,210 layouts, 159,448 lines and 694,892 glyphs in 8 fonts, seed 20261223 | No unexplained difference                                                                                              |
+| Known faults   | The same HarfBuzz run                                                      | `wide-letter-group` 145, `rtl-line-start-twice` 52, `unsafe-line-end` 16; the deliberate difference 2                  |
+| Reduced tests  | `benches/bombadil/faults`, in Node                                         | The tests of the fixed faults pass; those of `invisible-caret`, `joiner-emoji-font` and `wide-letter-group` still fail |
+
+The two `character` wrap cases that still fail are `ककन्दी`, which must start lines at 0, 1 and 2, and `कहिन्दीक`, at 0, 1, 3
+and 7. Both are `wide-letter-group`, not the last-letter fault that `ad33b0b53` fixed.
