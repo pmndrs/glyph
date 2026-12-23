@@ -234,6 +234,11 @@ export class TypedCommandTreeMapper {
 
   source(candidate: PlanCandidate, signal: AbortSignal): BorrowedTypedCommandTree {
     this.#assertActive();
+    if (candidate.checkpoint) {
+      // A checkpoint names every buffer again, and after an engine restart under numbers the old engine used for others.
+      this.#buffers.clear();
+      this.#currentBuffers.clear();
+    }
     const plan = candidate.plan;
     const state: TypedSourceState = {
       candidate,
