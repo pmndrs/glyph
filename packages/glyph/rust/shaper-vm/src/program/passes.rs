@@ -18,6 +18,8 @@ pub(super) struct Pass {
     /// Glyphs without one of which it does nothing, and whether a deleted one is among them.
     pub starts: u32,
     pub starts_gone: bool,
+    /// Whether only glyphs there are count, and not those there were.
+    pub looks_again: bool,
     /// Whether it is for lines across and down.
     pub along: [bool; 2],
     /// Whether it reads the run from its end, by whether the text runs backward.
@@ -72,9 +74,6 @@ impl Chosen {
 pub(super) struct Switched {
     starts: Vec<u32>,
     flags: Vec<u32>,
-    /// Where choices come and go: the cluster, whether it comes, and which it is.
-    events: Vec<(u32, bool, usize)>,
-    active: Vec<usize>,
 }
 
 impl Switched {
@@ -82,52 +81,33 @@ impl Switched {
     pub fn switch(&mut self, program: &Program, plan: &Plan, ranges: &[Range<u32>]) {
         self.starts.clear();
         self.flags.clear();
-        self.events.clear();
-        self.active.clear();
-        for (i, choice) in plan.chosen.iter().enumerate() {
-            let range = choice.range.map_or(0..u32::MAX, |i| ranges[i].clone());
-            if range.start != range.end {
-                // There are few, and a sort of the library would be a good part of the runtime.
-                for end in [(range.start, true, i), (range.end, false, i)] {
-                    let at = self.events.partition_point(|event| *event < end);
-                    self.events.insert(at, end);
+        self.starts.push(0);
+        let within = |choice: &Chosen| choice.range.map_or(0..u32::MAX, |i| ranges[i].clone());
+        for range in plan.chosen.iter().map(within).filter(|r| r.start < r.end) {
+            let ends = [range.start, range.end].into_iter();
+            for start in ends.filter(|start| *start != u32::MAX) {
+                if let Err(at) = self.starts.binary_search(&start) {
+                    self.starts.insert(at, start);
                 }
             }
         }
-        self.events.push((u32::MAX, false, usize::MAX));
-        let mut last = 0;
-        for i in 0..self.events.len() {
-            let (cluster, comes, choice) = self.events[i];
-            if cluster != last {
-                self.starts.push(last);
-                self.resolve(program, plan);
-                last = cluster;
-            }
-            if comes {
-                self.active.push(choice);
-            } else {
-                self.active.retain(|active| *active != choice);
-            }
-        }
-    }
-
-    fn resolve(&mut self, program: &Program, plan: &Plan) {
-        for group in &program.groups {
-            let mut flags = group.flags;
-            for [key, keep, add] in &group.switches {
-                // The one of a family that was asked for last counts.
-                let active = || self.active.iter().map(|i| (*i, &plan.chosen[*i]));
-                let own = active().find(|choice| choice.1.key == *key);
-                let family = |own: &Chosen| {
-                    let all = active().filter(|choice| choice.1.family == own.family);
-                    all.max_by_key(|choice| choice.0)
-                };
-                let last = own.and_then(|own| family(own.1));
-                if last.is_some_and(|last| last.1.key == *key) {
-                    flags = flags & keep | add;
+        for start in &self.starts {
+            let active = plan.chosen.iter().filter(|c| within(c).contains(start));
+            for group in &program.groups {
+                let mut flags = group.flags;
+                for [key, keep, add] in &group.switches {
+                    // The one of a family that was asked for last counts.
+                    let own = active.clone().find(|choice| choice.key == *key);
+                    let last = own.and_then(|own| {
+                        let mut family = active.clone().rev();
+                        family.find(|choice| choice.family == own.family)
+                    });
+                    if last.is_some_and(|last| last.key == *key) {
+                        flags = flags & keep | add;
+                    }
                 }
+                self.flags.push(flags);
             }
-            self.flags.push(flags);
         }
     }
 }
@@ -190,7 +170,7 @@ impl Seen {
     }
 
     fn wants(&mut self, program: &Program, glyphs: &[Glyph], pass: &Pass) -> bool {
-        if self.is_short {
+        if self.is_short || pass.looks_again {
             self.look(program, glyphs);
         }
         let mut words = self.classes.iter().zip(program.row(pass.starts));
@@ -236,7 +216,6 @@ pub(super) fn rewrite(program: &Program, run: &mut Run, horizontal: bool) {
                 crosses: false,
                 is_turned: pass.turned[run.backward as usize],
                 mask: 0,
-                is_idle: transducer.is_idle(program.code[op.at], &run.glyphs),
             };
             let gate = (!is_even).then_some(gate);
             automaton::act(program, transducer, run, moves, gate);

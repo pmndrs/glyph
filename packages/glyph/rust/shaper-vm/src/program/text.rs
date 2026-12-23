@@ -76,7 +76,6 @@ pub(super) fn load(
     if run.glyphs.is_empty() {
         return Ok(());
     }
-    run.limit(run.glyphs.len());
     look_around(text, run);
     let continues = find_graphemes(unicode, run);
     let circle =
@@ -166,7 +165,6 @@ pub(super) fn load(
     for ((mask, value), range) in ranged {
         run.at_once = false;
         run.mixed = true;
-        run.charge(run.glyphs.len());
         for glyph in &mut run.glyphs {
             if range.contains(&glyph.cluster) {
                 glyph.mask = glyph.mask & !mask | value;

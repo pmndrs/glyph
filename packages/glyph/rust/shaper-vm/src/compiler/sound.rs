@@ -24,6 +24,9 @@ struct Shape {
     more: usize,
 }
 
+/// The reference takes a table with more for a broken one.
+const MOST_SUBTABLES: usize = 1024;
+
 const EXTENDED: Shape = Shape {
     word: 4,
     cell: 2,
@@ -211,31 +214,35 @@ impl<'a> Check<'a> {
         })
     }
 
-    fn rewriting(&mut self) -> Option<()> {
+    fn rewriting(&mut self, shape: Shape) -> Option<()> {
         self.has(0, 8)?;
         let [version, chains] = [(0, 2), (4, 4)].map(|(at, size)| self.number(at, size));
         if version == 0 {
             return None;
         }
+        let word = shape.word;
+        let (chain_head, head) = (8 + 2 * word, 4 + 2 * word);
         let mut chain = 8;
+        let mut all = 0;
         for _ in 0..chains {
-            self.has(chain, 16)?;
-            let [length, features, subtables] =
-                [4, 8, 12].map(|field| self.number(chain + field, 4));
-            if length < 16 {
+            self.has(chain, chain_head)?;
+            let length = self.number(chain + 4, 4);
+            let [features, subtables] = [0, 1].map(|i| self.number(chain + 8 + i * word, word));
+            all += subtables;
+            if length < chain_head || all > MOST_SUBTABLES {
                 return None;
             }
             self.has(chain, length)?;
-            self.has(chain + 16, features * 12)?;
-            let mut at = chain + 16 + features * 12;
+            self.has(chain + chain_head, features * 12)?;
+            let mut at = chain + chain_head + features * 12;
             for _ in 0..subtables {
-                self.has(at, 12)?;
-                let [length, coverage] = [0, 4].map(|field| self.number(at + field, 4));
-                if length < 12 {
+                self.has(at, head)?;
+                let [length, coverage] = [0, 1].map(|i| self.number(at + i * word, word));
+                if length < head {
                     return None;
                 }
                 self.has(at, length)?;
-                self.rewrite(at + 12, coverage & 0xFF)?;
+                self.rewrite(at + head, coverage & 0xFF, shape)?;
                 at += length;
             }
             if version >= 3 {
@@ -246,10 +253,16 @@ impl<'a> Check<'a> {
         Some(())
     }
 
-    fn rewrite(&mut self, at: usize, kind: usize) -> Option<()> {
-        let shape = |more| Shape { more, ..EXTENDED };
+    fn rewrite(&mut self, at: usize, kind: usize, shape: Shape) -> Option<()> {
+        let is_extended = shape.word == EXTENDED.word;
+        let shape = |more| Shape { more, ..shape };
         match kind {
             0 => drop(self.machine(at, 0, shape(0))?),
+            1 if !is_extended => {
+                self.machine(at, 0, shape(4))?;
+                let list = at + self.read(at + 8, 2)?;
+                self.has(list, 0)?;
+            }
             1 => {
                 let count = self.machine(at, 0, shape(4))?;
                 let entries = at + self.number(at + 12, 4);
@@ -263,7 +276,7 @@ impl<'a> Check<'a> {
                     self.lookup(lists + self.number(lists + i * 4, 4), Values::Of(2))?;
                 }
             }
-            2 => drop(self.machine(at, 3, shape(2))?),
+            2 => drop(self.machine(at, 3, shape(if is_extended { 2 } else { 0 }))?),
             4 => self.lookup(at, Values::Of(2))?,
             5 => drop(self.machine(at, 1, shape(4))?),
             _ => {}
@@ -280,6 +293,9 @@ impl<'a> Check<'a> {
         length_at: (usize, usize),
         check: impl Fn(&mut Self, usize) -> Option<()>,
     ) -> Option<usize> {
+        if subtables > MOST_SUBTABLES {
+            return None;
+        }
         for i in 0..subtables {
             self.has(at, head)?;
             let length = self.number(at + length_at.0, length_at.1);
@@ -367,7 +383,11 @@ impl<'a> Check<'a> {
 }
 
 pub fn has_morx(bytes: &[u8], glyphs: usize) -> bool {
-    Check::new(bytes, glyphs).rewriting().is_some()
+    Check::new(bytes, glyphs).rewriting(EXTENDED).is_some()
+}
+
+pub fn has_mort(bytes: &[u8], glyphs: usize) -> bool {
+    Check::new(bytes, glyphs).rewriting(LEGACY).is_some()
 }
 
 pub fn has_kerx(bytes: &[u8], glyphs: usize) -> bool {
@@ -406,6 +426,20 @@ pub fn has_kern(bytes: &[u8], glyphs: usize) -> bool {
             _ => {}
         }
         Some(())
+    };
+    is_sound().is_some()
+}
+
+/// Whether names of languages can be read.
+pub fn has_ltag(bytes: &[u8], glyphs: usize) -> bool {
+    let mut check = Check::new(bytes, glyphs);
+    let mut is_sound = || {
+        check.has(0, 12)?;
+        let count = check.number(8, 4);
+        check.has(12, count * 4)?;
+        let mut names = (0..count).map(|i| 12 + i * 4);
+        names.try_for_each(|at| check.has(check.number(at, 2), check.number(at + 2, 2)))?;
+        (check.number(0, 4) >= 1).then_some(())
     };
     is_sound().is_some()
 }
