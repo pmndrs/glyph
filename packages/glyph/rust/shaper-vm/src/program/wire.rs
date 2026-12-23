@@ -84,9 +84,8 @@ pub const PER_SYLLABLE: u32 = 256;
 /// A step keeps it from some of the glyphs.
 pub const KEPT_FROM_SOME: u32 = 512;
 
-/// What becomes of a number that a row adds to: only what is added is rounded, both are together, or
-/// the row is all of it.
-pub const ROUNDED_ALONE: u32 = 0;
+/// What becomes of a number that a row adds to: both are rounded together, the row is all of it, or,
+/// for any other, only what is added is rounded.
 pub const ROUNDED_TOGETHER: u32 = 1;
 pub const ANEW: u32 = 2;
 

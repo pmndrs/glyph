@@ -77,8 +77,6 @@ library! {
     hb_font_get_glyph_v_advance: fn(Ptr, u32) -> i32;
     hb_font_get_glyph_v_origin: fn(Ptr, u32, *mut i32, *mut i32) -> c_int;
     hb_font_get_glyph_extents: fn(Ptr, u32, *mut [i32; 4]) -> c_int;
-    hb_font_get_scale: fn(Ptr, *mut c_int, *mut c_int);
-    hb_font_set_scale: fn(Ptr, c_int, c_int);
     hb_ot_metrics_get_position: fn(Ptr, u32, *mut i32) -> c_int;
     hb_ot_layout_get_ligature_carets: fn(Ptr, c_int, u32, c_uint, *mut c_uint, *mut i32) -> c_uint;
     hb_buffer_get_segment_properties: fn(Ptr, *mut Properties);
