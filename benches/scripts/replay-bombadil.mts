@@ -46,7 +46,9 @@ async function inPage<Result>(
   const page = await browser.newPage({ viewport: { width: 832, height: 648 } });
   try {
     await page.goto(`${origin}/bombadil.html?${pageQuery.toString()}${empty ? '&empty=1' : ''}`);
-    await page.waitForFunction(() => window.glyphBombadil?.state.ready || window.glyphBombadil?.state.fatal !== null);
+    await page.waitForFunction(() => window.glyphBombadil?.state.ready || window.glyphBombadil?.state.fatal);
+    const fatal = await page.evaluate(() => window.glyphBombadil.state.fatal);
+    if (fatal !== null) throw new Error(`the page did not start: ${fatal}`);
     return await work(page);
   } finally {
     await page.close();

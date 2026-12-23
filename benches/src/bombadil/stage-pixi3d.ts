@@ -4,7 +4,7 @@ import { definePixi3DConfig, Pixi3DTextMaterial } from '@pmndrs/glyph/pixi3d';
 import { Application } from 'pixi.js';
 
 import type { Backend } from './contract';
-import { exemptHostUploads } from './instrument';
+import { exemptHost } from './instrument';
 import { attempt, publish, type GlyphText, type StageRenderer } from './stage';
 
 export async function createPixi3DRenderer(canvas: HTMLCanvasElement, backend: Backend): Promise<StageRenderer> {
@@ -28,8 +28,12 @@ export async function createPixi3DRenderer(canvas: HTMLCanvasElement, backend: B
   const unlit = new Pixi3DTextMaterial({
     create: ({ bits }) => new FlatMaterial({ alphaMode: 'blend', doubleSided: true, fog: false, extraBits: bits }),
   });
-  // PixiJS 3D writes its camera, its globals and the lists of its own culling again in every frame.
-  exemptHostUploads(({ usage, label }) => (usage & GPUBufferUsage.UNIFORM) !== 0 || label.startsWith('survivor'));
+  // PixiJS 3D writes its camera, its globals and the lists of its own culling again in every frame, and keeps one
+  // geometry atlas for each size of draw it has met.
+  exemptHost({
+    writes: ({ usage, label }) => (usage & GPUBufferUsage.UNIFORM) !== 0 || label.startsWith('survivor'),
+    keeps: ({ label }) => label.startsWith('GeometryAtlas'),
+  });
   const pages = new Set<Container3D>();
 
   return {

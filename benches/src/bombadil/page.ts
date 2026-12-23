@@ -35,6 +35,8 @@ const sendsLog = query.get('log') === '1';
 
 const IDLE_EVERY = 4;
 const CARETS_PER_FRAME = 6;
+/** Fewer line breaks than any text was seen to vanish at. */
+const FEWEST_BREAKS = 5;
 /** Glyphs in one leaf of the segment-indexed layout. */
 const LEAF_GLYPHS = 64;
 const MOST_UNITS = 4_000;
@@ -86,6 +88,7 @@ let state: PageState = {
   requested: 0,
   finished: 0,
   known: {},
+  formats,
   ops: 0,
   texts: 0,
   layout: { compared: 0, structure: null, delta: 0, where: null },
@@ -297,7 +300,7 @@ async function frame(batch: readonly Pending[]): Promise<void> {
       }
     }
   }
-  applied.push(...uncutCrossings(notes));
+  applied.push(...avoidVanishing(notes));
   log.push(applied);
   send('log', applied);
   plantErrors();
@@ -351,17 +354,30 @@ function uncut(model: TextModel): TextModel {
   return { ...model, layout };
 }
 
-/** Known fault `clipped-text-vanishes`: uncuts every cut text that this frame takes across 64 shaped glyphs. */
-function uncutCrossings(notes: FrameNotes): readonly Op[] {
-  if (!known.has('clipped-text-vanishes')) return [];
+const lineBreaks = (text: string): number => text.split('\n').length - 1;
+
+/**
+ * Known fault `text-vanishes`: types a letter after line breaks added at the end, and uncuts every cut text that this
+ * frame takes across 64 shaped glyphs.
+ */
+function avoidVanishing(notes: FrameNotes): readonly Op[] {
+  if (!known.has('text-vanishes')) return [];
   const ops: Op[] = [];
   for (const entry of texts.values()) {
     const { model, drawn } = entry;
-    if (drawn === undefined || drawn === model || model.layout.maxLines === undefined) continue;
+    if (drawn === undefined || drawn === model) continue;
+    const added = model.text.startsWith(drawn.text) ? model.text.slice(drawn.text.length) : '';
+    if (/^\s*\n\s*$/u.test(added) && lineBreaks(model.text) >= FEWEST_BREAKS && avoids('text-vanishes')) {
+      const end = model.text.length;
+      const letter: Op = { op: 'replace', id: model.id, start: end, end, insert: 'x' };
+      apply(letter, notes);
+      ops.push(letter);
+    }
+    if (model.layout.maxLines === undefined) continue;
     const aside = createStage();
     try {
       const crosses = shapedGlyphs(aside, drawn) < LEAF_GLYPHS !== shapedGlyphs(aside, model) < LEAF_GLYPHS;
-      if (!crosses || !avoids('clipped-text-vanishes')) continue;
+      if (!crosses || !avoids('text-vanishes')) continue;
     } finally {
       aside.dispose();
     }

@@ -13,9 +13,10 @@ interface Known {
 const EVERY = ['three', 'typegpu', 'pixi3d'] as const;
 
 export const KNOWN_FAULTS = {
-  'clipped-text-vanishes': {
+  'text-vanishes': {
     renderers: EVERY,
-    avoids: 'an edit that takes a text cut by `maxLines` across 64 shaped glyphs also removes `maxLines`',
+    avoids:
+      'a letter was typed after line breaks added at the end, or `maxLines` was removed from a text crossing 64 glyphs',
   },
   'crash-loses-text': {
     renderers: EVERY,

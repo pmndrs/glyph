@@ -73,6 +73,8 @@ export interface PageState {
   readonly finished: number;
   /** Unfixed faults of Glyph whose trigger this run avoids, and how often each came up. */
   readonly known: Readonly<Record<string, number>>;
+  /** The formats this run draws with. */
+  readonly formats: readonly Format[];
   readonly ops: number;
   readonly texts: number;
   readonly layout: {

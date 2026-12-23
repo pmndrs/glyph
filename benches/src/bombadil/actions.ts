@@ -69,6 +69,14 @@ const ON_TEXT = {
   delete: edit('delete'),
   paste: edit('paste'),
   replace: edit('replace'),
+  /** Line breaks typed at the end, which change nothing that is drawn. */
+  breaks: ({ choose }: World, { id, text }: TextModel): Op => ({
+    op: 'replace',
+    id,
+    start: text.length,
+    end: text.length,
+    insert: text.length > LONGEST_TEXT ? 'x' : choose.pick(['\n', ' \n']).repeat(1 + choose.below(20)),
+  }),
   retext: set((choose) => ({ text: paste(choose), spans: [] })),
   style: set((choose, model) => ({ style: textStyle(choose, model.format) })),
   span: set((choose, model) => {
@@ -90,7 +98,18 @@ const ON_TEXT = {
   }),
 } as const;
 
-const PLAIN = ['insert', 'delete', 'paste', 'replace', 'retext', 'style', 'span', 'font', 'direction'] as const;
+const PLAIN = [
+  'insert',
+  'delete',
+  'paste',
+  'replace',
+  'breaks',
+  'retext',
+  'style',
+  'span',
+  'font',
+  'direction',
+] as const;
 
 type Action = (world: World) => readonly Op[];
 

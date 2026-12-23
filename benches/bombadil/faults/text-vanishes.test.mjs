@@ -1,7 +1,6 @@
-// Found by the Bombadil suite on Three, TypeGPU and both backends. The text has `maxLines`, uses two fonts, and shapes
-// to 64 glyphs or more, most of them cut off. When an edit takes the shaped count from below 64 to 64 or above, or back,
-// the whole text stops being drawn although its layout is right. It stays gone until a later edit draws it again.
-// 64 glyphs is the size of one leaf of the segment-indexed layout.
+// A text stops being drawn although its layout is right, and stays gone while edits change nothing that is drawn. Found
+// by the Bombadil suite on Three, TypeGPU and both backends, in two forms: line breaks typed at the end, and an edit
+// that takes a text of two fonts, cut by `maxLines`, across 64 shaped glyphs.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -42,5 +41,25 @@ for (const [from, to, layout] of [
       scene.dispose();
     }
     assert.deepEqual(failures, []);
+  });
+}
+
+for (const [typed, most] of [
+  ['\n', 40],
+  ['\n ', 20],
+]) {
+  test(`a text stays on screen while ${JSON.stringify(typed)} is typed at its end`, async () => {
+    const font = await face('inter-bitmap-16-32.font.glb', bitmap({ strikes: [16, 32] }));
+    const scene = createScene();
+    const text = scene.add({ font, text: 'hello', style: { fontSize: 14 } });
+    scene.render();
+    const lost = [];
+    for (let count = 1; count <= most; count += 1) {
+      text.text = 'hello' + typed.repeat(count);
+      scene.render();
+      if (scene.drawnGlyphs() !== 5) lost.push(count);
+    }
+    scene.dispose();
+    assert.deepEqual(lost, []);
   });
 }

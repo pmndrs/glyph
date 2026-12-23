@@ -2,7 +2,6 @@
 import { bitmap, createFontStack, glyph, msdf, slug, type Font, type FontFace, type FontStack } from '@pmndrs/glyph';
 
 import amiriBitmap from '../../fixtures/rendering/amiri-bitmap-16-32.font.glb?url';
-import amiriMsdf from '../../fixtures/rendering/amiri-mtsdf.font.glb.gz?url';
 import amiriSlug from '../../fixtures/rendering/amiri-slug.font.glb.gz?url';
 import iconsBitmap from '../../fixtures/rendering/font-awesome-free-6.7.2-bitmap-16-32.font.glb?url';
 import iconsSlug from '../../fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb.gz?url';
@@ -18,11 +17,12 @@ import indicSlug from '../../fixtures/rendering/noto-sans-devanagari-slug.font.g
 import type { FontOrder, Format } from './contract';
 
 type Slot = FontOrder | 'icons';
-// The MSDF bake of the icon font is left out for its size; its code points are missing glyphs in MSDF texts.
+// In MSDF, icons and Arabic are missing glyphs: the icon font is left out for its size, and the Arabic font has 84 MB, more
+// than `glyph.fontFace()` loads.
 const URLS: Readonly<Record<Format, Partial<Record<Slot, string>>>> = {
   slug: { latin: interSlug, arabic: amiriSlug, indic: indicSlug, cjk: cjkSlug, icons: iconsSlug },
   bitmap: { latin: interBitmap, arabic: amiriBitmap, indic: indicBitmap, cjk: cjkBitmap, icons: iconsBitmap },
-  msdf: { latin: interMsdf, arabic: amiriMsdf, indic: indicMsdf, cjk: cjkMsdf },
+  msdf: { latin: interMsdf, indic: indicMsdf, cjk: cjkMsdf },
 };
 type AnyFace = FontFace<typeof slug>;
 const FORMATS = { slug, bitmap: bitmap({ strikes: [16, 32] }), msdf } as const;
@@ -62,7 +62,7 @@ export async function loadStacks(formats: readonly Format[]): Promise<(format: F
     }),
   );
   return (format, order) => {
-    const stack = stacks.get(`${format}:${order}`);
+    const stack = stacks.get(`${format}:${order}`) ?? stacks.get(`${format}:latin`);
     if (stack === undefined) throw new Error(`no ${format} fonts were loaded`);
     return stack;
   };

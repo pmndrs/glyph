@@ -3,8 +3,12 @@ import type { PageState, Resources } from '../src/bombadil/contract.ts';
 
 /** Positions may differ from a fresh layout by less than this many pixels. */
 export const POSITION_ROUNDING = 0.001;
-/** A channel may differ from a fresh frame by this much of 255. */
-export const PIXEL_ROUNDING = 0;
+/**
+ * A channel may differ from a fresh frame by this much of 255. The MSDF atlas packs tiles in the order glyphs were first
+ * seen, so after edits a glyph is sampled at another place than in a fresh atlas, and the filter of the GPU rounds to
+ * the next step. Slug and bitmap frames are equal.
+ */
+export const PIXEL_ROUNDING = { slug: 0, bitmap: 0, msdf: 1 } as const;
 
 type Rule = (state: PageState) => string | null;
 
@@ -19,8 +23,10 @@ function growth(first: Resources, latest: Resources): string | null {
 export const RULES = {
   layout: ({ layout }) =>
     layout.structure ?? (layout.delta > POSITION_ROUNDING ? `${layout.where} (${String(layout.delta)})` : null),
-  pixels: ({ pixels }) =>
-    pixels.channel > PIXEL_ROUNDING ? `${String(pixels.different)} pixels differ, most at ${pixels.where}` : null,
+  pixels: ({ pixels, formats }) =>
+    pixels.channel > Math.max(...formats.map((format) => PIXEL_ROUNDING[format]))
+      ? `${String(pixels.different)} pixels differ, most at ${pixels.where}`
+      : null,
   caret: ({ caret }) => caret.problem,
   selection: ({ selection }) =>
     selection === null || (selection.onBoundary && Math.max(selection.anchor, selection.focus) <= selection.units)

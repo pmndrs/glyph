@@ -42,18 +42,24 @@ function uploaded(bytes: number): void {
   activity.uploadBytes += bytes;
 }
 
-let isHostUpload: ((buffer: GPUBuffer) => boolean) | undefined;
+interface HostBuffers {
+  /** Written by the host in every frame, text or none. */
+  writes(buffer: GPUBuffer): boolean;
+  /** Kept by the host for good once a draw needed it. */
+  keeps(buffer: GPUBuffer): boolean;
+}
+let host: HostBuffers | undefined;
 
 /**
- * Leaves out uploads the host renderer makes by itself in every frame, text or none: writes to the buffers `test`
- * names, and on WebGL2 to uniform buffers.
+ * Leaves out what the host renderer does by itself: on WebGPU the buffers it is told to know, and on WebGL2, where
+ * buffers have no name, uploads to uniform buffers and the count of buffers.
  */
-export function exemptHostUploads(test: (buffer: GPUBuffer) => boolean): void {
-  isHostUpload = test;
+export function exemptHost(buffers: HostBuffers): void {
+  host = buffers;
 }
 
 function uploadedTo(buffer: GPUBuffer, bytes: number): void {
-  if (isHostUpload?.(buffer) !== true) uploaded(bytes);
+  if (host?.writes(buffer) !== true) uploaded(bytes);
 }
 
 function watchWasm(): void {
@@ -107,6 +113,7 @@ function watchWebGpu(): void {
   const sizes = new WeakMap<object, number>();
   wrap(GPUDevice.prototype, 'createBuffer', (_device, [descriptor], buffer) => {
     const { size, mappedAtCreation } = descriptor as GPUBufferDescriptor;
+    if (host?.keeps(buffer as GPUBuffer) === true) return void destroyed.add(buffer as object);
     live.buffers += 1;
     live.bufferBytes += size;
     sizes.set(buffer as object, size);
@@ -145,7 +152,7 @@ function watchWebGl(): void {
   const count = (create: string, remove: string, key: 'buffers' | 'textures'): void => {
     wrap(prototype, create, (context, _values, object) => {
       contexts.add(context as WebGL2RenderingContext);
-      if (object === null) return;
+      if (object === null || (key === 'buffers' && host !== undefined)) return;
       known.add(object as object);
       live[key] += 1;
     });
@@ -157,11 +164,7 @@ function watchWebGl(): void {
   count('createTexture', 'deleteTexture', 'textures');
   for (const name of ['bufferData', 'bufferSubData', 'texImage2D', 'texSubImage2D', 'texSubImage3D', 'texImage3D'])
     wrap(prototype, name, (_context, values) => {
-      if (
-        name.startsWith('buffer') &&
-        values[0] === WebGL2RenderingContext.UNIFORM_BUFFER &&
-        isHostUpload !== undefined
-      ) {
+      if (name.startsWith('buffer') && values[0] === WebGL2RenderingContext.UNIFORM_BUFFER && host !== undefined) {
         return;
       }
       const data = values.find((value) => ArrayBuffer.isView(value));
