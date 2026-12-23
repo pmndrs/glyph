@@ -13,7 +13,7 @@ step thai_text {
         if without(c, 0x80) == SARA_AM {
             # Nikhahit goes on the consonant, below any tone mark; sara aa follows.
             insert(i, i, c + 0x1A)
-            g[i].props = without(g[i].props, JOINING) | MARK | NONSPACING
+            g[i].props = without(g[i].props, JOINING) | MARK | NONSPACING | CONTINUES
             i += 1
             g[i].char = c - 1
             start = i - 1
