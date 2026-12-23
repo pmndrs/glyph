@@ -18,6 +18,13 @@ In Justin's words:
 - "we want it to build the fast as hell thing not just a copy of what we have now"
 - On the first attempt, a HarfRust port over baked tables: "total failure then, we want a VM [...] we need the VM,
   nothing else will do"
+- On a VM that re-encodes OpenType: "I don't just want HarfRust translated into a shity VM, I want the revolutionary SIMD
+  accelerated 2026 edition of harfrust that ships none of it's code wile still providing all the features of a shaper.
+  Maybe we need to think about parallel op codes, or other VM tricks that let us bring the cost down further, while
+  adding capability that is missing."
+- On what a font program is: "What would be really legit is if our font programs could just express features they needed
+  when they baked without needing a VM that is mapping the features of arabic into arabi shaped functions and opcodes
+  [...] fonts that turn into programs of shaping not just a lazy function caller."
 - On old state: "we just won't rollback anymore we will throw an error done and done"
 
 It ships in 0.3.0 if it works out. Not wanted: CRDT, multiplayer, edit history.
@@ -31,6 +38,14 @@ It ships in 0.3.0 if it works out. Not wanted: CRDT, multiplayer, edit history.
 3. Script logic (joining, syllables, reordering, normalization) is data run by a generic interpreter, not one Rust file
    per script.
 4. No runtime code is copied or translated from HarfRust. HarfRust is the oracle, and part of the baker.
+
+5. A baked font is a complete shaping program. The compiler links the font's rules and the script's behaviour into one
+   instruction stream. The runtime is a general machine over sequences of symbols: it knows no script, no OpenType
+   lookup type and no named feature, and an automated check over its source says so.
+6. Once the machine is frozen, adding a script changes no runtime bytes, and a font pays only for the scripts it
+   covers.
+7. Programs are untrusted. They are checked when loaded, so that none reads out of bounds or runs forever, and one of
+   another format version is refused with an error.
 
 A faster or smaller port does not count, even if it beats every number below.
 

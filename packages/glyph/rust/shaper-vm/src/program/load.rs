@@ -183,9 +183,26 @@ pub(super) const SPECIAL: u32 = 1 << 31;
 /// A character without a glyph.
 pub(super) const MISSING: u32 = u32::MAX;
 
+/// Metrics of a font in its units, as its `hhea` and `OS/2` tables give them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Facts {
+    pub units_per_em: u16,
+    pub ascender: i16,
+    pub descender: i16,
+    pub line_gap: i16,
+    pub cap_height: u16,
+    pub x_height: u16,
+    /// Heights the font does not give, which are then taken from the em: cap 1, x 2.
+    pub height_fallbacks: u8,
+}
+
 /// A loaded font.
 pub struct Program {
     pub(super) unicode: Unicode,
+    facts: Facts,
+    /// Ligatures with carets, and where those of each end.
+    caret_glyphs: Vec<(u32, u32)>,
+    carets: Vec<u32>,
     pub(super) upem: i32,
     /// Classes of glyphs that are what their character makes them, or all there are.
     pub(super) classes: usize,
@@ -242,11 +259,22 @@ impl Program {
         if r.num() != VERSION {
             return None;
         }
-        let upem = r.num() as i32;
         let count = r.count();
         let classes = r.count();
         let kinds = r.num() as usize;
         let glyphs = (0..count).map(|g| g as u32 | r.num() << 16).collect();
+        let facts = Facts {
+            units_per_em: r.num() as u16,
+            ascender: r.signed() as i16,
+            descender: r.signed() as i16,
+            line_gap: r.signed() as i16,
+            cap_height: r.num() as u16,
+            x_height: r.num() as u16,
+            height_fallbacks: r.num() as u8,
+        };
+        let n = r.count();
+        let caret_glyphs: Vec<_> = r.ascending(n).into_iter().zip(r.ascending(n)).collect();
+        let carets = r.deltas(caret_glyphs.last().map_or(0, |last| last.1 as usize));
         let advances = r.deltas(count);
         let mut vertical = Vec::new();
         if r.num() != 0 {
@@ -255,7 +283,10 @@ impl Program {
         }
         let mut program = Self {
             unicode: Unicode::new(),
-            upem,
+            facts,
+            caret_glyphs,
+            carets,
+            upem: facts.units_per_em as i32,
             classes,
             kinds,
             glyphs,
@@ -345,6 +376,30 @@ impl Program {
         program.languages(r);
         program.settle_characters();
         (!r.short && r.bytes.is_empty()).then_some(program)
+    }
+
+    pub fn facts(&self) -> Facts {
+        self.facts
+    }
+
+    pub fn glyph_count(&self) -> usize {
+        self.glyphs.len()
+    }
+
+    /// Where the font puts carets inside a ligature, ascending from its origin and signed. Empty
+    /// for other glyphs, and where the font does not say.
+    pub fn ligature_carets(&self, glyph: u16) -> impl ExactSizeIterator<Item = i32> + '_ {
+        let at = self
+            .caret_glyphs
+            .binary_search_by_key(&(glyph as u32), |c| c.0);
+        let range = at.map_or(0..0, |at| {
+            let start = at
+                .checked_sub(1)
+                .map_or(0, |before| self.caret_glyphs[before].1);
+            start as usize..self.caret_glyphs[at].1 as usize
+        });
+        let carets = self.carets.get(range).unwrap_or_default();
+        carets.iter().map(|caret| *caret as i32)
     }
 
     fn map(&mut self, c: u32, glyph: u32) {

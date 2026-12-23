@@ -1,5 +1,6 @@
 //! Lowers a compiled font to a shaping program: see `crate::program`.
 
+mod facts;
 mod ir;
 mod kern;
 mod scripts;
@@ -179,11 +180,11 @@ pub fn compile(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
         extents: true,
         ..options
     };
-    lower(&super::compile(font, options)?)
+    lower(font, &super::compile(font, options)?)
 }
 
-/// Lowers the front end's words, which say nothing of tables it does not read.
-pub fn lower(words: &[u16]) -> Result<Vec<u8>> {
+/// Lowers a font from the front end's words, which say nothing of Apple's tables.
+pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
     let ir = Ir(words);
     let props = ir.props();
     let glyphs = ir.glyphs();
@@ -429,12 +430,12 @@ pub fn lower(words: &[u16]) -> Result<Vec<u8>> {
     let mut out = Out::default();
     out.all([
         crate::program::wire::VERSION,
-        ir.w(H_UPEM) as u32,
         glyphs as u32,
         members.len() as u32,
         low.kinds as u32,
     ]);
     out.all(classes.iter().map(|c| *c as u32));
+    facts::write(font, &mut out)?;
     metrics(ir, &mut out);
     extents(ir, &mut out)?;
     charmap(ir, &mut out)?;

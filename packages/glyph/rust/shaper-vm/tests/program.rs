@@ -4,7 +4,9 @@
 mod support;
 
 use pmndrs_glyph_shaper_vm::program;
-use read_fonts::types::Tag;
+use read_fonts::tables::gdef::CaretValue;
+use read_fonts::tables::glyf::Glyph as Outline;
+use read_fonts::types::{GlyphId, Tag};
 use read_fonts::{FontRef, TableProvider};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -53,6 +55,7 @@ fn fuzz_program(
     // The first font of a collection stands for the others.
     let font = FontRef::from_index(data, 0).map_err(|e| e.to_string())?;
     let compiled = load_program(&font)?;
+    assert_facts(&font, &compiled);
     let reference = harfrust::ShaperData::new(&font);
     let mut inventory = Inventory::new(&font).with_absent();
     inventory.vertical = true;
@@ -280,6 +283,80 @@ fn apple_tables_are_refused() {
         let refused = compile(&FontRef::new(&data).unwrap()).unwrap_err();
         assert!(refused.to_string().contains("Apple"), "{refused}");
     }
+}
+
+/// Line metrics and ligature carets are what the engine reads from the SFNT itself.
+fn assert_facts(font: &FontRef, program: &program::Program) {
+    let (head, hhea, os2) = (font.head().unwrap(), font.hhea().unwrap(), font.os2().ok());
+    let height = |height: Option<i16>| height.filter(|h| *h > 0).map(|h| h as u16);
+    let cap = height(os2.as_ref().and_then(|t| t.s_cap_height()));
+    let x = height(os2.as_ref().and_then(|t| t.sx_height()));
+    let em = head.units_per_em();
+    let expected = program::Facts {
+        units_per_em: em,
+        ascender: hhea.ascender().to_i16(),
+        descender: hhea.descender().to_i16(),
+        line_gap: hhea.line_gap().to_i16(),
+        cap_height: cap.unwrap_or(((em as u32 * 66 + 50) / 100) as u16),
+        x_height: x.unwrap_or(em / 2),
+        height_fallbacks: cap.is_none() as u8 | (x.is_none() as u8) << 1,
+    };
+    assert_eq!(program.facts(), expected);
+    let glyphs = font.maxp().unwrap().num_glyphs();
+    assert_eq!(program.glyph_count(), glyphs as usize);
+    let list = font.gdef().ok().and_then(|t| t.lig_caret_list()?.ok());
+    for glyph in 0..glyphs {
+        let expected = list.as_ref().and_then(|list| {
+            let index = list.coverage().ok()?.get(GlyphId::from(glyph))?;
+            let ligature = list.lig_glyphs().get(index as usize).ok()?;
+            let mut places = Vec::new();
+            for caret in ligature.caret_values().iter() {
+                places.push(match caret.ok()? {
+                    CaretValue::Format1(caret) => caret.coordinate() as i32,
+                    CaretValue::Format3(caret) => caret.coordinate() as i32,
+                    CaretValue::Format2(caret) => {
+                        let (loca, glyf) = (font.loca(None).ok()?, font.glyf().ok()?);
+                        let outline = loca.get_glyf(glyph.into(), &glyf).ok()??;
+                        let Outline::Simple(outline) = outline else {
+                            return None;
+                        };
+                        let point = caret.caret_value_point_index() as usize;
+                        outline.points().nth(point)?.x as i32
+                    }
+                });
+            }
+            places.sort();
+            Some(places)
+        });
+        let carets: Vec<_> = program.ligature_carets(glyph).collect();
+        assert_eq!(carets, expected.unwrap_or_default(), "glyph {glyph}");
+    }
+}
+
+/// No local font puts a caret at a point of its outline.
+#[test]
+fn carets_at_points_are_resolved() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let a = font.cmap().unwrap().map_codepoint('a').unwrap();
+    let glyf = font.glyf().unwrap();
+    let outline = font.loca(None).unwrap().get_glyf(a, &glyf).unwrap();
+    let Some(Outline::Simple(outline)) = outline else {
+        panic!("not a simple glyph");
+    };
+    let point = outline.points().nth(3).unwrap().x as i32;
+    #[rustfmt::skip]
+    let gdef = big_endian(&[
+        1, 0, 0, 0, 12, 0,
+        // The caret list, the glyphs it covers, and the carets of the one there is.
+        6, 1, 12, 1, 1, a.to_u32() as u16, 2, 6, 10, 2, 3, 1, 5000,
+    ]);
+    let data = with_tables(&font, &[(*b"GDEF", &gdef)]);
+    let font = FontRef::new(&data).unwrap();
+    let program = load_program(&font).unwrap();
+    assert_facts(&font, &program);
+    let carets: Vec<_> = program.ligature_carets(a.to_u32() as u16).collect();
+    assert_eq!(carets, [point, 5000]);
 }
 
 /// When no rule of a set applies, what they looked at reaches as far as the last rule that got

@@ -21,7 +21,7 @@ mod text;
 pub(crate) mod unicode;
 pub(crate) mod wire;
 
-pub use load::Program;
+pub use load::{Facts, Program};
 pub use plan::{Direction, Feature, Plan};
 pub use record::{Glyph, Position, Run};
 
