@@ -102,6 +102,26 @@ pub fn partition(glyphs: u32, keys: impl Fn(u16) -> Vec<u64>) -> (Vec<u16>, Vec<
     (of.collect(), members)
 }
 
+/// Gives the lowest numbers to the classes of some glyphs. Returns how many those are.
+fn number_first(
+    glyphs: impl Iterator<Item = u32>,
+    classes: &mut [u16],
+    members: &mut Vec<u16>,
+) -> usize {
+    let mut order: Pool<usize> = Pool::new();
+    for glyph in glyphs {
+        order.add(classes[glyph as usize] as usize);
+    }
+    let first = order.items.len();
+    let mut new = vec![0; members.len()];
+    for class in 0..members.len() {
+        new[class] = order.add(class) as u16;
+    }
+    classes.iter_mut().for_each(|c| *c = new[*c as usize]);
+    *members = order.items.iter().map(|class| members[*class]).collect();
+    first
+}
+
 /// Glyphs in a set, or where the font does not class its glyphs, those in it as each kind of
 /// glyph their character can make them.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -480,15 +500,23 @@ pub fn lower(font: &FontRef, words: &[u16], every_script: bool) -> Result<Vec<u8
     keys.sort_by_key(|s| s.0.clone());
     keys.dedup();
     let all = glyphs as u32 + circle.is_some() as u32;
-    let (mut classes, members) = partition(all, |g| {
+    let (mut classes, mut members) = partition(all, |g| {
         let mut bits = vec![0; keys.len().div_ceil(64)];
         for (i, key) in keys.iter().enumerate() {
             bits[i / 64] |= (key.has(g) as u64) << (i % 64);
         }
         bits
     });
-    if members.len() * low.kinds > 1 << 15 {
-        return refuse("more glyph classes than 15 bits number");
+    if members.len() * low.kinds > 1 << 16 {
+        return refuse("more glyph classes than 16 bits number");
+    }
+    if members.len() > MAPPED_CLASSES {
+        let glyphs = characters.0.iter().flat_map(|[_, n, g]| *g..g + n);
+        // Glyph zero stays in class zero.
+        if number_first([0].into_iter().chain(glyphs), &mut classes, &mut members) > MAPPED_CLASSES
+        {
+            return refuse("more classes of glyphs with characters than 15 bits number");
+        }
     }
     let put_in = circle.and_then(|_| classes.pop()).unwrap_or(0);
     let members_len = members.len();
@@ -1278,5 +1306,23 @@ impl Systems {
             out.all(setups.map(|setup| setup.map_or(0, |at| at as u32 + 1)));
         }
         linked.write(out, &self.styles, own);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A class that glyphs of characters and others share is one of the first, and members still
+    /// belong to their class.
+    #[test]
+    fn classes_of_mapped_glyphs_come_first() {
+        let kind = |g: u16| [0, 1, 2, 3, 1, 4][usize::from(g)];
+        let (mut classes, mut members) = partition(6, |g| vec![kind(g)]);
+        let first = number_first([0, 5, 4].into_iter(), &mut classes, &mut members);
+        assert_eq!((first, &classes[..]), (3, &[0, 2, 3, 4, 2, 1][..]));
+        for (class, member) in members.iter().enumerate() {
+            assert_eq!(classes[usize::from(*member)] as usize, class);
+        }
     }
 }

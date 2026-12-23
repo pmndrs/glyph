@@ -2,6 +2,8 @@
 //! column after another.
 
 pub const VERSION: u32 = 9;
+/// How many classes of glyphs there can be that characters are mapped to. They are the first.
+pub const MAPPED_CLASSES: usize = 1 << 15;
 
 /// Glyphs a rule can match, the first included.
 pub const LONGEST: usize = 64;
