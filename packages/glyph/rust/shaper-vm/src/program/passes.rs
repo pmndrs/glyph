@@ -216,7 +216,6 @@ pub(super) fn rewrite(program: &Program, run: &mut Run, horizontal: bool) {
                 crosses: false,
                 is_turned: pass.turned[run.backward as usize],
                 mask: 0,
-                is_idle: transducer.is_idle(program.code[op.at], &run.glyphs),
             };
             let gate = (!is_even).then_some(gate);
             automaton::act(program, transducer, run, moves, gate);

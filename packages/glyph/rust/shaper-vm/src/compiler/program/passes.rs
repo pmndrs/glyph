@@ -3,7 +3,7 @@
 use super::ir::*;
 use super::kern::Kerning;
 use super::{Lowering, Out, Pool};
-use crate::compiler::aat::{self, Action, Hang, Machine, Map, Rewrite, DELETED};
+use crate::compiler::aat::{self, Action, Hang, Machine, Map, Points, Push, Rewrite, DELETED};
 use crate::compiler::{refuse, sound, Result};
 use crate::program::wire::*;
 use read_fonts::FontRef;
@@ -88,7 +88,7 @@ impl Passes {
                     map.values().for_each(|glyph| see(*glyph));
                     continue;
                 }
-                Rewrite::Machine(machine, _) => machine,
+                Rewrite::Machine(machine) => machine,
             };
             machine.sums.iter().for_each(|glyph| see(*glyph));
             for action in machine.edges.iter().flat_map(|edge| &edge.actions) {
@@ -112,14 +112,14 @@ impl Passes {
         self.rewriting().count() + self.placing().count()
     }
 
-    /// Machines in the order of their operations, and whether each writes glyphs anew.
+    /// Machines in the order of their operations, and whether each moves glyphs.
     pub fn machines(&self) -> impl Iterator<Item = (&Machine, bool)> {
         let rewriting = self.rewriting().filter_map(|(_, s)| match &s.rewrite {
-            Rewrite::Machine(machine, anew) => Some((machine, *anew)),
+            Rewrite::Machine(machine) => Some((machine, false)),
             Rewrite::Each(_) => None,
         });
         let placing = self.placing().filter_map(|p| match &p.kerning {
-            aat::Kerning::Machine(machine) => Some((machine, false)),
+            aat::Kerning::Machine(machine) => Some((machine, true)),
             aat::Kerning::Pairs(_) => None,
         });
         rewriting.chain(placing)
@@ -147,7 +147,7 @@ impl Passes {
                     ops.all([SINGLE as u32, marks]);
                     self.map(map, ops);
                 }
-                Rewrite::Machine(machine, _) => {
+                Rewrite::Machine(machine) => {
                     let says = MARKS_ALL | bits(&[(machine.can_idle, IDLES)]);
                     ops.all([MACHINE as u32, marks, says]);
                 }
@@ -251,11 +251,11 @@ impl Passes {
     pub fn machine(
         &self,
         machine: &Machine,
-        anew: bool,
+        moves: bool,
         members: &[u16],
         out: &mut Out,
     ) -> Result<()> {
-        out.all([anew as u32, machine.column(DELETED) as u32]);
+        out.all([moves as u32, machine.column(DELETED) as u32]);
         out.num(members.len() as u32);
         out.all(members.iter().map(|glyph| machine.column(*glyph) as u32));
         // The first state is where nothing goes on.
@@ -281,10 +281,23 @@ impl Passes {
         for word in 0..3 {
             out.all(edges.items.iter().map(|edge| edge[word]));
         }
+        // Maps to glyphs, or that of glyphs by sum and maps to numbers, and those to points.
+        let actions = || lists.items.iter().copied().flatten();
+        let folds = actions().any(|action| matches!(action, Action::Fold(..)));
+        if folds {
+            out.all([1, machine.sums.len() as u32]);
+            out.ascending(0..machine.sums.len() as u32);
+            out.deltas(machine.sums.iter().map(|glyph| *glyph as i32));
+        }
         out.num(machine.maps.len() as u32);
         machine.maps.iter().for_each(|map| self.map(map, out));
-        out.num(machine.points.len() as u32);
-        for points in &machine.points {
+        if !folds {
+            out.num(0);
+        }
+        let nowhere = Points::new();
+        let points = || [&nowhere].into_iter().chain(&machine.points);
+        out.num(points().count() as u32);
+        for points in points() {
             let points = points
                 .iter()
                 .filter(|p| *p.0 < self.glyphs || *p.0 == DELETED);
@@ -293,8 +306,6 @@ impl Passes {
             out.deltas(points.clone().map(|p| p.1 .0 as i32));
             out.deltas(points.map(|p| p.1 .1 as i32));
         }
-        out.num(machine.sums.len() as u32);
-        out.deltas(machine.sums.iter().map(|glyph| *glyph as i32));
         out.num(lists.items.len() as u32 - 1);
         for list in &lists.items[1..] {
             for action in *list {
@@ -308,13 +319,19 @@ impl Passes {
     fn action(&self, action: &Action, out: &mut Out) -> Result<()> {
         let at = |at: &aat::At| bits(&[(*at == aat::At::Mark, AT_MARK)]);
         match action {
-            Action::NeedsMark => out.num(NEEDS_MARK),
+            Action::NeedsMark => out.all([NEEDS, 1]),
             Action::Mark => out.num(MARK),
             Action::Close => out.num(CLOSE),
             Action::Swap(counts, flips) => {
-                out.num(SWAP);
-                out.all(counts.map(u32::from));
-                out.all(flips.map(u32::from));
+                let [first, last] = counts.map(u32::from);
+                // Those from the end come first.
+                let mut lots = [(4 - last..4).collect(), Vec::from_iter(0..first)];
+                for (lot, _) in lots.iter_mut().zip([flips[1], flips[0]]).filter(|l| l.1) {
+                    lot.reverse();
+                }
+                let order = lots.concat().into_iter().enumerate();
+                let order: u32 = order.map(|(i, from)| from << (i * 2)).sum();
+                out.all([SWAP, first, last, order]);
             }
             Action::Replace(place, map) => out.all([REPLACE, at(place), *map as u32]),
             Action::Insert(place, before, glyphs) => {
@@ -322,16 +339,19 @@ impl Passes {
                 out.all([PUT_IN, how, glyphs.len() as u32]);
                 out.all(glyphs.iter().map(|glyph| *glyph as u32));
             }
-            Action::Push => out.num(PUSH),
-            Action::PushOrClear => out.num(PUSH_OR_CLEAR),
-            Action::Clear => out.num(CLEAR),
+            Action::Push(how) => {
+                let how = match how {
+                    Push::Always => 0,
+                    Push::Once => ONCE,
+                    Push::AmongFew => AMONG_FEW,
+                };
+                out.all([PUSH, how]);
+            }
+            Action::Clear => out.all([SHIFT, 0, 0]),
             Action::Fold(terms, falls_short) => {
-                out.all([FOLD, (terms.len() * 2 + *falls_short as usize) as u32]);
-                out.all(
-                    terms
-                        .iter()
-                        .map(|t| (t.map * 2 + t.ends_sum as usize) as u32),
-                );
+                out.all([FOLD, *falls_short as u32, 0, terms.len() as u32]);
+                let terms = terms.iter();
+                out.all(terms.map(|t| (t.map * 2 + t.ends_sum as usize) as u32));
             }
             Action::Shift(list) => {
                 // An odd one is the last, unless it is for the end of the text, which can only be the
@@ -341,25 +361,25 @@ impl Passes {
                     .skip(1)
                     .position(|d| d & 1 != 0)
                     .map_or(list.len(), |i| i + 2);
-                out.all([SHIFT, list.len() as u32, count as u32 * 2]);
-                list[..count]
-                    .iter()
-                    .for_each(|distance| out.signed(*distance as i32));
+                out.all([SHIFT, list.len() as u32, count as u32]);
+                let distances = list[..count].iter().map(|by| *by as i32);
+                distances.for_each(|by| out.signed((by & !1) * 2 | by & 1));
             }
-            Action::Note => out.num(NOTE),
             Action::Retrace(list) => {
-                out.all([RETRACE, list.len() as u32 * 2]);
-                list.iter()
-                    .for_each(|distance| out.signed(*distance as i32));
+                out.all([SHIFT, KEEPS, list.len() as u32]);
+                list.iter().for_each(|by| out.signed(*by as i32 * 2));
             }
-            Action::Spend(cost) => out.all([SPEND, *cost]),
             Action::Hang(Hang::By(x, y)) => {
                 out.num(HANG);
                 out.signed(*x);
                 out.signed(*y);
+                // No glyph has a point in the first map.
+                out.all([0, 0]);
             }
-            Action::Hang(Hang::Points(on, by)) => out.all([HANG_BY, *on as u32, *by as u32]),
-            Action::Hang(Hang::Missing) => out.num(NEEDS_NONE),
+            Action::Hang(Hang::Points(on, by)) => {
+                out.all([HANG, 0, 0, *on as u32 + 1, *by as u32 + 1]);
+            }
+            Action::Hang(Hang::Missing) => out.all([NEEDS, 0]),
         }
         Ok(())
     }
@@ -422,7 +442,7 @@ pub fn legacy(
             let is = |bit: u16| flags & bit != 0;
             let mut actions = Vec::new();
             if is(KERN_ENTRY_PUSH) {
-                actions.push(Action::PushOrClear);
+                actions.push(Action::Push(Push::AmongFew));
             }
             match values {
                 Some(values) if values.is_empty() => actions.push(Action::Clear),

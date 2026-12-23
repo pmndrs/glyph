@@ -191,7 +191,7 @@ impl<T> Lower<T> for Ligature<'_> {
             return Ok(actions);
         }
         if entry.flags & MARKS != 0 {
-            actions.push(Action::Push);
+            actions.push(Action::Push(Push::Once));
         }
         if <Self as Lower<T>>::acts(entry) {
             let list = self.bytes.field(4);
@@ -265,10 +265,10 @@ pub fn substitutions(bytes: &[u8], glyphs: u32) -> Result<Vec<Chain>> {
 fn rewrite(bytes: Bytes, kind: u8, glyphs: u32) -> Result<Option<(Rewrite, BTreeSet<u16>)>> {
     type NoPayload = read_fonts::tables::aat::NoPayload;
     let states = States::new(bytes);
-    let (machine, anew) = match kind {
+    let machine = match kind {
         0 => {
             let lower = &mut Rearrangement;
-            (machine::<NoPayload, _>(&states, glyphs, lower)?, false)
+            machine::<NoPayload, _>(&states, glyphs, lower)?
         }
         1 => {
             let mut lower = Contextual {
@@ -276,7 +276,7 @@ fn rewrite(bytes: Bytes, kind: u8, glyphs: u32) -> Result<Option<(Rewrite, BTree
             };
             let mut machine = machine(&states, glyphs, &mut lower)?;
             replacements(bytes, &lower.offsets, &mut machine, glyphs);
-            (machine, false)
+            machine
         }
         2 => {
             let mut lower = Ligature {
@@ -296,7 +296,7 @@ fn rewrite(bytes: Bytes, kind: u8, glyphs: u32) -> Result<Option<(Rewrite, BTree
                 let values = map.values_mut().filter(|_| *ends);
                 values.for_each(|value| *value = value.wrapping_sub(ligatures_at as u16));
             }
-            (machine, true)
+            machine
         }
         4 => {
             let lookup = LookupU16::read(FontData::new(bytes.0));
@@ -307,10 +307,10 @@ fn rewrite(bytes: Bytes, kind: u8, glyphs: u32) -> Result<Option<(Rewrite, BTree
             let all = bytes.0.get(bytes.field(4)..).unwrap_or(&[]);
             let all = FontData::new(all).read_array(0..all.len() / 2 * 2);
             let mut lower = Insertion(all.or_refuse("a mort list of glyphs to insert")?);
-            (machine(&states, glyphs, &mut lower)?, true)
+            machine(&states, glyphs, &mut lower)?
         }
         _ => return Ok(None),
     };
     let starts = starts_of(&machine);
-    Ok(Some((Rewrite::Machine(machine, anew), starts)))
+    Ok(Some((Rewrite::Machine(machine), starts)))
 }

@@ -853,7 +853,7 @@ impl Program {
         let is_own = op >= self.rules;
         self.ops.get(op as usize).is_some_and(|op| match op.kind {
             SINGLE => is_own,
-            MACHINE => !self.transducers[op.starts].places,
+            MACHINE => !self.transducers[op.starts].moves,
             _ => false,
         })
     }
@@ -861,7 +861,7 @@ impl Program {
     fn places(&self, op: u32) -> bool {
         self.ops.get(op as usize).is_some_and(|op| match op.kind {
             KERN => true,
-            MACHINE => !self.transducers[op.starts].changes,
+            MACHINE => self.transducers[op.starts].moves,
             _ => false,
         })
     }

@@ -56,10 +56,9 @@ pub enum Action {
     Replace(At, usize),
     /// Puts glyphs beside another: whether before it.
     Insert(At, bool, Vec<u16>),
-    /// Remembers the place, once.
-    Push,
-    /// Remembers the place, or forgets all when that is one too many.
-    PushOrClear,
+    /// Remembers the place.
+    Push(Push),
+    /// Forgets all places.
     Clear,
     /// Takes places back, adding up what a map says of the glyph at each. Where a term ends a sum,
     /// the glyph there becomes what the sum stands for, and those after it that were remembered are
@@ -69,15 +68,21 @@ pub enum Action {
     /// Takes places back and moves the glyph at each. An odd number is the last. With more places
     /// than numbers it only forgets them all.
     Shift(Vec<i16>),
-    /// Remembers the place in a ring of eight, which starts out full of the first place.
-    Note,
-    /// Moves the glyphs at the places in the ring, going back from the last and around.
+    /// Moves the glyphs at the last eight places, going back from the last and around. They start
+    /// out full of the first place of all, and none is forgotten.
     Retrace(Vec<i16>),
-    /// Costs so much of the allowance where a glyph is marked, and does nothing.
-    Spend(u32),
     /// Attaches the glyph to the marked one, moved by so much, or with a point of each in the same
     /// place, or as it is.
     Hang(Hang),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Push {
+    Always,
+    /// However often the edge stays there.
+    Once,
+    /// Or forgets all when that is one too many.
+    AmongFew,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -152,8 +157,7 @@ impl Machine {
 pub enum Rewrite {
     /// Replaces each glyph the map has.
     Each(Map),
-    /// `true` when it writes glyphs anew rather than in place.
-    Machine(Machine, bool),
+    Machine(Machine),
 }
 
 pub struct Substitution {
@@ -739,7 +743,7 @@ impl Lower<BigEndian<u16>> for Ligature<'_> {
     fn actions(&mut self, entry: &StateEntry<BigEndian<u16>>, at_end: bool) -> Result<Vec<Action>> {
         let mut actions = Vec::new();
         if entry.flags & MARKS != 0 && !at_end {
-            actions.push(Action::Push);
+            actions.push(Action::Push(Push::Once));
         }
         if entry.flags & 0x2000 != 0 && !at_end {
             let from = entry.payload.get() as usize;
@@ -806,7 +810,7 @@ impl Lower<BigEndian<u16>> for Stack<'_> {
         const END: i16 = -1;
         let mut actions = Vec::new();
         if entry.flags & MARKS != 0 {
-            actions.push(Action::Note);
+            actions.push(Action::Push(Push::Always));
         }
         if Self::acts(entry) {
             let from = entry.payload.get() as usize;
@@ -819,8 +823,9 @@ impl Lower<BigEndian<u16>> for Stack<'_> {
             if list.len() > LONGEST_LIST {
                 return refuse("an endless list of kerning distances");
             }
-            // Even one without a distance takes some of the allowance.
-            actions.push(Action::Retrace(list));
+            if !list.is_empty() {
+                actions.push(Action::Retrace(list));
+            }
         }
         Ok(actions)
     }
@@ -860,13 +865,8 @@ impl Lower<BigEndian<u16>> for Anchors<'_> {
                         .collect::<Option<Vec<_>>>()
                         .map(|n| Hang::By(n[0] - n[2], n[1] - n[3]))
                 }
-                // Points of the outlines, which the reference pays for but does not find.
-                ControlPoints(list) => {
-                    if list.get(index * 2 + 1).is_some() {
-                        actions.push(Action::Spend(2 * 256));
-                    }
-                    None
-                }
+                // Points of the outlines, which the reference does not find.
+                ControlPoints(_) => None,
                 AnchorPoints(_) => Some(Hang::By(0, 0)),
             };
             match (hang, &self.table.actions) {
@@ -956,11 +956,11 @@ fn ways(coverage: u32) -> ([bool; 2], [bool; 2]) {
 
 fn rewrite<'a>(kind: &'a morx::SubtableKind<'a>, glyphs: u32) -> Result<(Rewrite, BTreeSet<u16>)> {
     use morx::SubtableKind::*;
-    let (machine, anew) = match kind {
+    let machine = match kind {
         NonContextual(lookup) => {
             return Ok(each(lookup, glyphs));
         }
-        Rearrangement(table) => (machine(table, glyphs, &mut self::Rearrangement)?, false),
+        Rearrangement(table) => machine(table, glyphs, &mut self::Rearrangement)?,
         Contextual(table) => {
             let mut lower = self::Contextual {
                 table,
@@ -972,7 +972,7 @@ fn rewrite<'a>(kind: &'a morx::SubtableKind<'a>, glyphs: u32) -> Result<(Rewrite
                 lookup.map(|lookup| values(&lookup)).unwrap_or_default()
             });
             machine.maps = maps.collect();
-            (machine, false)
+            machine
         }
         Ligature(table) => {
             let mut lower = self::Ligature {
@@ -986,15 +986,15 @@ fn rewrite<'a>(kind: &'a morx::SubtableKind<'a>, glyphs: u32) -> Result<(Rewrite
             };
             let ligature = |sum: usize| Some(table.ligatures.get(sum)?.get().to_u16());
             components(&lower.maps, component, ligature, 0, &mut machine);
-            (machine, true)
+            machine
         }
         Insertion(table) => {
             let mut lower = self::Insertion(table.glyphs);
-            (machine(&table.state_table, glyphs, &mut lower)?, true)
+            machine(&table.state_table, glyphs, &mut lower)?
         }
     };
     let starts = starts_of(&machine);
-    Ok((Rewrite::Machine(machine, anew), starts))
+    Ok((Rewrite::Machine(machine), starts))
 }
 
 /// Fills in what a ligature machine adds up, for the glyphs that can be remembered.
@@ -1016,7 +1016,11 @@ fn components<K>(
     };
     let pushes = |column: usize| {
         let mut rows = machine.table.iter();
-        rows.any(|row| machine.edges[row[column]].actions.contains(&Action::Push))
+        rows.any(|row| {
+            machine.edges[row[column]]
+                .actions
+                .contains(&Action::Push(Push::Once))
+        })
     };
     let pushes: Vec<bool> = (0..machine.starts.len()).map(pushes).collect();
     let mut can_be: Vec<bool> = if pushes[machine.outside as usize] {

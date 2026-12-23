@@ -479,7 +479,7 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
 
     systems.intern(&mut low);
     let machines = passes.machines();
-    let machines: Vec<_> = machines.chain(legacy.iter().map(|m| (m, false))).collect();
+    let machines: Vec<_> = machines.chain(legacy.iter().map(|m| (m, true))).collect();
 
     // Glyph classes: one for every combination of sets, starts and nexts, and of rule starts.
     let mut keys: Vec<&Set> = low.sets.items.iter().flat_map(|g| &g.0).collect();
@@ -605,8 +605,8 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
             }
         }
     }
-    for (machine, anew) in machines {
-        passes.machine(machine, anew, &members, &mut out)?;
+    for (machine, moves) in machines {
+        passes.machine(machine, moves, &members, &mut out)?;
     }
     for wanted in &triggers {
         out.num(wanted.len() as u32);
