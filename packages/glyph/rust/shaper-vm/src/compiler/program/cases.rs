@@ -253,6 +253,17 @@ struct Gains {
     lookups: Vec<(Option<usize>, Vec<u16>)>,
 }
 
+impl Gains {
+    /// The lookups of a feature that had others, by the places of the conditions that hold.
+    fn apply(&self, before: Vec<u16>, that_hold: &BTreeSet<usize>) -> Vec<u16> {
+        let mut all = if self.keeps { before } else { Vec::new() };
+        let holds = |at: &Option<usize>| at.is_none_or(|at| that_hold.contains(&at));
+        let more = self.lookups.iter().filter(|(at, _)| holds(at));
+        all.extend(more.flat_map(|(_, lookups)| lookups));
+        all
+    }
+}
+
 fn bytes(all: &[u8]) -> Bytes<'_> {
     Bytes {
         all,
@@ -291,50 +302,57 @@ pub fn read(font: &FontRef, ir: Ir, table: usize) -> Result<Vec<Case>> {
     if gains.is_empty() {
         return Ok(cases);
     }
-    // Every way in which the conditions of lookups can come out together, and in each the first
-    // record that applies, or none.
     cases.push(Case {
         condition: Condition::Constant(true),
         lists: BTreeMap::new(),
     });
+    let own = |feature: u16| {
+        lists
+            .get(feature as usize)
+            .map_or(Vec::new(), |f| words(f.1))
+    };
+    with_gains(&mut bytes, &cases, &gains, own)
+}
+
+/// Every way in which the conditions of single lookups can come out together, and in each of those
+/// the cases there are without them. `own` gives the lookups a feature has by default.
+fn with_gains(
+    bytes: &mut Bytes,
+    cases: &[Case],
+    gains: &BTreeMap<u16, Gains>,
+    own: impl Fn(u16) -> Vec<u16>,
+) -> Result<Vec<Case>> {
     let places = gains.values().flat_map(|gains| &gains.lookups);
     let places: BTreeSet<usize> = places.filter_map(|(at, _)| *at).collect();
-    let places: Vec<usize> = places.into_iter().collect();
     let count = 1usize.checked_shl(places.len() as u32).unwrap_or(0);
     let all = count.checked_mul(cases.len());
     if count == 0 || all.is_none_or(|all| all > MOST_CASES) {
         return refuse("too many conditions on single lookups");
     }
+    // Each with its opposite.
     let mut conditions = Vec::new();
     for at in &places {
-        conditions.push(bytes.condition(Some(*at), 0)?);
+        let condition = bytes.condition(Some(*at), 0)?;
+        conditions.push([Condition::Not(Box::new(condition.clone())), condition]);
     }
     let mut both = Vec::new();
     for ways in 0..count {
-        let holds = |i: usize| ways >> i & 1 != 0;
-        for case in &cases {
-            let ways = conditions.iter().enumerate().map(|(i, condition)| {
-                let condition = condition.clone();
-                match holds(i) {
-                    true => condition,
-                    false => Condition::Not(Box::new(condition)),
-                }
-            });
-            let mut lookups = case.lists.clone();
-            for (feature, gains) in &gains {
-                let own = lookups.get(feature).cloned();
-                let own = own.or_else(|| Some(words(lists.get(*feature as usize)?.1)));
-                let mut all = own.filter(|_| gains.keeps).unwrap_or_default();
-                for (at, more) in &gains.lookups {
-                    if at.is_none_or(|at| places.binary_search(&at).is_ok_and(holds)) {
-                        all.extend(more);
-                    }
-                }
-                lookups.insert(*feature, all);
+        let holds = |i: usize| ways >> i & 1;
+        let ways = conditions.iter().enumerate();
+        let ways: Vec<_> = ways.map(|(i, both)| both[holds(i)].clone()).collect();
+        let that_hold = places.iter().enumerate().filter(|(i, _)| holds(*i) == 1);
+        let that_hold: BTreeSet<usize> = that_hold.map(|(_, at)| *at).collect();
+        for case in cases {
+            let mut all = ways.clone();
+            all.push(case.condition.clone());
+            let mut lists = case.lists.clone();
+            for (feature, gains) in gains {
+                let before = lists.remove(feature).unwrap_or_else(|| own(*feature));
+                lists.insert(*feature, gains.apply(before, &that_hold));
             }
             both.push(Case {
-                condition: Condition::All(ways.chain([case.condition.clone()]).collect()),
-                lists: lookups,
+                condition: Condition::All(all),
+                lists,
             });
         }
     }

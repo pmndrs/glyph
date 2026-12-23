@@ -164,8 +164,8 @@ fn reach(at: i32, [start, peak, end]: [i32; 3]) -> f32 {
     part as f32 / whole as f32
 }
 
-/// Every sum and step at a position, after a zero.
-fn cells(r: &mut Reader, position: &[i16]) -> Option<Vec<f64>> {
+/// How far every region reaches a position.
+fn regions(r: &mut Reader, position: &[i16]) -> Option<Vec<f32>> {
     let mut regions = Vec::new();
     for _ in 0..r.count() {
         let mut all = 1.0;
@@ -179,58 +179,67 @@ fn cells(r: &mut Reader, position: &[i16]) -> Option<Vec<f64>> {
         }
         regions.push(all);
     }
+    Some(regions)
+}
+
+/// Adds up rows of differences that count in the same regions, and appends the sums.
+fn sums(r: &mut Reader, regions: &[f32], cells: &mut Vec<f64>) -> Option<()> {
+    let columns = r.count();
+    let says = r.num();
+    let rows = r.table(says as usize >> 1, 1)?;
+    let is_fine = says & FINE != 0;
+    let add = |a: f64, b: f64| {
+        if is_fine {
+            a + b
+        } else {
+            (a + b) as f32 as f64
+        }
+    };
+    let first = cells.len();
+    cells.resize(first + rows, 0.0);
+    // What is still to be added to each sum, together.
+    let mut parts = vec![0.0; rows];
+    let sums = &mut cells[first..];
+    for _ in 0..columns {
+        let says = r.num();
+        let region = *regions.get(says as usize >> 2)?;
+        let differences = r.fractions(rows)?;
+        if region == 0.0 {
+            continue;
+        }
+        for ((sum, part), difference) in sums.iter_mut().zip(&mut parts).zip(differences) {
+            if says & JOINS == 0 {
+                *sum = add(*sum, core::mem::take(part));
+            }
+            *part = add(*part, add(region as f64 * difference as f64, 0.0));
+            if says & STANDS_ALONE != 0 {
+                *sum = add(*sum, core::mem::take(part));
+            }
+        }
+    }
+    for (sum, part) in sums.iter_mut().zip(parts) {
+        *sum = add(*sum, part);
+    }
+    Some(())
+}
+
+/// Every sum and step at a position, after a zero.
+fn cells(r: &mut Reader, position: &[i16]) -> Option<Vec<f64>> {
+    let regions = regions(r, position)?;
     let mut cells = vec![0.0];
     for _ in 0..r.count() {
-        let columns = r.count();
-        let says = r.num();
-        let rows = r.table(says as usize >> 1, 1)?;
-        let keep = |sum: f64| {
-            if says & FINE != 0 {
-                sum
-            } else {
-                sum as f32 as f64
-            }
-        };
-        let first = cells.len();
-        cells.resize(first + rows, 0.0);
-        let mut parts = vec![0.0; rows];
-        for _ in 0..columns {
-            let says = r.num();
-            let region = *regions.get(says as usize >> 2)?;
-            let differences = r.fractions(rows)?;
-            if region == 0.0 {
-                continue;
-            }
-            let sums = cells[first..].iter_mut().zip(&mut parts);
-            for ((sum, part), difference) in sums.zip(differences) {
-                if says & JOINS == 0 {
-                    *sum = keep(*sum + core::mem::take(part));
-                }
-                *part = keep(*part + keep(region as f64 * difference as f64));
-                if says & STANDS_ALONE != 0 {
-                    *sum = keep(*sum + core::mem::take(part));
-                }
-            }
-        }
-        for (sum, part) in cells[first..].iter_mut().zip(parts) {
-            *sum = keep(*sum + part);
-        }
+        sums(r, &regions, &mut cells)?;
     }
     for _ in 0..r.count() {
         let step = r.num();
         let mut cell = || {
-            cells
-                .get(cells.len().wrapping_sub(r.num() as usize))
-                .copied()
+            let back = r.num() as usize;
+            cells.get(cells.len().wrapping_sub(back)).copied()
         };
         let (a, b) = (cell()?, cell()?);
         let result = if step == CELL_UNDER {
             let (c, d) = (cell()?, cell()?);
-            if a < b {
-                c
-            } else {
-                d
-            }
+            [d, c][(a < b) as usize]
         } else {
             combine(step, a as f32, b as f32) as f64
         };

@@ -37,6 +37,9 @@ pub struct Added {
 /// Regions and whether each joins those before.
 type Columns = Vec<(usize, bool)>;
 
+/// Rows by their columns, and whether those are summed in double precision.
+type Blocks<'a> = BTreeMap<(Columns, bool), Vec<&'a [Added]>>;
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Cell {
     /// What regions add, in this order, and whether in double precision.
@@ -264,7 +267,7 @@ impl Cells {
     }
 
     /// The places cells are written at: rows over the same regions stand together, before steps.
-    fn places(&self) -> (Vec<u32>, BTreeMap<(Columns, bool), Vec<&[Added]>>) {
+    fn places(&self) -> (Vec<u32>, Blocks<'_>) {
         let mut blocks: BTreeMap<_, Vec<usize>> = BTreeMap::new();
         for (id, cell) in self.all.items.iter().enumerate().skip(1) {
             if let Cell::Row(row, is_fine) = cell {
