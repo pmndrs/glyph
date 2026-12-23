@@ -136,7 +136,7 @@ mod shaper {
             let text = program::Text {
                 units: [&text[start..end], &[]],
                 first_cluster: start as u32,
-                continues: start > 0,
+                around: [&text[..start], &text[end..]],
                 flags: FLAGS,
                 level: 1,
             };

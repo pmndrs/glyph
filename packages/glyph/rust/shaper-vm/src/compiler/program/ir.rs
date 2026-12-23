@@ -69,22 +69,58 @@ pub enum PairTable {
     },
 }
 
+pub type Point = (i16, i16);
+
 pub struct Marks {
+    pub classes: usize,
     /// Class and anchor.
-    pub marks: BTreeMap<u16, (u16, (i16, i16))>,
-    /// Anchors by class.
-    pub bases: BTreeMap<u16, Vec<Option<(i16, i16)>>>,
+    pub marks: BTreeMap<u16, (u16, Point)>,
+    /// How many parts a base has, and the anchors of each by class. `None` attaches nothing.
+    pub bases: BTreeMap<u16, Option<(u16, Vec<Option<Point>>)>>,
+}
+
+/// A substitution that looks at glyphs already past, run from the end.
+pub struct Reverse {
+    pub map: BTreeMap<u16, u16>,
+    pub back: Vec<Set>,
+    pub ahead: Vec<Set>,
 }
 
 pub enum Work {
     Single(BTreeMap<u16, u16>),
     Alternate(BTreeMap<u16, Vec<u16>>),
+    Multiple(BTreeMap<u16, Vec<u16>>),
+    Reverse(Vec<Reverse>),
     Match(Vec<Rule>),
     Position(BTreeMap<u16, Value>),
     /// Subtables, and whether each moves past the second glyph.
     Pair(Vec<(PairTable, bool)>),
+    /// Entry and exit points.
+    Cursive(Vec<BTreeMap<u16, [Option<Point>; 2]>>),
     MarkBase(Vec<Marks>),
+    MarkLigature(Vec<Marks>),
     MarkMark(Vec<Marks>),
+}
+
+/// A subtable of the legacy kern table.
+pub struct Kern {
+    pub horizontal: bool,
+    /// Whether it moves glyphs across the line.
+    pub crosses: bool,
+    /// Without one of these in the run nothing happens.
+    pub first: Set,
+    pub work: KernWork,
+}
+
+pub enum KernWork {
+    /// The first number of each value is the whole kern.
+    Pairs(Vec<(PairTable, bool)>),
+    Machine {
+        glyphs: BTreeMap<u16, u16>,
+        classes: u16,
+        /// By state, then class: next state, flags, and the values to pop glyphs for.
+        entries: Vec<(u16, u16, Option<Vec<i16>>)>,
+    },
 }
 
 pub struct Lookup {
@@ -166,6 +202,80 @@ impl<'a> Ir<'a> {
             .collect()
     }
 
+    /// The legacy kern table's subtables.
+    pub fn kerns(self) -> Vec<Kern> {
+        let at = self.section(S_KERN);
+        let count = if at == 0 { 0 } else { self.w(at) as usize };
+        (0..count)
+            .map(|i| self.kern(self.d(at + 1 + i * 2)))
+            .collect()
+    }
+
+    fn kern(self, at: usize) -> Kern {
+        let head = self.w(at);
+        let firsts = self.map(self.d(at + 2));
+        let first = Set::of(firsts.keys().copied());
+        let value = |v: u16| ([v as i16, 0, 0, 0], [0; 4]);
+        let work = match self.w(at + 1) {
+            KERN_PAIRS => {
+                let seconds = |i: u16| {
+                    let set = self.d(at + 6 + i as usize * 2);
+                    let n = self.w(set) as usize;
+                    let pair = |i| (self.w(set + 1 + i), value(self.w(set + 1 + n + i)));
+                    (0..n).map(pair).collect()
+                };
+                let firsts = firsts.into_iter().map(|(g, i)| (g, seconds(i)));
+                KernWork::Pairs(vec![(PairTable::Glyphs(firsts.collect()), false)])
+            }
+            KERN_MATRIX => {
+                // Column zero stands for glyphs without one.
+                let columns = self.map(self.d(at + 4)).into_iter();
+                let n = self.w(at + 6) as usize;
+                let rows = firsts.values().max().map_or(0, |r| *r as usize + 1);
+                let row = |r: usize| {
+                    let cells = (0..n).map(|c| value(self.w(at + 7 + r * n + c)));
+                    [value(0)].into_iter().chain(cells).collect()
+                };
+                let table = PairTable::Classes {
+                    cells: (0..rows).map(row).collect(),
+                    rows: firsts,
+                    columns: columns.map(|(g, c)| (g, c + 1)).collect(),
+                };
+                KernWork::Pairs(vec![(table, false)])
+            }
+            _ => {
+                let classes = self.w(at + 8) as usize;
+                let mut entries = Vec::new();
+                let mut states = 1;
+                while entries.len() < states * classes {
+                    let entry = at + 9 + entries.len() * 4;
+                    let flags = self.w(entry + 1);
+                    let next = self.w(entry);
+                    if flags & KERN_ENTRY_INVALID == 0 {
+                        states = states.max(next as usize + 1);
+                    }
+                    let values = self.d(entry + 2);
+                    let values = (flags & KERN_ENTRY_VALUES != 0).then(|| {
+                        let n = if values == 0 { 0 } else { 8 };
+                        self.words(values, n).iter().map(|v| *v as i16).collect()
+                    });
+                    entries.push((next, flags, values));
+                }
+                KernWork::Machine {
+                    glyphs: self.map(self.d(at + 6)),
+                    classes: classes as u16,
+                    entries,
+                }
+            }
+        };
+        Kern {
+            horizontal: head & KERN_HORIZONTAL != 0,
+            crosses: head & KERN_CROSS_STREAM != 0,
+            first,
+            work,
+        }
+    }
+
     /// Class bits and attachment class by glyph.
     pub fn props(self) -> BTreeMap<u16, u16> {
         let gdef = self.section(S_GDEF);
@@ -224,15 +334,16 @@ impl<'a> Ir<'a> {
         }
         let order = merge_orders(&lists)?;
         let mut work: Option<Work> = None;
-        for (index, at) in order.iter().enumerate() {
-            self.subtable(*at, index, &covers[at], &mut work)?;
+        for at in &order {
+            self.subtable(*at, &covers[at], &mut work)?;
         }
-        if self.w(record + L_REVERSE) != 0 {
-            return refuse("a reverse chaining lookup");
+        let work = work.unwrap_or(Work::Single(BTreeMap::new()));
+        if (self.w(record + L_REVERSE) != 0) != matches!(work, Work::Reverse(_)) {
+            return refuse("a lookup whose direction is not that of its subtables");
         }
         Ok(Lookup {
             props: self.d(record) as u32,
-            work: work.unwrap_or(Work::Single(BTreeMap::new())),
+            work,
         })
     }
 
@@ -251,7 +362,7 @@ impl<'a> Ir<'a> {
         Ok(value)
     }
 
-    fn anchor(self, index: u16) -> Result<Option<(i16, i16)>> {
+    fn anchor(self, index: u16) -> Result<Option<Point>> {
         if index == 0 {
             return Ok(None);
         }
@@ -263,7 +374,7 @@ impl<'a> Ir<'a> {
         Ok(Some((self.w(at) as i16, self.w(at + 1) as i16)))
     }
 
-    fn subtable(self, at: usize, index: usize, cover: &Set, work: &mut Option<Work>) -> Result<()> {
+    fn subtable(self, at: usize, cover: &Set, work: &mut Option<Work>) -> Result<()> {
         macro_rules! part {
             ($kind:ident, $new:expr) => {
                 match work.get_or_insert_with(|| Work::$kind($new)) {
@@ -288,13 +399,40 @@ impl<'a> Ir<'a> {
             }
             OP_ALTERNATE => {
                 let map = part!(Alternate, BTreeMap::new());
-                if index != 0 {
-                    return refuse("alternates in several subtables");
-                }
                 for (g, i) in self.map(self.d(at + 1)) {
                     let set = self.d(at + 3 + i as usize * 2);
-                    map.insert(g, self.words(set + 1, self.w(set) as usize).to_vec());
+                    let set = self.words(set + 1, self.w(set) as usize).to_vec();
+                    if map.insert(g, set).is_some() {
+                        return refuse("alternates of a glyph in several subtables");
+                    }
                 }
+            }
+            OP_MULTIPLE => {
+                let map = part!(Multiple, BTreeMap::new());
+                for (g, i) in self.map(self.d(at + 1)) {
+                    let set = self.d(at + 3 + i as usize * 2);
+                    let glyphs = || self.words(set + 1, self.w(set) as usize).to_vec();
+                    map.entry(g).or_insert_with(glyphs);
+                }
+            }
+            OP_REVERSE => {
+                let rules = part!(Reverse, Vec::new());
+                let (backs, aheads) = (self.w(at + 3) as usize, self.w(at + 4) as usize);
+                let set = |i: usize| self.set(self.d(at + 5 + i * 2));
+                rules.push(Reverse {
+                    map: self.map(self.d(at + 1)),
+                    back: (0..backs).map(set).collect(),
+                    ahead: (backs..backs + aheads).map(set).collect(),
+                });
+            }
+            OP_CURSIVE => {
+                let tables = part!(Cursive, Vec::new());
+                let mut table = BTreeMap::new();
+                for (g, i) in self.map(self.d(at + 1)) {
+                    let point = |side| self.anchor(self.w(at + 3 + i as usize * 2 + side));
+                    table.insert(g, [point(0)?, point(1)?]);
+                }
+                tables.push(table);
             }
             OP_LIGATURE => {
                 let rules = part!(Match, Vec::new());
@@ -378,18 +516,15 @@ impl<'a> Ir<'a> {
                 };
                 tables.push((table, has2));
             }
-            OP_MARK_BASE => part!(MarkBase, Vec::new()).push(self.marks(at)?),
-            OP_MARK_MARK => part!(MarkMark, Vec::new()).push(self.marks(at)?),
-            OP_MULTIPLE => return refuse("a multiple substitution"),
-            OP_REVERSE => return refuse("a reverse chaining substitution"),
-            OP_CURSIVE => return refuse("cursive attachment"),
-            OP_MARK_LIG => return refuse("mark to ligature attachment"),
+            OP_MARK_BASE => part!(MarkBase, Vec::new()).push(self.marks(at, false)?),
+            OP_MARK_LIG => part!(MarkLigature, Vec::new()).push(self.marks(at, true)?),
+            OP_MARK_MARK => part!(MarkMark, Vec::new()).push(self.marks(at, false)?),
             op => return refuse(format!("an unknown operation {op}")),
         }
         Ok(())
     }
 
-    fn marks(self, at: usize) -> Result<Marks> {
+    fn marks(self, at: usize, ligatures: bool) -> Result<Marks> {
         let classes = self.w(at + 5) as usize;
         let mut marks = BTreeMap::new();
         for (g, i) in self.map(self.d(at + 1)) {
@@ -406,11 +541,28 @@ impl<'a> Ir<'a> {
         }
         let mut bases = BTreeMap::new();
         for (g, i) in self.map(self.d(at + 3)) {
-            let row = self.d(at + 8) + i as usize * classes;
-            let anchors = (0..classes).map(|c| self.anchor(self.w(row + c)));
-            bases.insert(g, anchors.collect::<Result<_>>()?);
+            let mut row = self.d(at + 8);
+            let mut parts = 1;
+            if ligatures {
+                row = self.d(row + i as usize * 2);
+                if row == 0 {
+                    bases.insert(g, None);
+                    continue;
+                }
+                parts = self.w(row);
+                row += 1;
+            } else {
+                row += i as usize * classes;
+            }
+            let anchors = 0..parts as usize * classes;
+            let anchors = anchors.map(|c| self.anchor(self.w(row + c)));
+            bases.insert(g, Some((parts, anchors.collect::<Result<_>>()?)));
         }
-        Ok(Marks { marks, bases })
+        Ok(Marks {
+            classes,
+            marks,
+            bases,
+        })
     }
 
     fn context(self, at: usize, op: u16, cover: &Set, rules: &mut Vec<Rule>) {

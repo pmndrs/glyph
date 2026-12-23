@@ -1,6 +1,6 @@
 //! Compiles a font: `compile-font <font> <output> [<program>]`. Prints the words each section takes.
 //! With a third path the font is also lowered to a shaping program.
-use pmndrs_glyph_shaper_vm::compiler::{compile_with_sizes, Options};
+use pmndrs_glyph_shaper_vm::compiler::{compile_with_sizes, program, Options};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -12,7 +12,7 @@ fn main() {
     std::fs::write(&args[2], bytes).expect("output");
     println!("{sizes:?}");
     if let Some(path) = args.get(3) {
-        let program = pmndrs_glyph_shaper_vm::compiler::program::lower(&words);
+        let program = program::compile(&font, Options::default());
         std::fs::write(path, program.expect("supported font")).expect("output");
     }
 }

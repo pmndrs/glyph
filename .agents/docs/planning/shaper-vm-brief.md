@@ -88,11 +88,15 @@ Sizes are Brotli unless noted.
 
 ## Targets
 
-Guesses to aim at, not proven limits.
+**The size bar is the whole startup wasm, shaping, layout and editing together, working and under 200 kB Brotli** (424.6 kB
+today). Justin: "If we have something working and it is under 200 Kb I would be happy 30Kb might be an impossible target
+so don't throw away the code if it is the only solution and we can never hit 30 kB."
+
+The rows below are guesses to aim at. Missing one is not a reason to stop, delete working code, or drop a feature.
 
 |                         | Target                                                    |
 | ----------------------- | --------------------------------------------------------- |
-| Core VM, standalone     | at or below 30 kB                                         |
+| Core VM, standalone     | 30 kB as a stretch                                        |
 | Inter ASCII frame, wasm | at least 2x HarfRust, then 3x                             |
 | Amiri prose, wasm       | faster than HarfRust                                      |
 | Baked font data         | no larger than the shaping tables it replaces, compressed |
@@ -106,6 +110,7 @@ If a target is impossible, show which bytes or cycles are irreducible.
 3. Arabic with Amiri, right to left. Report.
 4. The generic script interpreter: Hebrew, Thai, Hangul, then Indic, Khmer, Myanmar, USE.
 5. Variable fonts, vertical text, AAT.
-6. Delete the port from the branch as soon as the VM covers what the harness still uses it for.
+6. Remove the port only once the VM is exact on everything the port covers. Until then it stays, as baseline and
+   fallback.
 
 The existing differential harness and font corpus judge every step and are not weakened.

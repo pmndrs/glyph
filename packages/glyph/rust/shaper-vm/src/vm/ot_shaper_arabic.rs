@@ -66,6 +66,11 @@ fn get_joining_type(u: Codepoint, gc: GeneralCategory) -> hb_arabic_joining_type
     }
 }
 
+/// How a character joins, for the program compiler.
+pub(crate) fn joining(u: Codepoint) -> u32 {
+    get_joining_type(u, u.general_category()) as u32
+}
+
 fn feature_is_syriac(tag: hb_tag_t) -> bool {
     matches!(tag.to_be_bytes()[3], b'2' | b'3')
 }

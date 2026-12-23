@@ -7,6 +7,8 @@ use super::load::Program;
 use super::{Lanes, Text};
 
 // Properties of a glyph, mostly those of its character.
+/// Three bits: how its character joins others.
+pub(super) const JOINING: u32 = 7;
 pub(super) const SUBSTITUTED: u32 = 8;
 pub(super) const LIGATED: u32 = 16;
 pub(super) const IGNORABLE: u32 = 1 << 5;
@@ -19,6 +21,12 @@ pub(super) const CHARACTER_MARK: u32 = 1 << 9;
 pub(super) const CONTINUES: u32 = 1 << 10;
 pub(super) const DIGIT: u32 = 1 << 11;
 pub(super) const SPACE: u32 = 1 << 12;
+/// One of several glyphs made from one.
+pub(super) const MULTIPLIED: u32 = 1 << 13;
+/// A mark that takes no room.
+pub(super) const NONSPACING: u32 = 1 << 14;
+/// Has a mirrored form.
+pub(super) const MIRRORED: u32 = 1 << 15;
 /// Eight bits: a mark's reordering class, or the width of a space the font lacks.
 pub(super) const CLASS_SHIFT: u32 = 16;
 /// Eight bits: ligature number in three, whether this is the ligature itself, and its component
@@ -80,8 +88,9 @@ pub struct Position {
     pub y_advance: i32,
     pub x_offset: i32,
     pub y_offset: i32,
-    /// How many glyphs back the one this is attached to is; zero for none.
-    pub(super) link: u32,
+    /// How many glyphs ahead the one this is attached to is, doubled, and one more when they are
+    /// joined in a cursive line; zero for none.
+    pub(super) link: i32,
 }
 
 /// Text being shaped, then its glyphs. Reusable: once grown to a length it does not allocate.
@@ -108,6 +117,15 @@ pub struct Run {
     /// whatever its class.
     pub(super) mixed: bool,
     pub(super) serial: u32,
+    /// Whether the glyphs are in the order of right-to-left text until they are done.
+    pub(super) backward: bool,
+    /// Whether some glyph moves with another.
+    pub(super) attached: bool,
+    /// Records this pass has made room for beyond those it took.
+    pub(super) grown: usize,
+    /// Whether the kern table has hung every glyph on its neighbour.
+    pub(super) crossed: bool,
+    pub(super) kern_table: Option<bool>,
     /// Whether some glyph may be a mark, ignorable or a space the font lacks.
     pub(super) has_marks: bool,
     pub(super) has_ignorables: bool,
@@ -120,9 +138,12 @@ impl Run {
         self.lane.clear();
         self.positions.clear();
         (self.write, self.read, self.serial) = (0, 0, 0);
+        self.grown = 0;
         (self.flags, self.level, self.placing) = (text.flags, text.level, false);
         self.at_once = text.level < 2;
-        self.mixed = false;
+        (self.mixed, self.backward) = (false, false);
+        (self.attached, self.crossed) = (false, false);
+        self.kern_table = None;
         (self.has_marks, self.has_ignorables, self.has_spaces) = (false, false, false);
     }
 
@@ -131,6 +152,11 @@ impl Run {
     }
     pub fn positions(&self) -> &[Position] {
         &self.positions
+    }
+    /// `None` when no legacy kern table was consulted, else whether one of its subtables could
+    /// match a glyph here, in which case every glyph is unsafe to concatenate.
+    pub fn kern_table(&self) -> Option<bool> {
+        self.kern_table
     }
 
     /// Copies the glyphs out. `None` when a lane is shorter than they are.
@@ -184,6 +210,44 @@ impl Run {
         }
         self.write = number;
         self.read = number + gap;
+        self.grown = self.grown.min(self.read);
+    }
+
+    /// Makes room to write `count` records in place of the current one.
+    pub(super) fn open(&mut self, count: usize) {
+        let room = self.read + 1 - self.write;
+        if room >= count {
+            return;
+        }
+        let more = count - room;
+        let end = self.glyphs.len();
+        self.glyphs.resize(end + more, Glyph::default());
+        self.lane.resize(end + more, 0);
+        self.glyphs.copy_within(self.read..end, self.read + more);
+        self.lane.copy_within(self.read..end, self.read + more);
+        self.read += more;
+        self.grown += more;
+    }
+
+    /// Deletes the current record, giving its cluster to a neighbour.
+    pub(super) fn delete(&mut self) {
+        let glyph = self.glyphs[self.read];
+        let next = self.glyphs.get(self.read + 1);
+        if next.is_none_or(|next| next.cluster != glyph.cluster) {
+            let has_next = next.is_some();
+            if let Some(last) = self.write.checked_sub(1) {
+                let old = self.glyphs[last].cluster;
+                if glyph.cluster < old {
+                    let before = self.glyphs[..self.write].iter_mut().rev();
+                    before
+                        .take_while(|g| g.cluster == old)
+                        .for_each(|g| g.join(glyph.cluster, glyph.mask));
+                }
+            } else if has_next {
+                self.merge(self.write, self.write + 2);
+            }
+        }
+        self.read += 1;
     }
 
     /// Closes the gap at the end of the run.
@@ -191,7 +255,7 @@ impl Run {
         self.seek(self.len());
         self.glyphs.truncate(self.write);
         self.lane.truncate(self.write);
-        (self.write, self.read) = (0, 0);
+        (self.write, self.read, self.grown) = (0, 0, 0);
     }
 
     /// Gives records `start..end`, by number, one cluster, along with whatever shares a cluster
@@ -242,11 +306,26 @@ impl Run {
         }
     }
 
+    /// Whether a range is short enough to be marked.
+    fn reaches(start: usize, end: usize) -> bool {
+        end.wrapping_sub(start) <= 255
+    }
+
+    /// The same for a chained rule. The reference takes its length from a start among glyphs
+    /// written and an end among glyphs read, so growth before it counts against it.
+    pub(super) fn reaches_back(&self, start: usize, end: usize) -> bool {
+        Self::reaches(start, end.wrapping_sub(self.grown))
+    }
+
     /// Marks every cluster boundary inside `start..end`.
     pub(super) fn mark_inside(&mut self, start: usize, end: usize, bits: u32) {
-        if end.wrapping_sub(start) > 255 {
-            return;
+        if Self::reaches(start, end) {
+            self.mark_all_inside(start, end, bits);
         }
+    }
+
+    /// The same for a range of any length.
+    pub(super) fn mark_all_inside(&mut self, start: usize, end: usize, bits: u32) {
         let halves = self.halves(start, end);
         let mut cluster = u32::MAX;
         for half in &halves {
@@ -281,12 +360,32 @@ impl Run {
     }
 
     pub(super) fn unsafe_to_break(&mut self, start: usize, end: usize) {
-        self.mark_inside(start, end, BREAK | CONCAT | self.beyond());
+        if Self::reaches(start, end) {
+            self.break_inside(start, end);
+        }
+    }
+
+    pub(super) fn break_inside(&mut self, start: usize, end: usize) {
+        self.mark_all_inside(start, end, BREAK | CONCAT | self.beyond());
+    }
+
+    /// Marks a range some rule beyond pairs of neighbours looked at.
+    pub(super) fn beyond_pairs(&mut self, start: usize, end: usize, is_whole: bool) {
+        let bits = self.beyond();
+        if bits != 0 && (is_whole || Self::reaches(start, end)) {
+            self.mark_all_inside(start, end, bits);
+        }
     }
 
     /// Marks every record of `start..end` unsafe to concatenate, when that is asked for.
     pub(super) fn unsafe_to_concat(&mut self, start: usize, end: usize) {
-        if self.flags & WANT_CONCAT == 0 || end.wrapping_sub(start) > 255 {
+        if Self::reaches(start, end) {
+            self.concat(start, end);
+        }
+    }
+
+    pub(super) fn concat(&mut self, start: usize, end: usize) {
+        if self.flags & WANT_CONCAT == 0 {
             return;
         }
         for half in self.halves(start, end) {
@@ -294,7 +393,7 @@ impl Run {
         }
         let beyond = self.beyond();
         if beyond != 0 {
-            self.mark_inside(start, end, beyond);
+            self.mark_all_inside(start, end, beyond);
         }
     }
 
@@ -322,37 +421,30 @@ impl Run {
         }
     }
 
+    /// Marks where a line of joined letters can be stretched, or that it cannot be broken there.
+    pub(super) fn joined(&mut self, start: usize, end: usize) {
+        if self.flags & WANT_TATWEEL != 0 {
+            self.mark_inside(start, end, BEYOND);
+        } else {
+            self.unsafe_to_break(start, end);
+        }
+    }
+
     /// Deletes ignorable glyphs, giving their clusters to a neighbour.
     pub(super) fn drop_ignorables(&mut self) {
-        let mut kept = 0;
-        for i in 0..self.glyphs.len() {
-            let glyph = self.glyphs[i];
-            if !glyph.is_ignorable() {
-                self.glyphs[kept] = glyph;
-                self.positions[kept] = self.positions[i];
-                kept += 1;
-                continue;
-            }
-            let next = self.glyphs.get(i + 1);
-            if next.is_some_and(|next| next.cluster == glyph.cluster) {
-                continue;
-            }
-            if let Some(last) = kept.checked_sub(1) {
-                let old = self.glyphs[last].cluster;
-                if glyph.cluster < old {
-                    for glyph_before in self.glyphs[..kept].iter_mut().rev() {
-                        if glyph_before.cluster != old {
-                            break;
-                        }
-                        glyph_before.join(glyph.cluster, glyph.mask);
-                    }
-                }
-            } else if next.is_some() {
-                self.merge(i, i + 2);
+        (self.write, self.read) = (0, 0);
+        while self.read < self.glyphs.len() {
+            if self.glyphs[self.read].is_ignorable() {
+                self.delete();
+            } else {
+                self.glyphs[self.write] = self.glyphs[self.read];
+                self.positions[self.write] = self.positions[self.read];
+                self.write += 1;
+                self.read += 1;
             }
         }
-        self.glyphs.truncate(kept);
-        self.positions.truncate(kept);
+        self.glyphs.truncate(self.write);
+        self.positions.truncate(self.write);
     }
 
     /// Gives all glyphs of a cluster the flags of each.
@@ -367,8 +459,13 @@ impl Run {
             if tatweel && cluster.len() == 1 {
                 continue;
             }
-            let flags = cluster.iter().fold(0, |flags, g| flags | g.mask);
-            let flags = flags & (BREAK | BEYOND | concat);
+            let mut flags = cluster.iter().fold(0, |flags, g| flags | g.mask);
+            if tatweel {
+                // A stretch goes only where nothing else holds the line together, and does so.
+                flags &= !((flags & BREAK) * BEYOND);
+                flags |= (flags & BEYOND) / BEYOND * (BREAK | CONCAT);
+            }
+            flags &= BREAK | BEYOND | concat;
             cluster.iter_mut().for_each(|g| g.mask = flags);
         }
     }

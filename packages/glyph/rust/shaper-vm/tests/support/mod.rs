@@ -762,7 +762,8 @@ const PROGRAM_OPTIONS: vm::compiler::Options = vm::compiler::Options {
     variations: false,
 };
 
-/// Lowers a font to a shaping program.
+/// Lowers a font to a shaping program. The reference here is built without Apple's tables, so fonts
+/// that `program::compile` refuses for them are compared all the same.
 pub fn load_program(font: &FontRef) -> Result<vm::program::Program, String> {
     let words = vm::compiler::compile(font, PROGRAM_OPTIONS).map_err(|e| e.to_string())?;
     let bytes = vm::compiler::program::lower(&words).map_err(|e| e.to_string())?;
@@ -801,7 +802,7 @@ pub fn program_text(r: &Request, gap: usize) -> vm::program::Text<'_> {
     vm::program::Text {
         units: [&r.text[r.item.start..gap], &r.text[gap..r.item.end]],
         first_cluster: r.item.start as u32,
-        continues: r.item.start > 0,
+        around: [&r.text[..r.item.start], &r.text[r.item.end..]],
         flags: r.flags,
         level: r.level,
     }
@@ -810,8 +811,7 @@ pub fn program_text(r: &Request, gap: usize) -> vm::program::Text<'_> {
 pub fn program_shaped(run: &vm::program::Run) -> Shaped {
     let glyphs = run.glyphs().iter().zip(run.positions());
     Shaped {
-        // Fonts with a `kern` table are refused.
-        kern_flagged: None,
+        kern_flagged: run.kern_table(),
         glyphs: glyphs
             .map(|(glyph, position)| Glyph {
                 id: glyph.glyph() as u32,

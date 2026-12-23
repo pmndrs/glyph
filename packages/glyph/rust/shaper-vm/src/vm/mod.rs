@@ -42,6 +42,7 @@ mod ot_shape_normalize;
 pub mod ot_shape_plan;
 mod ot_shaper;
 mod ot_shaper_arabic;
+pub(crate) use ot_shaper_arabic::joining;
 #[rustfmt::skip]
 mod ot_shaper_arabic_table;
 mod ot_shaper_hangul;

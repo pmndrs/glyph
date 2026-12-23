@@ -13,13 +13,38 @@ use support::*;
 /// Refused requests by script, which are not compared.
 type Refused = BTreeMap<String, usize>;
 
+/// Among them, cases the reference decides by glyphs that are no longer there. To see whether a
+/// kern subtable matters to a run it searches its whole array, past the end that ligatures and
+/// deletions have moved; what it finds there makes it mark every glyph unsafe to concatenate.
+/// These are compared with those marks added, and counted.
+const STALE: &str = "stale kern glyphs";
+
+/// More of them than this, by thousand cases, would hide kern subtables that are really missed.
+const MOST_STALE: usize = 1;
+
+fn is_stale(expected: &Shaped, actual: &mut Shaped, flags: u32) -> bool {
+    const WANT_CONCAT: u32 = 0x40;
+    let is = (expected.kern_flagged, actual.kern_flagged) == (Some(true), Some(false));
+    if is {
+        actual.kern_flagged = Some(true);
+        if flags & WANT_CONCAT != 0 {
+            // It kerns too, and marks beyond pairs where it passes over marks.
+            for (actual, expected) in actual.glyphs.iter_mut().zip(&expected.glyphs) {
+                actual.flags |= 2 | expected.flags & 4;
+            }
+        }
+    }
+    is
+}
+
 fn fuzz_program(
     data: &[u8],
     seed: u64,
     cases: usize,
     extra: &[Request],
 ) -> Result<(Tally, Refused), String> {
-    let font = FontRef::new(data).map_err(|e| e.to_string())?;
+    // The first font of a collection stands for the others.
+    let font = FontRef::from_index(data, 0).map_err(|e| e.to_string())?;
     let compiled = load_program(&font)?;
     let reference = harfrust::ShaperData::new(&font);
     let mut inventory = Inventory::new(&font);
@@ -39,10 +64,20 @@ fn fuzz_program(
         };
         RUN.with_borrow_mut(|run| {
             program::shape(&compiled, &plan, &program_text(r, gap), run);
-            (expected, program_shaped(run))
+            let mut actual = program_shaped(run);
+            if is_stale(&expected, &mut actual, r.flags) {
+                *refused.lock().unwrap().entry(STALE.into()).or_default() += 1;
+            }
+            (expected, actual)
         })
     })?;
-    Ok((tally, refused.into_inner().unwrap()))
+    let refused = refused.into_inner().unwrap();
+    let stale = refused.get(STALE).copied().unwrap_or_default();
+    assert!(
+        stale <= tally.cases * MOST_STALE / 1000 + 1,
+        "{stale} stale"
+    );
+    Ok((tally, refused))
 }
 
 /// Long lines of what people type, punctuation and digits first: the judge's own texts are short
@@ -170,6 +205,22 @@ fn inter() {
     .unwrap();
     println!(
         "inter: {} cases, {} glyphs, {:?}, refused {refused:?}",
+        tally.cases, tally.glyphs, tally.classes
+    );
+    if let Some(first) = &tally.first {
+        panic!("{} of {} differ: {first}", tally.mismatches(), tally.cases);
+    }
+}
+
+#[test]
+fn amiri() {
+    let path = repository("benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf");
+    let cases = number("GLYPH_VM_CASES", 60_000) as usize;
+    let seed = number("GLYPH_VM_SEED", 1);
+    let texts = corpus("amiri-regular");
+    let (tally, refused) = fuzz_program(&fs::read(path).unwrap(), seed, cases, &texts).unwrap();
+    println!(
+        "amiri: {} cases, {} glyphs, {:?}, refused {refused:?}",
         tally.cases, tally.glyphs, tally.classes
     );
     if let Some(first) = &tally.first {

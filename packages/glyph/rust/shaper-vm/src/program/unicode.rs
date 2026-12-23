@@ -3,7 +3,9 @@
 //! The file holds one column after another of LEB128 numbers, ascending values as gaps, so that
 //! the module compresses well. `tests::file_is_current` writes and checks it.
 
+use super::load::{Reader, Runs};
 use super::record::*;
+use super::wire::JOINS_THROUGH;
 use alloc::vec::Vec;
 
 static PACKED: &[u8] = include_bytes!("unicode.bin");
@@ -13,13 +15,6 @@ const LEAD: u32 = 0x1100;
 const VOWEL: u32 = 0x1161;
 const TAIL: u32 = 0x11A7;
 
-/// Characters `first..=last` and what they share.
-struct Run {
-    first: u32,
-    last: u32,
-    value: u32,
-}
-
 struct Pair {
     whole: u32,
     first: u32,
@@ -27,103 +22,43 @@ struct Pair {
     second: u32,
 }
 
-pub(super) struct Unicode {
-    /// Marks with their reordering class.
-    marks: Vec<Run>,
-    digits: Vec<Run>,
-    pictographs: Vec<Run>,
+pub(crate) struct Unicode {
+    /// Marks with their reordering class doubled, and one more where they take no space.
+    marks: Runs,
+    digits: Runs,
+    pictographs: Runs,
     mirrors: Vec<(u32, u32)>,
     pairs: Vec<Pair>,
     /// Open addressing from the two halves to a pair's index plus one.
     composed: Vec<u16>,
 }
 
-struct Columns<'a>(&'a [u8]);
-
-impl Columns<'_> {
-    fn next(&mut self) -> u32 {
-        let (mut value, mut shift) = (0, 0);
-        loop {
-            let byte = self.0[0] as u32;
-            self.0 = &self.0[1..];
-            value |= (byte & 127) << shift;
-            shift += 7;
-            if byte < 128 {
-                return value;
-            }
-        }
-    }
-
-    /// Starts as gaps from the previous end, lengths, and values when there are any.
-    fn runs(&mut self, valued: bool) -> Vec<Run> {
-        let mut runs = Vec::new();
-        for _ in 0..self.next() {
-            let first = self.next();
-            runs.push(Run {
-                first,
-                last: 0,
-                value: 0,
-            });
-        }
-        let mut end = 0;
-        for run in &mut runs {
-            run.first += end;
-            run.last = run.first + self.next();
-            end = run.last;
-        }
-        if valued {
-            runs.iter_mut().for_each(|run| run.value = self.next());
-        }
-        runs
-    }
-}
-
-fn unzigzag(v: u32) -> u32 {
-    (v >> 1) ^ (v & 1).wrapping_neg()
-}
-
 fn slot(first: u32, second: u32, slots: usize) -> usize {
     (first.wrapping_mul(0x9E37_79B1) ^ second.wrapping_mul(0x85EB_CA77)) as usize >> 7 & (slots - 1)
 }
 
-fn find(runs: &[Run], c: u32) -> Option<u32> {
-    let run = &runs[runs.partition_point(|run| run.first <= c).checked_sub(1)?];
-    (c <= run.last).then_some(run.value)
-}
-
 impl Unicode {
     pub fn new() -> Self {
-        let mut columns = Columns(PACKED);
-        let marks = columns.runs(true);
-        let digits = columns.runs(false);
-        let pictographs = columns.runs(false);
-        let mut mirrors = Vec::new();
-        let mut last = 0;
-        for _ in 0..columns.next() {
-            last += columns.next();
-            mirrors.push((last, 0));
-        }
+        let r = &mut Reader {
+            bytes: PACKED,
+            short: false,
+        };
+        let [marks, digits, pictographs] = [0; 3].map(|_| r.runs());
+        let n = r.count();
+        let mut mirrors: Vec<_> = r.ascending(n).into_iter().map(|c| (c, 0)).collect();
         for (c, other) in &mut mirrors {
-            *other = c.wrapping_add(unzigzag(columns.next()));
+            *other = c.wrapping_add_signed(r.signed());
         }
-        let mut pairs = Vec::new();
-        last = 0;
-        for _ in 0..columns.next() {
-            last += columns.next();
-            pairs.push(Pair {
-                whole: last,
-                first: 0,
-                second: 0,
-            });
-        }
-        last = 0;
-        for pair in &mut pairs {
-            last = last.wrapping_add(unzigzag(columns.next()));
-            pair.first = last;
-        }
-        pairs
-            .iter_mut()
-            .for_each(|pair| pair.second = columns.next());
+        let n = r.count();
+        let (wholes, firsts, seconds) = (r.ascending(n), r.deltas(n), r.all(n));
+        let pairs = wholes.into_iter().zip(firsts).zip(seconds);
+        let mut pairs: Vec<_> = pairs
+            .map(|((whole, first), second)| Pair {
+                whole,
+                first,
+                second,
+            })
+            .collect();
         let mut composed = alloc::vec![0; 4096];
         for (i, pair) in pairs.iter_mut().enumerate() {
             // The low bit tells whether the halves compose again.
@@ -147,7 +82,7 @@ impl Unicode {
     }
 
     pub fn is_pictograph(&self, c: u32) -> bool {
-        find(&self.pictographs, c).is_some()
+        self.pictographs.find(c).is_some()
     }
 
     pub fn mirror(&self, c: u32) -> Option<u32> {
@@ -171,20 +106,33 @@ impl Unicode {
             _ => 0,
         };
         if c >= 0x80 {
-            if let Some(class) = find(&self.marks, c) {
-                props |= CHARACTER_MARK | CONTINUES | class << CLASS_SHIFT;
+            if let Some(class) = self.marks.find(c) {
+                props |= CHARACTER_MARK | CONTINUES | class >> 1 << CLASS_SHIFT;
+                props |= if class & 1 != 0 { NONSPACING } else { 0 };
             }
         }
-        if find(&self.digits, c).is_some() {
+        if self.mirror(c).is_some() {
+            props |= MIRRORED;
+        }
+        if self.digits.find(c).is_some() {
             props |= DIGIT;
         }
         props
     }
 
+    /// How most characters join, by their properties: not at all, or they are looked past.
+    pub fn joining(&self, props: u32) -> u32 {
+        if props & (NONSPACING | IGNORABLE) != 0 {
+            JOINS_THROUGH
+        } else {
+            0
+        }
+    }
+
     /// Whether a character with a glyph still needs the whole text path: it may join a cluster,
     /// be ignored, reorder, or change its neighbours' features.
-    pub fn steers(&self, c: u32) -> bool {
-        self.props(c) & (CHARACTER_MARK | IGNORABLE) != 0
+    pub fn steers(c: u32, props: u32) -> bool {
+        props & (CHARACTER_MARK | IGNORABLE) != 0
             || matches!(c, 0x2044 | 0xFF9E | 0xFF9F | 0x1F1E6..=0x1F1FF | 0x1F3FB..=0x1F3FF)
     }
 
@@ -302,43 +250,36 @@ mod tests {
         v << 1 ^ ((v as i32) >> 31) as u32
     }
 
-    fn runs(out: &mut Vec<u8>, valued: bool, value: impl Fn(u32) -> Option<u32>) {
-        let mut runs: Vec<Run> = Vec::new();
+    fn runs(out: &mut Vec<u8>, value: impl Fn(u32) -> Option<u32>) {
+        let mut runs: Vec<[u32; 3]> = Vec::new();
         for c in 0..=0x10FFFF {
             let Some(value) = value(c) else { continue };
             match runs.last_mut() {
-                Some(run) if run.last + 1 == c && run.value == value => run.last = c,
-                _ => runs.push(Run {
-                    first: c,
-                    last: c,
-                    value,
-                }),
+                Some([_, last, v]) if *last + 1 == c && *v == value => *last = c,
+                _ => runs.push([c, c, value]),
             }
         }
         varint(out, runs.len() as u32);
         let mut end = 0;
-        for run in &runs {
-            varint(out, run.first - end);
-            end = run.last;
+        for [first, last, _] in &runs {
+            varint(out, first - end);
+            end = *last;
         }
-        runs.iter()
-            .for_each(|run| varint(out, run.last - run.first));
-        if valued {
-            runs.iter().for_each(|run| varint(out, run.value));
-        }
+        runs.iter().for_each(|run| varint(out, run[1] - run[0]));
+        runs.iter().for_each(|run| varint(out, run[2]));
     }
 
     fn pack() -> Vec<u8> {
         let mut out = Vec::new();
-        runs(&mut out, true, |c| {
-            let mark = c.general_category().is_mark();
-            mark.then(|| c.modified_combining_class() as u32)
+        runs(&mut out, |c| {
+            let category = c.general_category();
+            let nonspacing = category == reference::GeneralCategory::NON_SPACING_MARK;
+            let class = c.modified_combining_class() as u32;
+            category.is_mark().then_some(class << 1 | nonspacing as u32)
         });
         let decimal = reference::GeneralCategory::DECIMAL_NUMBER;
-        runs(&mut out, false, |c| {
-            (c.general_category() == decimal).then_some(0)
-        });
-        runs(&mut out, false, |c| {
+        runs(&mut out, |c| (c.general_category() == decimal).then_some(0));
+        runs(&mut out, |c| {
             c.is_emoji_extended_pictographic().then_some(0)
         });
         let mirrors: Vec<_> = (0..=0x10FFFFu32)
@@ -399,6 +340,7 @@ mod tests {
                 props >> CLASS_SHIFT & 255,
                 if category.is_mark() { class } else { 0 }
             );
+            assert_eq!(has(NONSPACING), category == Category::NON_SPACING_MARK);
             assert_eq!(has(IGNORABLE), c.is_default_ignorable(), "{c:x}");
             assert_eq!(has(DIGIT), category == Category::DECIMAL_NUMBER);
             assert_eq!(has(SPACE), category == Category::SPACE_SEPARATOR);

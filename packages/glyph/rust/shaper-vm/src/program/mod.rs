@@ -5,16 +5,17 @@
 //! operations, already in the order they run, with the classes that can start each. Building a
 //! plan only fills masks in, and an operation visits only the positions it can start at.
 //!
-//! This covers fonts and scripts that need no script-specific shaping and run left to right by
-//! nature. The compiler refuses what an operation cannot express, and a plan for any other
-//! script is `None`.
+//! What a script needs beyond that is data in the program: when each feature runs, and for joined
+//! scripts the letters' types and the table that picks their forms. Scripts shaped by syllable have
+//! no such data yet, and a plan for them is `None`. The compiler refuses what an operation cannot
+//! express.
 
 mod load;
 mod machine;
 mod plan;
 mod record;
 mod text;
-mod unicode;
+pub(crate) mod unicode;
 pub(crate) mod wire;
 
 pub use load::Program;
@@ -29,8 +30,9 @@ pub struct Text<'a> {
     pub units: [&'a [u16]; 2],
     /// The cluster of the first unit.
     pub first_cluster: u32,
-    /// Whether text precedes the run.
-    pub continues: bool,
+    /// The text before and after the run, or at least five characters of it: letters can join
+    /// what is there.
+    pub around: [&'a [u16]; 2],
     /// `BufferFlags` bits.
     pub flags: u32,
     /// `BufferClusterLevel` as a number.

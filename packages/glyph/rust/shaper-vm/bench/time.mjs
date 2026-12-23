@@ -1,5 +1,5 @@
 // Interleaved timings of the harness modules: `node time.mjs <compiled inter> <compiled amiri>
-// [<inter program>]`.
+// [<inter program> <amiri program>]`.
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,6 +41,7 @@ const fonts = 'benches/fixtures/fonts/';
 const inter = { sfnt: read(`${fonts}inter-v4.1/Inter-Regular.ttf`), vm: readFileSync(process.argv[2]) };
 if (process.argv[4]) inter.program = readFileSync(process.argv[4]);
 const amiri = { sfnt: read(`${fonts}amiri-1.002/Amiri-Regular.ttf`), vm: readFileSync(process.argv[3]) };
+if (process.argv[5]) amiri.program = readFileSync(process.argv[5]);
 const workloads = [
   ['inter ascii frame', inter, cycle(ascii()), 0x4c61746e, 0],
   ['inter prose', inter, cycle(prose()), 0x4c61746e, 0],
