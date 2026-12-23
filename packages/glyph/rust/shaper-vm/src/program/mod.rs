@@ -31,6 +31,7 @@ pub(crate) use design::{combine, round, sin_cos};
 pub use load::{Facts, Program};
 pub use plan::{Direction, Feature, Plan};
 pub use record::{Glyph, Position, Run};
+pub use wire::VERSION;
 
 /// Why a program is refused, or does not finish.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

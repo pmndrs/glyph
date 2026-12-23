@@ -23,7 +23,7 @@ pub fn lines(font: &FontRef) -> Lines {
     let cap = height(os2.as_ref().and_then(|t| t.s_cap_height()));
     let x = height(os2.as_ref().and_then(|t| t.sx_height()));
     let em = base::units_per_em(font) as i32;
-    let [above, below, gap] = line(font, em, false);
+    let [above, below, gap] = line(font, em);
     let or = |height: i32, other: i32| if height == 0 { other } else { height };
     Lines {
         units_per_em: em as u16,

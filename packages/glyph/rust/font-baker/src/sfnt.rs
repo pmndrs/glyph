@@ -1,6 +1,6 @@
+use pmndrs_glyph_shaper_vm::program::{Facts, Program};
 use read_fonts::{
     FontRef, TableProvider,
-    tables::os2::SelectionFlags,
     types::{GlyphId, Tag},
 };
 use skrifa::{
@@ -110,9 +110,6 @@ pub(crate) fn build_shaping_payload(
         ));
     }
 
-    let use_typo = os2
-        .fs_selection()
-        .contains(SelectionFlags::USE_TYPO_METRICS);
     // Decoration metrics: underline from `post`, strikeout from `OS/2`. `post` is not a
     // required shaping table, so a font without one falls back to a conservative derived
     // rule (thickness em/14, position -em/10) instead of baking invisible zero values.
@@ -126,25 +123,14 @@ pub(crate) fn build_shaping_payload(
             i16::try_from(units_per_em / 14).unwrap_or(i16::MAX).max(1),
         ),
     };
+    let (program, facts) = compile_program(source, face_index)?;
     let metrics = FontMetricsV0 {
         glyph_count,
         glyph_id_width: 16,
         units_per_em,
-        ascender: if use_typo {
-            os2.s_typo_ascender()
-        } else {
-            hhea.ascender().to_i16()
-        },
-        descender: if use_typo {
-            os2.s_typo_descender()
-        } else {
-            hhea.descender().to_i16()
-        },
-        line_gap: if use_typo {
-            os2.s_typo_line_gap()
-        } else {
-            hhea.line_gap().to_i16()
-        },
+        ascender: facts.ascender,
+        descender: facts.descender,
+        line_gap: facts.line_gap,
         underline_position,
         underline_thickness,
         strikeout_position: os2.y_strikeout_position(),
@@ -155,7 +141,6 @@ pub(crate) fn build_shaping_payload(
     // Names the tables and not the program, so rasters stay bound to the font when the compiler changes.
     let (sfnt, _) = write_sfnt(&font, REQUIRED_TABLES.into_iter().chain(OPTIONAL_TABLES))?;
     let shaping_fingerprint = shaping_fingerprint(&sfnt, &extents, &extents_availability)?;
-    let program = compile_program(source, face_index)?;
     let compressed = compressed_lengths(&program)?;
     let total_raw_bytes = program
         .len()
@@ -181,8 +166,9 @@ pub(crate) fn build_shaping_payload(
     })
 }
 
-/// Compiles a face for the runtime's shaper, which reads no font tables.
-fn compile_program(source: &[u8], face_index: u32) -> Result<Vec<u8>, BakeError> {
+/// Compiles a face for the runtime's shaper, which reads no font tables. The line metrics are the
+/// ones it will give the layout.
+fn compile_program(source: &[u8], face_index: u32) -> Result<(Vec<u8>, Facts), BakeError> {
     let invalid = |error: &dyn core::fmt::Display| {
         BakeError::new(
             BakeErrorCode::InvalidFont,
@@ -193,8 +179,8 @@ fn compile_program(source: &[u8], face_index: u32) -> Result<Vec<u8>, BakeError>
         .map_err(|error| invalid(&error))?;
     let program = pmndrs_glyph_shaper_vm::compiler::program::compile(&font, Default::default())
         .map_err(|error| invalid(&error))?;
-    pmndrs_glyph_shaper_vm::program::Program::new(&program).map_err(|error| invalid(&error))?;
-    Ok(program)
+    let loaded = Program::new(&program).map_err(|error| invalid(&error))?;
+    Ok((program, loaded.facts()))
 }
 
 /// The face's typographic family name, else its family name, for messages that name the font.
