@@ -49,7 +49,7 @@ import { fontBakeDescriptor } from '../internal/core-bake-policy.js';
 import { bakeFontPipeline } from '../internal/font-bake-pipeline.js';
 import { prepareBakeSource } from '../internal/bake-source.js';
 import { NodeBakeError } from '../internal/node-bake-error.js';
-import { compressRasterPlans, normalizeCompression, type Compression } from './raster-deflate.js';
+import { compressRasterPlans, normalizeCompression, payloadsInflate, type Compression } from './raster-deflate.js';
 import { assertDistinctInputOutputs, publishFilesWithRollback } from '../internal/node-file-publication.js';
 import { resolveRasterBakePlan, type ResolvedRasterBakePlan } from '../internal/raster-bake-plan.js';
 import { cacheSuccessfulPromise } from '../internal/successful-promise-cache.js';
@@ -596,5 +596,6 @@ export async function fontIsUpToDate(request: {
       return { fresh: false, reason: `${raster.kind} is not stored with compression "${raster.storage.compression}"` };
     }
   }
+  if (!payloadsInflate(existing)) return { fresh: false, reason: 'a compressed raster cannot be decompressed' };
   return { fresh: true, reason: 'every requested raster is already baked from this exact source' };
 }

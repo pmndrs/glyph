@@ -190,6 +190,16 @@ function compressBake(compressor: RasterCompressor, result: RasterBakeArtifact):
   };
 }
 
+/** Whether every compressed payload of an existing file is one stream the loader accepts. */
+export function payloadsInflate(bytes: Uint8Array): boolean {
+  try {
+    inflateArtifact(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Whether two artifacts differ only in how their payloads were deflated, which may vary between Node builds: JSON
  * metadata and filtered bytes must all match. `expected` is a file the caller named, so one that cannot be read this
@@ -214,7 +224,15 @@ function inflateArtifact(bytes: Uint8Array): Uint8Array {
     if (extension.compression !== 'deflate') continue;
     const { pages, records } = compressor.payloads(extension);
     for (const { view } of [...pages.flat(), ...records]) {
-      views[view] = inflateSync(views[view]!, { maxOutputLength: MAX_INFLATED_BYTES });
+      const stream = views[view]!;
+      // `info` adds the engine, whose `bytesWritten` is the input it consumed; the Node types omit that return shape.
+      const { buffer, engine } = inflateSync(stream, {
+        info: true,
+        maxOutputLength: MAX_INFLATED_BYTES,
+      }) as unknown as { readonly buffer: Uint8Array; readonly engine: { readonly bytesWritten: number } };
+      // `inflateSync` ignores what follows the stream and the loader rejects it.
+      if (engine.bytesWritten !== stream.byteLength) throw new Error('bytes follow a compressed stream');
+      views[view] = buffer;
     }
   }
   return repack(document, views);

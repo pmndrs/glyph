@@ -1029,6 +1029,19 @@ for (const { flags, companion, extension, encoding } of compressedRasters) {
       await stale([]);
     }
 
+    // The loader rejects bytes after a stream, so the file is stale to --check and to a plain bake.
+    let trailed = false;
+    const trailing = redeflate(compressed, (filtered) => {
+      const stream = deflateSync(filtered, { level: 9 });
+      if (trailed) return stream;
+      trailed = true;
+      return Buffer.concat([stream, Buffer.from([0])]);
+    });
+    await writeFile(output, trailing);
+    await stale([]);
+    assert.doesNotMatch((await cli([])).stdout(), /is up to date/);
+    assert.deepEqual(await readFile(output), compressed);
+
     for (const [asked, storage] of [
       [[], DEFLATE],
       [['--compression=none'], NONE],
