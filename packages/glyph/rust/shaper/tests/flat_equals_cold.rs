@@ -15,7 +15,10 @@ use std::{
 };
 
 use pmndrs_glyph_shaper::engine::{
-    flat::{FlatConfig, FlatContext, FlatDraw, FlatError, FlatLine, FlatParagraph, FlatStyles},
+    flat::{
+        FlatConfig, FlatContext, FlatDraw, FlatError, FlatLine, FlatOwner, FlatParagraph,
+        FlatPublisher, FlatStyles,
+    },
     oracle::{
         capture::capture,
         corpus::grapheme_boundaries,
@@ -25,7 +28,7 @@ use pmndrs_glyph_shaper::engine::{
         matrix::utf16,
         model::{FIRST_STACK_HANDLE, Layout, Model, Paint, RootStyle, Span, SpanStyle, TextEdit},
         rng::Rng,
-        session::{Route, Session},
+        session::{HostBuffers, Route, Session},
     },
 };
 
@@ -519,6 +522,7 @@ fn span_style(rng: &mut Rng, stacks: usize) -> SpanStyle {
             11.. => style.font_stack = Some(rng.below(stacks) as u32),
             _ => {
                 style.paint = Paint {
+                    material: Some(1 + rng.below(2) as u32),
                     opacity: Some(0.4),
                     outline: Some((0xff00_ff00, 1.5)),
                     shadow: Some((0x8000_0000, 1.0, 2.0)),
@@ -565,17 +569,14 @@ fn change_spans(
 }
 
 /// Whether the draws read the resources and programs the retained engine's glyphs do.
-fn compare_draws(
-    flat: &FlatParagraph,
-    context: &FlatContext<'_>,
-    cold: &Capture,
-) -> Result<(), String> {
-    let draws = flat.draws(context).map_err(|error| format!("{error:?}"))?;
+fn compare_draws(flat: &FlatParagraph, cold: &Capture) -> Result<(), String> {
+    let draws = flat.draws();
     let key = |draw: &FlatDraw| {
         [
             draw.technique,
             u32::from(draw.program_variant),
             draw.resource.id,
+            draw.material,
         ]
     };
     if draws.windows(2).any(|pair| key(&pair[0]) == key(&pair[1])) {
@@ -596,7 +597,7 @@ fn compare_draws(
             .ok_or_else(|| format!("no draw holds record {record}"))?;
         keys.push(key(draw));
     }
-    for (at, lane) in ["technique", "program_variant", "resource_id"]
+    for (at, lane) in ["technique", "program_variant", "resource_id", "material_id"]
         .iter()
         .enumerate()
     {
@@ -697,6 +698,21 @@ fn compare(flat: &FlatParagraph, cold: &Capture) -> Result<(), String> {
         )?;
     }
     let drawn = Drawn::of(flat)?;
+    let indices: Vec<u32> = drawn.others.iter().map(|row| row[1]).collect();
+    same("glyph index", &indices, &cold.u32_rows("gather.u32.09"))?;
+    // The engines name clusters differently, but the same glyphs share one.
+    let mut clusters = BTreeMap::new();
+    let mut names = BTreeMap::new();
+    for (row, theirs) in drawn.others.iter().zip(cold.u32_rows("gather.u32.01")) {
+        if *clusters.entry(row[0]).or_insert(theirs) != theirs
+            || *names.entry(theirs).or_insert(row[0]) != row[0]
+        {
+            return Err(format!("cluster {} is {theirs}", row[0]));
+        }
+    }
+    if drawn.others.iter().any(|row| row[2..] != [0, 0]) {
+        return Err("another transform or region".into());
+    }
     let translations =
         ["inline", "block"].map(|axis| cold.u32_rows(&format!("gpu.glyph.translation_{axis}")));
     if drawn.placements.len() != translations[0].len() {
@@ -790,6 +806,8 @@ const STABLE_ID: usize = FIELDS / 4 + 1;
 #[derive(Debug)]
 struct Drawn {
     ids: Vec<u32>,
+    /// Cluster id, glyph index, transform index and region id.
+    others: Vec<[u32; 4]>,
     rows: Vec<[u32; FIELDS]>,
     placements: Vec<[f32; 2]>,
 }
@@ -938,7 +956,11 @@ impl Drawn {
     fn of(flat: &FlatParagraph) -> Result<Self, String> {
         // Each row is one program's, and the others' are zero there.
         let words = |buffer: usize| -> Result<Vec<u32>, String> {
-            let stride = if buffer >= FIELDS / 4 { 1 } else { 4 };
+            let stride = if (FIELDS / 4..=STABLE_ID).contains(&buffer) {
+                1
+            } else {
+                4
+            };
             let mut all = vec![0; flat.record_capacity() as usize * stride];
             for table in flat.tables() {
                 let words = table.buffers[buffer].chunks_exact(4);
@@ -961,16 +983,19 @@ impl Drawn {
         let lanes = (0..=FIELDS / 4).map(words).collect::<Result<Vec<_>, _>>()?;
         let mut drawn = Self {
             ids: Vec::new(),
+            others: Vec::new(),
             rows: Vec::new(),
             placements: Vec::new(),
         };
         let ids = words(STABLE_ID)?;
+        let others = words(STABLE_ID + 1)?;
         let mut next = 0;
         let empty = |records: std::ops::Range<usize>| {
             records.into_iter().all(|record| {
                 (0..FIELDS).all(|field| lanes[field / 4][record * 4 + field % 4] == 0)
                     && lanes[FIELDS / 4][record] == 0
                     && ids[record] == 0
+                    && others[record * 4..][..4] == [0; 4]
             })
         };
         for record in flat.drawn_records() {
@@ -986,6 +1011,9 @@ impl Drawn {
                 return Err(format!("record {record} has no id"));
             }
             drawn.ids.push(ids[record]);
+            let mut other: [u32; 4] = std::array::from_fn(|at| others[record * 4 + at]);
+            other[1] += flat.glyph_bases()[lanes[FIELDS / 4][record] as usize];
+            drawn.others.push(other);
             drawn.rows.push(std::array::from_fn(|field| {
                 lanes[field / 4][record * 4 + field % 4]
             }));
@@ -1003,46 +1031,171 @@ impl Drawn {
     }
 }
 
-/// What a renderer holds that reads only the dirty rows. Its buffers never shrink.
+/// A renderer that is sent the publications of one paragraph, some of them of several edits, and
+/// one that is only ever sent a checkpoint.
 #[derive(Default)]
-struct Uploaded {
-    buffers: Vec<Vec<u8>>,
-    placements: Vec<[f32; 2]>,
+struct Renderer {
+    publisher: FlatPublisher,
+    host: HostBuffers,
+    /// The draws after the last edit, by the ids that let a renderer keep its own.
+    draws: Vec<FlatDraw>,
 }
 
-impl Uploaded {
-    fn read(&mut self, flat: &FlatParagraph) {
-        let capacity = flat.record_capacity();
-        let buffers: Vec<_> = flat
-            .tables()
-            .iter()
-            .flat_map(|table| &table.buffers)
-            .collect();
-        self.buffers.resize(buffers.len(), Vec::new());
-        for (held, bytes) in self.buffers.iter_mut().zip(buffers) {
-            assert!(held.len() <= bytes.len(), "a buffer shrank");
-            held.resize(bytes.len(), 0);
-            let stride = bytes.len() / capacity.max(1) as usize;
-            for span in flat.dirty().records.spans(capacity) {
-                let span = span.start as usize * stride..span.end as usize * stride;
-                held[span.clone()].copy_from_slice(&bytes[span]);
-            }
-            assert!(*held == *bytes, "dirty records miss a change");
+impl Renderer {
+    fn read(
+        &mut self,
+        flat: &mut FlatParagraph,
+        own: &mut Session,
+        step: u64,
+    ) -> Result<(), String> {
+        self.keeps_ids(flat.draws())?;
+        if step % 5 == 3 {
+            return Ok(());
         }
-        let placements = flat.placements();
-        if placements.len() < self.placements.len() {
-            self.placements.clear();
+        let context = own.flat_context().unwrap();
+        let mut first = FlatPublisher::default();
+        first
+            .publish(&context, flat, true)
+            .map_err(|error| format!("checkpoint: {error:?}"))?;
+        let mut fresh = HostBuffers::default();
+        fresh.receive(&first)?;
+        self.publisher
+            .publish(&context, flat, step % 40 == 39)
+            .map_err(|error| format!("publish: {error:?}"))?;
+        self.host.receive(&self.publisher)?;
+        self.publisher.published(flat);
+        for host in [&self.host, &fresh] {
+            holds(host, flat)?;
         }
-        self.placements.resize(placements.len(), [0.0; 2]);
-        for span in flat.dirty().placements.spans(placements.len() as u32) {
-            let span = span.start as usize..span.end as usize;
-            self.placements[span.clone()].copy_from_slice(&placements[span]);
-        }
-        assert!(
-            self.placements == placements,
-            "dirty placements miss a change"
-        );
+        Ok(())
     }
+
+    /// Whether the draws have ids of their own, and the ones an edit must keep. Looks after every
+    /// edit: a draw that goes and comes back between two publications is another draw.
+    fn keeps_ids(&mut self, draws: &[FlatDraw]) -> Result<(), String> {
+        for (at, draw) in draws.iter().enumerate() {
+            if draws[..at].iter().any(|other| other.id == draw.id) {
+                return Err(format!("two draws are {}", draw.id));
+            }
+        }
+        // One draw before and after is the same draw, whatever was typed, unless it draws with
+        // something else.
+        if let ([before], [after]) = (&*self.draws, draws)
+            && (before.resource, before.material) == (after.resource, after.material)
+            && before.id != after.id
+        {
+            return Err("the only draw has another id".into());
+        }
+        self.draws = draws.to_vec();
+        Ok(())
+    }
+}
+
+/// Whether `host` holds the paragraph's buffers and draws, and bounds that fit what is drawn.
+fn holds(host: &HostBuffers, flat: &FlatParagraph) -> Result<(), String> {
+    let held: BTreeMap<u32, &[u8]> = host.iter().collect();
+    let buffers: Vec<_> = flat
+        .tables()
+        .iter()
+        .flat_map(|table| &table.buffers)
+        .collect();
+    if flat.draws().is_empty() && host.draws().is_empty() {
+        return Ok(());
+    }
+    if host.bindings().len() != buffers.len() {
+        return Err(format!("{} buffers bound", host.bindings().len()));
+    }
+    // And the placements.
+    if host.buffer_count() != buffers.len() + 1 {
+        return Err(format!("{} buffers held", host.buffer_count()));
+    }
+    for (binding, buffer) in host.bindings().iter().zip(&buffers) {
+        if held.get(&binding.id) != Some(&buffer.as_slice()) {
+            return Err(format!(
+                "a renderer holds other records in buffer {}",
+                binding.id
+            ));
+        }
+    }
+    let placements: Vec<[f32; 4]> = held
+        .iter()
+        .filter(|(id, _)| host.bindings().iter().all(|binding| binding.id != **id))
+        .flat_map(|(_, bytes)| bytes.chunks_exact(16))
+        .map(|row| {
+            std::array::from_fn(|at| f32::from_le_bytes(row[at * 4..][..4].try_into().unwrap()))
+        })
+        .collect();
+    for (row, (placement, base)) in flat.placements().iter().zip(flat.glyph_bases()).enumerate() {
+        if placements.get(row) != Some(&[placement[0], placement[1], *base as f32, 0.0]) {
+            return Err(format!("a renderer holds another placement {row}"));
+        }
+    }
+    let word =
+        |buffer: &[u8], at: usize| u32::from_le_bytes(buffer[at * 4..][..4].try_into().unwrap());
+    let mut drawn = flat.drawn_records().peekable();
+    if host.draws().len() != host.primitives().len() || host.draws().len() < flat.draws().len() {
+        return Err(format!("{} draws", host.draws().len()));
+    }
+    for (draw, primitive) in host.draws().iter().zip(host.primitives()) {
+        let rows =
+            primitive.record_index..primitive.record_index + u32::from(primitive.record_count);
+        let of = flat
+            .draws()
+            .iter()
+            .find(|own| own.record_start <= rows.start && own.record_end() >= rows.end)
+            .ok_or("a draw that is not the paragraph's")?;
+        if (
+            draw.material_id,
+            primitive.resource_id,
+            primitive.technique_id,
+        ) != (of.material, of.resource.id, of.technique)
+        {
+            return Err("a draw reads something else".into());
+        }
+        let first = host.bindings()[draw.buffer_start as usize..].as_ptr();
+        let first = (first as usize - host.bindings().as_ptr() as usize)
+            / std::mem::size_of_val(&host.bindings()[0]);
+        let mut ink = [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        while let Some(record) = drawn.next_if(|record| rows.contains(record)) {
+            let record = record as usize;
+            let slot = word(buffers[first + FIELDS / 4], record) as usize;
+            let at = flat.placements()[slot];
+            let row: [f32; 4] = std::array::from_fn(|field| {
+                f32::from_bits(word(buffers[first], record * 4 + field))
+            });
+            for axis in 0..2 {
+                ink[axis] = ink[axis].min(at[axis] + row[axis]);
+                ink[axis + 2] = ink[axis + 2].max(at[axis] + (row[axis] + row[axis + 2]));
+            }
+        }
+        let bounds = [
+            primitive.inline_start,
+            primitive.block_start,
+            primitive.inline_extent,
+            primitive.block_extent,
+        ];
+        let exact = [ink[0], ink[1], ink[2] - ink[0], ink[3] - ink[1]];
+        let alone = flat.draws().len() == 1;
+        // A plan has a start and an extent, each rounded. Their sum can miss the far edge by the
+        // rounding of the larger of them, which can be much more than that of the edge.
+        let covers = (0..2).all(|axis| {
+            let (start, extent) = (bounds[axis], bounds[axis + 2]);
+            let rounding = start.abs().max(extent) * f32::EPSILON;
+            start <= ink[axis] && start + extent >= ink[axis + 2] - rounding
+        });
+        if !covers || alone && bounds != exact {
+            return Err(format!("bounds {bounds:?} of ink {exact:?}"));
+        }
+    }
+    if let Some(record) = drawn.next() {
+        return Err(format!("no draw holds record {record}"));
+    }
+    Ok(())
 }
 
 /// A character that is one unit and one cluster.
@@ -1136,8 +1289,7 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
             let mut flat = FlatParagraph::new(&mut own.flat_context().unwrap(), config).unwrap();
             let mut spans = Vec::<Span>::new();
             let mut identities = Identities::new(session());
-            // What a renderer holds that reads only the dirty ranges.
-            let mut uploaded = Uploaded::default();
+            let mut renderer = Renderer::default();
             let mut valid = false;
             // The run is a function of its seed, so a step that hangs hangs every time.
             let (mut slowest, mut began) = ((Duration::ZERO, 0), Instant::now());
@@ -1263,7 +1415,10 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
                         break;
                     }
                 }
-                uploaded.read(&flat);
+                if let Err(error) = renderer.read(&mut flat, &mut own, step) {
+                    failures.push(format!("{} {length} step {step} {action}: {error}", name));
+                    break;
+                }
                 let set = {
                     let mut context = own.flat_context().unwrap();
                     let config = FlatConfig { width, ..config };
@@ -1271,7 +1426,7 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
                     set_whole(&mut set, &mut context, &text, given).map(|()| set)
                 };
                 let compared = compare(&flat, &cold)
-                    .and_then(|()| compare_draws(&flat, &own.flat_context().unwrap(), &cold))
+                    .and_then(|()| compare_draws(&flat, &cold))
                     .and_then(|()| {
                         let set = set
                             .as_ref()
@@ -1400,6 +1555,162 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
 
 /// A letter keeps its id when a mark is typed on it or taken away, in either direction. Text
 /// before it does not matter, and a letter typed over gives its id up.
+fn plain_config(width: f32) -> FlatConfig {
+    FlatConfig {
+        font_stack: FIRST_STACK_HANDLE,
+        font_size: FONT_SIZE,
+        line_height: 1.2,
+        letter_spacing: 0.0,
+        word_spacing: 0.0,
+        raster_pixel_ratio: 1.0,
+        foreground_rgba: FOREGROUND,
+        width,
+        wrap: 2,
+        direction: 0,
+    }
+}
+
+/// A draw's length is 16 bits, so a long one goes out in parts that keep their ids.
+#[test]
+fn a_long_draw_goes_out_in_parts() {
+    let library = library(&["inter"]);
+    let mut own = Session::with_pages(&library, &[&["inter"]], 1).expect("session");
+    let mut paragraph =
+        FlatParagraph::new(&mut own.flat_context().unwrap(), plain_config(2000.0)).unwrap();
+    let mut renderer = Renderer::default();
+    let text = utf16(&"lorem ipsum ".repeat(9000));
+    paragraph
+        .set_text(&mut own.flat_context().unwrap(), &text)
+        .unwrap();
+    renderer.read(&mut paragraph, &mut own, 0).unwrap();
+    assert_eq!(paragraph.draws().len(), 1);
+    let ids = |renderer: &Renderer| -> Vec<u32> {
+        renderer.host.draws().iter().map(|draw| draw.id).collect()
+    };
+    let before = ids(&renderer);
+    assert!(before.len() > 2, "{} parts", before.len());
+    paragraph
+        .replace(
+            &mut own.flat_context().unwrap(),
+            50_000,
+            0,
+            &utf16("dolor "),
+        )
+        .unwrap();
+    renderer.read(&mut paragraph, &mut own, 1).unwrap();
+    let after = ids(&renderer);
+    assert_eq!(before, after[..before.len()]);
+    assert_eq!(after.iter().collect::<BTreeSet<_>>().len(), after.len());
+}
+
+/// The host's own words for a paragraph are in every record and draw, and change alone.
+#[test]
+fn an_owner_is_in_every_record() {
+    let library = library(&["inter"]);
+    let mut own = Session::with_pages(&library, &[&["inter"]], 1).expect("session");
+    let mut paragraph =
+        FlatParagraph::new(&mut own.flat_context().unwrap(), plain_config(200.0)).unwrap();
+    let mut renderer = Renderer::default();
+    let context = &mut own.flat_context().unwrap();
+    let text = utf16(&"lorem ipsum ".repeat(40));
+    paragraph.set_text(context, &text).unwrap();
+    renderer.read(&mut paragraph, &mut own, 0).unwrap();
+    let before = Drawn::of(&paragraph).unwrap();
+    let owner = FlatOwner {
+        paragraph_id: 6,
+        transform_index: 7,
+        region_id: 8,
+        flow_thread_id: 9,
+        clip_id: 10,
+    };
+    let context = &mut own.flat_context().unwrap();
+    paragraph.set_owner(context, owner).unwrap();
+    paragraph.replace(context, 3, 0, &utf16("a")).unwrap();
+    paragraph.replace(context, 3, 1, &[]).unwrap();
+    renderer.read(&mut paragraph, &mut own, 1).unwrap();
+    let after = Drawn::of(&paragraph).unwrap();
+    assert_eq!(before, after);
+    assert_eq!(before.ids, after.ids);
+    for (before, after) in before.others.iter().zip(&after.others) {
+        assert_eq!([before[0], before[1], 7, 8], *after);
+    }
+    assert!(renderer.host.draws().iter().all(|draw| draw.clip_id == 10));
+}
+
+/// Text that outgrows its buffers and shrinks back before it is published leaves the draws as they
+/// were and the buffers new.
+#[test]
+fn grown_buffers_are_named_under_the_same_draws() {
+    let library = library(&["inter"]);
+    let mut own = Session::with_pages(&library, &[&["inter"]], 1).expect("session");
+    let mut paragraph =
+        FlatParagraph::new(&mut own.flat_context().unwrap(), plain_config(2000.0)).unwrap();
+    let mut renderer = Renderer::default();
+    let context = &mut own.flat_context().unwrap();
+    let text = utf16(&"lorem ipsum ".repeat(9));
+    paragraph.set_text(context, &text).unwrap();
+    renderer.read(&mut paragraph, &mut own, 0).unwrap();
+    let (draws, capacity) = (paragraph.draws().to_vec(), paragraph.record_capacity());
+    let context = &mut own.flat_context().unwrap();
+    // One long word, so that the placements have room for it and only the records grow.
+    let slots = paragraph.placements().len();
+    let more = utf16(&"m".repeat(200));
+    paragraph.replace(context, text.len(), 0, &more).unwrap();
+    paragraph
+        .replace(context, text.len(), more.len(), &[])
+        .unwrap();
+    assert_eq!(draws, paragraph.draws());
+    assert!(capacity < paragraph.record_capacity());
+    assert!(paragraph.placements().len() <= slots.next_power_of_two());
+    renderer.read(&mut paragraph, &mut own, 1).unwrap();
+}
+
+/// Text set as a whole, which a change of the paragraph's direction also does, is drawn by the draws
+/// there were.
+#[test]
+fn text_set_again_keeps_its_draws() {
+    let library = library(&["inter"]);
+    let mut own = Session::with_pages(&library, &[&["inter"]], 1).expect("session");
+    let context = &mut own.flat_context().unwrap();
+    let mut paragraph = FlatParagraph::new(context, plain_config(200.0)).unwrap();
+    paragraph.set_text(context, &utf16("lorem ipsum")).unwrap();
+    let before = paragraph.draws()[0].id;
+    paragraph.set_text(context, &utf16("dolor")).unwrap();
+    let [draw] = paragraph.draws() else {
+        panic!("{:?}", paragraph.draws());
+    };
+    assert_eq!((draw.id, draw.record_count), (before, 5));
+    paragraph.set_text(context, &[]).unwrap();
+    assert!(paragraph.draws().is_empty());
+}
+
+/// A publication the renderer was never sent is made up for by the next.
+#[test]
+fn a_lost_publication_is_followed_by_a_checkpoint() {
+    let library = library(&["inter"]);
+    let mut own = Session::with_pages(&library, &[&["inter"]], 1).expect("session");
+    let mut paragraph =
+        FlatParagraph::new(&mut own.flat_context().unwrap(), plain_config(200.0)).unwrap();
+    let mut renderer = Renderer::default();
+    let context = &mut own.flat_context().unwrap();
+    paragraph.set_text(context, &utf16("lorem ipsum")).unwrap();
+    renderer.read(&mut paragraph, &mut own, 0).unwrap();
+    assert!(!renderer.publisher.is_checkpoint());
+    let context = &mut own.flat_context().unwrap();
+    let text = utf16(&"dolor ".repeat(100));
+    paragraph.replace(context, 5, 0, &text).unwrap();
+    renderer
+        .publisher
+        .publish(context, &paragraph, false)
+        .unwrap();
+    renderer.read(&mut paragraph, &mut own, 1).unwrap();
+    assert!(renderer.publisher.is_checkpoint());
+    let context = &mut own.flat_context().unwrap();
+    paragraph.replace(context, 5, 1, &[]).unwrap();
+    renderer.read(&mut paragraph, &mut own, 2).unwrap();
+    assert!(!renderer.publisher.is_checkpoint());
+}
+
 #[test]
 fn a_letter_keeps_its_id_when_it_gains_a_mark() {
     for (font, letter, mark) in [("amiri", "\u{628}", "\u{64e}"), ("inter", "x", "\u{301}")] {
@@ -1498,7 +1809,7 @@ fn a_substitution_redraws_the_segment_around_it() {
 fn left_to_right_words_end_at_the_right_edge() {
     let library = library(&["fredoka"]);
     let stacks: [&[&str]; 1] = [&["fredoka"]];
-    let mut own = Session::new(&library, &stacks).expect("session");
+    let mut own = Session::with_pages(&library, &stacks, 0).expect("session");
     let mut context = own.flat_context().unwrap();
     // Each drawn letter's origin, and its baseline.
     let mut set = |text: &str, font_size: f32, width: f32| -> Vec<[f32; 2]> {
@@ -1561,7 +1872,7 @@ fn left_to_right_words_end_at_the_right_edge() {
 fn corrected_edges_in_a_right_to_left_paragraph() {
     let library = library(&["fredoka"]);
     let stacks: [&[&str]; 1] = [&["fredoka"]];
-    let mut own = Session::new(&library, &stacks).expect("session");
+    let mut own = Session::with_pages(&library, &stacks, 0).expect("session");
     let mut context = own.flat_context().unwrap();
     let config = FlatConfig {
         font_stack: FIRST_STACK_HANDLE,
@@ -1585,7 +1896,7 @@ fn corrected_edges_in_a_right_to_left_paragraph() {
     assert!(plain.cluster_flags().any(|flags| flags & (1 << 6) != 0));
     assert!(Drawn::of(&plain).unwrap() == Drawn::of(&broken).unwrap());
     let cold = |text: &[u16]| {
-        let mut fresh = Session::new(&library, &stacks).expect("session");
+        let mut fresh = Session::with_pages(&library, &stacks, 0).expect("session");
         let output = fresh
             .step(&model(text, 120.0, (0.0, 0.0), 2), &[], Route::FULL)
             .expect("cold");

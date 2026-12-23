@@ -389,6 +389,8 @@ pub extern "C" fn pmndrs_glyph_engine_dispose_root(handle: u32) -> u32 {
             return engine_status(error);
         }
         state.frames.remove(&handle);
+        #[cfg(feature = "flat")]
+        state.flat.stand_in.forget(handle);
         0
     })
 }
@@ -650,6 +652,12 @@ fn update(
                 0,
             );
         }
+    };
+    #[cfg(feature = "flat")]
+    let staged = match flat::stand_in(state, commit, staged) {
+        Ok(staged) => staged,
+        // The update is made and cannot be taken back, so this ends a comparison.
+        Err(_) => return 0,
     };
     let Some(transport) = state.frames.get_mut(&root_id) else {
         return 0;

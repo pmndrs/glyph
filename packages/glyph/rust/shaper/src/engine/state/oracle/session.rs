@@ -189,22 +189,36 @@ impl Plan<'_> {
 impl Session {
     /// `stacks` lists font keys per font stack; a style names a stack by index.
     pub fn new(library: &FontLibrary, stacks: &[&[&str]]) -> Result<Self, String> {
-        Self::with_pages(library, stacks, 0)
+        Self::build(library, stacks, 0, SEMANTIC_U32_FIELD_COUNT)
     }
 
     /// Every font has `pages` resources of its own, which its glyphs take turns to read, and the
-    /// fonts take turns at two programs. With none, all glyphs read one resource.
+    /// fonts take turns at two programs. With none, all glyphs read one resource. The programs
+    /// also read the glyph's index in its layout.
     pub fn with_pages(
         library: &FontLibrary,
         stacks: &[&[&str]],
         pages: u32,
+    ) -> Result<Self, String> {
+        let fields = crate::engine::frame::SEMANTIC_U32_GLYPH_INDEX + 1;
+        Self::build(library, stacks, pages, fields)
+    }
+
+    fn build(
+        library: &FontLibrary,
+        stacks: &[&[&str]],
+        pages: u32,
+        u32_fields: u8,
     ) -> Result<Self, String> {
         let mut registry = ShaperRegistry::default();
         registry.initialize().map_err(status)?;
         let mut engine = TextEngine::default();
         engine.initialize().map_err(debug)?;
         engine
-            .register_codec(CODEC_HANDLE, codec(every_field_descriptor(), pages)?)
+            .register_codec(
+                CODEC_HANDLE,
+                codec(every_field_descriptor(u32_fields), pages)?,
+            )
             .map_err(debug)?;
         #[cfg(feature = "flat")]
         engine
@@ -686,6 +700,72 @@ impl HostBuffers {
         Ok(drawn)
     }
 
+    /// Applies what a flat paragraph publishes, after a trip through its encoding's checks.
+    #[cfg(feature = "flat")]
+    pub fn receive(
+        &mut self,
+        publisher: &crate::engine::flat::FlatPublisher,
+    ) -> Result<(), String> {
+        let plan = publisher.plan(FLAT_CODEC_HANDLE);
+        let layout = publication_layout(plan, &[]).map_err(status)?;
+        let mut encoded = vec![0; layout.byte_length as usize];
+        crate::engine::render_plan_wire::encode_publication(plan, &[], layout, &mut encoded)
+            .map_err(status)?;
+        let before = self.objects();
+        self.apply(plan, publisher.publishes_bindings())?;
+        if publisher.is_checkpoint() {
+            // A renderer lets go of what a buffer replaces, as the message that said so may be lost.
+            for buffer in plan.buffers.iter().chain(plan.session_buffers) {
+                self.buffers.retain(|(id, generation), _| {
+                    *id != buffer.id || *generation == buffer.generation
+                });
+            }
+        }
+        let same = before == self.objects() && !publisher.is_checkpoint();
+        if plan.retained_host_topology != same {
+            return Err(format!("draw objects stay: {same}, published otherwise"));
+        }
+        Ok(())
+    }
+
+    /// All that the objects a renderer draws with are made of.
+    #[cfg(feature = "flat")]
+    fn objects(&self) -> impl PartialEq + use<> {
+        let buffers = self.bindings.iter();
+        let buffers: Vec<_> = buffers.map(|own| (own.id, own.generation)).collect();
+        let draws = self.draws.iter().zip(&self.primitives).map(|(draw, span)| {
+            let draw = DrawRecord { id: 0, ..*draw };
+            let span = PrimitiveRecord {
+                id: 0,
+                inline_start: 0.0,
+                block_start: 0.0,
+                inline_extent: 0.0,
+                block_extent: 0.0,
+                ..*span
+            };
+            (draw, span)
+        });
+        // The placement table is not among the bindings.
+        let shared = self.buffers.keys().copied();
+        let placements = crate::engine::render_plan::SESSION_PLACEMENT_BUFFER_ID;
+        let shared = shared.filter(|(id, _)| *id == placements);
+        (
+            buffers,
+            draws.collect::<Vec<_>>(),
+            shared.collect::<Vec<_>>(),
+        )
+    }
+
+    /// How many buffers the renderer holds, those of replaced generations too.
+    pub fn buffer_count(&self) -> usize {
+        self.buffers.len()
+    }
+
+    /// The buffers the draws read, as last bound.
+    pub fn bindings(&self) -> &[BufferRecord] {
+        &self.bindings
+    }
+
     fn apply(&mut self, plan: RenderPlanView<'_>, replace_bindings: bool) -> Result<(), String> {
         if replace_bindings {
             self.bindings = plan.buffers.to_vec();
@@ -830,7 +910,7 @@ fn codec(mut descriptor: CodecDescriptor, pages: u32) -> Result<ValidatedCodec, 
 
 /// A codec whose one program declares every semantic field as an input, so the gather
 /// materializes every column the engine can project and the oracle can capture all of them.
-fn every_field_descriptor() -> CodecDescriptor {
+fn every_field_descriptor(u32_fields: u8) -> CodecDescriptor {
     let capability_set = |id| CapabilitySet {
         id: CapabilitySetId(id),
         flags: CAP_ORDERED_DIRECT,
@@ -858,9 +938,9 @@ fn every_field_descriptor() -> CodecDescriptor {
             storage_key_mask: storage_key,
             draw_key_mask: storage_key | BATCH_ORDER | BATCH_TRANSFORM,
             f32_input_count: SEMANTIC_F32_FIELD_COUNT,
-            u32_input_count: SEMANTIC_U32_FIELD_COUNT,
+            u32_input_count: u32_fields,
             inputs: (0..SEMANTIC_F32_FIELD_COUNT)
-                .chain(0..SEMANTIC_U32_FIELD_COUNT)
+                .chain(0..u32_fields)
                 .map(InputSource::semantic)
                 .collect(),
             capabilities: ProgramCapabilities::default(),
@@ -890,16 +970,22 @@ fn every_field_descriptor() -> CodecDescriptor {
 const FLAT_CODEC_HANDLE: u32 = CODEC_HANDLE + 1;
 
 /// A codec that stores what the flat paragraph is compared by: the first sixteen float fields,
-/// four to a buffer, then the placement slot and the stable glyph id.
+/// four to a buffer, then the placement slot, the stable glyph id, and what else tells glyphs
+/// apart, four to a buffer.
 #[cfg(feature = "flat")]
 fn stored_field_descriptor() -> CodecDescriptor {
-    let mut descriptor = every_field_descriptor();
+    let mut descriptor = every_field_descriptor(SEMANTIC_U32_FIELD_COUNT);
     let program = &mut descriptor.programs[0];
     let identities = [
         crate::engine::frame::SEMANTIC_U32_PLACEMENT_SLOT,
         crate::engine::frame::SEMANTIC_U32_STABLE_GLYPH_ID,
+        crate::engine::frame::SEMANTIC_U32_CLUSTER_ID,
+        crate::engine::frame::SEMANTIC_U32_GLYPH_INDEX,
+        crate::engine::frame::SEMANTIC_U32_TRANSFORM_INDEX,
+        crate::engine::frame::SEMANTIC_U32_REGION_ID,
     ];
-    (program.f32_input_count, program.u32_input_count) = (16, 2);
+    program.draw_key_mask |= crate::engine::codec::BATCH_MATERIAL;
+    (program.f32_input_count, program.u32_input_count) = (16, 6);
     program.inputs = (0..16)
         .chain(identities)
         .map(InputSource::semantic)
@@ -908,6 +994,13 @@ fn stored_field_descriptor() -> CodecDescriptor {
     program.buffers = (1..=4)
         .map(|id| BufferSchema::packed(BufferId(id), ScalarType::F32, 4, usage, 1))
         .chain((5..=6).map(|id| BufferSchema::packed(BufferId(id), ScalarType::U32, 1, usage, 1)))
+        .chain([BufferSchema::packed(
+            BufferId(7),
+            ScalarType::U32,
+            4,
+            usage,
+            1,
+        )])
         .collect();
     program.operations = (0..16_u8)
         .flat_map(|field| {
@@ -923,7 +1016,12 @@ fn stored_field_descriptor() -> CodecDescriptor {
                 },
             ]
         })
-        .chain((0..2_u8).flat_map(|field| {
+        .chain((0..6_u8).flat_map(|field| {
+            let (buffer, lane) = if field < 2 {
+                (5 + u16::from(field), 0)
+            } else {
+                (7, field - 2)
+            };
             [
                 Operation::LoadU32 {
                     target: 16 + field,
@@ -931,14 +1029,14 @@ fn stored_field_descriptor() -> CodecDescriptor {
                 },
                 Operation::StoreU32 {
                     source: 16 + field,
-                    buffer: BufferId(u16::from(field) + 5),
-                    lane: 0,
+                    buffer: BufferId(buffer),
+                    lane,
                 },
             ]
         }))
         .collect();
     for set in &mut descriptor.capability_sets {
-        set.max_buffers_per_draw = 6;
+        set.max_buffers_per_draw = 7;
     }
     descriptor
 }

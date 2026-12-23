@@ -41,15 +41,22 @@ use crate::{
     unicode::ScriptItem,
 };
 
+mod draws;
 mod fonts;
 mod islands;
 mod levels;
 mod names;
+mod publisher;
+mod stand_in;
 mod styles;
+pub use draws::FlatDraw;
 use fonts::{Fonts, Run, font_at, stretch_end, stretch_of, stretch_start};
 use islands::{Edges, Islands, Lanes, Pricing};
 use levels::{Levels, VisualRun};
 use names::{Kept, Names};
+pub use publisher::FlatPublisher;
+#[cfg_attr(not(target_arch = "wasm32"), expect(unused_imports))]
+pub(crate) use stand_in::StandIn;
 pub use styles::FlatStyles;
 use styles::{Restyle, Styles, join};
 
@@ -64,8 +71,6 @@ const RECORD_BATCH: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unsupported {
-    /// A semantic `u32` field that flat does not hold.
-    Field(u8),
     ClusterOrder,
 }
 
@@ -177,18 +182,14 @@ struct Segment {
     resource: u32,
 }
 
+const NO_INK: [f32; 4] = [
+    f32::INFINITY,
+    f32::INFINITY,
+    f32::NEG_INFINITY,
+    f32::NEG_INFINITY,
+];
 const NO_RESOURCE: u32 = MISSING_RESOURCE_INDEX;
 const SEVERAL: u32 = NO_RESOURCE - 1;
-
-/// Records one after another that one draw call can draw. Rows no record uses may lie between.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FlatDraw {
-    pub technique: u32,
-    pub program_variant: u16,
-    pub resource: FontResource,
-    pub record_start: u32,
-    pub record_count: u32,
-}
 
 /// The instance buffers of one codec program. Every table has the rows of the paragraph's
 /// records, and in the rows of the ones another program draws it is zero.
@@ -198,6 +199,8 @@ pub struct FlatTable {
     pub program_variant: u16,
     /// Bytes of one row of each buffer.
     pub strides: Vec<usize>,
+    /// The fewest rows a buffer has.
+    least: usize,
     pub buffers: Vec<Vec<u8>>,
 }
 
@@ -297,13 +300,25 @@ impl Dirty {
     }
 }
 
-/// What the last call wrote and a renderer has to read again.
+/// What was written since `clear_dirty`, and a renderer has to read again.
 #[derive(Clone, Debug, Default)]
 pub struct FlatDirty {
     /// Records of every instance buffer.
     pub records: Dirty,
     /// Rows of the placement lane.
     pub placements: Dirty,
+}
+
+/// What the host says of a paragraph beyond its text and styles, the same for all of its glyphs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FlatOwner {
+    /// What a draw names if the program draws transforms apart.
+    pub paragraph_id: u32,
+    /// What a record names.
+    pub transform_index: u32,
+    pub region_id: u32,
+    pub flow_thread_id: u32,
+    pub clip_id: u32,
 }
 
 /// Sizes of the work the last call did, for the measurement.
@@ -368,6 +383,12 @@ pub struct FlatParagraph {
     live_records: u32,
     /// One per program the text's fonts have needed.
     tables: Vec<FlatTable>,
+    draws: Vec<FlatDraw>,
+    /// The ink of each slot's segment from its origin: where it starts and ends on each axis.
+    boxes: Vec<[f32; 4]>,
+    /// How many glyphs are laid out before each slot's segment, if a program publishes that.
+    glyph_bases: Vec<u32>,
+    owner: FlatOwner,
 
     dirty: FlatDirty,
     work: FlatWork,
@@ -387,6 +408,7 @@ pub struct FlatParagraph {
     /// The levels of the line being placed, when it is not plain left-to-right text.
     visual: Vec<VisualRun>,
     drawn_up: Vec<(Segment, [f32; 2])>,
+    fresh_draws: Vec<FlatDraw>,
     columns_f32: Vec<Vec<f32>>,
     columns_u32: Vec<Vec<u32>>,
 }
@@ -494,6 +516,11 @@ impl FlatParagraph {
     pub fn dirty(&self) -> &FlatDirty {
         &self.dirty
     }
+    /// Says that a renderer has read what was written so far.
+    pub fn clear_dirty(&mut self) {
+        self.dirty.records.0.clear();
+        self.dirty.placements.0.clear();
+    }
     pub fn work(&self) -> FlatWork {
         self.work
     }
@@ -513,6 +540,10 @@ impl FlatParagraph {
     }
     pub fn placements(&self) -> &[[f32; 2]] {
         &self.placements
+    }
+    /// One per placement if a program publishes the glyph's index, and none otherwise.
+    pub fn glyph_bases(&self) -> &[u32] {
+        &self.glyph_bases
     }
     pub fn tables(&self) -> &[FlatTable] {
         &self.tables
@@ -550,10 +581,12 @@ impl FlatParagraph {
         styles: Option<FlatStyles>,
     ) -> Flat<()> {
         self.work = FlatWork::default();
-        self.dirty = FlatDirty::default();
         self.names.set_aside(&self.bounds)?;
         self.kept.compare(0, &self.text, text)?;
+        // The new draws take the ids of the ones like them.
+        let draws = core::mem::take(&mut self.draws);
         self.clear();
+        self.draws = draws;
         if let Some(styles) = &styles {
             self.levels.direction = styles.direction();
         }
@@ -584,6 +617,9 @@ impl FlatParagraph {
         self.free_slots.clear();
         self.islands.clear();
         self.placements.clear();
+        self.boxes.clear();
+        self.glyph_bases.clear();
+        self.draws.clear();
         self.erase(0..self.record_capacity());
         self.record_end = 0;
         self.live_records = 0;
@@ -639,13 +675,32 @@ impl FlatParagraph {
             return self.set(context, &text, styles);
         }
         self.work = FlatWork::default();
-        self.dirty = FlatDirty::default();
         if removed == 0 && inserted.is_empty() && styles.is_none() {
             return Ok(());
         }
         self.kept
             .compare(start, &self.text[start..start + removed], inserted)?;
         let result = self.edit(context, start, removed, inserted, styles);
+        self.settle(result)
+    }
+
+    /// Says who draws the paragraph, which every record can hold.
+    pub fn set_owner(&mut self, context: &FlatContext<'_>, owner: FlatOwner) -> Flat<()> {
+        if !self.valid {
+            self.owner = owner;
+            return Err(EngineError::InvalidRequest.into());
+        }
+        if core::mem::replace(&mut self.owner, owner) == owner {
+            return Ok(());
+        }
+        self.valid = false;
+        let segments = 0..self.segments.len();
+        let result = if segments.is_empty() {
+            Ok(())
+        } else {
+            self.encode(context, segments)
+        };
+        self.valid = result.is_ok();
         self.settle(result)
     }
 
@@ -667,7 +722,6 @@ impl FlatParagraph {
             return Err(EngineError::InvalidRequest.into());
         }
         self.work = FlatWork::default();
-        self.dirty = FlatDirty::default();
         if core::mem::replace(&mut self.width_units, width_units) == width_units {
             return Ok(());
         }
@@ -906,7 +960,7 @@ impl FlatParagraph {
         if written < segments.end {
             self.encode(context, written..segments.end)?;
         }
-        Ok(())
+        self.redraw(context, segments)
     }
 
     /// Text, scripts, shaping and the cluster lanes for one edit.
@@ -1977,7 +2031,9 @@ impl FlatParagraph {
                     Some(slot) => slot,
                     None => {
                         grow(&mut self.placements, 1)?;
+                        grow(&mut self.boxes, 1)?;
                         self.placements.push([f32::NAN; 2]);
+                        self.boxes.push(NO_INK);
                         self.placements.len() as u32 - 1
                     }
                 };
@@ -2145,6 +2201,25 @@ impl FlatParagraph {
         Ok(())
     }
 
+    /// Counts the glyphs laid out before each segment, if a program publishes that.
+    fn count_glyphs(&mut self, context: &FlatContext<'_>) -> Flat<()> {
+        if !context.codec.reads_layout_index() {
+            return Ok(());
+        }
+        let missing = self.placements.len().saturating_sub(self.glyph_bases.len());
+        grow(&mut self.glyph_bases, missing)?;
+        self.glyph_bases.resize(self.placements.len(), u32::MAX);
+        let mut before = 0;
+        for segment in &self.segments {
+            let base = &mut self.glyph_bases[segment.slot as usize];
+            if core::mem::replace(base, before) != before {
+                self.dirty.placements.mark(segment.slot..segment.slot + 1);
+            }
+            before += segment.glyph_count;
+        }
+        Ok(())
+    }
+
     /// Zeros records nothing draws any more.
     fn erase(&mut self, records: Range<u32>) {
         if records.is_empty() {
@@ -2175,7 +2250,8 @@ impl FlatParagraph {
             }
             range = 0..all;
         }
-        let mut at = range.start;
+        let first = range.start;
+        let mut at = first;
         while at < range.end {
             if self.segments[at].record_start != UNWRITTEN {
                 at += 1;
@@ -2186,7 +2262,8 @@ impl FlatParagraph {
             at = stop;
         }
         self.record_end = end(&self.segments);
-        Ok(())
+        self.redraw(context, first..at)?;
+        self.count_glyphs(context)
     }
 
     /// Takes a segment's records away for them to be written elsewhere.
@@ -2263,7 +2340,7 @@ impl FlatParagraph {
         let mut near = 0;
         let mut encoder = Encoder::new(
             context,
-            &styles.style,
+            (&styles.style, self.owner),
             self.fonts.get(font),
             end,
             &mut self.tables,
@@ -2293,6 +2370,7 @@ impl FlatParagraph {
                 0
             };
             let (mut root, mut pen) = (0.0, 0.0);
+            let mut ink = NO_INK;
             // The cluster that owns the segment's first glyph is the last to start there.
             let mut cluster = match segment.drawn().next() {
                 Some(first) if !island => {
@@ -2302,7 +2380,7 @@ impl FlatParagraph {
                 }
                 _ => 0,
             };
-            for glyph in segment.drawn() {
+            for (index, glyph) in segment.drawn().enumerate() {
                 if island {
                     pen = self.islands.pens[glyph];
                 } else if reversed {
@@ -2345,94 +2423,23 @@ impl FlatParagraph {
                         (cluster, glyph as u32 - self.glyph_starts[cluster])
                     };
                     let name = self.names.of(owner, place, context.next_id)?;
-                    encoder.push(id, name, segment.slot, row)?;
+                    let names = [
+                        name,
+                        self.names.of_cluster(owner),
+                        index as u32,
+                        segment.slot,
+                    ];
+                    ink[0] = ink[0].min(row[0]);
+                    ink[1] = ink[1].min(row[1]);
+                    ink[2] = ink[2].max(row[0] + row[2]);
+                    ink[3] = ink[3].max(row[1] + row[3]);
+                    encoder.push(id, names, row)?;
                 }
                 pen += f64::from(shape.x_advances[glyph]).abs() * scale;
             }
+            self.boxes[segment.slot as usize] = ink;
         }
         encoder.flush()
-    }
-
-    /// The draw calls of the paragraph, in drawing order.
-    pub fn draws(&self, context: &FlatContext<'_>) -> Flat<Vec<FlatDraw>> {
-        let mut draws: Vec<FlatDraw> = Vec::new();
-        let mut last = None;
-        let mut near = 0;
-        for segment in &self.segments {
-            if segment.record_count == 0 {
-                continue;
-            }
-            let font = self.fonts.get(segment.font);
-            let binding = &find_font_binding(context.bindings, font.binding)?.binding;
-            let mut push = |resource: u32, records: Range<u32>| -> Flat<()> {
-                let draw = draws.last_mut();
-                if last == Some((segment.font, resource))
-                    && let Some(draw) = draw
-                {
-                    draw.record_count = records.end - draw.record_start;
-                    return Ok(());
-                }
-                last = Some((segment.font, resource));
-                let next = FlatDraw {
-                    technique: binding.technique().0,
-                    program_variant: binding.program_variant(),
-                    resource: *binding
-                        .resources()
-                        .get(resource as usize)
-                        .ok_or(EngineError::InvalidRequest)?,
-                    record_start: records.start,
-                    record_count: records.end - records.start,
-                };
-                // Two fonts can read one resource.
-                match draw {
-                    Some(draw)
-                        if (draw.technique, draw.program_variant, draw.resource)
-                            == (next.technique, next.program_variant, next.resource) =>
-                    {
-                        draw.record_count = records.end - draw.record_start;
-                    }
-                    _ => {
-                        grow(&mut draws, 1)?;
-                        draws.push(next);
-                    }
-                }
-                Ok(())
-            };
-            if segment.resource != SEVERAL {
-                push(segment.resource, segment.record_start..segment.record_end())?;
-                continue;
-            }
-            let island = segment.is_island();
-            let shape = if island {
-                &self.islands.shape
-            } else {
-                &self.shape
-            };
-            let moved = if island {
-                self.islands
-                    .text_moved(segment.first_glyph(), &self.bounds, &mut near)
-            } else {
-                0
-            };
-            let mut record = segment.record_start;
-            let mut styles = None;
-            for glyph in segment.drawn() {
-                let text = shape.clusters[glyph].wrapping_add(moved);
-                let style = self.styles.at(text);
-                let ink = match &styles {
-                    Some((start, ink)) if *start == style.text_start => ink,
-                    _ => {
-                        let ink = Drawable::new(&style.style, context, font)?;
-                        &styles.insert((style.text_start, ink)).1
-                    }
-                };
-                if let Some(resource) = ink.resource(shape.glyph_ids[glyph]) {
-                    push(resource, record..record + 1)?;
-                    record += 1;
-                }
-            }
-        }
-        Ok(draws)
     }
 
     /// Every record drawn, in drawing order.
@@ -2502,8 +2509,8 @@ struct Rows {
     start: usize,
     length: usize,
     ids: [u16; RECORD_BATCH],
-    names: [u32; RECORD_BATCH],
-    slots: [u32; RECORD_BATCH],
+    /// The glyph's id, its cluster's, its place among its segment's glyphs, and its slot.
+    names: [[u32; RECORD_BATCH]; 4],
     lanes: [[f32; RECORD_BATCH]; 6],
 }
 
@@ -2513,20 +2520,40 @@ impl Default for Rows {
             start: 0,
             length: 0,
             ids: [0; RECORD_BATCH],
-            names: [0; RECORD_BATCH],
-            slots: [0; RECORD_BATCH],
+            names: [[0; RECORD_BATCH]; 4],
             lanes: [[0.0; RECORD_BATCH]; 6],
         }
     }
 }
 
+/// The fewest rows of a buffer: a power of two that a renderer can write whole.
+fn least_rows(context: &FlatContext<'_>) -> Flat<u32> {
+    let capability = context.codec.capability_set(context.capability_set);
+    let capability = capability.ok_or(EngineError::InvalidRequest)?;
+    Ok(capability
+        .update_alignment
+        .next_power_of_two()
+        .max(Dirty::PAGE))
+}
+
 impl FlatTable {
-    /// Makes room for records up to `end`.
+    fn program<'a>(&self, context: &'a FlatContext<'_>) -> Flat<&'a ProgramDescriptor> {
+        let technique = crate::engine::codec::TechniqueId(self.technique);
+        context
+            .codec
+            .program(context.capability_set, technique, self.program_variant)
+            .ok_or(EngineError::InvalidRequest.into())
+    }
+
+    /// Makes room for records up to `end`, twice as many as before or more, so that a renderer
+    /// seldom has to replace its buffers.
     fn reach(&mut self, end: usize) -> Flat<()> {
         for (bytes, stride) in self.buffers.iter_mut().zip(&self.strides) {
-            let missing = (end * stride).saturating_sub(bytes.len());
-            grow(bytes, missing)?;
-            bytes.resize(bytes.len() + missing, 0);
+            if end * stride > bytes.len() {
+                let rows = end.next_power_of_two().max(self.least);
+                grow(bytes, rows * stride - bytes.len())?;
+                bytes.resize(rows * stride, 0);
+            }
         }
         Ok(())
     }
@@ -2539,6 +2566,7 @@ struct Encoder<'a> {
     /// The program's own among `tables`.
     table: usize,
     style: &'a ResolvedStyle,
+    owner: FlatOwner,
     ink: Drawable<'a>,
     strike_base: usize,
     resource: usize,
@@ -2551,7 +2579,7 @@ struct Encoder<'a> {
 impl<'a> Encoder<'a> {
     fn new(
         context: &'a FlatContext<'a>,
-        style: &'a ResolvedStyle,
+        (style, owner): (&'a ResolvedStyle, FlatOwner),
         font: &fonts::Font,
         end: usize,
         tables: &'a mut Vec<FlatTable>,
@@ -2564,6 +2592,7 @@ impl<'a> Encoder<'a> {
             program,
             table: 0,
             style,
+            owner,
             ink: Drawable::new(style, context, font)?,
             strike_base: 0,
             resource: 0,
@@ -2607,6 +2636,7 @@ impl<'a> Encoder<'a> {
             let mut table = FlatTable {
                 technique: key.0,
                 program_variant: key.1,
+                least: least_rows(self.context)? as usize,
                 strides: program
                     .buffers
                     .iter()
@@ -2668,14 +2698,15 @@ impl<'a> Encoder<'a> {
         Ok(())
     }
 
-    fn push(&mut self, id: u16, name: u32, slot: u32, row: [f32; 6]) -> Flat<()> {
+    fn push(&mut self, id: u16, names: [u32; 4], row: [f32; 6]) -> Flat<()> {
         if self.rows.length == RECORD_BATCH {
             self.flush()?;
         }
         let at = self.rows.length;
         self.rows.ids[at] = id;
-        self.rows.names[at] = name;
-        self.rows.slots[at] = slot;
+        for (lane, name) in self.rows.names.iter_mut().zip(names) {
+            lane[at] = name;
+        }
         for (lane, value) in self.rows.lanes.iter_mut().zip(row) {
             lane[at] = value;
         }
@@ -2709,7 +2740,7 @@ impl<'a> Encoder<'a> {
                 binding,
                 self.strike_base,
                 self.resource,
-                self.style,
+                (self.style, self.owner),
                 &mut column[..length],
             )?;
         }
@@ -2835,7 +2866,7 @@ impl Rows {
         binding: &FontRenderBinding,
         strike_base: usize,
         resource: usize,
-        style: &ResolvedStyle,
+        (style, owner): (&ResolvedStyle, FlatOwner),
         out: &mut [u32],
     ) -> Flat<()> {
         let field = source.field;
@@ -2865,14 +2896,15 @@ impl Rows {
             SEMANTIC_U32_SHADOW_RGBA => {
                 out.fill(apply_opacity(style.shadow_rgba, style.opacity));
             }
-            SEMANTIC_U32_PLACEMENT_SLOT => out.copy_from_slice(&self.slots[..out.len()]),
-            SEMANTIC_U32_STABLE_GLYPH_ID => out.copy_from_slice(&self.names[..out.len()]),
-            // One paragraph under its root's own transform, in one region.
-            SEMANTIC_U32_TRANSFORM_INDEX | SEMANTIC_U32_REGION_ID | SEMANTIC_U32_FLOW_THREAD_ID => {
-                out.fill(0)
-            }
-            // A program that reads the layout index or the cluster has no value yet.
-            _ => return Err(FlatError::Unsupported(Unsupported::Field(field))),
+            SEMANTIC_U32_STABLE_GLYPH_ID => out.copy_from_slice(&self.names[0][..out.len()]),
+            SEMANTIC_U32_CLUSTER_ID => out.copy_from_slice(&self.names[1][..out.len()]),
+            // From its segment's first; the placement row holds how many come before that.
+            SEMANTIC_U32_GLYPH_INDEX => out.copy_from_slice(&self.names[2][..out.len()]),
+            SEMANTIC_U32_PLACEMENT_SLOT => out.copy_from_slice(&self.names[3][..out.len()]),
+            SEMANTIC_U32_TRANSFORM_INDEX => out.fill(owner.transform_index),
+            SEMANTIC_U32_REGION_ID => out.fill(owner.region_id),
+            SEMANTIC_U32_FLOW_THREAD_ID => out.fill(owner.flow_thread_id),
+            _ => return Err(EngineError::InvalidRequest.into()),
         }
         Ok(())
     }

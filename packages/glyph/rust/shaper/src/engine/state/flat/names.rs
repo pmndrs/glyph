@@ -22,7 +22,7 @@ pub(super) struct Names {
     all_left: bool,
 }
 
-fn mint(next: &Cell<u32>, count: u32) -> Flat<u32> {
+pub(super) fn mint(next: &Cell<u32>, count: u32) -> Flat<u32> {
     let first = next.get().max(1);
     next.set(
         first
@@ -106,6 +106,11 @@ impl Names {
         if !self.gained.is_empty() {
             self.gained.retain(|(of, _, _)| *of != first);
         }
+    }
+
+    /// The id of a cluster: the first it owns.
+    pub fn of_cluster(&self, cluster: usize) -> u32 {
+        self.first[cluster]
     }
 
     /// The id of the glyph at `place` in `cluster`.

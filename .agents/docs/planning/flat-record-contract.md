@@ -42,6 +42,8 @@ between them so that an edit can write in place. A **segment** is a word, or par
 1. **Position.** A record holds its offset from its segment's origin, and a placement slot. The placement lane holds
    one `f32x2` origin per slot. A drawn position is `placement[slot] + offset`. Moving a word writes one placement row
    and no record.
+   If a program reads the glyph's index, the lane is `f32x4`: the origin, how many glyphs come before the segment, and 0.
+   The glyph's index is that count plus the index in the record.
 2. **Empty rows.** A row no record uses is zero in every lane, `stableGlyphId` and `placementSlot` included. Stable ids
    start at 1, so `stableGlyphId == 0` says that a row is empty. An empty row's slot 0 is a real slot and means nothing.
 3. **Spans.** A draw names `recordIndex` and `recordCount`; the range may contain empty rows. `recordCount` is
