@@ -55,6 +55,10 @@ name = "program"
 required-features = ["oracle"]
 
 [[test]]
+name = "vertical"
+required-features = ["oracle"]
+
+[[test]]
 name = "allocation"
 required-features = ["oracle"]
 

@@ -1268,17 +1268,23 @@ impl<'a> Machine<'a> {
                 (base, until) = self.base;
             }
         }
-        let is_base = |i: &usize| {
-            let glyph = &run.glyphs[*i];
-            glyph.mask & self.mask != 0
-                && !program.has(MARKS as u32, glyph.class())
-                && !Self::is_optional(glyph, self.in_input)
-                && (kind == MARK_LIGATURE
-                    || glyph.props & MULTIPLIED == 0
-                    || !self.is_later_part(*i)
-                    || covered.binary_search(&(glyph.id & 0xFFFF)).is_ok())
-        };
-        base = (until.min(at)..at).rev().find(is_base).or(base);
+        for i in (until.min(at)..at).rev() {
+            let glyph = &run.glyphs[i];
+            if program.has(MARKS as u32, glyph.class()) || Self::is_optional(glyph, self.in_input) {
+                continue;
+            }
+            // One the operation is off for ends the search.
+            let is_on = glyph.mask & self.mask != 0;
+            if !is_on
+                || kind == MARK_LIGATURE
+                || glyph.props & MULTIPLIED == 0
+                || !self.is_later_part(i)
+                || covered.binary_search(&(glyph.id & 0xFFFF)).is_ok()
+            {
+                base = is_on.then_some(i);
+                break;
+            }
+        }
         self.base = (base, at);
         base
     }

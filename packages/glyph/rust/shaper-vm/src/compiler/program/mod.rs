@@ -1,11 +1,13 @@
 //! Lowers a compiled font to a shaping program: see `crate::program`.
 
 mod boxes;
+mod cover;
 mod facts;
 mod grammar;
 mod ir;
 mod kern;
 mod library;
+mod metrics;
 mod passes;
 mod scripts;
 mod steps;
@@ -15,8 +17,7 @@ use crate::format::*;
 use crate::program::wire::*;
 use ir::*;
 use passes::Passes;
-use read_fonts::types::GlyphId;
-use read_fonts::{FontRef, TableProvider};
+use read_fonts::FontRef;
 use scripts::{Script, Style};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -173,11 +174,6 @@ impl Lowering {
 
 /// Compiles one font face to a program.
 pub fn compile(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
-    // Boxes are written only where marks are placed by them.
-    let options = super::Options {
-        extents: true,
-        ..options
-    };
     let words = super::compile(font, options)?;
     lower_with(font, &words, Passes::read(font)?)
 }
@@ -446,12 +442,13 @@ fn lower_with(font: &FontRef, words: &[u16], mut passes: Passes) -> Result<Vec<u
     ]);
     out.all(classes.iter().map(|c| *c as u32));
     facts::write(font, &mut out)?;
-    metrics(font, ir, real as usize, &mut out);
     let places_marks = systems.setups.iter().any(|setup| {
         let asks = systems.styles[setup.style].asks();
         setup.how & !REWRITES == FROM_NOWHERE && asks & FALLS_BACK != 0
     });
-    extents(font, ir, places_marks, &mut out)?;
+    let flags = ir.w(H_FLAGS);
+    let places_marks = places_marks && (flags & F_KERN == 0 || flags & F_KERN_CROSS == 0);
+    metrics::write(font, ir, real as usize, places_marks, &mut out);
     charmap(ir, &mut out)?;
     out.num(low.sets.items.len() as u32);
     for set in &low.sets.items {
@@ -669,84 +666,6 @@ fn last_glyph(ir: Ir) -> Result<u16> {
         return refuse("glyph 65535 in a substitution or for a character");
     }
     Ok(last)
-}
-
-/// `real` glyphs are the font's own; others have no advance. A deleted glyph has the metrics after
-/// those of all others.
-fn metrics(font: &FontRef, ir: Ir, real: usize, out: &mut Out) {
-    let glyphs = ir.glyphs() as usize + 1;
-    let last = |at: usize, g: usize| ir.w(at + 1 + g.min(ir.w(at) as usize - 1)) as i32;
-    let at = ir.section(S_ADVANCES);
-    let half = ir.w(H_UPEM) as i32 / 2;
-    let advance = |g| match ir.w(at) {
-        _ if g >= real => 0,
-        0 => half,
-        _ => last(at, g),
-    };
-    out.deltas((0..glyphs).map(advance));
-    let at = ir.section(S_VERTICAL);
-    out.num((at != 0) as u32);
-    if at != 0 {
-        let signed = |at: usize| move |g: usize| last(at, g) as u16 as i16 as i32;
-        // Without vertical metrics all are as tall as a line.
-        let says = font.vmtx().is_ok();
-        let height = |g| match signed(at)(g) {
-            _ if says && g >= real => 0,
-            height => height,
-        };
-        out.deltas((0..glyphs).map(height));
-        out.deltas((0..glyphs).map(signed(at + 1 + ir.w(at) as usize)));
-    }
-}
-
-/// Glyph boxes, for a font that leaves placing marks to the shaper in some script.
-fn extents(font: &FontRef, ir: Ir, places_marks: bool, out: &mut Out) -> Result<()> {
-    let flags = ir.w(H_FLAGS);
-    if !places_marks || flags & F_KERN != 0 && flags & F_KERN_CROSS != 0 {
-        out.num(0);
-        return Ok(());
-    }
-    let at = ir.section(S_EXTENTS);
-    if at == 0 {
-        return refuse("a font without positioning, compiled without glyph boxes");
-    }
-    let bearings = font.hmtx().ok();
-    let outlines = font.loca(None).ok().zip(font.glyf().ok());
-    let drawn = boxes::postscript(font);
-    let bounds = |g: usize| -> [i32; 4] {
-        if let Some(drawn) = &drawn {
-            let found = drawn.get(g).copied().flatten();
-            return found.unwrap_or([i16::MAX as i32, 0, i16::MIN as i32, 0]);
-        }
-        if g >= ir.w(at) as usize {
-            return [i16::MAX as i32, 0, i16::MIN as i32, 0];
-        }
-        let [left, bottom, right, top] = std::array::from_fn(|i| ir.w(at + 1 + g * 4 + i) as i16);
-        let mut sides = [left, bottom, right, top].map(i32::from);
-        // An outline starts where the metrics say, not where its box does. What has none at all is
-        // nowhere, but one can be there and be empty.
-        let has_outline = sides != [0; 4]
-            || outlines.as_ref().is_some_and(|(loca, glyf)| {
-                matches!(loca.get_glyf(GlyphId::new(g as u32), glyf), Ok(Some(_)))
-            });
-        if has_outline && (left, right) != (i16::MAX, i16::MIN) {
-            let start = bearings
-                .as_ref()
-                .and_then(|h| h.side_bearing(GlyphId::new(g as u32)));
-            let start = start.map_or(sides[0].min(sides[2]), i32::from);
-            sides = [start, sides[1], start + sides[2] - sides[0], sides[3]];
-        }
-        sides
-    };
-    let boxes = || (0..ir.glyphs() as usize).map(bounds);
-    let exists = |b: &[i32; 4]| (b[0], b[2]) != (i16::MAX as i32, i16::MIN as i32);
-    out.num(ir.glyphs() as u32);
-    out.all(boxes().map(|b| exists(&b) as u32));
-    let sides: [fn([i32; 4]) -> i32; 4] = [|b| b[0], |b| b[3], |b| b[2] - b[0], |b| b[1] - b[3]];
-    for side in sides {
-        out.deltas(boxes().filter(exists).map(side));
-    }
-    Ok(())
 }
 
 /// Runs as first character, length and first glyph, then sequences of selector, character and glyph.
