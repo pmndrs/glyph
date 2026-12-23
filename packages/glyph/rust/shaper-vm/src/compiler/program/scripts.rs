@@ -63,7 +63,7 @@ Mend"),
     (Kind::Universal, FORWARD, b"TibtMongSinhBuhdHanoTglgTagbLimbTaleBugiSyloBaliPhagChamKaliLepc\
 RjngSaurSundEgypJavaKthiMteiLanaTavtBatkBrahCakmPlrdShrdTakrDuplGranKhojSindMahjModiHmngSiddTirh\
 AhomMultBhksMarcNewaGonmSoyoZanbDogrGongMakaMedfNandHmnpWchoDiakKitsCpmnTnsaTotoVithKawiNagmGukh\
-KraiOnaoSunuTodrTutgBerfTayoTols"),
+KraiOnaoSunuTodrTutgBerfTayoTolsJurcPcunSeal"),
     (Kind::Universal, BACKWARD, b"KharNkooMandManiPhlpAdlmRohgSogoSogdElymChrsYeziOugrGaraSidt"),
     (Kind::Universal, EITHER, b"Tfng"),
 ];
