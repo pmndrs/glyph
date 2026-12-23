@@ -353,17 +353,27 @@ impl Islands {
         Ok(edges)
     }
 
-    /// Runs the pen through an island's glyphs. HarfRust can start a cluster inside a grapheme;
-    /// its glyphs are the grapheme's.
     fn place(&mut self, lanes: Lanes<'_>, island: usize) -> Flat<()> {
-        let island = &mut self.islands[island];
-        if core::mem::replace(&mut island.placed, true) {
+        if core::mem::replace(&mut self.islands[island].placed, true) {
             return Ok(());
         }
         let total = self.shape.glyph_ids.len();
         let missing = total.saturating_sub(self.pens.len());
         grow(&mut self.pens, missing)?;
         self.pens.resize(total, 0.0);
+        self.walk(lanes, island, |_, _, _| Ok(()))
+    }
+
+    /// Runs the pen through an island's glyphs. Tells `each` cluster, how many glyphs are its own
+    /// and the pen before and after it, from the island's start. HarfRust can start a cluster
+    /// inside a grapheme; its glyphs are the grapheme's.
+    pub fn walk(
+        &mut self,
+        lanes: Lanes<'_>,
+        island: usize,
+        mut each: impl FnMut(usize, u32, (f64, f64)) -> Flat<()>,
+    ) -> Flat<()> {
+        let island = &mut self.islands[island];
         let moved = lanes.bounds[island.start as usize].wrapping_sub(island.text_start);
         let run = lanes
             .run_of(island.start as usize)
@@ -372,7 +382,7 @@ impl Islands {
         let mut glyph = island.glyph_start as usize;
         let mut pen = 0.0;
         for cluster in island.start as usize..island.end as usize {
-            let first = glyph;
+            let (first, start) = (glyph, pen);
             while glyph < island.glyph_end as usize
                 && self.shape.clusters[glyph].wrapping_add(moved) < lanes.bounds[cluster + 1]
             {
@@ -383,12 +393,13 @@ impl Islands {
             if glyph == first {
                 // A ligature's later component still advances by its spacing.
                 pen += lanes.advances[cluster];
-                continue;
+            } else {
+                pen += f64::from(style.letter_spacing);
+                if lanes.flags[cluster] & CLUSTER_SPACE != 0 {
+                    pen += f64::from(style.word_spacing);
+                }
             }
-            pen += f64::from(style.letter_spacing);
-            if lanes.flags[cluster] & CLUSTER_SPACE != 0 {
-                pen += f64::from(style.word_spacing);
-            }
+            each(cluster, (glyph - first) as u32, (start, pen))?;
         }
         island.extent = pen;
         Ok(())

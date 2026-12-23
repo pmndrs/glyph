@@ -1,4 +1,4 @@
-import type { Font, RasterFormatMetadata } from '@pmndrs/glyph';
+import { createFontStack, span, txt, type FontSelection, type RasterFormatMetadata } from '@pmndrs/glyph';
 import { defineTextMaterial, type ThreeRoot } from '@pmndrs/glyph/three';
 import * as TSL from 'three/tsl';
 import * as THREE from 'three/webgpu';
@@ -46,6 +46,8 @@ type Change = Partial<Pick<Parameters<ThreeRoot['createText']>[0], 'text' | 'sty
 interface Scene {
   readonly name: string;
   readonly font: BenchmarkFontFixture;
+  /** The font for the characters that `font` lacks. */
+  readonly fallback?: BenchmarkFontFixture;
   readonly text: string;
   readonly changes: readonly Change[];
 }
@@ -54,6 +56,13 @@ const WIDTH = 512;
 const HEIGHT = 320;
 const SIZE = 24;
 const LATIN = 'Affluent office Wavy glyphs flow over several lines, and wrap where they must. ';
+const MIXED = 'Lines run under 春は東の空に and over 光を運ぶ text. ';
+const PLAIN = { fontSize: SIZE, color: '#ffffff' };
+const linked = span({ decoration: { underline: true }, color: '#30c060' });
+const struck = span({
+  fontSize: 34,
+  decoration: { lineThrough: true, underline: true, color: '#ff3030' },
+});
 const SCENES: readonly Scene[] = [
   {
     name: 'latin',
@@ -75,6 +84,31 @@ const SCENES: readonly Scene[] = [
   edits('arabic', 'amiri', 'السلام عليكم ورحمة الله وبركاته ', 'سلام '),
   edits('devanagari', 'noto-sans-devanagari', 'नमस्ते दुनिया क्षेत्र हिन्दी ', 'की '),
   edits('cjk', 'noto-sans-cjk-showcase', '春は東の空に光を運ぶ。', '光'),
+  {
+    name: 'decorated',
+    font: 'inter',
+    fallback: 'noto-sans-cjk-showcase',
+    text: MIXED,
+    changes: [
+      { style: { ...PLAIN, decoration: { underline: true } } },
+      { text: `x${MIXED}` },
+      { style: { ...PLAIN, decoration: { underline: true, overline: true, lineThrough: true, color: '#ff3030' } } },
+      { text: MIXED.repeat(3) },
+      {
+        style: {
+          ...PLAIN,
+          decoration: { underline: true, color: '#ffb00080', thickness: 5, offset: 4 },
+        },
+      },
+      { constraints: { width: { mode: 'exact', size: 260 } } },
+      { style: PLAIN },
+      {
+        text: txt`Some ${linked`words 光を`} and ${struck`larger`} ones, ${linked`光`}${struck`を`} on ${linked`two lines or more`}`,
+      },
+      { text: txt`Some ${linked`words`} and ${struck`larger ones, 光を`} on ${linked`two`}` },
+      { text: MIXED },
+    ],
+  },
 ];
 const query = new URLSearchParams(location.search);
 const backing = captureEngine();
@@ -145,7 +179,7 @@ async function prove(technique: BenchmarkFontAsset['technique'], forceWebGL: boo
 
   const draw = async (
     scene: Scene,
-    font: Font<RasterFormatMetadata>,
+    font: FontSelection<RasterFormatMetadata>,
     glyphInfo: boolean,
     flat: boolean,
   ): Promise<Uint8Array[]> => {
@@ -178,24 +212,24 @@ async function prove(technique: BenchmarkFontAsset['technique'], forceWebGL: boo
   const steps: FlatDrawStep[] = [];
   try {
     for (const scene of SCENES) {
-      const { loaded } = await loadBenchmarkFontAsset(
-        technique === 'bitmap'
-          ? {
-              technique,
-              fixture: scene.font,
-              delivery: 'baked',
-              bitmapDensity: 'live',
-            }
-          : { technique, fixture: scene.font, delivery: 'baked' },
-      );
+      const load = async (fixture: BenchmarkFontFixture) => {
+        const { loaded } = await loadBenchmarkFontAsset(
+          technique === 'bitmap'
+            ? { technique, fixture, delivery: 'baked', bitmapDensity: 'live' }
+            : { technique, fixture, delivery: 'baked' },
+        );
+        return loaded;
+      };
+      const loaded = await load(scene.font);
+      const font = scene.fallback === undefined ? loaded : createFontStack(loaded, await load(scene.fallback));
       for (const glyphInfo of [false, true]) {
         const place = `/${technique}/${String(forceWebGL)}/${scene.name}/${String(glyphInfo)}`;
-        const retained = reference === 'load' ? await keptFrames(place) : await draw(scene, loaded, glyphInfo, false);
+        const retained = reference === 'load' ? await keptFrames(place) : await draw(scene, font, glyphInfo, false);
         if (reference === 'save') {
           await keepFrames(place, retained);
           continue;
         }
-        const flat = await draw(scene, loaded, glyphInfo, true);
+        const flat = await draw(scene, font, glyphInfo, true);
         if (retained.length !== flat.length) throw new Error(`no kept frames for ${place}`);
         for (const [step, frame] of retained.entries()) {
           const blank = new Uint8Array(frame.length);

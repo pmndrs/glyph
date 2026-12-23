@@ -415,7 +415,7 @@ pub(crate) struct PositionedGlyphArena {
 
 /// Two resolved styles share one decoration line when every declared decoration field
 /// matches: the CSS decorating-box group.
-fn same_decoration_group(left: &ResolvedStyle, right: &ResolvedStyle) -> bool {
+pub(crate) fn same_decoration_group(left: &ResolvedStyle, right: &ResolvedStyle) -> bool {
     left.decoration_flags == right.decoration_flags
         && left.decoration_rgba == right.decoration_rgba
         && left.decoration_style == right.decoration_style

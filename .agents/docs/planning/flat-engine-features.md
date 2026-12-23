@@ -29,7 +29,7 @@ cold, in Latin, Arabic, Devanagari, CJK and mixed text.
 | Styles: size, line height, spacing, baseline shift, direction, language, features, paint, font stack | `seeded_styled_edits_equal_a_cold_layout`, `seeded_styled_fallback_edits_equal_a_cold_layout`: nested spans that come, go and change between edits                                                                                                                                               | done                                                                          |
 | Fallback fonts, several stacks, glyphs no font has                                                   | `seeded_fallback_edits_equal_a_cold_layout`: seven stacks over Latin, Arabic, Hebrew, Devanagari, Bengali, Thai, Hangul, Nastaliq, CJK and emoji                                                                                                                                                 | done                                                                          |
 | Multi-page atlases, several resources and codec programs                                             | same: each font has three resources its glyphs take turns to read, and the fonts take turns at two programs; draws are compared glyph by glyph                                                                                                                                                   | done; Three draws it, a CJK paragraph over several pages is still to be drawn |
-| Decorations                                                                                          |                                                                                                                                                                                                                                                                                                  | not started                                                                   |
+| Decorations                                                                                          | `seeded_styled_edits_equal_a_cold_layout`, `seeded_styled_fallback_edits_equal_a_cold_layout`: spans with any of the three lines, checked against the cold rows and in what a renderer holds; the picture check draws them in two fonts                                                          | done                                                                          |
 | Alignment and justification                                                                          |                                                                                                                                                                                                                                                                                                  | not started; start aligned only                                               |
 | Ellipsis and line limits                                                                             |                                                                                                                                                                                                                                                                                                  | not started                                                                   |
 | Columns and regions                                                                                  |                                                                                                                                                                                                                                                                                                  | not started; one column only                                                  |
@@ -63,7 +63,7 @@ the flat engine's own:
 | `style.fontSize`, `lineHeight`, `letterSpacing`, `wordSpacing`                                   | done                                          |
 | `style.language`, `direction`, `features`                                                        | done                                          |
 | `style.color`, `opacity`, `outline`, `shadow`                                                    | done                                          |
-| `style.decoration`: lines, colour, style, thickness, offset                                      | refused; written, not committed yet           |
+| `style.decoration`: lines, colour, style, thickness, offset                                      | done                                          |
 | `rasterPixelRatio`                                                                               | done                                          |
 | `layout.wrap`: `none`, `word`, `character`                                                       | done; changing it makes the paragraph anew    |
 | `layout.maxLines`                                                                                | refused                                       |
@@ -211,22 +211,23 @@ decomposed glyph, suspect that first.
   `left_to_right_words_end_at_the_right_edge` checks flat against positions written by hand from
   UAX 9 and the column width.
 
-  **This is a bug in the shipped library.** `origin/main` at `298181fad` shows it through
+  **`origin/main` has this bug, and 0.1.0 does not.** `origin/main` at `298181fad` shows it through
   `createText` and `Text.glyphs()`. The smallest text is `"A V\n"` in Source Serif 4 at 16 px, with
   `direction: 'rtl'`, `wrap: 'word'` and an exact width of 12: V is drawn at 1.216 and again at 12,
   outside the column. Without the newline it is drawn once, at 1.216. It needs a font whose
   kerning reaches across the space at the break: of 324 pairs of one-letter words, 68 fail in Source
-  Serif 4 and 102 in Fredoka. No text tried in Inter fails. Not reported anywhere yet.
+  Serif 4 and 102 in Fredoka. No text tried in Inter fails. The published
+  0.1.0 package drew all 864 cases tried in Source Serif 4 and Fredoka right.
 
 - **Text the retained engine refuses.** With tight lines and a baseline shift of about the line
   height, for example `"\n\n"` at 9 px with line height 0.6 and a shift of -5, its layout returns
-  `InvalidRequest`. Flat lays such text out. The check that refuses it has not been found. The public
+  `InvalidRequest`. Flat lays such text out. This stays as it is. The check that refuses it has not been found. The public
   TypeScript styles have no baseline shift, so no application can meet it today. The test counts and
   prints each case, and requires the same text without the shifts to be accepted.
 
 - **Which glyph of a right-to-left cluster has which id.** The retained engine counts a cluster's
   glyphs in visual order, so in Arabic a mark typed on a letter takes the letter's id and the letter
-  gets a new one. Flat counts in text order, and the letter keeps its id. In left-to-right text the
+  gets a new one. Flat counts in text order, and the letter keeps its id. This stays as it is. In left-to-right text the
   test compares glyph by glyph. Elsewhere it requires that flat keeps at least as many ids of each
   cluster, from the same clusters, and it leaves out clusters with glyphs that are not drawn.
 
@@ -249,6 +250,24 @@ decomposed glyph, suspect that first.
 
 ## Open before the gate
 
+- **Condition for the cuts:** with `wrap: 'character'` a grapheme of several clusters goes to the
+  next line whole when it does not fit. `"ककन्दी"` in Noto Sans Devanagari at 16 px and width 20 has
+  lines at 0, 1 and 2. The retained engine never breaks a line before such a grapheme, at any width: at
+  13 not even the first cluster of `न्दी` in `"ककन्दीक"` fits, and it stays. HarfBuzz calls the place
+  safe to break. 0.1.0 does the same. Test: `benches/bombadil/faults/character-wrap.test.mjs`.
+- **Condition for the queries:** `move()` rests at every stop `caret()` accepts where the shaper
+  joins a mark without a letter to its neighbour: `"a\t\u0301"` stop 2, `"\t\u064e"` stop 1 and
+  `"\u094d\u200dकि"` stop 2. The same holds for `"点\u200d👍"` stop 2, where a joiner
+  ends the letter's own grapheme. That one is missed after Han, Kana, Hangul, Thai, Devanagari and Bengali
+  letters, a lone mark and a private-use icon, and right after Latin, Greek, Cyrillic, Arabic and Hebrew
+  letters (one or two characters tried for each). The rule is in `flat-line-plan.md`. A conjunct still moves as one unit. Test:
+  `benches/bombadil/faults/invisible-caret.test.mjs`.
+- **Condition for the fonts of a stack:** the grapheme on each side of a joiner picks its own font.
+  `"文\u200d👍"`, `"क\u200d👍"` and `"ب\u200d👍"` draw the letter as the missing glyph on main, although a
+  font of the stack has it (glyphs 0,668 for 64,668), and so does `"文\u200d❤"`. `"文👍"`, `"文\u200d"`,
+  `"👍\u200d文"` and `"文\u200d字"` are right. UAX #29 has a boundary before the emoji, because GB11 needs a
+  pictograph before the joiner. The cause is not traced. Main keeps the fault as a known one. Test:
+  `benches/bombadil/faults/joiner-emoji-font.test.mjs`, four cases.
 - The Amiri width sweep takes 0.43 ms at 22,000 glyphs, and the retained engine reports 0.20. Find
   out whether that arm did the work (it reported no glyphs), then explain the difference.
 - The TypeScript suite on this branch.

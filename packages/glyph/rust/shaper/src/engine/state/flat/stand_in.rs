@@ -86,10 +86,6 @@ impl TextEngine {
             return Err(missing);
         };
         let styles = state.styles.committed();
-        let mut segments = styles.resolved.segments().iter();
-        if segments.any(|segment| segment.style.decoration_flags != 0) {
-            return Err(FlatError::Unsupported(Unsupported::Setting("decoration")));
-        }
         Ok(Source {
             text: &state.text.committed().units,
             styles: FlatStyles::new(&styles.arena, styles.resolved.segments()),

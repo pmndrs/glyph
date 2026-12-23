@@ -26,13 +26,17 @@ use pmndrs_glyph_shaper::engine::{
         fuzz::{nests, remap_spans},
         lanes::Capture,
         matrix::utf16,
-        model::{FIRST_STACK_HANDLE, Layout, Model, Paint, RootStyle, Span, SpanStyle, TextEdit},
+        model::{
+            Decoration, FIRST_STACK_HANDLE, Layout, Model, Paint, RootStyle, Span, SpanStyle,
+            TextEdit,
+        },
         rng::Rng,
         session::{HostBuffers, Route, Session},
     },
 };
 
 const FONT_SIZE: f32 = 24.0;
+const DECORATION_LINE_THROUGH: u32 = 4;
 const FOREGROUND: u32 = 0xff33_66cc;
 /// The cluster flag of a chunk whose prefix is negative: a cache of the retained engine.
 const CHUNK_NEGATIVE: u8 = 1 << 5;
@@ -501,11 +505,22 @@ fn styled(model: Model, spans: &[Span]) -> Model {
     }
 }
 
+/// Lines along the text: any of the three, some with a thickness or an offset of their own.
+fn decoration(rng: &mut Rng) -> Decoration {
+    Decoration {
+        flags: 1 + rng.below(7) as u32,
+        style: rng.below(3) as u8,
+        rgba: [0xff00_00ff, 0x80ff_0000][rng.below(2)],
+        thickness: [0.0, 0.0, 3.0][rng.below(3)],
+        offset: [0.0, 0.0, -2.5][rng.below(3)],
+    }
+}
+
 /// One property, or two, that a span sets.
 fn span_style(rng: &mut Rng, stacks: usize) -> SpanStyle {
     let mut style = SpanStyle::default();
     for _ in 0..1 + rng.below(2) {
-        match rng.below(if stacks == 1 { 11 } else { 14 }) {
+        match rng.below(if stacks == 1 { 13 } else { 16 }) {
             0 | 1 => style.font_size = Some([9.0, 13.0, 40.0][rng.below(3)]),
             2 => style.letter_spacing = Some([1.0, -0.5][rng.below(2)]),
             3 => style.word_spacing = Some([4.0, -1.0][rng.below(2)]),
@@ -519,14 +534,15 @@ fn span_style(rng: &mut Rng, stacks: usize) -> SpanStyle {
                 style.feature = Some((*tag, value));
             }
             9 => style.language = Some(["tr", "ur", "mr", "ja"][rng.below(4)]),
-            11.. => style.font_stack = Some(rng.below(stacks) as u32),
+            11 | 12 => style.paint.decoration = Some(decoration(rng)),
+            13.. => style.font_stack = Some(rng.below(stacks) as u32),
             _ => {
                 style.paint = Paint {
                     material: Some(1 + rng.below(2) as u32),
                     opacity: Some(0.4),
                     outline: Some((0xff00_ff00, 1.5)),
                     shadow: Some((0x8000_0000, 1.0, 2.0)),
-                    ..Paint::default()
+                    ..style.paint
                 }
             }
         }
@@ -566,6 +582,55 @@ fn change_spans(
         spans.push(span);
         format!("add {span:?}")
     })
+}
+
+/// The rectangles under, over and through the text.
+fn compare_decorations(flat: &FlatParagraph, cold: &Capture) -> Result<(), String> {
+    let lane = |name: &str| cold.u32_rows(&format!("positioned.decoration.{name}"));
+    let [kinds, colors, materials] = ["flags", "color", "material_id"].map(lane);
+    let styles = u8_rows(cold, "positioned.decoration.style");
+    let [inline, width, block, height] = [
+        "inline_start",
+        "inline_extent",
+        "block_start",
+        "block_extent",
+    ]
+    .map(lane);
+    let [first, last, baseline] = ["glyph_start", "glyph_end", "baseline"]
+        .map(|name| cold.u32_rows(&format!("decorated.{name}")));
+    // The retained engine lists them line by line and sorts them where it draws them.
+    let mut order: Vec<usize> = (0..kinds.len()).collect();
+    order.sort_by_key(|at| kinds[*at] == DECORATION_LINE_THROUGH);
+    let rows = flat.decoration_rows();
+    if rows.len() != order.len() {
+        return Err(format!("{} decorations, cold {}", rows.len(), order.len()));
+    }
+    for (at, (row, cold)) in rows.iter().zip(order).enumerate() {
+        let index = |glyph: u32| (glyph as f32).to_bits();
+        let exact = [
+            (row.f32s[1], block[cold]),
+            (row.f32s[3], height[cold]),
+            (row.f32s[4], baseline[cold]),
+            (row.f32s[5], index(first[cold])),
+            (row.f32s[6], index(last[cold])),
+            (row.u32s[2], colors[cold]),
+            (row.u32s[3], kinds[cold] | u32::from(styles[cold]) << 8),
+            (row.material, materials[cold]),
+        ];
+        if let Some(field) = exact.iter().position(|(flat, cold)| flat != cold) {
+            return Err(format!(
+                "decoration {at} field {field}: {row:?}, {exact:x?}"
+            ));
+        }
+        // The pen of the retained engine sums the line in other steps.
+        for (flat, cold) in [(row.f32s[0], inline[cold]), (row.f32s[2], width[cold])] {
+            let (flat, cold) = (f32::from_bits(flat), f32::from_bits(cold));
+            if (flat - cold).abs() > flat.abs().max(cold.abs()) * f32::EPSILON {
+                return Err(format!("decoration {at}: {flat}, cold {cold}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether the draws read the resources and programs the retained engine's glyphs do.
@@ -643,6 +708,7 @@ fn same<T: PartialEq + std::fmt::Debug>(name: &str, flat: &[T], cold: &[T]) -> R
 }
 
 fn compare(flat: &FlatParagraph, cold: &Capture) -> Result<(), String> {
+    compare_decorations(flat, cold)?;
     if cold.lane("cluster.flags").is_some() {
         same(
             "starts",
@@ -1048,7 +1114,8 @@ impl Renderer {
         own: &mut Session,
         step: u64,
     ) -> Result<(), String> {
-        self.keeps_ids(flat.draws())?;
+        let [under, over] = flat.decoration_draws();
+        self.keeps_ids(flat.draws(), &[&under[..], over].concat())?;
         if step % 5 == 3 {
             return Ok(());
         }
@@ -1072,9 +1139,10 @@ impl Renderer {
 
     /// Whether the draws have ids of their own, and the ones an edit must keep. Looks after every
     /// edit: a draw that goes and comes back between two publications is another draw.
-    fn keeps_ids(&mut self, draws: &[FlatDraw]) -> Result<(), String> {
-        for (at, draw) in draws.iter().enumerate() {
-            if draws[..at].iter().any(|other| other.id == draw.id) {
+    fn keeps_ids(&mut self, draws: &[FlatDraw], lines: &[FlatDraw]) -> Result<(), String> {
+        let mut ids = BTreeSet::new();
+        for draw in draws.iter().chain(lines) {
+            if draw.id == 0 || !ids.insert(draw.id) {
                 return Err(format!("two draws are {}", draw.id));
             }
         }
@@ -1091,14 +1159,92 @@ impl Renderer {
     }
 }
 
+/// Whether the host draws the paragraph's decorations around its glyphs, from rows that hold them.
+fn holds_decorations(host: &HostBuffers, flat: &FlatParagraph) -> Result<(), String> {
+    let layers: Vec<u32> = host.draws().iter().map(|draw| draw.depth_key).collect();
+    if !layers.is_sorted() {
+        return Err(format!("layers {layers:?}"));
+    }
+    let rows = flat.decoration_rows();
+    let first: usize = flat.tables().iter().map(|table| table.buffers.len()).sum();
+    if let Some(table) = flat.decoration_table() {
+        for (at, row) in rows.iter().enumerate() {
+            let held = table
+                .buffers
+                .iter()
+                .flat_map(|buffer| &buffer[at * 16..][..16]);
+            let last = [0].iter().chain(&row.u32s);
+            let lanes = row
+                .f32s
+                .iter()
+                .chain(last)
+                .flat_map(|lane| lane.to_le_bytes());
+            if !held.copied().eq(lanes) {
+                return Err(format!("decoration {at} is stored otherwise"));
+            }
+        }
+    }
+    let mut next = 0;
+    for (layer, own) in [0, 2].into_iter().zip(flat.decoration_draws()) {
+        let sent = host.draws().iter().zip(host.primitives());
+        let sent: Vec<_> = sent.filter(|(draw, _)| draw.depth_key == layer).collect();
+        if sent.len() != own.len() {
+            return Err(format!("{} draws in layer {layer}", sent.len()));
+        }
+        for ((draw, primitive), own) in sent.into_iter().zip(own) {
+            let drawn = own.record_start..own.record_end();
+            if (own.record_start, own.id, own.material, 2, first as u32, 0)
+                != (
+                    next,
+                    draw.id,
+                    draw.material_id,
+                    primitive.kind,
+                    draw.buffer_start,
+                    draw.resource_count,
+                )
+                || (primitive.record_index, u32::from(primitive.record_count))
+                    != (own.record_start, own.record_count)
+            {
+                return Err(format!("another decoration draw than {own:?}"));
+            }
+            next = drawn.end;
+            let rows = &rows[drawn.start as usize..drawn.end as usize];
+            if rows.iter().any(|row| {
+                row.material != own.material || (row.u32s[3] & 0xff == 4) != (layer == 2)
+            }) {
+                return Err(format!("{own:?} holds something else"));
+            }
+            let bounds = [
+                (primitive.inline_start, primitive.inline_extent),
+                (primitive.block_start, primitive.block_extent),
+            ];
+            for (axis, (start, extent)) in bounds.into_iter().enumerate() {
+                let rounding = start.abs().max(extent) * f32::EPSILON;
+                if rows.iter().any(|row| {
+                    let [from, long] = [axis, axis + 2].map(|lane| f32::from_bits(row.f32s[lane]));
+                    from < start || from + long > start + extent + rounding
+                }) {
+                    return Err(format!("decoration bounds {bounds:?}"));
+                }
+            }
+        }
+    }
+    if next as usize != rows.len() {
+        return Err(format!("{next} of {} decorations drawn", rows.len()));
+    }
+    Ok(())
+}
+
 /// Whether `host` holds the paragraph's buffers and draws, and bounds that fit what is drawn.
 fn holds(host: &HostBuffers, flat: &FlatParagraph) -> Result<(), String> {
     let held: BTreeMap<u32, &[u8]> = host.iter().collect();
     let buffers: Vec<_> = flat
         .tables()
         .iter()
+        .chain(flat.decoration_table())
         .flat_map(|table| &table.buffers)
         .collect();
+    holds_decorations(host, flat)?;
     if flat.draws().is_empty() && host.draws().is_empty() {
         return Ok(());
     }
@@ -1136,7 +1282,8 @@ fn holds(host: &HostBuffers, flat: &FlatParagraph) -> Result<(), String> {
     if host.draws().len() != host.primitives().len() || host.draws().len() < flat.draws().len() {
         return Err(format!("{} draws", host.draws().len()));
     }
-    for (draw, primitive) in host.draws().iter().zip(host.primitives()) {
+    let glyphs = host.draws().iter().zip(host.primitives());
+    for (draw, primitive) in glyphs.filter(|(draw, _)| draw.depth_key == 1) {
         let rows =
             primitive.record_index..primitive.record_index + u32::from(primitive.record_count);
         let of = flat
@@ -1431,6 +1578,9 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
                         let set = set
                             .as_ref()
                             .map_err(|error| format!("set at once: {error:?}"))?;
+                        if flat.decoration_rows() != set.decoration_rows() {
+                            return Err("other decorations than of a cold set".into());
+                        }
                         let (edited, set) = (Drawn::of(&flat)?, Drawn::of(set)?);
                         let differs = |row: &usize| {
                             edited.rows.get(*row) != set.rows.get(*row)

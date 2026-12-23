@@ -41,6 +41,26 @@ use crate::{
     unicode::ScriptItem,
 };
 
+/// The paragraph lanes an island reads, borrowed beside the ones it does not.
+macro_rules! lanes {
+    ($paragraph:expr) => {
+        Lanes {
+            text: &$paragraph.text,
+            runs: &$paragraph.runs,
+            bounds: &$paragraph.bounds,
+            flags: &$paragraph.flags,
+            advances: &$paragraph.advances,
+            advance_units: &$paragraph.advance_units,
+            glyph_starts: &$paragraph.glyph_starts,
+            glyph_counts: &$paragraph.glyph_counts,
+            glyph_ids: &$paragraph.shape.glyph_ids,
+            styles: &$paragraph.styles,
+            fonts: &$paragraph.fonts,
+        }
+    };
+}
+
+mod decorations;
 mod draws;
 mod fonts;
 mod islands;
@@ -49,6 +69,8 @@ mod names;
 mod publisher;
 mod stand_in;
 mod styles;
+pub use decorations::DecorationRow;
+use decorations::{Decorations, Part};
 pub use draws::FlatDraw;
 use fonts::{Fonts, Run, font_at, stretch_end, stretch_of, stretch_start};
 use islands::{Edges, Islands, Lanes, Pricing};
@@ -155,6 +177,8 @@ pub struct FlatLine {
     /// The line's placement segments.
     segment_start: u32,
     segment_count: u32,
+    /// How many rectangles decorate it.
+    decorations: u32,
 }
 
 impl FlatLine {
@@ -309,6 +333,8 @@ pub struct FlatDirty {
     pub records: Dirty,
     /// Rows of the placement lane.
     pub placements: Dirty,
+    /// Rows of the decoration table.
+    pub decorations: Dirty,
 }
 
 /// What the host says of a paragraph beyond its text and styles, the same for all of its glyphs.
@@ -391,6 +417,7 @@ pub struct FlatParagraph {
     /// How many glyphs are laid out before each slot's segment, if a program publishes that.
     glyph_bases: Vec<u32>,
     owner: FlatOwner,
+    decorations: Decorations,
 
     dirty: FlatDirty,
     work: FlatWork,
@@ -464,25 +491,6 @@ fn is_hard_unit(unit: u16) -> bool {
     matches!(unit, 0x0a..=0x0d | 0x85 | 0x2028 | 0x2029)
 }
 
-/// The paragraph lanes an island reads, borrowed beside the ones it does not.
-macro_rules! lanes {
-    ($paragraph:expr) => {
-        Lanes {
-            text: &$paragraph.text,
-            runs: &$paragraph.runs,
-            bounds: &$paragraph.bounds,
-            flags: &$paragraph.flags,
-            advances: &$paragraph.advances,
-            advance_units: &$paragraph.advance_units,
-            glyph_starts: &$paragraph.glyph_starts,
-            glyph_counts: &$paragraph.glyph_counts,
-            glyph_ids: &$paragraph.shape.glyph_ids,
-            styles: &$paragraph.styles,
-            fonts: &$paragraph.fonts,
-        }
-    };
-}
-
 impl FlatParagraph {
     pub fn new(context: &mut FlatContext<'_>, config: FlatConfig) -> Flat<Self> {
         let mut style = ResolvedStyle::default();
@@ -522,6 +530,7 @@ impl FlatParagraph {
     pub fn clear_dirty(&mut self) {
         self.dirty.records.0.clear();
         self.dirty.placements.0.clear();
+        self.dirty.decorations.0.clear();
     }
     pub fn work(&self) -> FlatWork {
         self.work
@@ -535,10 +544,7 @@ impl FlatParagraph {
     }
     /// The records the instance buffers hold. The ones past `record_count` are zeros.
     pub fn record_capacity(&self) -> u32 {
-        let table = self.tables.first();
-        table.map_or(0, |table| {
-            (table.buffers[0].len() / table.strides[0]) as u32
-        })
+        self.tables.first().map_or(0, |table| table.rows() as u32)
     }
     pub fn placements(&self) -> &[[f32; 2]] {
         &self.placements
@@ -622,6 +628,7 @@ impl FlatParagraph {
         self.boxes.clear();
         self.glyph_bases.clear();
         self.draws.clear();
+        self.decorations.clear();
         self.erase(0..self.record_capacity());
         self.record_end = 0;
         self.live_records = 0;
@@ -697,11 +704,14 @@ impl FlatParagraph {
         }
         self.valid = false;
         let segments = 0..self.segments.len();
-        let result = if segments.is_empty() {
+        let mut result = if segments.is_empty() {
             Ok(())
         } else {
             self.encode(context, segments)
         };
+        if result.is_ok() {
+            result = self.write_decorations(context);
+        }
         self.valid = result.is_ok();
         self.settle(result)
     }
@@ -710,6 +720,7 @@ impl FlatParagraph {
     fn settle(&mut self, result: Flat<()>) -> Flat<()> {
         if result.is_err() && !self.valid {
             self.clear();
+            self.decorations.forget();
             self.names = Names::default();
         }
         result
@@ -739,6 +750,7 @@ impl FlatParagraph {
         self.stack_lines(0, lines)?;
         let placed = self.place(context, 0..lines, u32::MAX..u32::MAX)?;
         self.write_records(context, placed)?;
+        self.write_decorations(context)?;
         self.valid = true;
         Ok(())
     }
@@ -766,6 +778,7 @@ impl FlatParagraph {
             }
             if restyle.layout.is_empty() {
                 self.repaint(context, restyle.paint)?;
+                self.write_decorations(context)?;
                 self.valid = true;
                 return Ok(());
             }
@@ -808,6 +821,7 @@ impl FlatParagraph {
         self.move_lines(end..moved);
         self.write_records(context, placed)?;
         self.repaint(context, paint)?;
+        self.write_decorations(context)?;
         self.valid = true;
         Ok(())
     }
@@ -930,7 +944,7 @@ impl FlatParagraph {
     }
 
     /// Writes the records of `text` again where they are, after a change of colour or effects.
-    fn repaint(&mut self, context: &FlatContext<'_>, text: Range<u32>) -> Flat<()> {
+    fn repaint(&mut self, context: &mut FlatContext<'_>, text: Range<u32>) -> Flat<()> {
         if text.is_empty() {
             return Ok(());
         }
@@ -946,6 +960,10 @@ impl FlatParagraph {
             .partition_point(|line| (line.cluster_start as usize) < clusters.end);
         if first >= last {
             return Ok(());
+        }
+        if self.has_decorations() {
+            let placed = self.place(context, first..last, u32::MAX..u32::MAX)?;
+            self.write_records(context, placed)?;
         }
         let segments = self.lines[first].segments().start..self.lines[last - 1].segments().end;
         let mut written = segments.start;
@@ -1916,6 +1934,7 @@ impl FlatParagraph {
                 .map_or(self.segments.len(), |line| line.segments().start);
         self.drawn_up.clear();
         let mut kept = old.start;
+        self.decorations.begin();
         for line in lines.clone() {
             let baseline = (self.lines[line].top + self.lines[line].above) as f32;
             let line_first = self.drawn_up.len();
@@ -1943,6 +1962,7 @@ impl FlatParagraph {
                 if let Some((island, end)) = lead {
                     let (glyphs, extent) = self.islands.placed(island);
                     let at = [pen as f32, baseline];
+                    self.decorate(Part::Island(island), pen)?;
                     self.draw_up(glyphs, ISLAND_GLYPH, at, &mut kept, &old, &edited)?;
                     pen += extent;
                     body.start = end;
@@ -1950,10 +1970,12 @@ impl FlatParagraph {
                 if let Some((_, start)) = tail {
                     body.end = start;
                 }
+                self.decorate(Part::Clusters(body.clone(), 0), pen)?;
                 self.place_run::<true>(body, 0, (&mut pen, baseline), &mut kept, &old, &edited)?;
                 if let Some((island, _)) = tail {
                     let (glyphs, _) = self.islands.placed(island);
                     let at = [pen as f32, baseline];
+                    self.decorate(Part::Island(island), pen)?;
                     self.draw_up(glyphs, ISLAND_GLYPH, at, &mut kept, &old, &edited)?;
                 }
             } else {
@@ -1963,6 +1985,7 @@ impl FlatParagraph {
                 for index in 0..self.visual.len() {
                     let run = self.visual[index];
                     let clusters = run.start..run.end;
+                    self.decorate(Part::Clusters(clusters.clone(), run.level), pen)?;
                     self.place_run::<false>(
                         clusters,
                         run.level,
@@ -1973,10 +1996,13 @@ impl FlatParagraph {
                     )?;
                 }
             }
+            let decorations = self.decorations.end_line(&self.fonts)?;
             let written = &mut self.lines[line];
             written.segment_start = (first + line_first) as u32;
             written.segment_count = (self.drawn_up.len() - line_first) as u32;
+            written.decorations = decorations;
         }
+        self.decorations.keep(&self.lines, lines.clone())?;
 
         for at in old.clone() {
             let segment = self.segments[at];
@@ -2539,6 +2565,54 @@ fn least_rows(context: &FlatContext<'_>) -> Flat<u32> {
 }
 
 impl FlatTable {
+    fn new(context: &FlatContext<'_>, program: &ProgramDescriptor) -> Flat<Self> {
+        let schemas = program.buffers.iter();
+        Ok(Self {
+            technique: program.technique.0,
+            program_variant: program.variant,
+            least: least_rows(context)? as usize,
+            strides: schemas.map(|schema| schema.stride()).collect(),
+            buffers: alloc::vec![Vec::new(); program.buffers.len()],
+        })
+    }
+
+    /// The rows its buffers hold.
+    fn rows(&self) -> usize {
+        self.buffers[0].len() / self.strides[0]
+    }
+
+    /// Runs the program over `inputs`, whose first record is row `start`.
+    fn execute(
+        &mut self,
+        context: &FlatContext<'_>,
+        program: &ProgramDescriptor,
+        inputs: SemanticInputBatch<'_>,
+        start: usize,
+    ) -> Flat<()> {
+        let mut outputs: Vec<PhysicalBufferMut<'_>> = Vec::new();
+        grow(&mut outputs, program.buffers.len())?;
+        outputs.extend(
+            self.buffers
+                .iter_mut()
+                .zip(&program.buffers)
+                .map(|(bytes, schema)| PhysicalBufferMut {
+                    schema: *schema,
+                    bytes,
+                }),
+        );
+        context
+            .codec
+            .execute(
+                context.capability_set,
+                program.technique,
+                program.variant,
+                inputs,
+                start,
+                &mut outputs,
+            )
+            .map_err(|_| EngineError::InvalidRequest.into())
+    }
+
     fn program<'a>(&self, context: &'a FlatContext<'_>) -> Flat<&'a ProgramDescriptor> {
         let technique = crate::engine::codec::TechniqueId(self.technique);
         context
@@ -2635,22 +2709,9 @@ impl<'a> Encoder<'a> {
             .position(|table| (table.technique, table.program_variant) == key);
         self.table = known.unwrap_or(self.tables.len());
         if known.is_none() {
-            let mut table = FlatTable {
-                technique: key.0,
-                program_variant: key.1,
-                least: least_rows(self.context)? as usize,
-                strides: program
-                    .buffers
-                    .iter()
-                    .map(|schema| schema.stride())
-                    .collect(),
-                buffers: alloc::vec![Vec::new(); program.buffers.len()],
-            };
+            let mut table = FlatTable::new(self.context, program)?;
             // As long as the others, which can hold more than this call writes.
-            let rows = self
-                .tables
-                .first()
-                .map_or(0, |first| first.buffers[0].len() / first.strides[0]);
+            let rows = self.tables.first().map_or(0, FlatTable::rows);
             table.reach(end.max(rows))?;
             grow(self.tables, 1)?;
             self.tables.push(table);
@@ -2754,33 +2815,16 @@ impl<'a> Encoder<'a> {
         for (field, column) in u32_fields.iter_mut().zip(&self.columns_u32[..u32_count]) {
             *field = &column[..length];
         }
-        let mut outputs: Vec<PhysicalBufferMut<'_>> = Vec::new();
-        grow(&mut outputs, self.program.buffers.len())?;
-        outputs.extend(
-            self.tables[self.table]
-                .buffers
-                .iter_mut()
-                .zip(&self.program.buffers)
-                .map(|(bytes, schema)| PhysicalBufferMut {
-                    schema: *schema,
-                    bytes,
-                }),
-        );
-        self.context
-            .codec
-            .execute(
-                self.context.capability_set,
-                binding.technique(),
-                binding.program_variant(),
-                SemanticInputBatch {
-                    f32_fields: &f32_fields[..f32_count],
-                    u32_fields: &u32_fields[..u32_count],
-                    record_count: length,
-                },
-                self.rows.start,
-                &mut outputs,
-            )
-            .map_err(|_| EngineError::InvalidRequest)?;
+        self.tables[self.table].execute(
+            self.context,
+            self.program,
+            SemanticInputBatch {
+                f32_fields: &f32_fields[..f32_count],
+                u32_fields: &u32_fields[..u32_count],
+                record_count: length,
+            },
+            self.rows.start,
+        )?;
         self.rows.start += length;
         self.rows.length = 0;
         Ok(())

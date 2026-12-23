@@ -70,14 +70,22 @@ corrected edge of a line, so it has a segment, records and a style and needs no 
 lines, fragments, the glyphs of a line, ligature carets. No query is written again. `glyphs()`, `split()` and the callbacks
 read the same walk over a line's glyphs.
 
+One rule for where `move()` rests, in place of today's exceptions: every grapheme boundary inside a
+cluster is a stop, unless a conjunct crosses it. A conjunct crosses it when the grapheme before it has
+a letter and ends in a virama or a stacking sign, with or without a joiner, and the one after it starts
+with a letter. That gives the stops of an Arabic ligature, an invisible character, `"a\t\u0301"`,
+`"\u094d\u200dकि"` (a virama without a letter) and `"点\u200d👍"` (a joiner without a virama), and keeps
+a Sinhala conjunct whole. It is not tested. Check it against today's stops for every script the oracle
+has, and against Khmer, Myanmar and Sinhala, before it replaces them.
+
 ## Order and cost
 
-The whole startup wasm must stay under 200 kB in Brotli. Flat with the VM is at 153.0 kB, so 47 kB are left. Costs are
+The whole startup wasm must stay under 200 kB in Brotli. Flat with the VM is at 157.8 kB, so 42 kB are left. Costs are
 measured on the VM build when a step is committed, against the commit before it.
 
 | Step                                                         | Parts       | Brotli       |
 | ------------------------------------------------------------ | ----------- | ------------ |
-| 3. Decorations with several fonts                            | -           | not measured |
+| 3. Decorations with several fonts                            | -           | 4.8 kB       |
 | 4. Width modes, `measure()`                                  | 1, 2, 3     | not measured |
 | 5. Several texts in a root, change format                    | publication | not measured |
 | 6. Alignment, height, `maxLines`, clip, ellipsis             | 1, 3, 4     | not measured |

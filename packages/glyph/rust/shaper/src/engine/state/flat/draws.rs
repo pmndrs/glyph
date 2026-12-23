@@ -67,7 +67,7 @@ impl Program<'_> {
 }
 
 /// Adds a draw after the others, as part of the last one if that can draw it.
-fn push(draws: &mut Vec<FlatDraw>, next: FlatDraw) -> Flat<()> {
+pub(super) fn push(draws: &mut Vec<FlatDraw>, next: FlatDraw) -> Flat<()> {
     if let Some(last) = draws.last_mut()
         && last.draws_with(&next)
     {
@@ -76,6 +76,27 @@ fn push(draws: &mut Vec<FlatDraw>, next: FlatDraw) -> Flat<()> {
     }
     grow(draws, 1)?;
     draws.push(next);
+    Ok(())
+}
+
+/// Gives each of `fresh` that has no id the one of a draw like it that it replaces, or a new one.
+pub(super) fn name(
+    context: &FlatContext<'_>,
+    replaced: &[FlatDraw],
+    fresh: &mut [FlatDraw],
+) -> Flat<()> {
+    for at in 0..fresh.len() {
+        if fresh[at].id != 0 {
+            continue;
+        }
+        let known = replaced
+            .iter()
+            .find(|old| old.draws_with(&fresh[at]) && fresh.iter().all(|draw| draw.id != old.id));
+        fresh[at].id = match known {
+            Some(known) => known.id,
+            None => names::mint(context.next_id, 1)?,
+        };
+    }
     Ok(())
 }
 
@@ -129,32 +150,10 @@ impl FlatParagraph {
             };
             push(&mut fresh, next)?;
         }
-        self.name_draws(context, first..last, &mut fresh)?;
+        name(context, &self.draws[first..last], &mut fresh)?;
         grow(&mut self.draws, fresh.len())?;
         self.draws.splice(first..last, fresh.iter().copied());
         self.fresh_draws = fresh;
-        Ok(())
-    }
-
-    /// Gives each of `fresh` that has no id the one of a draw like it that it replaces, or a new one.
-    fn name_draws(
-        &self,
-        context: &FlatContext<'_>,
-        replaced: Range<usize>,
-        fresh: &mut [FlatDraw],
-    ) -> Flat<()> {
-        for at in 0..fresh.len() {
-            if fresh[at].id != 0 {
-                continue;
-            }
-            let known = self.draws[replaced.clone()].iter().find(|old| {
-                old.draws_with(&fresh[at]) && fresh.iter().all(|draw| draw.id != old.id)
-            });
-            fresh[at].id = match known {
-                Some(known) => known.id,
-                None => names::mint(context.next_id, 1)?,
-            };
-        }
         Ok(())
     }
 

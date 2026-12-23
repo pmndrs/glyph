@@ -1038,7 +1038,62 @@ fn stored_field_descriptor() -> CodecDescriptor {
     for set in &mut descriptor.capability_sets {
         set.max_buffers_per_draw = 7;
     }
+    let decoration = decoration_program(&descriptor.programs[0]);
+    descriptor.programs.push(decoration);
     descriptor
+}
+
+/// Stores the lanes of a decoration: eight floats, four to a buffer, and four integers.
+#[cfg(feature = "flat")]
+fn decoration_program(glyphs: &ProgramDescriptor) -> ProgramDescriptor {
+    let usage = BUFFER_USAGE_STORAGE | BUFFER_USAGE_COPY_DST;
+    let lanes = |lane: u8| (BufferId(u16::from(lane / 4) + 1), lane % 4);
+    let floats = (0..8_u8).flat_map(|field| {
+        let (buffer, lane) = lanes(field);
+        [
+            Operation::LoadF32 {
+                target: field,
+                field,
+            },
+            Operation::StoreF32 {
+                source: field,
+                buffer,
+                lane,
+            },
+        ]
+    });
+    let integers = (0..4_u8).flat_map(|field| {
+        let (buffer, lane) = lanes(8 + field);
+        [
+            Operation::LoadU32 {
+                target: 8 + field,
+                field,
+            },
+            Operation::StoreU32 {
+                source: 8 + field,
+                buffer,
+                lane,
+            },
+        ]
+    });
+    ProgramDescriptor {
+        primitive_kind: crate::engine::render_plan::PRIMITIVE_DECORATION,
+        technique: TechniqueId(2),
+        id: ProgramId(3),
+        resource_kind_mask: 0,
+        f32_input_count: 8,
+        u32_input_count: 4,
+        inputs: (0..8).chain(0..4).map(InputSource::semantic).collect(),
+        buffers: [
+            (1, ScalarType::F32),
+            (2, ScalarType::F32),
+            (3, ScalarType::U32),
+        ]
+        .map(|(id, scalar)| BufferSchema::packed(BufferId(id), scalar, 4, usage, 1))
+        .to_vec(),
+        operations: floats.chain(integers).collect(),
+        ..glyphs.clone()
+    }
 }
 
 fn status(code: u32) -> String {

@@ -84,6 +84,8 @@ pub(super) struct Styles {
     segments: Vec<StyleSegment>,
     /// Whether a span sets its direction, which its levels then follow.
     pub forced: bool,
+    /// Whether a span draws a line along its text.
+    pub decorated: bool,
 }
 
 impl Default for Styles {
@@ -93,6 +95,7 @@ impl Default for Styles {
             arena,
             segments,
             forced: false,
+            decorated: false,
         }
     }
 }
@@ -140,6 +143,10 @@ impl Styles {
             .segments
             .iter()
             .any(|segment| segment.style.bidi_override);
+        self.decorated = self
+            .segments
+            .iter()
+            .any(|segment| segment.style.decoration_flags != 0);
     }
 
     /// Follows an edit of the text. What replaces text takes the style of the first unit it

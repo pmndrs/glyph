@@ -7,13 +7,13 @@
 use super::*;
 use crate::engine::{
     codec::{BATCH_TRANSFORM, BUFFER_USAGE_COPY_DST, BUFFER_USAGE_STORAGE, ScalarType},
-    codec_gather::PAINT_LAYER_GLYPH,
+    codec_gather::{PAINT_LAYER_GLYPH, PAINT_LAYER_OVER_DECORATION, PAINT_LAYER_UNDER_DECORATION},
     plan_packing::record_alignment_for_stride,
     render_plan::{
         BUFFER_ORDERED_DIRECT, BUFFER_SESSION_SHARED, BufferRecord, CODEC_BUFFER_PLACEMENT,
-        DrawRecord, PATCH_ALLOCATE_OR_RESIZE, PATCH_WRITE, PRIMITIVE_GLYPH, PatchRecord,
-        PrimitiveRecord, RESOURCE_ACTION_CREATE, RESOURCE_ACTION_RETAIN, RETIRE_BUFFER,
-        RETIRE_RESOURCE, RenderPlanView, ResourceRecord, RetirementRecord,
+        DrawRecord, PATCH_ALLOCATE_OR_RESIZE, PATCH_WRITE, PRIMITIVE_DECORATION, PRIMITIVE_GLYPH,
+        PatchRecord, PrimitiveRecord, RESOURCE_ACTION_CREATE, RESOURCE_ACTION_RETAIN,
+        RETIRE_BUFFER, RETIRE_RESOURCE, RenderPlanView, ResourceRecord, RetirementRecord,
         SESSION_PLACEMENT_BUFFER_ID,
     },
 };
@@ -58,6 +58,8 @@ struct Writes {
 pub struct FlatPublisher {
     /// One per buffer of each of the paragraph's tables, in their order.
     held: Vec<Held>,
+    /// One per buffer of its decoration table.
+    held_decorations: Vec<Held>,
     placements: Held,
     next_buffer: u32,
     codec: Option<(u64, u32)>,
@@ -293,61 +295,90 @@ impl FlatPublisher {
         checkpoint: bool,
         ranges: &mut Vec<Range<u32>>,
     ) -> Flat<()> {
-        let rows = paragraph.record_capacity();
-        let mut at = 0;
-        for table in &paragraph.tables {
-            let program = table.program(context)?;
-            for (schema, bytes) in program.buffers.iter().zip(&table.buffers) {
-                let stride = u32::from(schema.stride);
-                if at == self.held.len() {
-                    grow(&mut self.held, 1)?;
-                    self.held.push(Held::default());
-                }
-                let held = &mut self.held[at];
-                at += 1;
-                let grown = held.rows < rows;
-                if grown {
-                    if held.id == 0 {
-                        self.next_buffer += 1;
-                        held.id = self.next_buffer;
-                    }
-                    held.replace(rows, stride, &mut self.retirements)?;
-                    self.replaced = true;
-                }
-                if grown || checkpoint {
-                    self.writes.allocate(*held, stride)?;
-                }
-                let sent = Ranges::new(context, stride)?;
-                if checkpoint {
-                    Ranges::whole(rows, ranges)?;
-                } else if grown {
-                    // A new buffer is zeros.
-                    Ranges::whole(sent.aligned(paragraph.record_end), ranges)?;
-                } else {
-                    sent.of(&paragraph.dirty.records, rows, ranges)?;
-                }
-                self.writes
-                    .write_all(*held, stride, ranges, |payload, rows| {
-                        let stride = stride as usize;
-                        payload.extend_from_slice(&bytes[rows.start * stride..rows.end * stride]);
-                    })?;
-                grow(&mut self.next.buffers, 1)?;
-                self.next.buffers.push(BufferRecord {
-                    id: held.id,
-                    generation: held.generation,
-                    program_id: program.id.0,
-                    codec_buffer_id: schema.id.0,
-                    scalar_type: schema.scalar as u8,
-                    vector_width: schema.vector_width,
-                    strategy: BUFFER_ORDERED_DIRECT,
-                    flags: schema.usage as u16,
-                    live_records: paragraph.record_end,
-                    capacity_records: rows,
-                    byte_length: bytes_of(rows, stride)?,
-                });
+        let mut held = core::mem::take(&mut self.held);
+        let end = paragraph.record_end;
+        let records = (&paragraph.dirty.records, end, end);
+        let written = paragraph.tables.iter().try_fold(0, |at, table| {
+            self.write_table(context, table, (&mut held, at), records, checkpoint, ranges)
+        });
+        self.held = held;
+        written?;
+        let Some(table) = paragraph.decoration_table() else {
+            return Ok(());
+        };
+        let live = u32::try_from(paragraph.decoration_rows().len()).map_err(too_large)?;
+        // The rows past the live ones hold what was there before.
+        let used = u32::try_from(table.rows()).map_err(too_large)?;
+        let rows = (&paragraph.dirty.decorations, live, used);
+        let mut held = core::mem::take(&mut self.held_decorations);
+        let written = self.write_table(context, table, (&mut held, 0), rows, checkpoint, ranges);
+        self.held_decorations = held;
+        written.map(|_| ())
+    }
+
+    /// Writes a table whose first buffer is `held` as number `at`, whose first `live` rows can be
+    /// drawn, and which is zeros past the first `used`. Returns the number after its last buffer.
+    fn write_table(
+        &mut self,
+        context: &FlatContext<'_>,
+        table: &FlatTable,
+        (held, mut at): (&mut Vec<Held>, usize),
+        (dirty, live, used): (&Dirty, u32, u32),
+        checkpoint: bool,
+        ranges: &mut Vec<Range<u32>>,
+    ) -> Flat<usize> {
+        let rows = u32::try_from(table.rows()).map_err(too_large)?;
+        let program = table.program(context)?;
+        for (schema, bytes) in program.buffers.iter().zip(&table.buffers) {
+            let stride = u32::from(schema.stride);
+            if at == held.len() {
+                grow(held, 1)?;
+                held.push(Held::default());
             }
+            let held = &mut held[at];
+            at += 1;
+            let grown = held.rows < rows;
+            if grown {
+                if held.id == 0 {
+                    self.next_buffer += 1;
+                    held.id = self.next_buffer;
+                }
+                held.replace(rows, stride, &mut self.retirements)?;
+                self.replaced = true;
+            }
+            if grown || checkpoint {
+                self.writes.allocate(*held, stride)?;
+            }
+            let sent = Ranges::new(context, stride)?;
+            if checkpoint {
+                Ranges::whole(rows, ranges)?;
+            } else if grown {
+                // A new buffer is zeros.
+                Ranges::whole(sent.aligned(used).min(rows), ranges)?;
+            } else {
+                sent.of(dirty, rows, ranges)?;
+            }
+            self.writes
+                .write_all(*held, stride, ranges, |payload, rows| {
+                    let stride = stride as usize;
+                    payload.extend_from_slice(&bytes[rows.start * stride..rows.end * stride]);
+                })?;
+            grow(&mut self.next.buffers, 1)?;
+            self.next.buffers.push(BufferRecord {
+                id: held.id,
+                generation: held.generation,
+                program_id: program.id.0,
+                codec_buffer_id: schema.id.0,
+                scalar_type: schema.scalar as u8,
+                vector_width: schema.vector_width,
+                strategy: BUFFER_ORDERED_DIRECT,
+                flags: schema.usage as u16,
+                live_records: live,
+                capacity_records: rows,
+                byte_length: bytes_of(rows, stride)?,
+            });
         }
-        Ok(())
+        Ok(at)
     }
 
     /// A placement row is where a segment starts and, if a program publishes the glyph's index,
@@ -408,98 +439,132 @@ impl FlatPublisher {
         Ok(())
     }
 
-    /// The resources, primitives and draws of the paragraph's draw calls.
+    /// The resources, primitives and draws of the paragraph's draw calls, in drawing order.
     fn bind(
         &mut self,
         context: &FlatContext<'_>,
         paragraph: &FlatParagraph,
         checkpoint: bool,
     ) -> Flat<()> {
-        let mut segments = paragraph.segments.iter().peekable();
+        let [under, over] = paragraph.decoration_draws();
+        let passes = [
+            (PAINT_LAYER_UNDER_DECORATION, under),
+            (PAINT_LAYER_GLYPH, &paragraph.draws),
+            (PAINT_LAYER_OVER_DECORATION, over),
+        ];
         self.parts.retain(|(draw, _, _)| {
-            let mut draws = paragraph.draws.iter();
+            let mut draws = passes.iter().flat_map(|(_, draws)| *draws);
             draws.any(|other| other.id == *draw && other.record_count > DRAW_ROWS)
         });
-        for draw in &paragraph.draws {
-            let mut buffer_start = 0;
-            let table = paragraph
-                .tables
-                .iter()
-                .find(|table| {
-                    let own = (table.technique, table.program_variant)
-                        == (draw.technique, draw.program_variant);
-                    if !own {
-                        buffer_start += table.buffers.len() as u32;
-                    }
-                    own
-                })
-                .ok_or(EngineError::InvalidRequest)?;
-            let program = table.program(context)?;
-            let resource_start = self.resource(draw, checkpoint)?;
-            let mut start = draw.record_start;
-            let mut part = 0;
-            while start < draw.record_end() {
-                let count = (draw.record_end() - start).min(DRAW_ROWS);
-                let id = self.part_id(context, draw.id, part)?;
-                part += 1;
-                let ink = part_ink(paragraph, &mut segments, start + count);
-                let record_index = start;
-                start += count;
-                if ink == NO_INK {
-                    // Nothing but slack, where an edit removed much.
-                    continue;
-                }
-                let order = u32::try_from(self.next.draws.len()).map_err(too_large)?;
-                grow(&mut self.next.primitives, 1)?;
-                self.next.primitives.push(PrimitiveRecord {
-                    id,
-                    kind: PRIMITIVE_GLYPH,
-                    technique_id: draw.technique,
-                    resource_id: draw.resource.id,
-                    resource_generation: draw.resource.generation,
-                    program_id: program.id.0,
-                    program_variant: draw.program_variant,
-                    record_count: count as u16,
-                    buffer_id: self
-                        .next
-                        .buffers
-                        .get(buffer_start as usize)
-                        .ok_or(EngineError::InvalidRequest)?
-                        .id,
-                    record_index,
-                    logical_order: order,
-                    clip_id: paragraph.owner.clip_id,
-                    inline_start: ink[0],
-                    block_start: ink[1],
-                    inline_extent: ink[2] - ink[0],
-                    block_extent: ink[3] - ink[1],
-                    ..PrimitiveRecord::default()
-                });
-                grow(&mut self.next.draws, 1)?;
-                self.next.draws.push(DrawRecord {
-                    id,
-                    program_id: program.id.0,
-                    program_variant: draw.program_variant,
-                    material_id: draw.material,
-                    clip_id: paragraph.owner.clip_id,
-                    depth_key: PAINT_LAYER_GLYPH,
-                    transform_id: if program.draw_key_mask & BATCH_TRANSFORM != 0 {
-                        paragraph.owner.paragraph_id
-                    } else {
-                        0
-                    },
-                    primitive_start: order,
-                    primitive_count: 1,
-                    buffer_start,
-                    buffer_count: table.buffers.len() as u32,
-                    resource_start,
-                    resource_count: 1,
-                    order_token: order,
-                    ..DrawRecord::default()
-                });
+        let mut segments = paragraph.segments.iter().peekable();
+        for (layer, draws) in passes {
+            for draw in draws {
+                self.bind_draw(context, paragraph, (layer, draw), &mut segments, checkpoint)?;
             }
         }
         self.drop_resources()
+    }
+
+    fn bind_draw<'a>(
+        &mut self,
+        context: &FlatContext<'_>,
+        paragraph: &FlatParagraph,
+        (layer, draw): (u32, &FlatDraw),
+        segments: &mut core::iter::Peekable<impl Iterator<Item = &'a Segment>>,
+        checkpoint: bool,
+    ) -> Flat<()> {
+        let mut buffer_start = 0;
+        let table = paragraph
+            .tables
+            .iter()
+            .chain(paragraph.decoration_table())
+            .find(|table| {
+                let own = (table.technique, table.program_variant)
+                    == (draw.technique, draw.program_variant);
+                if !own {
+                    buffer_start += table.buffers.len() as u32;
+                }
+                own
+            })
+            .ok_or(EngineError::InvalidRequest)?;
+        let program = table.program(context)?;
+        let glyphs = layer == PAINT_LAYER_GLYPH;
+        let resource_start = if glyphs {
+            self.resource(draw, checkpoint)?
+        } else {
+            0
+        };
+        let mut start = draw.record_start;
+        let mut part = 0;
+        while start < draw.record_end() {
+            let count = (draw.record_end() - start).min(DRAW_ROWS);
+            let id = self.part_id(context, draw.id, part)?;
+            part += 1;
+            let ink = if glyphs {
+                part_ink(paragraph, segments, start + count)
+            } else {
+                rows_ink(paragraph, start..start + count)
+            };
+            let record_index = start;
+            start += count;
+            if ink == NO_INK {
+                // Nothing but slack, where an edit removed much.
+                continue;
+            }
+            let order = u32::try_from(self.next.draws.len()).map_err(too_large)?;
+            grow(&mut self.next.primitives, 1)?;
+            self.next.primitives.push(PrimitiveRecord {
+                id,
+                kind: if glyphs {
+                    PRIMITIVE_GLYPH
+                } else {
+                    PRIMITIVE_DECORATION
+                },
+                technique_id: draw.technique,
+                resource_id: draw.resource.id,
+                resource_generation: draw.resource.generation,
+                program_id: program.id.0,
+                program_variant: draw.program_variant,
+                record_count: count as u16,
+                buffer_id: self
+                    .next
+                    .buffers
+                    .get(buffer_start as usize)
+                    .ok_or(EngineError::InvalidRequest)?
+                    .id,
+                record_index,
+                logical_order: order,
+                clip_id: paragraph.owner.clip_id,
+                inline_start: ink[0],
+                block_start: ink[1],
+                inline_extent: ink[2] - ink[0],
+                block_extent: ink[3] - ink[1],
+                ..PrimitiveRecord::default()
+            });
+            grow(&mut self.next.draws, 1)?;
+            self.next.draws.push(DrawRecord {
+                id,
+                program_id: program.id.0,
+                program_variant: draw.program_variant,
+                material_id: draw.material,
+                clip_id: paragraph.owner.clip_id,
+                depth_key: layer,
+                transform_id: if program.draw_key_mask & BATCH_TRANSFORM != 0 {
+                    paragraph.owner.paragraph_id
+                } else {
+                    0
+                },
+                primitive_start: order,
+                primitive_count: 1,
+                buffer_start,
+                buffer_count: table.buffers.len() as u32,
+                resource_start,
+                resource_count: u32::from(glyphs),
+                order_token: order,
+                ..DrawRecord::default()
+            });
+        }
+        Ok(())
     }
 
     /// Retires the resources that no draw uses any more.
@@ -612,6 +677,19 @@ impl FlatPublisher {
         self.unsent = false;
         paragraph.clear_dirty();
     }
+}
+
+/// What the decorations of `rows` cover.
+fn rows_ink(paragraph: &FlatParagraph, rows: Range<u32>) -> [f32; 4] {
+    let mut ink = NO_INK;
+    for row in &paragraph.decoration_rows()[rows.start as usize..rows.end as usize] {
+        let own = row.ink();
+        for axis in 0..2 {
+            ink[axis] = ink[axis].min(own[axis]);
+            ink[axis + 2] = ink[axis + 2].max(own[axis + 2]);
+        }
+    }
+    ink
 }
 
 /// The ink of the segments up to the record `end`, where a part of a draw ends. One that reaches
