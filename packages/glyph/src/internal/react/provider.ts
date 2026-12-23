@@ -61,20 +61,22 @@ const providerFontFaceFinalizer = new FinalizationRegistry<readonly FontFace[]>(
 });
 
 /**
- * The table declarations of one React entry: one per table object, so StrictMode's second render and a remount reuse the
- * faces. Each entry keeps its own: a table handed from one entry's provider to the other's could be released before it is
- * retained again.
+ * What one React entry declared for each table object. Each entry keeps its own: a table handed from one entry's provider
+ * to the other's could be released before it is retained again.
  */
-export function createProviderFontFaces(): (table: ProviderFontFaceTable | undefined) => ProviderFontFaces {
-  const declared = new WeakMap<ProviderFontFaceTable, ProviderFontFaces>();
-  return (table) => {
-    if (table === undefined) return noProviderFontFaces;
-    const existing = declared.get(table);
-    if (existing !== undefined && !existing.disposed) return existing;
-    const resource = declareFontFaces(table);
-    declared.set(table, resource);
-    return resource;
-  };
+export type DeclaredFontFaces = WeakMap<ProviderFontFaceTable, ProviderFontFaces>;
+
+/** One declaration per table object, so StrictMode's second render and a remount reuse the faces. */
+export function providerFontFaces(
+  declared: DeclaredFontFaces,
+  table: ProviderFontFaceTable | undefined,
+): ProviderFontFaces {
+  if (table === undefined) return noProviderFontFaces;
+  const existing = declared.get(table);
+  if (existing !== undefined && !existing.disposed) return existing;
+  const resource = declareFontFaces(table);
+  declared.set(table, resource);
+  return resource;
 }
 
 function declareFontFaces(table: ProviderFontFaceTable): ProviderFontFaces {

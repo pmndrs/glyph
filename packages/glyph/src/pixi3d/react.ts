@@ -25,9 +25,10 @@ import type { ProviderFontFaceDeclaration } from '../internal/provider-font-face
 import {
   emptyFontFaces,
   namedFontFace,
-  createProviderFontFaces,
+  providerFontFaces,
   useImmutableProvider,
   withProviderBoundaries,
+  type DeclaredFontFaces,
 } from '../internal/react/provider.js';
 import { Attempt } from '../internal/retry.js';
 import type { GlyphFontError } from '../loader.js';
@@ -116,7 +117,7 @@ export interface GlyphProviderProps {
   readonly children?: ReactNode;
 }
 
-const providerFontFaces = /* @__PURE__ */ createProviderFontFaces();
+const declaredFontFaces: DeclaredFontFaces = new WeakMap();
 
 /**
  * Selects the handle or root that descendant {@link Text} components draw through, and the font names they may use.
@@ -139,7 +140,7 @@ export function GlyphProvider({
         ? use(defaultHandle.load())(handle)
         : handle;
   if (root.disposed) throw new Error('GlyphProvider cannot draw through a disposed PixiJS 3D handle or root');
-  const [faces] = useState(() => providerFontFaces(fontFaces));
+  const [faces] = useState(() => providerFontFaces(declaredFontFaces, fontFaces));
   const context = useMemo<GlyphReactContext>(() => Object.freeze({ root, fontFaces: faces.byName }), [faces, root]);
   // Passive, as a `Text` is: a Suspense boundary that hides the provider keeps the faces its texts draw.
   useEffect(() => faces.retain(), [faces]);

@@ -35,9 +35,10 @@ import { joinFrameRequests } from './internal/frame-requests.js';
 import type { ProviderFontFaceDeclaration } from './internal/provider-font-faces.js';
 import {
   namedFontFace,
-  createProviderFontFaces,
+  providerFontFaces,
   useImmutableProvider,
   withProviderBoundaries,
+  type DeclaredFontFaces,
 } from './internal/react/provider.js';
 import { Attempt } from './internal/retry.js';
 import {
@@ -204,7 +205,7 @@ interface R3fFrameScheduler {
 const getR3fScheduler = (fiber as { readonly getScheduler?: () => R3fFrameScheduler }).getScheduler;
 type R3fRootStore = ReturnType<typeof useStore>;
 const rootIds = new WeakMap<ThreeRoot, number>();
-const providerFontFaces = /* @__PURE__ */ createProviderFontFaces();
+const declaredFontFaces: DeclaredFontFaces = new WeakMap();
 let nextHandleId = 1;
 
 export { useFont, type UseFont } from './react/fonts.js';
@@ -247,7 +248,7 @@ export function GlyphProvider({
   }
   assertUsableHandle(selection.handle);
   assertUsableRoot(selection.root);
-  const [faces] = useState(() => providerFontFaces(fontFaces));
+  const [faces] = useState(() => providerFontFaces(declaredFontFaces, fontFaces));
   const [context] = useState<GlyphReactContext>(() =>
     Object.freeze({ handle: selection.handle, root: selection.root, fontFaces: faces.byName }),
   );
