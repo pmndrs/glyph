@@ -294,7 +294,9 @@ impl ValidatedCodec {
     /// row when the glyphs laid out before it change in number.
     pub(crate) fn reads_layout_index(&self) -> bool {
         self.programs.iter().any(|program| {
-            program.inputs.iter().any(|input| {
+            // F32 fields have numbers of their own: 9 is the green of the foreground there.
+            let mut u32_inputs = program.inputs.iter().skip(program.f32_input_count.into());
+            u32_inputs.any(|input| {
                 input.scope == InputScope::Semantic
                     && input.field == super::frame::SEMANTIC_U32_GLYPH_INDEX
             })
@@ -2036,6 +2038,22 @@ mod tests {
             codec.execution[0].operation_buffer_masks,
             [1, 1, 1, 1, 2, 2]
         );
+    }
+
+    #[test]
+    fn only_the_integer_field_nine_is_the_layout_index() {
+        let reads = |program| {
+            let codec = ValidatedCodec::new(descriptor(vec![program])).unwrap();
+            codec.reads_layout_index()
+        };
+        let field = super::super::frame::SEMANTIC_U32_GLYPH_INDEX;
+        let mut program = valid_program();
+        // The green of the foreground.
+        program.inputs[1] = InputSource::semantic(field);
+        assert!(!reads(program.clone()));
+        program.u32_input_count = 1;
+        program.inputs.push(InputSource::semantic(field));
+        assert!(reads(program));
     }
 
     #[test]
