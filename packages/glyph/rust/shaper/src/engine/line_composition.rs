@@ -1507,6 +1507,39 @@ mod tests {
     }
 
     #[test]
+    fn a_space_before_the_last_cluster_does_not_hang_from_a_line_that_holds_both() {
+        // The last cluster of a text is a required break, but it is visible: "a b" is 25 wide
+        // and does not fit in 24.
+        use super::super::layout_units::layout_units_from_scaled;
+
+        let clusters = || {
+            make_quantized_clusters(
+                &[10.0, 5.0, 10.0],
+                &[
+                    CLUSTER_SAFE_BEFORE,
+                    CLUSTER_ALLOWED_BREAK | CLUSTER_SPACE,
+                    CLUSTER_SAFE_BEFORE | CLUSTER_REQUIRED_BREAK,
+                ],
+            )
+        };
+        let (indexed, mut scalar) = (clusters(), clusters());
+        scalar.word_breaks.clear();
+        scalar.chunk_flags_or.clear();
+        for clusters in [&indexed, &scalar] {
+            for (width, ends) in [(24.0, vec![2, 3]), (25.0, vec![3])] {
+                let lines = fit_all_integer(
+                    clusters,
+                    Some(layout_units_from_scaled(width)),
+                    WRAP_WORD,
+                    0.0,
+                );
+                let drawn: alloc::vec::Vec<_> = lines.iter().map(|line| line.cluster_end).collect();
+                assert_eq!(drawn, ends, "width {width}");
+            }
+        }
+    }
+
+    #[test]
     fn exact_integer_fit_edge_is_inclusive_and_stable() {
         let full_width_units = 39_000_001_i64;
         let first_word_units = 6_553_600_i64;
