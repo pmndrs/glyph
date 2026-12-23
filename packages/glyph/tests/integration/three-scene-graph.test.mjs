@@ -7,10 +7,11 @@ import { defineTextMaterial, span as textSpan } from '@pmndrs/glyph/three';
 import * as THREE from 'three/webgpu';
 import { assertCommitted, endRender } from '../support/three-render.mjs';
 import { fontUrl, createThreeTestHandle, createThreeFontDomain, dataUrl, rootDraws } from '../support/three-cases.mjs';
+import { loadInterBitmap } from '../support/inter-bitmap-font.mjs';
 
 test('a root restores its draw object when the host clears and reattaches the authored tree', async (t) => {
   const three = await createThreeTestHandle(t);
-  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   const scene = new THREE.Scene();
   const ancestor = new THREE.Group();
   const texts = ['A', 'B', 'C'].map((text) => three.createText({ font, text }));
@@ -44,13 +45,12 @@ test('a root restores its draw object when the host clears and reattaches the au
     assert.equal(glyphCount(), 4);
   } finally {
     for (const text of [...texts, sentinel]) text.dispose();
-    font.dispose();
   }
 });
 
 test('a scene of text is disposed while it is walked, and is left with what the application put there', async (t) => {
   const three = await createThreeTestHandle(t);
-  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   for (const lastFirst of [false, true]) {
     const scene = new THREE.Scene();
     const mesh = new THREE.Mesh();
@@ -71,12 +71,11 @@ test('a scene of text is disposed while it is walked, and is left with what the 
     const left = scene.children.map((child) => authored.indexOf(child));
     assert.deepEqual(left.toSorted(), [0, 1, 2]);
   }
-  font.dispose();
 });
 
 test('a scene made right after another is disposed draws in its first frame', async (t) => {
   const three = await createThreeTestHandle(t);
-  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   for (let round = 0; round < 3; round += 1) {
     const scene = new THREE.Scene();
     const text = three.createText({ font, text: 'A' });
@@ -85,12 +84,11 @@ test('a scene made right after another is disposed draws in its first frame', as
     assert.equal(rootDraws(scene).length, 1, `round ${round}`);
     scene.traverse((object) => object.dispose?.());
   }
-  font.dispose();
 });
 
 test('Three Text and TextGroup late-bind, synchronize, reparent, and dispose through the scene graph', async (t) => {
   const three = await createThreeTestHandle(t);
-  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   const emptyScene = new THREE.Scene();
   const initiallyEmpty = three.createText({ font, text: '' });
   emptyScene.add(initiallyEmpty);
@@ -332,12 +330,11 @@ test('Three Text and TextGroup late-bind, synchronize, reparent, and dispose thr
 
   label.removeFromParent();
   label.dispose();
-  font.dispose();
 });
 
 test('nested TextGroup nodes inherit presentation without creating nested publication boundaries', async (t) => {
   const three = await createThreeTestHandle(t);
-  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   const inheritedMaterial = defineTextMaterial((context) => {
     const material = context.createDefaultMaterial();
     material.name = 'outer-inherited';
@@ -377,7 +374,6 @@ test('nested TextGroup nodes inherit presentation without creating nested public
     label.dispose();
     inner.dispose();
     outer.dispose();
-    font.dispose();
   }
 });
 

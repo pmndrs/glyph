@@ -21,6 +21,7 @@ import {
   VisitingParent,
   captureThrown,
 } from '../support/three-cases.mjs';
+import { loadInterBitmap } from '../support/inter-bitmap-font.mjs';
 
 test('host topology authority refreshes metadata and rejects changed scope or storage', async (t) => {
   const frames = [];
@@ -53,7 +54,7 @@ test('host topology authority refreshes metadata and rejects changed scope or st
       return renderer;
     },
   });
-  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   const scene = new THREE.Scene();
   const group = three.createTextGroup();
   const other = three.createTextGroup();
@@ -131,12 +132,11 @@ test('host topology authority refreshes metadata and rejects changed scope or st
     label.dispose();
     group.dispose();
     other.dispose();
-    font.dispose();
   }
 });
 
 test('deterministic retained renderer mutations match cold checkpoints in indexed and direct modes', async (t) => {
-  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
 
   try {
     for (const transformMode of ['indexed', 'direct']) {
@@ -306,13 +306,12 @@ test('deterministic retained renderer mutations match cold checkpoints in indexe
       });
     }
   } finally {
-    font.dispose();
   }
 });
 
 test('an empty root retains its publication until explicit teardown and can publish again', async (t) => {
   const three = await createThreeTestHandle(t);
-  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   const root = three('transient');
   const scene = new THREE.Scene();
   const first = root.createText({ font, text: 'first' });
@@ -341,14 +340,13 @@ test('an empty root retains its publication until explicit teardown and can publ
   second.dispose();
   root.dispose();
   assert.equal(root.gpuBytes, 0, 'explicit teardown releases publication resources');
-  font.dispose();
 });
 
 test('renderer rejection waits for explicit invalidation and then checkpoints without copied bytes', async (t) => {
   const three = await createThreeTestHandle(t);
   const instrumented = instrumentedGlyph;
   instrumented.reset();
-  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   let failMaterial = true;
   let label;
   const material = defineTextMaterial((context) => {
@@ -367,7 +365,7 @@ test('renderer rejection waits for explicit invalidation and then checkpoints wi
   assert.throws(() => renderScene(scene), /deliberate material realization failure/u, 'the render throws it');
   assert.equal(label.commitState().status, 'pending', 'the rejected publication drew nothing');
   assert.equal(instrumented.crossings, 1);
-  const rejectedGeneration = instrumented.latestUpdateGeneration;
+  const acknowledgedBeforeRejection = instrumented.acknowledgedGeneration;
   assert.equal(rootDraws(scene).length, 0);
   assert.ok(label.measure().glyphCount > 0, 'measurement remains independent of material realization');
   assert.equal(instrumented.crossings, 1, 'measurement must not retry or consume renderer publication');
@@ -394,9 +392,9 @@ test('renderer rejection waits for explicit invalidation and then checkpoints wi
   assertCommitted(group);
   assert.equal(instrumented.crossings, 2, 'explicit material invalidation must request a checkpoint from the engine');
   assert.equal(
-    instrumented.latestAcknowledgedGeneration,
-    rejectedGeneration - 1,
-    'measurement must not acknowledge the renderer-rejected publication',
+    instrumented.acknowledgedGeneration,
+    acknowledgedBeforeRejection,
+    'neither the rejection nor the reads after it acknowledge a publication the renderer never accepted',
   );
   assert.equal(rootDraws(scene).length, 1);
   assert.equal(rootDraws(scene)[0].visible, false, 'retry must publish the current hidden batch scope');
@@ -413,7 +411,6 @@ test('renderer rejection waits for explicit invalidation and then checkpoints wi
 
   group.dispose();
   label.dispose();
-  font.dispose();
 });
 
 test('a rejected fixed-capacity candidate holds its font-stack lease past disposal only once a read prepared it', async (t) => {

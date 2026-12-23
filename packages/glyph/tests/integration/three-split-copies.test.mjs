@@ -17,6 +17,7 @@ import {
   storageReleaseRenderer,
   sharedStorageOf,
 } from '../support/three-cases.mjs';
+import { loadInterBitmap } from '../support/inter-bitmap-font.mjs';
 
 test('detached matrix helpers round-trip aliased and independent targets with a hoisted inverse', () => {
   const rootWorld = new THREE.Matrix4().compose(
@@ -42,7 +43,7 @@ test('detached matrix helpers round-trip aliased and independent targets with a 
 
 test('Text.split imports a planner-assisted copy with exact world alignment and full matrices', async (t) => {
   const three = await createThreeTestHandle(t);
-  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   const scene = new THREE.Scene();
   const sourceParent = new THREE.Group();
   sourceParent.position.set(-4, 2, 3);
@@ -246,13 +247,12 @@ test('Text.split imports a planner-assisted copy with exact world alignment and 
   } finally {
     detached?.dispose();
     label.dispose();
-    font.dispose();
   }
 });
 
 test('Text.split returns a paragraph-scoped independent decoration plan when one exists', async (t) => {
   const three = await createThreeTestHandle(t);
-  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   const scene = new THREE.Scene();
   const label = three.createText({
     font,
@@ -333,13 +333,12 @@ test('Text.split returns a paragraph-scoped independent decoration plan when one
     decorations?.dispose();
     detached?.dispose();
     label.dispose();
-    font.dispose();
   }
 });
 
 test('Text.split preserves TextGroup paint order across detached roots', async (t) => {
   const three = await createThreeTestHandle(t);
-  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   const scene = new THREE.Scene();
   const layer = new THREE.Group();
   layer.renderOrder = 3;
@@ -429,7 +428,6 @@ test('Text.split preserves TextGroup paint order across detached roots', async (
     before.dispose();
     label.dispose();
     group.dispose();
-    font.dispose();
   }
 });
 

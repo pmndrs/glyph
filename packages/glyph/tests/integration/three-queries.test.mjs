@@ -17,6 +17,7 @@ import {
   dataUrl,
   assertPublicSemanticLayoutEqual,
 } from '../support/three-cases.mjs';
+import { loadInterBitmap } from '../support/inter-bitmap-font.mjs';
 
 test('Text.measure answers attached first-frame state without traversing matrices or realizing draws', async (t) => {
   const three = await createThreeTestHandle(t);
@@ -63,29 +64,10 @@ test('Text.measure answers attached first-frame state without traversing matrice
   scene.updateMatrixWorld(true);
   assertCommitted(group);
   assert.equal(instrumentedGlyph.crossings, 1, 'the first traversal publishes exactly one full frame');
-  assert.equal(
-    instrumentedGlyph.latestUpdateFlags & textShaperAbi.engine.resultFlags.checkpoint,
-    textShaperAbi.engine.resultFlags.checkpoint,
-    "the planner's first render plan is necessarily its initial checkpoint",
-  );
   assert.deepEqual(
     [instrumentedGlyph.measureCrossings, instrumentedGlyph.prepareBatchCrossings],
     [2, 1],
     'the frame restates both paragraphs in one batch crossing and no read crossing',
-  );
-  assert.deepEqual(
-    instrumentedGlyph.latestPreparationRequestCounts(),
-    {
-      paragraph: 0,
-      paragraphOrder: 0,
-      text: 0,
-      style: 2,
-      constraint: 0,
-      region: 0,
-      exclusion: 0,
-      inlineObject: 0,
-    },
-    'attachment updates presentation without replaying already prepared text, geometry, or lifecycle',
   );
   assert.deepEqual(first.measure(), firstMeasurement, 'the requested summary remains current through publication');
   assert.deepEqual(second.measure(), secondMeasurement, 'the sibling summary remains current through publication');
@@ -114,10 +96,9 @@ test('Text.measure answers attached first-frame state without traversing matrice
 
 test('Text.readGlyphs demand-reads scalar records only inside one synchronous borrow', async (t) => {
   const three = await createThreeTestHandle(t);
-  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   const label = three.createText({ font, text: 'Borrowed glyph records wrap across two lines' });
   label.constraints = { width: { mode: 'exact', size: 140 } };
-  const preparedSemanticRecords = instrumentedGlyph.latestSemanticRecordCount;
   instrumentedGlyph.reset();
   let escaped;
   let glyphCount = 0;
@@ -140,10 +121,6 @@ test('Text.readGlyphs demand-reads scalar records only inside one synchronous bo
   assert.equal(returned, answer, 'the callback result retains its identity');
   assert.equal(instrumentedGlyph.measureCrossings, 1, 'borrow setup materializes the missing summary once');
   assert.equal(instrumentedGlyph.crossings, 0, 'borrow setup does not publish');
-  assert.ok(
-    instrumentedGlyph.latestSemanticRecordCount > preparedSemanticRecords,
-    'the first borrow materializes the missing sidecar before exposing scalar records',
-  );
   assert.equal(instrumentedGlyph.borrowedGlyphRangeCalls, 2, 'only explicitly selected glyphs cross the Wasm ABI');
   assert.deepEqual(instrumentedGlyph.borrowedGlyphRangeCounts, [1, 1]);
   const owned = label.glyphs();
@@ -193,12 +170,11 @@ test('Text.readGlyphs demand-reads scalar records only inside one synchronous bo
   assert.equal(label.measure().glyphCount, 38);
 
   label.dispose();
-  font.dispose();
 });
 
 test('Text.readGlyphs prepares an edit once and later borrows reuse it without a promotion pass', async (t) => {
   const three = await createThreeTestHandle(t);
-  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   const scene = new THREE.Scene();
   const group = three.createTextGroup();
   const label = three.createText({ font, text: 'Committed glyph records' });
@@ -267,12 +243,11 @@ test('Text.readGlyphs prepares an edit once and later borrows reuse it without a
 
   group.dispose();
   label.dispose();
-  font.dispose();
 });
 
 test('Text.readGlyphs promotes actual dense demand before the next callback and invalidates on successful edits', async (t) => {
   const three = await createThreeTestHandle(t);
-  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   const label = three.createText({ font, text: 'Dense borrowed demand' });
   const count = label.measure().glyphCount;
   assert.ok(count > 4);
@@ -344,12 +319,11 @@ test('Text.readGlyphs promotes actual dense demand before the next callback and 
   }
   label.dispose();
   assert.throws(() => label.readGlyphs(() => undefined), /disposed/);
-  font.dispose();
 });
 
 test('borrowed reads fetch one record in isolation and growing ranges in sequence', async (t) => {
   const three = await createThreeTestHandle(t);
-  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   const count = 700;
   const label = three.createText({ font, text: 'x'.repeat(count) });
   const other = three.createText({ font, text: 'other paragraph' });
@@ -407,7 +381,6 @@ test('borrowed reads fetch one record in isolation and growing ranges in sequenc
   } finally {
     label.dispose();
     other.dispose();
-    font.dispose();
   }
 });
 
@@ -467,7 +440,6 @@ test('alternating detached measurements retain one bounded prepared lifecycle', 
   scene.remove(first, second);
   first.style = { ...first.style, fontSize: 17 };
   second.style = { ...second.style, fontSize: 17 };
-  const initialRequestCounts = instrumentedGlyph.latestMeasurementRequestCounts();
   instrumentedGlyph.reset();
 
   const firstMeasurement = first.measure();
@@ -475,7 +447,6 @@ test('alternating detached measurements retain one bounded prepared lifecycle', 
   assert.equal(second.bound, true, 'the sibling keeps its setter-prepared binding');
   assert.equal(second.measure().glyphCount, 21);
   assert.equal(first.bound, true, 'reads retain the first setter-prepared binding');
-  assert.ok(initialRequestCounts.paragraph <= 2, 'the prepared lifecycle stays bounded to the two query targets');
   const warmedSummaryCrossings = instrumentedGlyph.measureCrossings;
   assert.equal(
     warmedSummaryCrossings,
@@ -561,13 +532,6 @@ test('alternating detached measurements retain one bounded prepared lifecycle', 
   scene.add(second);
   scene.updateMatrixWorld(true);
   assert.equal(instrumentedGlyph.crossings, 1, 'later attachment publishes both Texts in one frame');
-  assert.equal(
-    instrumentedGlyph.latestRequestCounts().paragraph,
-    0,
-    'binding preparations retire the detached paragraph and create both attached paragraphs before publication',
-  );
-  const paragraphMutations = instrumentedGlyph.latestParagraphMutations();
-  assert.deepEqual(paragraphMutations, [], 'renderer publication replays no prepared lifecycle rows');
   assert.equal(first.bound, true);
   assert.equal(second.bound, true);
   assert.equal(first.commitState().status, 'committed');

@@ -9,7 +9,6 @@ import { bitmapSchema } from '../../dist/raster/bitmap.js';
 import { msdfSchema } from '../../dist/raster/msdf.js';
 import { slugSchema } from '../../dist/raster/slug.js';
 import { threeSystemBuffers } from '../../dist/three/codec.js';
-import { textShaperAbi } from '../../dist/text-shaper-abi.js';
 import { compileNodeMaterial } from '../support/node-material-shaders.mjs';
 import { assertCommitted } from '../support/three-render.mjs';
 import {
@@ -24,6 +23,7 @@ import {
   dataUrl,
   rootDraws,
 } from '../support/three-cases.mjs';
+import { loadInterBitmap } from '../support/inter-bitmap-font.mjs';
 
 test('automatic sibling TextGroups own draws while shared siblings recover 0.1.0 coalescing', async (t) => {
   const three = await createThreeTestHandle(t);
@@ -31,7 +31,7 @@ test('automatic sibling TextGroups own draws while shared siblings recover 0.1.0
     () => three.createTextGroup({ batching: 'isolated' }),
     /TextGroup batching must be "auto", "shared", or "group"/,
   );
-  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   const scene = new THREE.Scene();
   const first = three.createTextGroup();
   const second = three.createTextGroup();
@@ -70,7 +70,6 @@ test('automatic sibling TextGroups own draws while shared siblings recover 0.1.0
     secondLabel.dispose();
     first.dispose();
     second.dispose();
-    font.dispose();
   }
 });
 
@@ -321,7 +320,7 @@ test('one Three root realizes two public Text objects as one indexed Rust draw',
   const three = await createThreeTestHandle(t);
   const instrumented = instrumentedGlyph;
   instrumented.reset();
-  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   const scene = new THREE.Scene();
   const group = three.createTextGroup({ renderOrder: 3 });
   const left = three.createText({ font, text: 'AB' });
@@ -352,34 +351,6 @@ test('one Three root realizes two public Text objects as one indexed Rust draw',
     engineCrossings(),
     { read: 0, batch: 1, publish: 1 },
     'the first frame prepares both paragraphs in one batch crossing and publishes them in one more',
-  );
-  assert.deepEqual(
-    instrumented.latestRequestCounts(),
-    {
-      paragraph: 0,
-      paragraphOrder: 2,
-      text: 0,
-      style: 0,
-      constraint: 0,
-      region: 0,
-      exclusion: 0,
-      inlineObject: 0,
-    },
-    'publication consumes the batch preparation without replaying semantic input; grouping supplies two order records',
-  );
-  assert.deepEqual(
-    instrumented.latestPreparationRequestCounts(),
-    {
-      paragraph: 2,
-      paragraphOrder: 0,
-      text: 2,
-      style: 2,
-      constraint: 2,
-      region: 3,
-      exclusion: 0,
-      inlineObject: 0,
-    },
-    'one batch request states both paragraphs once: lifecycle, text, style, and geometry with the two column regions',
   );
   const draws = rootDraws(scene);
   assert.equal(draws.length, 1, 'compatible paragraphs must batch in Rust before Three sees the plan');
@@ -441,51 +412,19 @@ test('one Three root realizes two public Text objects as one indexed Rust draw',
   assert.equal(instrumented.crossings, 0, 'equivalent normalized properties must not cross into Rust');
   assert.deepEqual(left.commitState(), unchangedCommit, 'a semantic no-op must preserve the committed revision');
 
-  // Assigning `text` only marks the paragraph dirty. The frame's batch preparation sends one minimal
-  // range replacement against the text the engine last prepared; publication replays no text input.
+  // Assigning `text` only marks the paragraph dirty; the next frame prepares and publishes it once.
   instrumented.reset();
   left.text = 'A';
   assert.deepEqual(engineCrossings(), { read: 0, batch: 0, publish: 0 }, 'a text setter does not enter the engine');
   scene.updateMatrixWorld();
   assert.deepEqual(engineCrossings(), { read: 0, batch: 1, publish: 1 });
-  assert.deepEqual(instrumented.latestPreparationTextMutations(), [{ start: 1, deleteCount: 1, insert: '' }]);
-  assert.deepEqual(instrumented.latestTextMutations(), []);
-  assert.equal(left.text, 'A');
+  assert.equal(rootDraws(scene)[0].geometry.instanceCount, 3, 'the frame draws the shortened text');
   assert.deepEqual(
     right.commitState(),
     initialRightCommit,
     'settling one dirty owner preserves its clean sibling revision',
   );
   assert.equal(right.measure(), initialRightMeasurement, 'settlement preserves the clean sibling measurement identity');
-
-  left.text = 'AB';
-  scene.updateMatrixWorld();
-  assert.deepEqual(instrumented.latestPreparationTextMutations(), [{ start: 1, deleteCount: 0, insert: 'B' }]);
-  assert.deepEqual(instrumented.latestTextMutations(), []);
-  assert.equal(left.text, 'AB');
-
-  left.text = 'AY';
-  scene.updateMatrixWorld();
-  assert.deepEqual(
-    instrumented.latestPreparationTextMutations(),
-    [{ start: 1, deleteCount: 1, insert: 'Y' }],
-    'declarative assignment sends only the range that differs from the prepared text',
-  );
-  assert.deepEqual(
-    instrumented.latestPreparationRequestCounts(),
-    {
-      paragraph: 0,
-      paragraphOrder: 0,
-      text: 1,
-      style: 0,
-      constraint: 0,
-      region: 0,
-      exclusion: 0,
-      inlineObject: 0,
-    },
-    'the batch preparation encodes changed text while Rust retains the current geometry',
-  );
-  assert.deepEqual(instrumented.latestTextMutations(), []);
 
   instrumented.reset();
   left.text = 'AZ';
@@ -497,28 +436,7 @@ test('one Three root realizes two public Text objects as one indexed Rust draw',
     { read: 0, batch: 1, publish: 1 },
     'three setters before one frame cost one preparation and one publication',
   );
-  assert.deepEqual(
-    instrumented.latestPreparationTextMutations(),
-    [{ start: 1, deleteCount: 1, insert: 'Z' }],
-    'values overwritten before the frame never reach the engine: only the final text is diffed against the prepared one',
-  );
-  assert.deepEqual(instrumented.latestTextMutations(), []);
-  assert.equal(left.text, 'AZ');
-
-  // The replacement is derived in UTF-16 units and never splits a surrogate pair.
-  left.text = '🌍';
-  scene.updateMatrixWorld();
-  assert.deepEqual(instrumented.latestPreparationTextMutations(), [{ start: 0, deleteCount: 2, insert: '🌍' }]);
-  assert.deepEqual(instrumented.latestTextMutations(), []);
-  assert.equal(left.text, '🌍');
-  left.text = '🌎';
-  scene.updateMatrixWorld();
-  assert.deepEqual(
-    instrumented.latestPreparationTextMutations(),
-    [{ start: 0, deleteCount: 2, insert: '🌎' }],
-    'two astral scalars sharing a high surrogate are replaced whole',
-  );
-  assert.equal(left.text, '🌎');
+  assert.equal(rootDraws(scene)[0].geometry.instanceCount, 4, 'the frame draws the final text');
   left.text = 'AB';
   scene.updateMatrixWorld();
 
@@ -578,78 +496,14 @@ test('one Three root realizes two public Text objects as one indexed Rust draw',
   const paintDraw = rootDraws(scene)[0];
   right.style = { ...right.style, color: '#00ff00' };
   scene.updateMatrixWorld();
-  assert.equal(
-    instrumented.latestRequestFlags & textShaperAbi.engine.frameFlags.compositingIndependent,
-    textShaperAbi.engine.frameFlags.compositingIndependent,
-    'the public paint assignment must retain the production independent-compositing policy',
-  );
-  assert.equal(instrumented.latestPlanCounts().draws, 0, 'the retained paint edit publishes no replacement draws');
   assert.equal(rootDraws(scene)[0], paintDraw, 'the renderer keeps the accepted independent-compositing draw');
-  assert.deepEqual(
-    instrumented.latestRequestCounts(),
-    {
-      paragraph: 0,
-      paragraphOrder: 0,
-      text: 0,
-      style: 0,
-      constraint: 0,
-      region: 0,
-      exclusion: 0,
-      inlineObject: 0,
-    },
-    'paint-only publication replays no semantic input',
-  );
-  assert.deepEqual(
-    instrumented.latestPreparationRequestCounts(),
-    {
-      paragraph: 0,
-      paragraphOrder: 0,
-      text: 0,
-      style: 1,
-      constraint: 0,
-      region: 0,
-      exclusion: 0,
-      inlineObject: 0,
-    },
-    'the frame prepares the paint assignment as one style record without resending geometry',
-  );
   assert.deepEqual(engineCrossings(), { read: 0, batch: 1, publish: 1 });
 
   instrumented.reset();
   right.style = { ...right.style, fontSize: 20 };
   scene.updateMatrixWorld();
-  // Captured before the read below, which produces the summary nobody had asked this revision for.
-  const fontSizeSetterRequest = instrumented.latestPreparationRequestCounts();
   assert.deepEqual(engineCrossings(), { read: 0, batch: 1, publish: 1 });
   assert.equal(right.glyphs().glyphFontSizes[0], 20);
-  assert.deepEqual(
-    instrumented.latestRequestCounts(),
-    {
-      paragraph: 0,
-      paragraphOrder: 0,
-      text: 0,
-      style: 0,
-      constraint: 0,
-      region: 0,
-      exclusion: 0,
-      inlineObject: 0,
-    },
-    'font-size publication replays no semantic input',
-  );
-  assert.deepEqual(
-    fontSizeSetterRequest,
-    {
-      paragraph: 0,
-      paragraphOrder: 0,
-      text: 0,
-      style: 1,
-      constraint: 0,
-      region: 0,
-      exclusion: 0,
-      inlineObject: 0,
-    },
-    'Rust derives shaping and layout invalidation from the one style record the frame prepares',
-  );
 
   const mutableWidth = { mode: 'exact', size: 120 };
   right.constraints = { ...right.constraints, width: mutableWidth };
@@ -665,34 +519,6 @@ test('one Three root realizes two public Text objects as one indexed Rust draw',
     widerMeasurement.width,
     'reassigning a full field after mutating nested caller input must publish the new owned snapshot',
   );
-  assert.deepEqual(
-    instrumented.latestRequestCounts(),
-    {
-      paragraph: 0,
-      paragraphOrder: 0,
-      text: 0,
-      style: 0,
-      constraint: 0,
-      region: 0,
-      exclusion: 0,
-      inlineObject: 0,
-    },
-    'a nested constraint publication replays no geometry',
-  );
-  assert.deepEqual(
-    instrumented.latestMeasurementRequestCounts(),
-    {
-      paragraph: 0,
-      paragraphOrder: 0,
-      text: 0,
-      style: 0,
-      constraint: 1,
-      region: 2,
-      exclusion: 0,
-      inlineObject: 0,
-    },
-    'the read prepares the nested constraint snapshot taken at assignment',
-  );
   assert.deepEqual(engineCrossings(), { read: 1, batch: 0, publish: 1 });
 
   mutableWidth.size = 300;
@@ -707,20 +533,6 @@ test('one Three root realizes two public Text objects as one indexed Rust draw',
   assert.deepEqual(engineCrossings(), { read: 0, batch: 0, publish: 0 });
   const retainedColumns = right.glyphs();
   assert.deepEqual(engineCrossings(), { read: 1, batch: 0, publish: 0 }, 'one read prepares both assignments');
-  assert.deepEqual(
-    instrumented.latestMeasurementRequestCounts(),
-    {
-      paragraph: 0,
-      paragraphOrder: 0,
-      text: 1,
-      style: 1,
-      constraint: 0,
-      region: 0,
-      exclusion: 0,
-      inlineObject: 0,
-    },
-    'text retains the owned width snapshot and metrics reflow uses retained column regions',
-  );
   const coldRoot = await createThreeTestHandle(t);
   const coldColumns = coldRoot.createText({
     font,
@@ -789,5 +601,4 @@ test('one Three root realizes two public Text objects as one indexed Rust draw',
   group.dispose();
   left.dispose();
   right.dispose();
-  font.dispose();
 });

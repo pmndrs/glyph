@@ -9,12 +9,12 @@ import { defineTextMaterial, ThreeConfig } from '@pmndrs/glyph/three';
 import * as THREE from 'three/webgpu';
 import {
   fontUrl,
-  instrumentedGlyph,
   createThreeTestHandle,
   observeThreeRootPreparation,
   assertPublicSemanticLayoutEqual,
   rootDraws,
 } from '../support/three-cases.mjs';
+import { loadInterBitmap } from '../support/inter-bitmap-font.mjs';
 
 test('a failed root recipe preserves its error and can be retried before creating a planner', async (t) => {
   const failure = new Error('deliberate root recipe failure');
@@ -39,18 +39,14 @@ test('a failed root recipe preserves its error and can be retried before creatin
   root.dispose();
 });
 
-test('one initialized Glyph runtime creates independent named Three handles over immutable root fonts', async () => {
+test('one initialized Glyph runtime creates independent named Three handles over immutable root fonts', async (t) => {
   const firstInit = glyph.init();
   const secondInit = glyph.init();
   assert.equal(firstInit, secondInit, 'concurrent initialization shares one operation');
-  try {
-    await firstInit;
-  } finally {
-    instrumentedGlyph.restoreInstantiate();
-  }
+  await firstInit;
   assert.equal(glyph.init(), firstInit, 'successful initialization keeps one settled promise forever');
 
-  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   const first = glyph.handle('three:integration:first', ThreeConfig);
   assert.equal(first.handle, first, 'the handle is its anonymous root owner');
   assert.equal(
@@ -162,7 +158,6 @@ test('one initialized Glyph runtime creates independent named Three handles over
     group.dispose();
     first.dispose();
     second.dispose();
-    font.dispose();
   }
 
   const reused = glyph.handle('three:integration:first', ThreeConfig);
@@ -184,7 +179,7 @@ test('a configured renderer receives a command-buffer view only for its synchron
       };
     },
   });
-  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   const scene = new THREE.Scene();
   const label = three.createText({ font, text: 'Borrowed command buffer' });
   scene.add(label);
@@ -201,13 +196,12 @@ test('a configured renderer receives a command-buffer view only for its synchron
     );
   } finally {
     label.dispose();
-    font.dispose();
   }
 });
 
 test('one Three root binds one Scene and exposes its semantic name to material factories', async (t) => {
   const three = await createThreeTestHandle(t);
-  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   const root = three('semantic-hud');
   const first = root.createText({ font, text: 'first scene' });
   const second = root.createText({ font, text: 'second scene' });
@@ -247,7 +241,6 @@ test('one Three root binds one Scene and exposes its semantic name to material f
     first.dispose();
     second.dispose();
     root.dispose();
-    font.dispose();
   }
 });
 
@@ -384,7 +377,7 @@ test('Three Text creation gates before font selection and FontFace lease acquisi
 
 test('TextGroup ancestry cannot smuggle a Text across Glyph roots', async (t) => {
   const three = await createThreeTestHandle(t);
-  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const font = await loadInterBitmap(t);
   const world = three('world');
   const hud = three('hud');
   const worldGroup = world.createTextGroup();
@@ -399,7 +392,6 @@ test('TextGroup ancestry cannot smuggle a Text across Glyph roots', async (t) =>
   } finally {
     hudText.dispose();
     worldGroup.dispose();
-    font.dispose();
   }
 });
 

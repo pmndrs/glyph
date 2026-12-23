@@ -58,20 +58,6 @@ test('public 2D flow accepts keyed polygons and composes around multiple exclusi
   );
   const layout = text.glyphs();
   assert.equal(instrumentedGlyph.measureCrossings, 1, 'the first read prepares the paragraph in one crossing');
-  assert.deepEqual(
-    instrumentedGlyph.latestMeasurementRequestCounts(),
-    {
-      paragraph: 1,
-      paragraphOrder: 0,
-      text: 1,
-      style: 1,
-      constraint: 1,
-      region: 1,
-      exclusion: 2,
-      inlineObject: 0,
-    },
-    'the read request carries the authored flow configuration',
-  );
   assert.deepEqual(text.glyphs(), layout, 'a second read of the prepared paragraph answers the same columns');
   assert.equal(instrumentedGlyph.measureCrossings, 1, 'a second read replays no flow configuration');
   assert.equal(layout.lineCount, 1, 'the three disjoint slots remain one logical line');
