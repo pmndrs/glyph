@@ -506,6 +506,73 @@ fn hebrew_without_positions_of_its_own() {
     assert_eq!(tally.first, None);
 }
 
+/// Old and broken fonts: characters mapped to glyph 0, which are missing; segments that overlap;
+/// and symbols of which the font says that they are really Arabic ones. All text is as if Latin, since
+/// this is not about how letters join.
+#[test]
+fn character_maps_out_of_the_ordinary() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let one = |platform, encoding, map: &[u8]| {
+        [&big_endian(&[0, 1, platform, encoding, 0, 12]), map].concat()
+    };
+    // Everything but one letter has a glyph of its own.
+    let bytes = (0..=255).map(|c| if c == b'e' { 0 } else { c });
+    let bytes = [big_endian(&[0, 262, 0]), bytes.collect()].concat();
+    // Ends, a gap, starts, what is added, and no lists of glyphs.
+    let segments = |ends: [u16; 5], starts: [u16; 5], from: u16| {
+        let head = [4, 56, 0, 10, 0, 0, 0];
+        let more = [10, 20, 30, 40].map(|by: u16| by.wrapping_sub(from));
+        let words = [&head, &ends[..], &[0], &starts, &more, &[1], &[0; 5]];
+        big_endian(&words.concat())
+    };
+    let ends = [0x20, 0x5A, 0x65, 0x7A, 0xFFFF];
+    let overlapping = segments(ends, [0x20, 0x41, 0x43, 0x44, 0xFFFF], 0);
+    let symbols = |from: u16| {
+        let [ends, starts] = [
+            [0x3A, 0x5F, 0x80, 0xE0, 0xFFFF - from],
+            [0x20, 0x40, 0x60, 0x81, 0xFFFF - from],
+        ];
+        let private = |sides: [u16; 5]| sides.map(|c| from + c);
+        one(3, 0, &segments(private(ends), private(starts), from))
+    };
+    let mut old = font.table_data(Tag::new(b"OS/2")).unwrap().as_bytes()[..78].to_vec();
+    old[..2].fill(0);
+    let texts = [
+        Request::new("The Zebra, each.", 0, b"Latn"),
+        Request::new(
+            "\u{628}\u{64E}\u{627} \u{644}\u{627}\u{654}\u{661}",
+            1,
+            b"Latn",
+        ),
+    ];
+    for (map, page) in [
+        (one(1, 0, &bytes), 0),
+        (one(3, 1, &overlapping), 0),
+        (symbols(0xF000), 0),
+        (symbols(0xF100), 0xB2),
+        (symbols(0xF200), 0xB3),
+        (symbols(0), 0xDE),
+    ] {
+        old[62] = page;
+        let changed = with_tables(&font, &[(*b"cmap", &map), (*b"OS/2", &old)]);
+        let compiled = load_program(&FontRef::new(&changed).unwrap()).unwrap();
+        let reference = oracle::Font::new(&changed, 0).unwrap();
+        let mut run = program::Run::default();
+        let mut finds_any = false;
+        for r in &texts {
+            let plan = program_plan(&compiled, r).unwrap();
+            program::shape(&compiled, &plan, &program_text(r, &[], 0), &mut run).unwrap();
+            let actual = program_shaped(&run);
+            finds_any |= actual.glyphs.iter().any(|glyph| glyph.id != 0);
+            let expected = harfbuzz(&reference, r, &actual);
+            let details = || format!("{page:X}: {:?}, not {:?}", actual.glyphs, expected.glyphs);
+            assert_eq!(shortfall(&expected, &actual), None, "{}", details());
+        }
+        assert!(finds_any, "{page:X}");
+    }
+}
+
 fn big_endian(words: &[u16]) -> Vec<u8> {
     words.iter().flat_map(|w| w.to_be_bytes()).collect()
 }
