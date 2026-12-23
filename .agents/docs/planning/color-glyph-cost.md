@@ -105,3 +105,20 @@ checks the height of every glyph at every step.
 An atlas is cleared at each step, so it holds only the glyphs of the current one. These glyphs are simple; a glyph's bytes
 grow with its curves and layers. Before, each step as another font left six textures and some 90 kB behind. The time
 of a step is not measured.
+
+## Package size
+
+Brotli bytes, from a clean build of the branch and of the commit it was cut from:
+
+| Bundle                    | Before  | After   |
+| ------------------------- | ------- | ------- |
+| Three.js, no color        | 138,162 | 138,087 |
+| Three.js, TypeGPU shaders | 146,960 | 147,105 |
+| React                     | 139,140 | 139,261 |
+| Vue                       | 138,744 | 138,955 |
+| TypeGPU                   | 53,263  | 53,266  |
+| PixiJS 3D                 | 116,897 | 117,027 |
+| Font baker WebAssembly    | 355,644 | 356,594 |
+
+`three/color` adds 59,406 bytes minified, 20,235 with gzip and 15,816 with Brotli to an app that imports it. An app that
+does not loads none of it.

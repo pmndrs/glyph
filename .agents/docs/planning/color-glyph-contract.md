@@ -310,3 +310,7 @@ A producer refuses a paint it cannot express with an error that names the glyph 
 layer out. A renderer refuses, by name, an unknown kind or command, unbalanced or too deeply nested groups (more than
 eight clips and groups inside one another), and a glyph with more curves than its atlas
 holds.
+
+The font baker refuses a Unicode subset that keeps more than 65,536 `COLR` layers, because skera 0.5.1, which writes the
+subset, numbers them with 16 bits and gives later glyphs the layers of others. Noto Color Emoji has 73,869. A bake of
+every code point carries the font's own `COLR` and `CPAL` and has no such limit.
