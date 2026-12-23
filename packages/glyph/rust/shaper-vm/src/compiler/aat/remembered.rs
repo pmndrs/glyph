@@ -2,15 +2,15 @@
 //! program has numbers only for those a list can come to, and only sums that can come of them.
 
 use super::{Action, Edge, Machine, Map, Push, Term, DELETED};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 /// Remembered places that are followed one by one, from the last. Any glyph is taken to be at those
 /// before.
 const FOLLOWED: usize = 32;
 
-/// Stands for any glyph, after the 65,536 there can be.
-const ANY: usize = 0x10000;
+/// Stands for any glyph. The columns of a machine are after it, and then glyphs by themselves.
+const ANY: usize = 0;
 
 /// A set of small numbers.
 #[derive(Clone, Default, PartialEq)]
@@ -43,9 +43,12 @@ impl Bits {
     fn iter(&self) -> impl Iterator<Item = usize> + '_ {
         let words = self.0.iter().enumerate();
         words.flat_map(|(i, word)| {
-            (0..64)
-                .filter(move |bit| word >> bit & 1 != 0)
-                .map(move |bit| i * 64 + bit)
+            let mut left = *word;
+            std::iter::from_fn(move || {
+                let bit = left.trailing_zeros() as usize;
+                left &= left.checked_sub(1)?;
+                Some(i * 64 + bit)
+            })
         })
     }
 }
@@ -66,9 +69,10 @@ struct Remembered<'a, C, L> {
     any: Bits,
     needs_any: bool,
     maps: &'a mut Vec<Map>,
-    sums: &'a mut Map,
+    /// Sums that lists come to, less the base.
+    reached: Bits,
     /// By edge and term: what can be where a sum is written, and the glyphs it can stand for.
-    wholes: BTreeMap<(usize, usize), (Bits, BTreeSet<u16>)>,
+    wholes: BTreeMap<(usize, usize), (Bits, Bits)>,
 }
 
 /// Fills in what a ligature machine adds up. `component` is what a glyph adds in a map, by the
@@ -80,11 +84,11 @@ pub(super) fn fill(
     base: usize,
     machine: &mut Machine,
 ) {
-    let mut glyphs = vec![Vec::new(); machine.starts.len()];
+    let mut glyphs = vec![Vec::new(); machine.starts.len() + 1];
     for glyph in 0..=DELETED {
-        glyphs[machine.column(glyph)].push(glyph);
+        glyphs[machine.column(glyph) + 1].push(glyph);
     }
-    let (mut all_maps, mut sums) = (vec![Map::new(); maps], Map::new());
+    let mut all_maps = vec![Map::new(); maps];
     let mut remembered = Remembered {
         component,
         ligature,
@@ -94,7 +98,7 @@ pub(super) fn fill(
         any: Bits::default(),
         needs_any: false,
         maps: &mut all_maps,
-        sums: &mut sums,
+        reached: Bits::default(),
         wholes: BTreeMap::new(),
     };
     remembered.follow(machine);
@@ -104,9 +108,12 @@ pub(super) fn fill(
             let places = places
                 .iter()
                 .flat_map(|symbol| remembered.glyphs_of(symbol));
-            (places.collect(), wholes)
+            let wholes = wholes.iter().map(|glyph| glyph as u16);
+            (places.collect(), wholes.collect())
         })
         .collect();
+    let sum = |sum: usize| Some((sum as u16, (remembered.ligature)(sum)?));
+    let sums = remembered.reached.iter().filter_map(sum).collect();
     wholes.sort_unstable();
     wholes.dedup();
     (machine.maps, machine.sums, machine.wholes) = (all_maps, sums, wholes);
@@ -139,7 +146,7 @@ where
             .map(|row| {
                 let mut edges: HashMap<usize, Bits> = HashMap::new();
                 for (column, edge) in row.iter().enumerate() {
-                    edges.entry(*edge).or_default().insert(column);
+                    edges.entry(*edge).or_default().insert(column + 1);
                 }
                 let mut edges: Vec<_> = edges.into_iter().collect();
                 edges.sort_unstable_by_key(|edge| edge.0);
@@ -199,46 +206,35 @@ where
 
     /// Adds up all that a list can, and adds what can be remembered after it.
     fn fold(&mut self, edge: usize, terms: &[Term], places: &Places, after: &mut Places) {
-        // Sums are numbers of sixteen bits, which wrap.
-        let mut sums = Bits::default();
+        let (mut sums, mut beyond) = (Bits::default(), Bits::default());
         sums.insert(0);
-        let mut beyond = Bits::default();
-        beyond.insert(self.glyphs.len() + ANY);
-        let any = self.glyphs.len() + ANY;
+        beyond.insert(ANY);
         for (i, term) in terms.iter().enumerate() {
             let mut place = places.get(i).unwrap_or(&beyond).clone();
-            if place.has(any) {
+            if place.has(ANY) {
                 self.needs_any = true;
                 place.add(&self.any);
             }
-            let mut is_in = vec![false; 0x10000];
-            for symbol in place.iter().filter(|symbol| *symbol != any) {
-                let numbers = self.numbers(term.map, symbol);
-                numbers.iter().for_each(|n| is_in[*n as usize] = true);
+            let mut numbers = Bits::default();
+            for symbol in place.iter() {
+                let listed = self.numbers(term.map, symbol);
+                listed.iter().for_each(|n| numbers.insert(*n as usize));
             }
-            let numbers = (0..=0xFFFF_usize).filter(|n| is_in[*n]);
-            sums = plus(&sums, &numbers.collect::<Vec<_>>());
+            sums = plus(&sums, &numbers);
             if !term.ends_sum {
                 continue;
             }
+            let of = self.wholes.entry((edge, i)).or_default();
+            of.0.add(&place);
             let mut whole = Bits::default();
-            for sum in sums.iter() {
-                let Some(sum) = sum.checked_sub(self.base) else {
-                    continue;
-                };
+            for sum in sums.iter().filter_map(|sum| sum.checked_sub(self.base)) {
                 if let Some(glyph) = (self.ligature)(sum) {
-                    self.sums.insert(sum as u16, glyph);
+                    self.reached.insert(sum);
+                    of.1.insert(glyph as usize);
                     whole.insert(self.glyphs.len() + glyph as usize);
                 }
             }
             self.any.add(&whole);
-            let of = self.wholes.entry((edge, i)).or_default();
-            of.0.add(&place);
-            of.1.extend(
-                whole
-                    .iter()
-                    .map(|symbol| (symbol - self.glyphs.len()) as u16),
-            );
             let mut left = vec![whole];
             left.extend(places.iter().skip(i + 1).cloned());
             left.resize(places.len(), beyond.clone());
@@ -269,23 +265,25 @@ where
     }
 }
 
-/// Every sum of one of each.
-fn plus(sums: &Bits, numbers: &[usize]) -> Bits {
+/// Every sum of one of each. Sums are numbers of sixteen bits, which wrap.
+fn plus(some: &Bits, others: &Bits) -> Bits {
+    let count = |set: &Bits| set.0.iter().map(|word| word.count_ones()).sum::<u32>();
+    let is_fewer = count(some) < count(others);
+    let (few, many) = if is_fewer {
+        (some, others)
+    } else {
+        (others, some)
+    };
     let mut all = Bits(vec![0; 1024]);
-    let listed: Vec<usize> = sums.iter().collect();
-    if listed.len() * numbers.len() < 1 << 20 {
-        for sum in &listed {
-            numbers.iter().for_each(|n| all.insert((sum + n) & 0xFFFF));
+    for number in few.iter() {
+        for (i, word) in many.0.iter().enumerate() {
+            let moved = (*word as u128) << (number % 64);
+            let to = i + number / 64;
+            all.0[to % 1024] |= moved as u64;
+            all.0[(to + 1) % 1024] |= (moved >> 64) as u64;
         }
-        return all;
-    }
-    let word = |i: usize| sums.0.get(i & 1023).copied().unwrap_or(0) as u128;
-    for number in numbers {
-        let (words, bits) = (number / 64, number % 64);
-        for (i, to) in all.0.iter_mut().enumerate() {
-            let from = i.wrapping_sub(words);
-            let pair = word(from) << 64 | word(from.wrapping_sub(1));
-            *to |= (pair >> (64 - bits)) as u64;
+        if all.0.iter().all(|word| *word == u64::MAX) {
+            break;
         }
     }
     all
