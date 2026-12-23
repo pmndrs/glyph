@@ -1,4 +1,4 @@
-/* @workflow { "name": "benchmark:bombadil-replay", "summary": "Repeat or shorten a logged Bombadil run in the project Chromium without Bombadil, or drive the page from a seed alone.", "requirements": "Built @pmndrs/glyph and Playwright Chromium. --log=<file.jsonl> replays the frames of a log; without it --actions=<n> named actions are chosen from --seed=<n>. --renderer=three|typegpu|pixi3d, --backend=webgpu|webgl2, --formats=slug,bitmap,msdf --loop=shape|render and --fault=<name> as for benchmark:bombadil. --strict stops avoiding the known faults of known-faults.ts, and --known=<names> avoids only those. --carets=none asks a replay nothing about carets, since reading a text can hide a fault of drawing. --keep-going replays the whole log and reports every frame. --shrink removes frames and operations while the run still breaks the same property.", "writes": "The built page and, with --shrink, <log>.min.jsonl, under --out=<dir> (default .cache/bombadil)." } */
+/* @workflow { "name": "benchmark:bombadil-replay", "summary": "Repeat or shorten a logged Bombadil run in the project Chromium without Bombadil, or drive the page from a seed alone.", "requirements": "Built @pmndrs/glyph and Playwright Chromium. --log=<file.jsonl> replays the frames of a log; without it --actions=<n> named actions are chosen from --seed=<n>, all or those of --act=<names>. --renderer=three|typegpu|pixi3d, --backend=webgpu|webgl2, --formats=slug,bitmap,msdf --loop=shape|render --engine=flat and --fault=<name> as for benchmark:bombadil. --strict stops avoiding the known faults of known-faults.ts, and --known=<names> avoids only those. --carets=none asks a replay nothing about carets, since reading a text can hide a fault of drawing. --keep-going replays the whole log and reports every frame. --shrink removes frames and operations while the run still breaks the same property.", "writes": "The built page and, with --shrink, <log>.min.jsonl, under --out=<dir> (default .cache/bombadil)." } */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright';
@@ -20,7 +20,7 @@ const keepsGoing = process.argv.includes('--keep-going');
 const actions = Number(option('actions') ?? 200);
 
 const pageQuery = new URLSearchParams({ seed, log: '1' });
-for (const name of ['renderer', 'backend', 'formats', 'fault', 'pixels', 'loop']) {
+for (const name of ['renderer', 'backend', 'formats', 'fault', 'pixels', 'loop', 'engine']) {
   const value = option(name);
   if (value !== undefined) pageQuery.set(name, value);
 }
@@ -73,7 +73,7 @@ async function replay(browser: Browser, origin: string, frames: Frames): Promise
 
 async function drive(browser: Browser, origin: string): Promise<{ state: PageState; frame: number }> {
   return inPage(browser, origin, false, async (page) => {
-    const names = await page.evaluate(() => window.glyphBombadil.actions);
+    const names = option('act')?.split(',') ?? (await page.evaluate(() => window.glyphBombadil.actions));
     let mixed = Number(seed) >>> 0;
     let state = await page.evaluate(() => window.glyphBombadil.state);
     for (let index = 0; index < actions; index += 1) {

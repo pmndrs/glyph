@@ -2,10 +2,15 @@
 import type { Format, Op, RefusedInput, TextModel, TextPatch } from './contract';
 import {
   boundaries,
+  column,
+  hasSizes,
   hasStrays,
+  isColumn,
+  ORDERS,
   paintSpan,
   paragraphLayout,
   paste,
+  sizes,
   snippetFor,
   spanStyle,
   strayText,
@@ -63,7 +68,7 @@ const set =
 
 function font(choose: Random, model: TextModel, world: World): TextPatch {
   const format = choose.pick(world.formats);
-  const order = choose.pick(['latin', 'arabic', 'indic', 'bengali', 'cjk'] as const);
+  const order = choose.pick(ORDERS);
   if (format === 'msdf' || format === model.format) return { format, order };
   const spans = model.spans.map((span) => ({ ...span, style: withoutEffects(span.style) }));
   return { format, order, style: withoutEffects(model.style), spans };
@@ -88,6 +93,24 @@ const ON_TEXT = {
     hasStrays(model.text) && model.text.length <= LONGEST_TEXT
       ? edit('replace')(world, model)
       : { op: 'set', id: model.id, patch: { text: strayText(world.choose), spans: [] } },
+  /** Edits a text whose words have their own sizes, mostly so that a word moves to another line, or makes it one. */
+  sizes: (world: World, model: TextModel): Op => {
+    if (!hasSizes(model) || model.text.length > LONGEST_TEXT || !/\S/u.test(model.text))
+      return { op: 'set', id: model.id, patch: sizes(world.choose, model.format) };
+    if (world.choose.chance(0.3)) return edit('replace')(world, model);
+    // A word grows or shrinks behind its first letter, so that it keeps its span.
+    const { 0: word, index } = world.choose.pick([...model.text.matchAll(/\S+/gu)]);
+    const stops = boundaries(model.text);
+    const start = stops.find((stop) => stop > index)!;
+    const end = stops.findLast((stop) => stop <= index + word.length)!;
+    const insert = world.choose.pick(['', 'i', 'ord', 'WWW', 'WWWWWW']);
+    return { op: 'replace', id: model.id, start, end: Math.max(start, end), insert };
+  },
+  /** Edits a right-to-left text of one word per line, or makes it one. */
+  column: (world: World, model: TextModel): Op =>
+    isColumn(model) && model.text.length <= LONGEST_TEXT
+      ? edit('replace')(world, model)
+      : { op: 'set', id: model.id, patch: column(world.choose, model.style) },
   retext: set((choose) => ({ text: paste(choose), spans: [] })),
   style: set((choose, model) => ({ style: textStyle(choose, model.format) })),
   span: set((choose, model) => {
@@ -116,6 +139,8 @@ const PLAIN = [
   'replace',
   'breaks',
   'strays',
+  'sizes',
+  'column',
   'retext',
   'style',
   'span',
@@ -125,13 +150,22 @@ const PLAIN = [
 
 type Action = (world: World) => readonly Op[];
 
+/** The texts some actions go on editing rather than make another one of. */
+const OWN: Partial<Record<string, (model: TextModel) => boolean>> = {
+  strays: ({ text }) => hasStrays(text),
+  sizes: hasSizes,
+  column: isColumn,
+};
 const onText =
-  (action: (world: World, model: TextModel) => Op): Action =>
-  (world) =>
-    world.models.length === 0 ? [add(world)] : [action(world, world.choose.pick(world.models))];
+  (action: (world: World, model: TextModel) => Op, isOwn?: (model: TextModel) => boolean): Action =>
+  (world) => {
+    if (world.models.length === 0) return [add(world)];
+    const own = isOwn === undefined ? [] : world.models.filter(isOwn);
+    return [action(world, world.choose.pick(own.length > 0 && world.choose.chance(0.9) ? own : world.models))];
+  };
 
 export const ACTIONS: Readonly<Record<string, Action>> = {
-  ...Object.fromEntries(Object.entries(ON_TEXT).map(([name, action]) => [name, onText(action)])),
+  ...Object.fromEntries(Object.entries(ON_TEXT).map(([name, action]) => [name, onText(action, OWN[name])])),
   add: (world) =>
     world.models.length < MOST_TEXTS ? [add(world)] : [{ op: 'remove', id: world.choose.pick(world.models).id }],
   remove: (world) => (world.models.length === 0 ? [] : [{ op: 'remove', id: world.choose.pick(world.models).id }]),

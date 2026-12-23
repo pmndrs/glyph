@@ -26,6 +26,8 @@ export const caretAnswersAreValid = holds('caret');
 export const selectionIsInsideText = holds('selection');
 /** 7. A letter group that a loaded font can draw is never drawn as the missing glyph. */
 export const lettersFindTheirFont = holds('fonts');
+/** 8. White space, tabs too, takes room and draws nothing. */
+export const whiteSpaceIsAGap = holds('spaces');
 /** 4. No uncaught error, rejected promise, GPU error or unexpected exception. */
 export const noErrors = holds('errors');
 // Bombadil's own watch over the same page, which does not depend on what the page reports.
@@ -81,6 +83,8 @@ const typing = actions(() =>
         { TypeText: { text: { Regexp: '[a-zA-Z ,.]{1,8}' } } },
         { TypeText: { text: { Regexp: '[\u0627-\u063a\u0641-\u064a ]{1,6}' } } },
         { TypeText: { text: { Regexp: '[\u0905-\u0939][\u093e-\u094d]?[\u0915-\u0939]' } } },
+        { TypeText: { text: { Regexp: '[\uac00\uac01\ud55c\uae00\u1112\u1161\u11ab]{1,4}' } } },
+        { TypeText: { text: { Regexp: '[a-c]?[\t \u00a0\u3000]{1,3}' } } },
         { TypeText: { text: { Regexp: '[\u093e-\u094c]{1,2}' } } },
         { TypeText: { text: { Regexp: '[\u0995-\u09a8](\u09cd[\u09a4-\u09a8])?[\u09be-\u09c3]?' } } },
         {
@@ -111,7 +115,8 @@ const viewport = actions(() =>
 );
 
 export const everything = weighted([
-  [40, named(['insert', 'delete', 'paste', 'replace', 'breaks', 'strays', 'retext', 'burst'])],
+  [40, named(['insert', 'delete', 'paste', 'replace', 'breaks', 'retext', 'burst'])],
+  [30, named(['strays', 'sizes', 'sizes', 'column'])],
   [25, named(['style', 'span', 'font', 'direction', 'width', 'align'])],
   [10, named(['add', 'remove', 'move', 'read'])],
   [8, named(['refuse', 'layout-throws', 'trap'])],

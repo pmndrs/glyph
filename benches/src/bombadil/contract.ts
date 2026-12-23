@@ -4,7 +4,7 @@ import type { ParagraphLayout, TextStyle } from '@pmndrs/glyph';
 export type RendererName = 'three' | 'typegpu' | 'pixi3d';
 export type Backend = 'webgpu' | 'webgl2';
 export type Format = 'slug' | 'bitmap' | 'msdf';
-export type FontOrder = 'latin' | 'arabic' | 'indic' | 'bengali' | 'cjk';
+export type FontOrder = 'latin' | 'arabic' | 'indic' | 'bengali' | 'cjk' | 'hangul';
 
 export interface SpanModel {
   readonly start: number;
@@ -75,6 +75,8 @@ export interface PageState {
   readonly known: Readonly<Record<string, number>>;
   /** The formats this run draws with. */
   readonly formats: readonly Format[];
+  /** Publications the flat engine drew instead of the retained one, or null when it was not asked to. */
+  readonly flat: number | null;
   readonly ops: number;
   readonly texts: number;
   readonly layout: {
@@ -98,6 +100,8 @@ export interface PageState {
   readonly caret: { readonly checked: number; readonly problem: string | null };
   /** Texts with a missing glyph, and the first that a loaded font could have drawn. */
   readonly fonts: { readonly checked: number; readonly problem: string | null };
+  /** White-space glyphs seen, and the first that is drawn or takes no room. */
+  readonly spaces: { readonly checked: number; readonly problem: string | null };
   readonly selection: {
     readonly id: number;
     readonly anchor: number;

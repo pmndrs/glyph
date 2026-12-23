@@ -17,6 +17,8 @@ export const FAULTS = {
   'hit-drift': 'caret',
   /** Property 7: the first glyph of a text is reported missing. */
   'lost-letter': 'fonts',
+  /** Property 8: the first white space of a text has ink. */
+  'boxed-space': 'spaces',
   /** Property 4 */
   'uncaught-error': 'errors',
   'rejected-promise': 'errors',

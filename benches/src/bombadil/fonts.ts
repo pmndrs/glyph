@@ -25,6 +25,7 @@ const FACES = {
   indic: 'noto-sans-devanagari',
   bengali: 'noto-sans-bengali',
   cjk: 'noto-sans-cjk-showcase',
+  hangul: 'noto-sans-hangul',
   icons: 'font-awesome-free-6.7.2',
 } as const;
 const fontsOf = (bake: string, but: Partial<Record<Slot, string | undefined>> = {}): Partial<Record<Slot, string>> =>

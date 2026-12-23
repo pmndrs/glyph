@@ -3,7 +3,7 @@ import { defineThreeConfig } from '@pmndrs/glyph/three';
 import * as THREE from 'three/webgpu';
 
 import type { Backend } from './contract';
-import { attempt, publish, type GlyphText, type StageRenderer } from './stage';
+import { attempt, isFlat, publish, type GlyphText, type StageRenderer } from './stage';
 
 /**
  * `shapes` calls `glyph.shape()` before each render, as the README's quick start does. Without it the render publishes
@@ -49,9 +49,13 @@ export async function createThreeRenderer(
     createStage(name) {
       const handle = glyph.handle(name, defineThreeConfig());
       const scene = new THREE.Scene();
+      let texts = 0;
+      const own = new Set<{ dispose(): void }>();
       return {
         add(properties, x, y) {
-          const text = handle.createText(properties);
+          const root = isFlat() ? glyph.handle(`${name} text ${String((texts += 1))}`, defineThreeConfig()) : handle;
+          if (root !== handle) own.add(root);
+          const text = root.createText(properties);
           text.position.set(x, -y, 0);
           scene.add(text);
           return {
@@ -62,6 +66,7 @@ export async function createThreeRenderer(
             dispose() {
               text.removeFromParent();
               text.dispose();
+              if (own.delete(root)) root.dispose();
             },
           };
         },
@@ -72,7 +77,11 @@ export async function createThreeRenderer(
           attempt(errors, () => renderer.render(scene, camera));
           return errors;
         },
-        dispose: () => handle.dispose(),
+        dispose() {
+          for (const root of own) root.dispose();
+          own.clear();
+          handle.dispose();
+        },
       };
     },
     async read() {

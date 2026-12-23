@@ -3,8 +3,9 @@
 //
 // ?renderer=three|typegpu|pixi3d &backend=webgpu|webgl2 &seed=N &formats=slug,bitmap,msdf &carets=all|none (default: a sample) &pixels=N (compare every Nth
 // frame) &loop=shape|render (Three: whether the page calls glyph.shape() itself) &fault=<name from faults.ts> &nudge=<pixels> &known=<names from known-faults.ts>
+// &engine=flat (the scene is drawn by the flat engine, which needs a build with it, and the fresh copy by the retained one)
 // &log=1 (send the log and the state to the server that serves the page)
-import { activityOf, observedErrors, resources, takeBackTrap, trapEngineAfter } from './instrument';
+import { activityOf, callEngine, observedErrors, resources, takeBackTrap, trapEngineAfter } from './instrument';
 
 import { glyph, GlyphInputError, TextOffsetError, type TextPosition } from '@pmndrs/glyph';
 
@@ -14,14 +15,24 @@ import {
   comparePixels,
   compareLayouts,
   missingLetter,
+  whiteSpace,
   type LayoutDifference,
 } from './checks';
 import type { Backend, Format, Op, PageState, RendererName, Resources, TextModel } from './contract';
 import { plantedFault } from './faults';
 import { loadStacks } from './fonts';
 import type { KnownFault } from './known-faults';
-import { boundaries, editSpans, random, textModel } from './model';
-import { patchedProperties, properties, type Stage, type StageRenderer, type StageText, type Stacks } from './stage';
+import { boundaries, editSpans, stopInConjuncts, random, textModel } from './model';
+import {
+  isFlat,
+  limitToFlat,
+  patchedProperties,
+  properties,
+  type Stage,
+  type StageRenderer,
+  type StageText,
+  type Stacks,
+} from './stage';
 
 const query = new URLSearchParams(location.search);
 const rendererName = (query.get('renderer') ?? 'three') as RendererName;
@@ -39,6 +50,8 @@ const known = new Map(
     .filter((name) => name !== '')
     .map((name) => [name as KnownFault, 0]),
 );
+if (known.has('conjunct-caret')) stopInConjuncts(() => void avoids('conjunct-caret'));
+if (query.get('engine') === 'flat') limitToFlat();
 const sendsLog = query.get('log') === '1';
 
 const IDLE_EVERY = 4;
@@ -97,12 +110,14 @@ let state: PageState = {
   finished: 0,
   known: {},
   formats,
+  flat: null,
   ops: 0,
   texts: 0,
   layout: { compared: 0, structure: null, delta: 0, where: null },
   pixels: { checks: 0, lit: 0, different: 0, channel: 0, where: null, inexact: 0, largest: 0 },
   caret: { checked: 0, problem: null },
   fonts: { checked: 0, problem: null },
+  spaces: { checked: 0, problem: null },
   selection: null,
   errors: { uncaught: [], gpu: [], unexpected: [] },
   failures: { provoked: 0, problem: null },
@@ -293,6 +308,11 @@ function recreate(): void {
     texts.set(entry.model.id, { model: entry.model, text: mount(live, entry.model) });
 }
 
+/** Says which engine draws what is published next. */
+function drawFlat(on: boolean): void {
+  if (isFlat()) callEngine('pmndrs_glyph_flat_stand_in', on ? 1 : 0);
+}
+
 // ---- one frame ----
 
 async function frame(batch: readonly Pending[]): Promise<void> {
@@ -325,6 +345,7 @@ async function frame(batch: readonly Pending[]): Promise<void> {
   const drawn = pixelTurn ? await renderer.read() : undefined;
   if (drawn !== undefined) show(drawn);
 
+  drawFlat(false);
   const fresh = createStage();
   plantGlyph(fresh, 0);
   try {
@@ -346,8 +367,10 @@ async function frame(batch: readonly Pending[]): Promise<void> {
     }
     publishState({ layout });
     checkFonts();
+    checkSpaces();
   } finally {
     fresh.dispose();
+    drawFlat(true);
   }
   if (query.get('carets') !== 'none') checkCarets();
   if (log.length % IDLE_EVERY === 0) checkIdle();
@@ -355,6 +378,7 @@ async function frame(batch: readonly Pending[]): Promise<void> {
   const errors = observedErrors();
   const entry = selection === undefined ? undefined : texts.get(selection.id);
   publishState({
+    flat: isFlat() ? callEngine('pmndrs_glyph_flat_stand_in_count') : null,
     ops: state.ops + applied.length,
     texts: texts.size,
     selection:
@@ -491,6 +515,19 @@ function checkFonts(): void {
     if (found !== null) problem ??= `text ${String(model.id)} ${JSON.stringify(model.text)}: ${found}`;
   }
   publishState({ fonts: { checked, problem } });
+}
+
+function checkSpaces(): void {
+  let { checked, problem } = state.spaces;
+  const boxedTab = known.has('tab-is-a-box') ? () => void avoids('tab-is-a-box') : undefined;
+  for (const { model, text } of texts.values()) {
+    let layout = text.object.glyphs();
+    if (fault === 'boxed-space') layout = { ...layout, glyphInkWidths: layout.glyphInkWidths.map(() => 5) };
+    const found = whiteSpace(layout, model.text, model.layout.overflow === 'ellipsis', boxedTab);
+    checked += found.checked;
+    if (found.problem !== null) problem ??= `text ${String(model.id)} ${JSON.stringify(model.text)}: ${found.problem}`;
+  }
+  publishState({ spaces: { checked, problem } });
 }
 
 function checkCarets(): void {
@@ -762,6 +799,8 @@ window.glyphBombadil = {
 async function boot(): Promise<void> {
   await glyph.init();
   [stacks, renderer] = await Promise.all([loadStacks(formats), createRenderer()]);
+  if (isFlat() && rendererName !== 'three') throw new Error('the flat engine is drawn by Three.js only');
+  drawFlat(true);
   firstSize = canvasSize();
   renderer.resize(...firstSize);
   // One decorated text of every format, drawn and released, so what is made once and shared is not counted as growth.

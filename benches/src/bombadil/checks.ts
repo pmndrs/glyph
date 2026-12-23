@@ -148,6 +148,38 @@ export function missingLetter(
   return null;
 }
 
+const WHITE_SPACE = /^[\t\v\f\p{Zs}]+$/u;
+
+/**
+ * White space takes room and draws nothing: how many such glyphs there are, and the first that has ink or no width.
+ * `cut` says that an ellipsis may stand in for the text from the last place on. `boxedTab` is told of a tab that is the missing glyph (known fault `tab-is-a-box`).
+ */
+export function whiteSpace(
+  layout: GlyphLayoutInspection,
+  text: string,
+  cut: boolean,
+  boxedTab: (() => void) | undefined,
+): { readonly checked: number; readonly problem: string | null } {
+  let checked = 0;
+  if (!/[\t\v\f\p{Zs}]/u.test(text)) return { checked, problem: null };
+  const stops = boundaries(text);
+  const ellipsis = cut && layout.overflowed ? Math.max(...layout.clusters) : -1;
+  const ends = new Map(stops.slice(0, -1).map((start, index) => [start, stops[index + 1]!]));
+  for (const [index, start] of layout.clusters.entries()) {
+    const group = text.slice(start, ends.get(start));
+    if (start === ellipsis || !ends.has(start) || !WHITE_SPACE.test(group)) continue;
+    checked += 1;
+    const [ink, advance] = [layout.glyphInkWidths[index]!, layout.glyphAdvances[index]!];
+    if (ink === 0 && advance > 0) continue;
+    if (group.startsWith('\t') && layout.glyphIds[index] === 0 && boxedTab !== undefined) boxedTab();
+    else {
+      const what = `${JSON.stringify(group)} at ${String(start)}`;
+      return { checked, problem: `${what} has ${String(ink)} px of ink and advances ${String(advance)} px` };
+    }
+  }
+  return { checked, problem: null };
+}
+
 export interface CaretQuestions {
   /** Ask about every position, not about one. */
   readonly every: boolean;

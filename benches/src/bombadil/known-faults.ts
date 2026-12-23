@@ -40,6 +40,14 @@ export const KNOWN_FAULTS = {
     renderers: EVERY,
     avoids: 'a letter before a joiner and an emoji was drawn as the missing glyph, although a loaded font has it',
   },
+  'conjunct-caret': {
+    renderers: EVERY,
+    avoids: 'the caret stopped inside a Kannada or Punjabi conjunct',
+  },
+  'tab-is-a-box': {
+    renderers: EVERY,
+    avoids: 'a tab was drawn as the missing glyph',
+  },
   'last-text-kept': {
     renderers: ['three'],
     loop: 'render',

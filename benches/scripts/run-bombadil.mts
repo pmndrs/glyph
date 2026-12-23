@@ -1,4 +1,4 @@
-/* @workflow { "name": "benchmark:bombadil", "summary": "Test text through random actions in the project Chromium with Bombadil, and judge every frame against a fresh one.", "requirements": "Built @pmndrs/glyph and Playwright Chromium. --mode=short (default, about a minute, for every change), --mode=long (for a release; --minutes=<n> for each renderer, default 10) or --mode=faults (plants every fault of src/bombadil/faults.ts and requires that its property breaks). --only=<text> keeps the runs whose name contains it. Each run prints which known faults of src/bombadil/known-faults.ts it avoided and how often; --strict avoids none, --known=<names> only those, and --mode=long requires one of them. --seed=<n> seeds the choices of the page; Bombadil's own choices have no seed.", "writes": "The built page, and for each run a Bombadil trace without screenshots, the log of the page and Bombadil's output, under --out=<dir> (default .cache/bombadil). Each run replaces its last files." } */
+/* @workflow { "name": "benchmark:bombadil", "summary": "Test text through random actions in the project Chromium with Bombadil, and judge every frame against a fresh one.", "requirements": "Built @pmndrs/glyph and Playwright Chromium. --mode=short (default, about a minute, for every change), --mode=long (for a release; --minutes=<n> for each renderer, default 10) or --mode=faults (plants every fault of src/bombadil/faults.ts and requires that its property breaks). --only=<text> keeps the runs whose name contains it. Each run prints which known faults of src/bombadil/known-faults.ts it avoided and how often; --strict avoids none, --known=<names> only those, and --mode=long requires one of them. --engine=flat draws with the flat engine, in Three.js, where the build has it. --seed=<n> seeds the choices of the page; Bombadil's own choices have no seed.", "writes": "The built page, and for each run a Bombadil trace without screenshots, the log of the page and Bombadil's output, under --out=<dir> (default .cache/bombadil). Each run replaces its last files." } */
 import { spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 import { mkdir, readFile, stat } from 'node:fs/promises';
@@ -27,6 +27,8 @@ const option = (name: string): string | undefined =>
   process.argv.find((value) => value.startsWith(`--${name}=`))?.slice(name.length + 3);
 const mode = option('mode') ?? 'short';
 const seed = Number(option('seed') ?? Date.now() % 1_000_000);
+/** `flat`: a build of Glyph with the flat engine draws, and the retained one makes the fresh copies. */
+const engine = option('engine');
 const strict = process.argv.includes('--strict');
 const only = option('known')?.split(',');
 if (mode === 'long' && !strict && only === undefined) {
@@ -69,6 +71,7 @@ const SPECIFIED = {
   pixels: 'pixelsEqualFresh',
   caret: 'caretAnswersAreValid',
   fonts: 'lettersFindTheirFont',
+  spaces: 'whiteSpaceIsAGap',
   selection: 'selectionIsInsideText',
   errors: 'noErrors',
   failures: 'failuresAreReported',
@@ -117,6 +120,7 @@ async function test(run: Run, page: ServedPage): Promise<Outcome> {
       loop: run.loop ?? 'shape',
       fault: run.fault ?? '',
       known: strict ? '' : knownFaultsOf(run.renderer, run.backend, run.loop ?? 'shape', only).join(','),
+      ...(engine === undefined ? {} : { engine }),
       log: '1',
     });
     const child = spawn(
@@ -163,11 +167,14 @@ const violationsIn = (text: string): string[] =>
 await mkdir(out, { recursive: true });
 const site = join(out, 'site');
 if (!process.argv.includes('--built')) await buildBombadilPage(site);
+const selected = runs().filter(
+  ({ name, renderer }) => name.includes(option('only') ?? '') && (engine === undefined || renderer === 'three'),
+);
 const page = await serveBombadilPage(site);
 const print = (line: string): void => void process.stdout.write(`${line}\n`);
 print(`seed ${String(seed)}${strict ? ', strict' : ''}`);
 try {
-  for (const run of runs().filter(({ name }) => name.includes(option('only') ?? ''))) {
+  for (const run of selected) {
     const outcome = await test(run, page);
     const { state } = outcome;
     const broken = state === undefined ? [] : brokenProperties(state);
@@ -186,6 +193,7 @@ try {
     print(
       `     ${String(state?.pixels.inexact ?? 0)} frames were not equal to the fresh one, by at most ${String(state?.pixels.largest ?? 0)} of 255; allowed: ${JSON.stringify(PIXEL_ROUNDING)}`,
     );
+    if (engine !== undefined) print(`     ${String(state?.flat ?? 0)} publications drawn by the ${engine} engine`);
     for (const [name, times] of Object.entries(state?.known ?? {})) {
       print(`     known fault ${name}, ${String(times)} times: ${KNOWN_FAULTS[name as KnownFault].avoids}`);
     }

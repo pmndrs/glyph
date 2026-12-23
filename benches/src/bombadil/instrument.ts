@@ -10,6 +10,8 @@ const gpuErrors: string[] = [];
 const live = { buffers: 0, bufferBytes: 0, textures: 0, textureBytes: 0 };
 /** The engine's memory only: a set would keep the memory of every engine a trap replaced. */
 let engineMemory: WebAssembly.Memory | undefined;
+/** What the engine exports, of the one that runs now. */
+let engineExports: WebAssembly.Exports | undefined;
 const contexts = new Set<WebGL2RenderingContext>();
 let trapAfter = -1;
 
@@ -66,6 +68,7 @@ function watchWasm(): void {
   const NativeInstance = WebAssembly.Instance;
   const wrapped = (instance: WebAssembly.Instance): WebAssembly.Instance => {
     const engine = Object.keys(instance.exports).some((name) => name.includes('engine_'));
+    if (engine) engineExports = instance.exports;
     const exports: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(instance.exports)) {
       if (engine && value instanceof WebAssembly.Memory) engineMemory = value;
@@ -201,6 +204,13 @@ export function observedErrors(): { readonly uncaught: readonly string[]; readon
     }
   }
   return { uncaught: errors, gpu: gpuErrors };
+}
+
+/** Calls an export that only some builds of the engine have. */
+export function callEngine(name: string, ...values: number[]): number {
+  const call = engineExports?.[name];
+  if (typeof call !== 'function') throw new Error(`this build of the engine has no ${name}`);
+  return (call as (...values: number[]) => number)(...values);
 }
 
 /** Makes the engine call that follows `calls` more of them trap, as a crash inside shipped Wasm does. */

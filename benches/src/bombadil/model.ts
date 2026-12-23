@@ -26,9 +26,26 @@ export function random(seed: number): Random {
 
 const graphemes = new Intl.Segmenter('und', { granularity: 'grapheme' });
 
-/** Every grapheme boundary of `text`, 0 and its length included, by the browser's own Unicode data. */
+// A caret does not stop inside these conjuncts, where Unicode 17 has two graphemes: decided as Apple and Chrome do it.
+const KANNADA = /\p{sc=Knda}\p{M}*\u0ccd[\p{M}\u200d]*$/u;
+const GURMUKHI = /\p{sc=Guru}\p{M}*\u0a4d[\p{M}\u200d]*$/u;
+const KANNADA_LETTER = /^(?=\p{sc=Knda})\p{L}/u;
+const GURMUKHI_LETTER = /^(?=\p{sc=Guru})\p{L}/u;
+let stopsInside: (() => void) | undefined;
+/** Known fault `conjunct-caret`: Kannada and Punjabi conjuncts have a stop inside, and `told` hears of each. */
+export const stopInConjuncts = (told: () => void): void => void (stopsInside = told);
+function inConjunct(before: string, after: string): boolean {
+  const inside =
+    (KANNADA.test(before) && KANNADA_LETTER.test(after)) || (GURMUKHI.test(before) && GURMUKHI_LETTER.test(after));
+  if (inside) stopsInside?.();
+  return inside && stopsInside === undefined;
+}
+
+/** Every caret stop of `text`, 0 and its length included: the grapheme boundaries of the browser's own Unicode data. */
 export function boundaries(text: string): number[] {
-  const offsets = Array.from(graphemes.segment(text), (segment) => segment.index);
+  const offsets = Array.from(graphemes.segment(text), (segment) => segment.index).filter(
+    (index) => !inConjunct(text.slice(0, index), text.slice(index)),
+  );
   offsets.push(text.length);
   return offsets.length === 1 ? [0] : offsets;
 }
@@ -75,6 +92,36 @@ const SNIPPETS: Readonly<Record<string, readonly string[]>> = {
   bengali: ['অক্ষর', 'স্তবক', 'ক্ষেত্র', 'শ্রী', 'পংক্তি', 'র্ক', 'র্\u200dয', 'কি', '\u09cd', '।', ...STRAY_BENGALI],
   cjk: [JAPANESE, '空白', '、', '。', 'が'],
   emoji: ['👩‍👩‍👧‍👦', '👍🏽', '🇫🇷🇩🇪', '❤️', '1️⃣', '\u200d', '\uf005 \uf015'],
+  // Whole syllables, one made of three letters, old Hangul no single character has, letters alone and compatibility ones.
+  hangul: [
+    '한국어 글꼴',
+    '문단 줄바꿈',
+    '가',
+    '밟의',
+    '\u1112\u1161\u11ab',
+    '\u1159\u119e\u11ab',
+    '\u1100',
+    '\u1161',
+    'ㄱㅏ',
+    '「각」',
+  ],
+  // No font here has these letters. They are for the caret, which stops inside the Tamil and Sinhala conjuncts and not in the others.
+  conjunct: ['ಕ್ಕ', 'ਕ੍ਕ', 'ಸ್ತ್ರೀ', 'க்ஷ', 'ක්\u200dෂ'],
+  space: [
+    '\t',
+    'a\tb',
+    '\t\t',
+    ' \t ',
+    '\u00a0',
+    'a\u00a0b',
+    '\u3000',
+    '\u2003',
+    '\u2009',
+    '\u202f',
+    '\u2028',
+    '\r\n',
+    '  ',
+  ],
   mixed: ['abc السلام 123 def', 'क abc 文字 العربية!', '\u200fabc\u200e', '(אבג) [x]', '\t', '\u2067abc\u2069'],
 };
 export const SCRIPTS: readonly string[] = Object.keys(SNIPPETS);
@@ -86,6 +133,7 @@ const OF_SCRIPT = [
   ['arabic', /\p{sc=Arab}/gu],
   ['indic', /\p{sc=Deva}/gu],
   ['bengali', /\p{sc=Beng}/gu],
+  ['hangul', /\p{sc=Hang}/gu],
   ['latin', /\p{sc=Latn}/gu],
 ] as const;
 
@@ -108,6 +156,61 @@ export function strayText(choose: Random): string {
     parts.splice(choose.below(parts.length), 0, choose.pick(script === 'indic' ? STRAY_DEVANAGARI : STRAY_BENGALI));
   }
   return parts.join(' ');
+}
+
+const SIZES = [8, 12, 16, 24, 32, 48];
+const spansOfSize = (model: TextModel): number =>
+  model.spans.filter(({ style }) => style.fontSize !== undefined || style.lineHeight !== undefined).length;
+/** Whether several parts of a text have their own size or line height, as `sizes` makes them. */
+export const hasSizes = (model: TextModel): boolean => spansOfSize(model) >= 2;
+
+/** A text whose words differ in size and line height, so that the words on a line decide how tall it is. */
+export function sizes(choose: Random, format: Format): Pick<TextModel, 'text' | 'spans' | 'width' | 'layout'> {
+  const script = choose.pick(['arabic', 'indic', 'hangul', 'mixed']);
+  let text = '';
+  const spans: SpanModel[] = [];
+  for (let words = 3 + choose.below(8); words > 0; words -= 1) {
+    const start = text.length;
+    text += choose.chance(0.8) ? choose.pick(['a', 'b', 'iiii', 'WW', 'word']) : snippet(choose, script);
+    if (choose.chance(0.6)) {
+      const style = choose.chance(0.8)
+        ? { fontSize: choose.pick(SIZES) }
+        : { lineHeight: choose.pick([1, 1.6, 2.5]), ...(format === 'msdf' ? {} : { fontSize: choose.pick(SIZES) }) };
+      // A span ends on a grapheme boundary of the whole text, which the space after it makes sure of.
+      spans.push({ start, end: text.length + 1, style });
+    }
+    text += ' ';
+  }
+  const stops = new Set(boundaries(text));
+  return {
+    text,
+    spans: spans.filter(({ start, end }) => stops.has(start) && stops.has(end)),
+    width: 40 + choose.below(160),
+    layout: {
+      ...(choose.chance(0.2) ? { align: 'justify' as const } : {}),
+      wrap: choose.pick(['word', 'word', 'word', 'character']),
+    },
+  };
+}
+
+/** Whether a text is one that `column` could have made. */
+export const isColumn = (model: TextModel): boolean =>
+  model.style.direction === 'rtl' && model.width !== null && model.width <= 60 && model.text.includes(' ');
+
+/** A right-to-left text of one word per line: the column is as narrow as a word, or every word ends its paragraph. */
+export function column(
+  choose: Random,
+  style: TextStyle,
+): Pick<TextModel, 'text' | 'spans' | 'width' | 'layout' | 'style'> {
+  const word = (): string => choose.pick(['السلام', 'لا', 'مُحَمَّد', 'ب', '١٢٣', 'abc', 'a', '(ب)', '12', 'אבג', 'x،']);
+  const words = Array.from({ length: 2 + choose.below(8) }, word);
+  return {
+    text: words.reduce((text, next) => text + choose.pick([' ', ' ', '\n', ' \n', '  ']) + next),
+    spans: [],
+    width: choose.pick([24, 40, 60]),
+    layout: choose.chance(0.5) ? { align: choose.pick(['start', 'center', 'end', 'justify'] as const) } : {},
+    style: { ...style, direction: 'rtl' },
+  };
 }
 
 export function paste(choose: Random): string {
@@ -155,7 +258,9 @@ export function paragraphLayout(choose: Random): ParagraphLayout {
   };
 }
 
-export const width = (choose: Random): number | null => choose.pick([null, 90, 180.5, 260, 400]);
+export const ORDERS: readonly FontOrder[] = ['latin', 'arabic', 'indic', 'bengali', 'cjk', 'hangul'];
+
+export const width = (choose: Random): number | null => choose.pick([null, 40, 90, 180.5, 260, 400]);
 
 export function textModel(choose: Random, id: number, formats: readonly Format[]): TextModel {
   const format = choose.pick(formats);
@@ -165,7 +270,7 @@ export function textModel(choose: Random, id: number, formats: readonly Format[]
     text,
     spans: [],
     format,
-    order: choose.pick<FontOrder>(['latin', 'arabic', 'indic', 'bengali', 'cjk']),
+    order: choose.pick(ORDERS),
     style: textStyle(choose, format),
     layout: paragraphLayout(choose),
     width: width(choose),
