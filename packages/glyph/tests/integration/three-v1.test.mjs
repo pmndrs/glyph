@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test, { after } from 'node:test';
-import { gunzipSync } from 'node:zlib';
 
 import {
   Constraints,
@@ -43,10 +42,10 @@ const sourceSerifFontUrl = new URL(
   import.meta.url,
 );
 const iconSlugFontUrl = new URL(
-  '../../../../benches/fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb.gz',
+  '../../../../benches/fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb',
   import.meta.url,
 );
-const interSlugFontUrl = new URL('../../../../benches/fixtures/rendering/inter-slug.font.glb.gz', import.meta.url);
+const interSlugFontUrl = new URL('../../../../benches/fixtures/rendering/inter-slug.font.glb', import.meta.url);
 const multiTechniqueFontUrl = new URL('../../../../apps/r3f-hello-world/assets/inter-latin.font.glb', import.meta.url);
 const glyphAttribute = (bufferId) => `_pmndrsGlyph_${bufferId}`;
 const instrumentedGlyph = instrumentNextGlyphEngine();
@@ -459,7 +458,7 @@ test('shadow flags never decide a draw: interleaved casters and receivers keep t
   const three = await createThreeTestHandle(t);
   const fonts = await Promise.all([
     loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] })),
-    loadFont({ baked: { bytes: gunzipSync(await readFile(interSlugFontUrl)) } }, slug),
+    loadFont({ baked: { bytes: await readFile(interSlugFontUrl) } }, slug),
   ]);
   const scene = new THREE.Scene();
   // Two formats in alternating pairs, each text two glyphs: every draw holds ten texts and twenty records.
@@ -945,6 +944,7 @@ test('an empty root retains its publication until explicit teardown and can publ
 
   first.dispose();
   assert.equal(root.textCount, 0);
+  await Promise.resolve();
   assert.equal(
     scene.getObjectByName('@pmndrs/glyph:transient'),
     undefined,
@@ -1003,6 +1003,46 @@ test('a root restores its draw object when the host clears and reattaches the au
     for (const text of [...texts, sentinel]) text.dispose();
     font.dispose();
   }
+});
+
+test('a scene of text is disposed while it is walked, and is left with what the application put there', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  for (const lastFirst of [false, true]) {
+    const scene = new THREE.Scene();
+    const mesh = new THREE.Mesh();
+    const group = three.createTextGroup({ font });
+    const grouped = three.createText({ font, text: 'B' });
+    group.add(grouped);
+    const authored = [three.createText({ font, text: 'A' }), group, mesh];
+    scene.add(...(lastFirst ? authored.toReversed() : authored));
+    scene.updateMatrixWorld(true);
+    assert.ok(scene.getObjectByName('@pmndrs/glyph:anonymous'));
+    const visited = [];
+    scene.traverse((object) => {
+      visited.push(object);
+      object.dispose?.();
+    });
+    for (const object of [...authored, grouped]) assert.ok(visited.includes(object));
+    await Promise.resolve();
+    const left = scene.children.map((child) => authored.indexOf(child));
+    assert.deepEqual(left.toSorted(), [0, 1, 2]);
+  }
+  font.dispose();
+});
+
+test('a scene made right after another is disposed draws in its first frame', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  for (let round = 0; round < 3; round += 1) {
+    const scene = new THREE.Scene();
+    const text = three.createText({ font, text: 'A' });
+    scene.add(text);
+    scene.updateMatrixWorld(true);
+    assert.equal(rootDraws(scene).length, 1, `round ${round}`);
+    scene.traverse((object) => object.dispose?.());
+  }
+  font.dispose();
 });
 
 test('TextGroup ancestry cannot smuggle a Text across Glyph roots', async (t) => {
@@ -1330,7 +1370,7 @@ test('same-source drop caps preserve source ownership and flow body lines beside
   const three = await createThreeTestHandle(t);
   const [font, capFont] = await Promise.all([
     loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] })),
-    loadFont({ baked: { bytes: gunzipSync(await readFile(interSlugFontUrl)) } }, slug),
+    loadFont({ baked: { bytes: await readFile(interSlugFontUrl) } }, slug),
   ]);
   const cap = textSpan(capFont, { fontSize: 48 });
   const source = 'f\u0301ollow brown fox jumps over the lazy dog and keeps running through the narrow column';
@@ -1802,8 +1842,12 @@ test('Text.split returns a paragraph-scoped independent decoration plan when one
       copiedCount,
       'source edits cannot reshape the copied decorations',
     );
+    const holder = new THREE.Group();
+    holder.add(decorations, detached);
+    holder.traverse((object) => object.dispose?.());
     decorations.dispose();
-    decorations.dispose();
+    assert.deepEqual(holder.children, [decorations, detached], 'disposing leaves both where they are');
+    assert.deepEqual([decorations.children, detached.children], [[], []], 'with nothing left to draw');
     assert.throws(() => decorations.materials, /disposed/u);
     decorations = undefined;
     detached.dispose();
@@ -3128,7 +3172,7 @@ test('one Rust plan partitions a mixed Bitmap to Slug fallback stack', async (t)
   const fontDomain = createThreeFontDomain();
   const [latin, icon] = await Promise.all([
     fontDomain.loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] })),
-    fontDomain.loadFont({ baked: dataUrl(gunzipSync(await readFile(iconSlugFontUrl))) }, slug),
+    fontDomain.loadFont({ baked: dataUrl(await readFile(iconSlugFontUrl)) }, slug),
   ]);
   const realizedTechniques = [];
   const material = defineTextMaterial((context) => {

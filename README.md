@@ -252,8 +252,8 @@ function Greeting() {
 every other prop goes to the `Container3D` that holds the text, and `ref` receives the `Pixi3DText`.
 
 A failed `glyph.init()`, a failed font load or an invalid prop reaches an error boundary placed inside `<Application>`.
-`GlyphErrorBoundary` is one. Its `fallback` is PixiJS elements or `null`, and `reset` mounts the children again and
-retries a failed `glyph.init()`:
+`GlyphErrorBoundary` is one. Its `fallback` is PixiJS elements or `null`, and `reset` mounts the children again, retries a
+failed `glyph.init()` and loads failed fonts again:
 
 ```tsx
 import { GlyphErrorBoundary, GlyphProvider, Text } from '@pmndrs/glyph/pixi3d/react';
@@ -265,8 +265,8 @@ import { GlyphErrorBoundary, GlyphProvider, Text } from '@pmndrs/glyph/pixi3d/re
 </GlyphErrorBoundary>;
 ```
 
-`reset` also reloads the `fontFaces` of a `GlyphProvider` inside the boundary, as here. Any other failed font stays
-failed until you call its `font.load()`, or the hook's `clear`, before `reset`.
+Until `reset`, rendering again shows the same failure and requests nothing. `@pmndrs/glyph/react` exports the same
+component.
 
 `TextGroup` is not part of this entry: each PixiJS 3D text draws on its own.
 
@@ -300,7 +300,7 @@ const createRenderer = (context: TresRendererSetupContext) => new WebGPURenderer
 </template>
 ```
 
-A `Text` renders once its fonts load, and load failures arrive through `onErrorCaptured`. To load a font inside a component, use `useSlug`, `useMsdf`, or `useBitmap` from `@pmndrs/glyph/vue/*`. Each returns a `ready` promise you can await under `<Suspense>`.
+A `Text` renders once its fonts load, and load failures arrive through `onErrorCaptured`. After a failed `glyph.init()`, call it again: mounted texts appear once it succeeds. To load a font inside a component, use `useSlug`, `useMsdf`, or `useBitmap` from `@pmndrs/glyph/vue/*`. Each returns a `ready` promise you can await under `<Suspense>`.
 
 See the [TresJS hello world](apps/tres-hello-world/README.md) example for more details, and the [TresJS feature tour](apps/tres-feature-tour/README.md) for rich spans, columns, flow regions, effects, scripts, editing and a per-glyph material on both backends.
 

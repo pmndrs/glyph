@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { gunzipSync } from 'node:zlib';
-import { read as readKtx2 } from 'ktx-parse';
 
 import { validateFontArtifact } from '@pmndrs/glyph/bake';
 
@@ -10,6 +8,8 @@ import { validateBitmapArtifact } from '../../dist/bakers/bitmap-validator.js';
 import { validateMsdfArtifact } from '../../dist/bakers/msdf-validator.js';
 import { validateSlugArtifact } from '../../dist/bakers/slug-validator.js';
 import { fontBindingBytes } from '../../dist/internal/font-binding.js';
+import { inflateRaster } from '../../dist/internal/raster-inflate.js';
+import { undoXyDeltas } from '../../dist/internal/raster-unfilter.js';
 import { bitmap } from '../../dist/raster/bitmap.js';
 import { msdf } from '../../dist/raster/msdf.js';
 import { slug } from '../../dist/raster/slug.js';
@@ -63,15 +63,18 @@ test('production first-party bindings and benchmark codecs preserve every proven
   }
 });
 
+async function curveBytes(page) {
+  const length = page.curveWidth * page.curveHeight * 8;
+  return { page, curve: undoXyDeltas(await inflateRaster(page.curve.bytes, length, 'Slug curve')) };
+}
+
 async function fixture(name) {
   const files = {
-    bitmap: ['inter-bitmap-16.font.glb', false],
-    mtsdf: ['inter-mtsdf.font.glb.gz', true],
-    slug: ['inter-slug.font.glb.gz', true],
+    bitmap: 'inter-bitmap-16.font.glb',
+    mtsdf: 'inter-mtsdf.font.glb',
+    slug: 'inter-slug.font.glb',
   };
-  const [file, compressed] = files[name];
-  const stored = await readFile(new URL(file, fixtureRoot));
-  const bytes = compressed ? gunzipSync(stored) : stored;
+  const bytes = await readFile(new URL(files[name], fixtureRoot));
   const core = await validateFontArtifact(bytes);
   const identity = core.document.extensions.PMNDRS_font.rasters[0];
   const context = {
@@ -118,11 +121,12 @@ async function fixture(name) {
   const data = {
     planeUnitsPerEm: extension.planeUnitsPerEm,
     records: raster.records,
-    pages: raster.pages.map((page, pageIndex) => ({
+    // The validator proves a compressed curve page but returns its stored bytes.
+    pages: (await Promise.all(raster.pages.map(curveBytes))).map(({ page, curve }, pageIndex) => ({
       resource: defineRasterResourceId(`test.slug.${pageIndex}`),
       curveWidth: page.curveWidth,
       curveHeight: page.curveHeight,
-      curveBytes: readKtx2(page.curve.bytes).levels[0].levelData.slice(),
+      curveBytes: curve,
       headerCount: page.headerCount,
       headerWidth: page.headerWidth,
       headerHeight: page.headerHeight,

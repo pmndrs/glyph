@@ -1,16 +1,23 @@
-import { ownTextPropertySnapshot } from '../../config/text-property.js';
+import { isOwnedTextPropertySnapshot, ownTextPropertySnapshot } from '../../config/text-property.js';
 import { sameSnapshot } from '../../internal/desired-text.js';
 import { mergePropertyList } from '../../property-list.js';
 import type { PropertyList } from '../../text-properties.js';
 
-/** Detach one Vue-reactive property list and retain an equal prior package-owned snapshot. */
+/**
+ * Detach one Vue-reactive property list and retain an equal prior package-owned snapshot. What is no property list is
+ * returned as it is, for the Three text to refuse by name.
+ */
 export function snapshotReactivePropertyList<Value extends object>(
   value: PropertyList<Value>,
   label: string,
   previous?: NoInfer<Value>,
 ): Value {
-  if (previous !== undefined && propertyListMatchesSnapshot(value, previous, label)) return previous;
-  return ownTextPropertySnapshot(snapshotReactiveProperty(mergePropertyList(value, label)));
+  try {
+    if (isOwnedTextPropertySnapshot(previous) && propertyListMatchesSnapshot(value, previous, label)) return previous;
+    return ownTextPropertySnapshot(snapshotReactiveProperty(mergePropertyList(value, label)));
+  } catch {
+    return value as Value;
+  }
 }
 
 /** Detach one Vue-reactive record so later in-place proxy mutations cannot rewrite accepted state. */

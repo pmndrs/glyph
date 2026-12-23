@@ -11,6 +11,7 @@ export {
   type TslMsdfEffects,
   type TslMsdfInstanceNodes,
   type TslMsdfQuadTrim,
+  type TslMsdfShaderOptions,
   type TslMsdfShaderOutput,
   type TslMsdfShaderResources,
 } from './msdf-shader.js';

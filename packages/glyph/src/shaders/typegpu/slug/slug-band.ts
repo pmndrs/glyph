@@ -1,13 +1,13 @@
 /** TypeGPU fill-band traversal over the host-agnostic band math in `core/band.js`. */
 import tgpu, { d, std } from 'typegpu';
+import { slugBandIndex, slugHorizontalCurveContribution, slugVerticalCurveContribution } from './core/band.js';
 import {
-  slugBandCurveCount,
-  slugBandIndex,
-  slugBandReferenceOffset,
-  slugHorizontalCurveContribution,
-  slugVerticalCurveContribution,
-} from './core/band.js';
-import { loadBandCurve, loadHeader, type SlugShaderCurve } from './slug-texture.js';
+  loadBandCurve,
+  loadHeader,
+  slugCurveCountSlot,
+  slugReferenceOffsetSlot,
+  type SlugShaderCurve,
+} from './slug-texture.js';
 
 export const SlugShaderGlyph: d.WgslStruct<{
   curveBaseTexel: d.U32;
@@ -84,8 +84,8 @@ function genericEvaluateBand(
   const headerBase /* u32 */ = axisSlot.$ === 'horizontal' ? glyph.horizontalHeaderBase : glyph.verticalHeaderBase;
   const bandIndex /* u32 */ = slugBandIndex(coordinate, transformScale, transformOffset, declaredBandCount);
   const header /* u32 */ = loadHeader(headerBase + bandIndex);
-  const localReferenceOffset /* u32 */ = slugBandReferenceOffset(header);
-  const curveCount = slugBandCurveCount(header);
+  const localReferenceOffset /* u32 */ = slugReferenceOffsetSlot.$(header);
+  const curveCount = slugCurveCountSlot.$(header);
 
   let coverage /* f32 */ = d.f32(0);
   let weight /* f32 */ = d.f32(0);

@@ -65,7 +65,7 @@ const defaultPosition: PositionCall = (position, viewport) => {
   'use gpu';
   return d.vec4f((position.x * 2) / viewport.x - 1, 1 - (position.y * 2) / viewport.y, position.z, 1);
 };
-const positionTransform = tgpu.slot<PositionCall>(defaultPosition);
+export const positionTransform: TgpuSlot<PositionCall> = tgpu.slot<PositionCall>(defaultPosition);
 const defaultColor: ColorCall = (color) => {
   'use gpu';
   return d.vec4f(color);

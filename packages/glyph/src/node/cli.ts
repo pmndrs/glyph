@@ -23,6 +23,7 @@ import {
   type ProjectBakeOptions,
 } from './bake.js';
 import { formatMigrationReport, migrateProject } from './migrate.js';
+import { compressionNamed, equalInflatedArtifacts, plannedStorage, type Compression } from './raster-deflate.js';
 
 export interface CliIo {
   readonly stdout: { write(value: string): unknown };
@@ -307,6 +308,7 @@ interface DirectBakeArguments {
   readonly check: boolean;
   readonly split: boolean;
   readonly force: boolean;
+  readonly compression?: Compression;
 }
 
 /** Derives a URL-safe core name such as `My Font.ttf` -> `my-font.glb`. */
@@ -336,6 +338,7 @@ function parseBakeArguments(argv: readonly string[]): ParsedBakeArguments {
   let outlines = false;
   let split = false;
   let force = false;
+  let compression: Compression | undefined;
   let bitmapStrikes: readonly [number, ...number[]] | undefined;
   let msdf = false;
   let msdfOptions: MsdfOptions | undefined;
@@ -402,6 +405,11 @@ function parseBakeArguments(argv: readonly string[]): ParsedBakeArguments {
       split = true;
     } else if (argument === '--force') {
       force = true;
+    } else if (argument === '--compression') {
+      const name = cursor.optionalValue();
+      if (compression !== undefined || (compression = compressionNamed(name)) === undefined) {
+        throw new TypeError('--compression takes "deflate" (the default) or "none" (uncompressed), once');
+      }
     } else {
       throw new TypeError(`Unknown argument: ${argument}`);
     }
@@ -433,6 +441,7 @@ function parseBakeArguments(argv: readonly string[]): ParsedBakeArguments {
       ...(outputRoot === undefined ? {} : { outputRoot }),
       ...(entries.length === 0 ? {} : { entries }),
       ...(assetRoots.length === 0 ? {} : { assetRoots }),
+      ...(compression === undefined ? {} : { compression }),
     },
     ...(directSelected
       ? {
@@ -452,6 +461,7 @@ function parseBakeArguments(argv: readonly string[]): ParsedBakeArguments {
             check,
             split,
             force,
+            ...(compression === undefined ? {} : { compression }),
           },
         }
       : {}),
@@ -502,6 +512,7 @@ async function bakeDirect(
   io: { readonly stdout: { write(text: string): unknown } },
 ): Promise<NodeFontBakeReport | undefined> {
   await assertReadableInput(options.input);
+  const compression = options.compression ?? 'deflate';
   const { plans, resolved } = await directRasterPlans(options);
   if (options.check) {
     // Nothing to compare against is a stale result, and a bake could not change that.
@@ -522,6 +533,7 @@ async function bakeDirect(
         rasterKey: plan.rasterKey,
         kind: plan.baker.kind,
         version: plan.baker.version,
+        storage: plannedStorage(plan, compression),
       })),
       split: options.split,
     });
@@ -546,10 +558,12 @@ async function bakeDirect(
       ...(options.unicodeRanges === undefined ? {} : { unicodeRanges: options.unicodeRanges }),
       ...(options.layoutFeatures === undefined ? {} : { layoutFeatures: options.layoutFeatures }),
       rasters: plans,
+      compression,
     });
     if (options.check) {
       const [expected, actual] = await Promise.all([readFile(options.output), readFile(output)]);
-      if (!expected.equals(actual)) {
+      // Deflate output may differ between Node builds, so compressed payloads are compared by what they inflate to.
+      if (!expected.equals(actual) && !(compression === 'deflate' && equalInflatedArtifacts(expected, actual))) {
         throw new NodeBakeError(
           'STALE_OUTPUT',
           'baked font is not byte-identical to the requested output',
@@ -1019,6 +1033,13 @@ Packaging options:
                         Default packs every raster into the one output file
   --force                Always bake, skipping the up-to-date check
 
+Compression (direct and discovery):
+  --compression=<deflate|none>
+                        Lossless compression of the built-in rasters (default: deflate)
+                        none writes uncompressed KTX2 data
+                        Example: --compression=none or --compression none
+                        Glyph versions before 0.2 cannot read a compressed font
+
 Discovery options:
   --project-root <path>  Project root (default: current directory)
   --entry <path>         Restrict discovery to an entry; repeatable
@@ -1027,6 +1048,7 @@ Discovery options:
 
 Output options:
   --check                Rebuild in temporary storage and require byte-identical output
+                        (compressed data may differ in bytes if it decompresses to the same data)
   --json                 Print the complete machine-readable bake report
   -h, --help             Show this help
 
@@ -1038,6 +1060,7 @@ Examples:
   glyph bake --input Inter-Regular.ttf --output inter-small.font.glb --msdf em-size=32
   glyph bake --project-root . --output-root public/generated
   glyph bake --input Inter-Regular.ttf --output inter.font.glb --msdf --check
+  glyph bake --input Inter-Regular.ttf --output inter.font.glb --bitmap 16,32 --msdf --slug --compression=none
 
 `;
 }

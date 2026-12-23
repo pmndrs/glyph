@@ -61,7 +61,7 @@ the Three tours render without an output transform and their text material appli
 `vite.ts` ships the font licenses, and `scripts/run-live-check.mts` builds a tour and runs its probe once per page.
 
 `verifyTour(tour)` asks a tour for a text by key (with the canvas position of its paragraph box) and for one opaque RGBA
-frame per requested time at one pixel per layout unit. It requires two frames of one time to be identical, nothing drawn
+frame per requested time at one pixel per layout unit. It requires two frames of one time to be identical within one step of a channel, nothing drawn
 outside the panels, and every plain text's drawn ink box within 2 px of `measure().inkBounds` (grown by the style's
 outline and shadow). Per panel it then checks: equal ink coverage across the three formats (under 1.1x), justified
 lines ending at the margin, an empty column gutter, nothing drawn below a fixed-height box, the outline and shadow
@@ -70,5 +70,5 @@ rectangles through an edit, more lines at a narrower width, moved labels that ke
 than its line in two colours, decoration runs as wide as their text, and no ink inside the flow exclusion.
 
 `assets/` holds Inter (Bitmap 32 px, MSDF, Slug; U+0020-007E, U+00B7, U+2026) and Slug subsets of Amiri and Noto Sans
-Devanagari limited to the characters shown, with each font's license. The MSDF bakes of those two subsets were 6.2 MB
-and 1.7 MB; the Slug bakes are 382 kB and 89 kB.
+Devanagari limited to the characters shown, with each font's license. Uncompressed, the MSDF bakes of those two subsets
+were 6.2 MB and 1.7 MB and the Slug bakes 382 kB and 89 kB; the checked-in compressed Slug files are 99 kB and 32 kB.

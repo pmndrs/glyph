@@ -1,9 +1,9 @@
 import { type Font, type FontFace, bitmap, glyph, slug } from '@pmndrs/glyph';
 import { defineTextMaterial, type Text, type ThreeRoot, type ThreeTextMaterial } from '@pmndrs/glyph/three';
 
-import interCompressedFontUrl from '../fixtures/rendering/inter-slug.font.glb.gz?url';
+import interFontUrl from '../fixtures/rendering/inter-slug.font.glb?url';
 import showcaseManifest from '../fixtures/rendering/showcase-slug-fixtures-v0.json' with { type: 'json' };
-import { fetchAuthenticatedGzipAsset } from './workloads/font-assets/authenticated-gzip';
+import { fetchAuthenticatedAsset } from './workloads/font-assets/authenticated-asset';
 import { loadBenchmarkFont as loadFont } from './workloads/font-assets/library';
 import * as TSL from 'three/tsl';
 import * as THREE from 'three/webgpu';
@@ -128,7 +128,7 @@ async function render(): Promise<TargetV1ComposeResult> {
 
     const manifest = showcaseManifest.artifacts.find((artifact) => artifact.fontFixture === 'inter');
     if (manifest === undefined) throw new Error('Slug Inter fixture manifest is missing');
-    const artifact = await fetchAuthenticatedGzipAsset(interCompressedFontUrl, manifest, 'Slug font fixture');
+    const artifact = await fetchAuthenticatedAsset(interFontUrl, manifest, 'Slug font fixture');
     slugFont = glyph.fontFace(new Blob([artifact], { type: 'model/gltf-binary' }), { format: slug });
     await slugFont.load();
     const slugCanonical = await renderSlug(root, renderer, target, scene, camera, slugFont);

@@ -40,5 +40,8 @@ test('changed, removed, and malformed Vue property-list values cannot reuse a sn
   assert.deepEqual(changed, { fontSize: 14, color: '#fff', decoration: { underline: false } });
   assert.deepEqual(removed, { fontSize: 12 });
   assert.deepEqual(previous, { fontSize: 12, color: '#fff', decoration: { underline: true } });
-  assert.throws(() => snapshotReactivePropertyList([previous, 1], 'style', previous), /style must be an object/);
+  // The Three text refuses what is no property list, and what follows it is compared with nothing.
+  const malformed = [previous, 1];
+  assert.ok(snapshotReactivePropertyList(malformed, 'style', previous) === malformed);
+  assert.deepEqual(snapshotReactivePropertyList({}, 'style', ''), {});
 });

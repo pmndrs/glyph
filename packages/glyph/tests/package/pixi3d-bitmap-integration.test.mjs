@@ -3,7 +3,6 @@ import { lastCallArguments, trapCallsWhen } from '../support/wasm-crossings.mjs'
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
-import { gunzipSync } from 'node:zlib';
 
 import { Container3D, FlatMaterial, Material3D, Mesh3D } from '@pixi/3d';
 import { bitmap, createFontStack, glyph, GlyphFontError, GlyphInputError, msdf, slug, txt, span } from '@pmndrs/glyph';
@@ -20,7 +19,7 @@ const allRasterFontFixture = new URL(
 );
 const shaperWasm = new URL('../../dist/text-shaper.wasm', import.meta.url);
 const iconSlugFixture = new URL(
-  '../../../../benches/fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb.gz',
+  '../../../../benches/fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb',
   import.meta.url,
 );
 
@@ -469,7 +468,7 @@ test('a PixiJS 3D text takes a font stack of FontFace selections and releases it
   const latin = glyph.fontFace(new Blob([await readFile(allRasterFontFixture)], { type: 'model/gltf-binary' }), {
     format: msdf,
   });
-  const icons = glyph.fontFace(new Blob([gunzipSync(await readFile(iconSlugFixture))], { type: 'model/gltf-binary' }), {
+  const icons = glyph.fontFace(new Blob([await readFile(iconSlugFixture)], { type: 'model/gltf-binary' }), {
     format: slug,
   });
   const unloaded = glyph.fontFace(new Blob([await readFile(fontFixture)], { type: 'model/gltf-binary' }), {

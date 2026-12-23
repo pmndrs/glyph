@@ -112,6 +112,7 @@ export class Decorations extends THREE.Object3D {
     return this.#target.materials;
   }
 
+  /** Releases what the decorations draw with. The object stays where it is in the scene, no longer drawn. */
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
@@ -121,7 +122,6 @@ export class Decorations extends THREE.Object3D {
     } catch (error) {
       failure = error;
     }
-    this.removeFromParent();
     if (failure !== undefined) throw failure;
   }
 

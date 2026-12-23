@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { gunzipSync } from 'node:zlib';
 import { bitmap, createFontStack, glyph, slug } from '@pmndrs/glyph';
 import { defineTextMaterial } from '@pmndrs/glyph/three';
 import { boundTextFont } from '../../dist/three/text.js';
 
 const fontUrl = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
 const iconSlugUrl = new URL(
-  '../../../../benches/fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb.gz',
+  '../../../../benches/fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb',
   import.meta.url,
 );
 
@@ -31,7 +30,7 @@ export async function adapterFont({ pending = false } = {}) {
 
 /** A loaded Slug icon face, for a fallback stack with the Bitmap Latin face. */
 export async function adapterIconFont() {
-  const face = glyph.fontFace(new Blob([gunzipSync(await readFile(iconSlugUrl))], { type: 'model/gltf-binary' }), {
+  const face = glyph.fontFace(new Blob([await readFile(iconSlugUrl)], { type: 'model/gltf-binary' }), {
     format: slug,
   });
   await face.load();

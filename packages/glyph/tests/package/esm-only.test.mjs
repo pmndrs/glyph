@@ -54,6 +54,12 @@ test('the published contract is ESM-only', async () => {
     './pixi3d',
     './pixi3d/react',
     './react',
+    './shape',
+    './three/shape',
+    './three/typegpu/shape',
+    './typegpu/shape',
+    './pixi3d/shape',
+    './react/shape',
     './core',
     './vue',
     './vue/*',
@@ -197,6 +203,21 @@ test('the public FontFace graph hides loader and mutable registration machinery'
     `${runtimeGraph.source}\n${runtimeWorker}`,
     /(?:node:|font-baker\/validate|compose-bake|discovery|@babel\/|oxc-(?:parser|walker|resolver)|gltf-validator|ktx-parse|ajv)/,
   );
+  // Runtime bakes write version 0; compression is a Node bake option.
+  const rasterBakerGraph = await readJavaScriptModuleClosure(
+    [
+      'runtime-bake-worker',
+      'runtime-bakers/msdf-worker',
+      'runtime-bakers/slug-worker',
+      'runtime-bakers/bitmap-worker',
+    ].map((name) => new URL(`../../dist/${name}.js`, import.meta.url)),
+  );
+  assert.ok(rasterBakerGraph.paths.every((path) => !path.includes('/dist/node/')));
+  assert.ok(
+    [...rasterBakerGraph.staticImports, ...rasterBakerGraph.dynamicImports].every(
+      (specifier) => !/raster-deflate|node:zlib/.test(specifier),
+    ),
+  );
   assert.ok((await readFile(new URL('../../dist/font-baker.wasm', import.meta.url))).byteLength > 0);
 });
 
@@ -224,6 +245,75 @@ test('stable Three and TSL imports do not load the experimental TypeGPU bridge',
   );
 });
 
+test('shapes and text load without each other', async () => {
+  const shape = /\/dist\/(?:.+\/)?shapes?[-./]/;
+  for (const entry of [
+    'index.js',
+    'core.js',
+    'three.js',
+    'three/typegpu.js',
+    'react/index.js',
+    'vue.js',
+    'typegpu.js',
+    'pixi3d.js',
+    'pixi3d/react.js',
+    'shaders/tsl/index.js',
+    'shaders/typegpu/index.js',
+  ]) {
+    const { paths } = await readJavaScriptModuleClosure([new URL(`../../dist/${entry}`, import.meta.url)]);
+    assert.deepEqual(
+      paths.filter((path) => shape.test(path)),
+      [],
+      `${entry} must not load the shape modules`,
+    );
+  }
+  const text =
+    /\/dist\/(?:glyph-engine|shaper|raster|loader|three\/text|generated\/|pixi3d\/(?:text|generated\/shaders))/;
+  for (const entry of [
+    'shape.js',
+    'three/shape.js',
+    'three/typegpu/shape.js',
+    'typegpu/shape.js',
+    'pixi3d/shape.js',
+    'react/shape.js',
+    'vue/shape.js',
+  ]) {
+    const { paths } = await readJavaScriptModuleClosure([new URL(`../../dist/${entry}`, import.meta.url)]);
+    assert.deepEqual(
+      paths.filter((path) => text.test(path)),
+      [],
+      `${entry} must not load the text engine`,
+    );
+  }
+});
+
+test('each shape entry loads one shader language', async () => {
+  const modules = async (entry) => readJavaScriptModuleClosure([new URL(`../../dist/${entry}`, import.meta.url)]);
+  for (const entry of ['three/shape.js', 'react/shape.js', 'vue/shape.js']) {
+    for (const specifier of (await modules(entry)).staticImports) {
+      assert.doesNotMatch(specifier, /^(?:typegpu|@typegpu\/)/, `${entry} must not import ${specifier}`);
+    }
+  }
+  const { paths, staticImports } = await modules('three/typegpu/shape.js');
+  assert.ok(staticImports.has('@typegpu/three'));
+  assert.deepEqual(
+    paths.filter((path) => path.includes('/dist/shaders/tsl/')),
+    [],
+    'the TypeGPU shapes must not load the TSL shader',
+  );
+  for (const specifier of (await modules('typegpu/shape.js')).staticImports) {
+    assert.doesNotMatch(specifier, /^(?:three|@typegpu\/three)/, `typegpu/shape.js must not import ${specifier}`);
+  }
+  const pixi3d = await modules('pixi3d/shape.js');
+  for (const specifier of pixi3d.staticImports) {
+    assert.doesNotMatch(specifier, /^(?:typegpu|@typegpu|three|react)/, `pixi3d/shape.js must not import ${specifier}`);
+  }
+  assert.ok(
+    pixi3d.paths.every((path) => !path.includes('/dist/shaders/')),
+    'the PixiJS 3D shapes ship resolved shader strings',
+  );
+});
+
 test('only the PixiJS 3D entry loads PixiJS', async () => {
   const pixi = /^(?:pixi\.js|@pixi\/)/;
   for (const entry of [
@@ -233,6 +323,9 @@ test('only the PixiJS 3D entry loads PixiJS', async () => {
     'three/typegpu.js',
     'typegpu.js',
     'shaders/typegpu/index.js',
+    'three/shape.js',
+    'three/typegpu/shape.js',
+    'typegpu/shape.js',
   ]) {
     const graph = await readJavaScriptModuleClosure([new URL(`../../dist/${entry}`, import.meta.url)]);
     for (const specifier of [...graph.staticImports, ...graph.dynamicImports]) {

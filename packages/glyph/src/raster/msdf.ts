@@ -66,7 +66,7 @@ export const msdf: RasterFormat<
   async decode(font, raster, signal): Promise<MsdfData> {
     signal?.throwIfAborted();
     const { decodeMsdfData } = await import('./internal/msdf-decoder.js');
-    const data = await decodeMsdfData(font, raster);
+    const data = await decodeMsdfData(font, raster, signal);
     signal?.throwIfAborted();
     return data;
   },

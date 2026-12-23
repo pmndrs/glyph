@@ -9,7 +9,7 @@ import {
 } from './loaded-font.js';
 import type { RasterDataOf, RasterFormatMetadata } from './config/raster-format.js';
 import type { RasterKindOf, RegisteredRaster } from './raster.js';
-import { createRuntimeShaper, runtimeShaperEngineExports, type RuntimeShaper } from './shaper.js';
+import { createRuntimeShaper, recoverRuntimeShaper, runtimeShaperEngineExports, type RuntimeShaper } from './shaper.js';
 import { GlyphEngineStatusError } from './engine-error.js';
 import { GlyphHandleState, type GlyphHandleStateOptions } from './internal/handle-state.js';
 import type { FontHandle } from './identity.js';
@@ -131,6 +131,12 @@ export async function createGlyphEngine(options: GlyphEngineOptions = {}): Promi
     shaper.dispose();
     throw error;
   }
+}
+
+/** @internal The restart that makes a trapped engine answer again, or `undefined` while it answers. */
+export function recoverGlyphEngine(glyphEngine: GlyphEngine): Promise<void> | undefined {
+  if (!(glyphEngine instanceof GlyphEngineImpl)) throw new TypeError('glyph engine was not created by this package');
+  return glyphEngine._recover();
 }
 
 /** @internal Direct shaper access for package diagnostics and migration tests. */
@@ -777,6 +783,11 @@ class GlyphEngineImpl implements GlyphEngine {
       active = false;
       this.#borrowedPlanActive = false;
     };
+  }
+
+  /** @internal Reads whether the engine answers, which `glyph.init()` may ask while a render plan is borrowed. */
+  _recover(): Promise<void> | undefined {
+    return recoverRuntimeShaper(this.#shaper);
   }
 
   /** @internal */

@@ -67,6 +67,18 @@ sources:
   - id: native-ktx-reader
     resource: ../../../packages/glyph/src/internal/raster-ktx.ts
     title: Bounded native KTX2 reader and validation policy
+  - id: 'raster-inflate'
+    resource: ../../../packages/glyph/src/internal/raster-inflate.ts
+    title: Bounded inflation for compressed rasters
+  - id: 'raster-unfilter'
+    resource: ../../../packages/glyph/src/internal/raster-unfilter.ts
+    title: Inverses of the filtered payload encodings
+  - id: 'raster-storage'
+    resource: ../../../packages/glyph/src/internal/raster-storage.ts
+    title: Reader of the payloadEncoding and compression fields
+  - id: 'raster-deflate'
+    resource: ../../../packages/glyph/src/node/raster-deflate.ts
+    title: Node-side compression of built-in rasters
   - id: native-ktx-writer
     resource: ../../../packages/glyph/rust/raster-artifact/src/ktx.rs
     title: Package-owned native KTX2 writer
@@ -178,16 +190,26 @@ decision](../planning/decisions/render-time-errors-throw.md)); no text, group, r
 renderer-rejected publication, an engine restart, a fixed capacity exceeded and an `onLayout` exception are deferred in
 one package-owned `RenderFailures` per root (`src/render-failures.ts`) and thrown once by the integration's render
 entry: a Three root's outermost `Scene.onAfterRender`, after Three restored its output target and drew the frame; a
-TypeGPU root's `draw()`, after recording. The Three root counts the Scene's `onBeforeRender`/`onAfterRender` pairs to
+TypeGPU root's `draw()`, after recording. In a Scene of a React Three Fiber or Tres canvas
+(`frameworkScenes`), it is reported with `reportError` instead, since a throw would end the framework's loop
+([decision](../planning/decisions/framework-canvases-report-render-failures.md)). The Three root counts the `onBeforeRender`/`onAfterRender` pairs of its
+Scene, and of every Scene that one is nested in, since Three calls only the hooks of the Scene it renders, to
 tell the outermost render from a shadow, reflection or pass render nested in it, and returns the count to zero in a
 microtask queued by the first `onBeforeRender` of a task: Three skips `onAfterRender` when a render throws, and a count
-left above zero would read every later frame as nested and publish nothing. A failure the next frame finds again is standing and is not rethrown; Glyph's
+left above zero would read every later frame as nested and publish nothing. The roots that count one Scene share one pair
+of hooks, removed with the last of them. A failure the next frame finds again is standing and is not rethrown; Glyph's
 bookkeeping settles when the failure is found, so the failed text draws nothing until its input changes and its
 siblings draw. Explicit `glyph.shape()`/`glyph.prepare()` still throw what their roots reject; a Three traversal catches
-that throw and defers it to its render. While the engine is dead (an asynchronous restart, or one that could not
-restart) every call throws one stored `GlyphEngineRestartError`, so the render throws it once. `failure-inventory`,
+that throw and defers it to its render. A text whose own request
+traps on the fresh instance is withheld (`#withholdTrapping`): no restart restates it, whichever root caused it, until its
+input changes. After 16 traps in a row with nothing published and nothing that trapped settled, the engine stays stopped
+until `glyph.init()`, since each restart allocates a Wasm memory. While the engine is dead (an asynchronous restart, or one that could not
+restart) every call throws one stored `GlyphEngineRestartError`, so the render throws it once; a dispose or free
+succeeds, since the instance that held the registration is gone. `glyph.init()` returns the restart in flight, or starts
+the next one when it failed. Every owner restates its registrations from what it holds, so a restart that failed
+halfway loses none. `failure-inventory`,
 `frame-layout-phase` and the shared `preparation-model` scenario drive this through `tests/support/three-render.mjs`,
-which performs the traversal and Scene hooks `renderer.render()` does.
+which performs the traversal and Scene hooks `renderer.render()` does and throws what a render reported.
 
 Prepared inspection retains, for an overflowed paragraph, the unbounded intrinsic flow layout its measurement reads
 `contentHeight` from (`IntrinsicInspection` in `engine/state.rs`); there is no positioned clipped inspection, since
@@ -403,6 +425,8 @@ TypeGPU entries still need a bundler or a `process` shim for that peer.
 | `@pmndrs/glyph/react`           | React provider, text components, and font-loading hooks.                                                         |
 | `@pmndrs/glyph/vue`             | Vue provider, text components, and reactive font-loading composables for TresJS.                                 |
 | `@pmndrs/glyph/vue/*`           | Typed Bitmap, MSDF, and Slug Vue composables.                                                                    |
+| `@pmndrs/glyph/shape`           | Renderer-neutral vector paths, their measures, and the SVG document reader.                                      |
+| `@pmndrs/glyph/three/shape`     | Vector `Shape`, `ShapeGroup`, `Svg` and shape materials for Three; `/react/shape` and `/vue/shape` wrap them.    |
 | `@pmndrs/glyph/typegpu`         | Direct TypeGPU configuration, retained text, and drawing into caller-owned passes.                               |
 | `@pmndrs/glyph/three/typegpu`   | Experimental Three integration using TypeGPU-backed shader adapters.                                             |
 | `@pmndrs/glyph/pixi3d`          | PixiJS 3D configuration, retained `Container3D` text, materials, and shader bits for WebGPU and WebGL2.          |
@@ -623,8 +647,8 @@ the context value; selecting another root, handle, or alias table requires remou
 injection only: it owns no engine, runtime, scene, renderer, canvas, publication cursor, or semantic resource cache, and
 it never disposes an externally owned handle or FontFace. It disposes only FontFaces it declared from shorthand table
 entries. Supplying `fontFaces` or `fallback` adds a local Suspense boundary; `errorFallback(error, dismiss)` handles only
-`GlyphFontError` and rethrows unrelated errors. Recovery is explicit: the caller repairs the resource, then invokes
-`dismiss()` to retry the child tree. Imperative construction uses `handle.createText()` and `handle.createTextGroup()` for the
+`GlyphFontError` and rethrows unrelated errors. Recovery is explicit: `dismiss()` mounts the child tree again and loads
+its failed fonts once more. Imperative construction uses `handle.createText()` and `handle.createTextGroup()` for the
 anonymous root, or `handle(name).createText()` and `handle(name).createTextGroup()` for a named root.
 
 React font selection has three coexisting public paths. A caller-owned FontFace may be passed directly to outer or nested
@@ -707,12 +731,21 @@ that bridge does not create another runtime or an alternate renderer integration
 
 Glyph initialization shares one attempt: concurrent `glyph.init()` calls receive the same promise, and once it fulfills
 every later call does too. An attempt that rejects is forgotten (#320), so the next explicit call starts a new one with
-its own options; the rejected promise stays rejected and `initialized` stays false. Retries are only ever explicit, so an
-error path cannot loop allocating Wasm memories: the React, `@pixi/react` and Vue default handles keep the rejected default-handle
-promise, so components throw it (React, to the error boundary once) or report it once from a watcher (Vue, to
-`onErrorCaptured`) and re-renders start nothing. `GlyphErrorBoundary`'s `reset`, in `/react` and `/pixi3d/react`, forgets it, starting one new
-attempt on remount; any application can instead await `glyph.init()` and remount, since a ready handle takes
-precedence over the rejected promise. `useFont.preload` and Vue's `preloadFont` follow the same rule.
+its own options; the rejected promise stays rejected and `initialized` stays false. An engine that is dead later (above)
+is `init()`'s to revive too: it returns the restart in flight or starts another one, from the module the engine kept.
+
+Retries are only ever explicit, so an error path cannot loop allocating Wasm memories or requesting fonts
+([decision](../planning/decisions/one-explicit-retry-rule.md)). `src/internal/default-handle.ts` is the one default
+handle of `/react`, `/pixi3d/react` and `/vue`: it keeps the rejected promise, so React components rethrow it, and drops
+it when a retry was requested or the application's own `init()` is in flight or done. `src/internal/retry.ts` is the
+request: a counter that each cached `Attempt` (the default handle, a font face's load, a font hook's resource) compares
+with its value when it failed. `GlyphErrorBoundary`'s `reset` and a provider's `dismiss`
+(`src/internal/react/error-boundaries.ts`) advance it and remount, so each failure the
+children meet is attempted once more, wherever it is cached; a pending attempt is joined. `reset` first awaits the
+engine's restart if it is dead, with the fallback shown. An application with its own boundary awaits `glyph.init()` and
+its fonts' `load()`, then remounts. Vue has no such constraint: setup runs once per mount and an error does not unmount,
+so a mounted component waits for whichever `init()` succeeds first and reports the failure of the attempt it started
+once, from a watcher. A failed Vue font is loaded again by a remount.
 `GlyphFontErrorBoundary` (a provider's `errorFallback`) handles only `GlyphFontError`, so an initialization failure
 passes through it to the enclosing boundary. In browsers
 every default Wasm asset (the text shaper, the runtime-bake worker's font baker, and the Bitmap, MSDF and Slug bakers)
@@ -1547,6 +1580,12 @@ Both Three configurations use the same `TslMsdfShaderOutput` type; raw TypeGPU `
 distances to coverage and custom effects. `msdfCoverage()` retains its coverage-vector return contract. The
 [material reference](../planning/three-api.md#msdf-distance-fields) defines units, sign, and effect limits.
 
+`msdfShader(…, { minification: true })` filters small text in a custom TSL material. When a screen pixel covers more
+than one atlas texel, fill and outline coverage average four more samples and the fill fades to true distance. A
+mipmapped atlas is sampled through its mips; any other is sampled at level 0 with the four samples spread 1.5 times
+wider. The choice is made while building the graph, from the texture's mip levels and `minFilter`. Glyph's own atlas
+stays level 0 only (D-108), and its `Text` materials do not enable the option.
+
 Slug material shaders publish `coverageAt(coordinate)` beside `coverage`: the same analytic integral at an em-space
 coordinate the material chooses, so a material can bend the letterform by integrating at the inverse of a warp.
 `coverage` is `coverageAt(renderCoordinate)`, and both Three configurations publish the same `TslSlugShaderOutput` type.
@@ -1628,6 +1667,14 @@ The native reader replaced `ktx-parse` after a measured comparison (fresh-proces
 versus 1.033 ms; warm 4.5× faster; about 92% fewer sampled allocation bytes on Node 24.18.0, Apple M2 Pro). The one-off
 comparison workflows were retired once the decision was made; `ktx-parse` stays only as the independent test oracle in
 `raster-ktx.test.mjs`.
+
+That reader serves `payloadEncoding: 'ktx2'`. A Node bake writes the built-in rasters filtered and deflated, with no KTX2
+wrapper, unless `--compression=none` or `compression: 'none'` asks otherwise; the runtime bakers write `ktx2` + `none`.
+The [raster data contract](../planning/raster-data-contract.md#payload-encoding-and-compression) defines the two fields.
+`src/node/raster-deflate.ts` holds the encoders and the `--check` comparison and is Node-only.
+`src/internal/raster-storage.ts` reads the two fields for decoders and validators, `src/internal/raster-inflate.ts` holds
+bounded inflation, and `src/internal/raster-unfilter.ts` holds each filter's inverse. Third-party rasters are left as
+they are.
 
 ## Glyph outlines
 
@@ -1923,6 +1970,9 @@ pairs mean an equal outline, so a shape built once serves every occurrence. Ther
 `split()` retained, so like `glyphAt` it is data: it reads after the source re-lays out and after the font or the
 `Glyphs` object is disposed. Its origin is the pivot of `setMatrixAt`'s matrix; scale by `DetachedGlyph.fontSize` and
 negate y to get the local frame that matrix places.
+
+`dispose()` on `Glyphs` and `Decorations` releases their draws and leaves the object in the scene, as `Text.dispose()`
+does, so `scene.traverse((object) => object.dispose?.())` is safe.
 
 Decoration passes are not glyph records and retain an independent object and lifetime; tuple slot two is `undefined`
 when the committed paragraph has no decoration draws. Three coordinates both roots' draw ranges so underline/overline
@@ -3450,6 +3500,56 @@ repository size gate accepts them.
 
 [^slug-shader-core]: The directory is the single renderer-independent expression of the analytic Slug fill algorithm.
 
+## Vector shapes
+
+Shapes share Slug's coverage integral with text and nothing else: no engine, font, Codec or Wasm. The entries `/shape`,
+`/three/shape`, `/three/typegpu/shape`, `/typegpu/shape`, `/pixi3d/shape`, `/react/shape` and `/vue/shape` are the only
+ones that load them, and each loads one shader language, which `esm-only.test.mjs` holds.
+
+- `src/shape/` is renderer-neutral. `path.ts` turns path data or pen calls into immutable quadratic contours;
+  `encode.ts` writes what the GPU reads; `atlas.ts` keeps one copy of each encoded outline, counts its users and compacts
+  when a quarter is unused; `svg.ts` reads documents without a DOM. `style.ts` holds the defaults, checks and changes of
+  a style and writes its 16 floats for every integration; a change that changes nothing returns the style it was given,
+  and nothing is uploaded.
+- A fill is one instance: a box over the path, whose fragments run `slugRender` over 16-bit fixed-point curves in up to
+  128 bands per axis. `SlugPagePacking` lets that shader read this packing; text pages are read as before.
+- A stroke is one instance per centre-line segment. The fragment finds the closest point by three Newton steps and reduces
+  to two numbers, distance along the contour and beside it; ends, dashes and trims are interval tests on the first. The
+  two segments at a joint divide the pixels between them along the line that halves the turn, so a translucent stroke is
+  even. Where curved segments do not mirror each other there, sharing stops at `jointReach` and both may paint.
+- Style and placement are 128 bytes per shape in a float texture; changing them never touches the outline.
+- `ShapeBatch` splits shapes in order into meshes of at most 256 with one material. Three culls each by its mesh's own
+  sphere, and all share their geometry's: transparent draws are sorted by that one, which must not reorder a group.
+  A stroke in pixels has no bound in scene units, so a draw that holds one is not culled.
+
+A ray is tested against the outline (`inkContains`). Three, React Three Fiber and TresJS sort hits by distance alone, the
+last two over casts at one object each, so a group's shapes in one plane report a distance shorter by 1e-10 of it for
+every shape painted before them, and the top one comes first. Shapes outside a group have no such order.
+
+`dispose()` on `Shape`, `ShapeGroup` and `Svg` releases their draws and leaves the object in the scene, as
+`Text.dispose()` does.
+
+The shader exists twice, in `shaders/tsl/shape.ts` and `shaders/typegpu/shape.ts`, and a change to one belongs in the
+other. Each integration hands the second its record, style and projection:
+
+- `/three/shape` and `/three/typegpu/shape` are thin subclasses of `three/shape-scene.ts`, which takes its shader as an
+  argument. A `Svg` extends the scene's own group, so it is not an `instanceof` the entry's `ShapeGroup`.
+- `/typegpu/shape` draws all shapes of a root in one instanced call from storage buffers, in the order they were created.
+  A drawing's `transform` is fixed when it is made; each of its shapes has its own to change.
+- `/pixi3d/shape` holds records in vertices and curves in two rgba8unorm textures every Application shares, since
+  PixiJS 3D samples material textures as floats. A `Pixi3DShape` keeps its style in its material, so shapes of one path
+  draw as instances. A `Pixi3DSvg` is one mesh with the style in its vertices: PixiJS 3D sorts blended meshes by
+  `renderOrder` and distance and may reorder ties when a mesh leaves the view, so separate meshes could not keep the
+  document's order. Its WGSL and GLSL come from the TypeGPU source through `generate-pixi3d-shaders.mjs`, in a
+  module text does not load.
+
+`benchmark:shapes` runs the same cases and thresholds for every integration (`--renderer=<name>` picks one). It compares fills, strokes and dashes with Canvas 2D at 8 x 8 samples on both backends, including seeded
+random drawings, compares wide strokes with `ShapePath.distanceTo`, and checks perspective and each integration's own
+batching, changes and order. Known differences: a dash's square cap
+follows the curve instead of its tangent, and where two edges cross inside one pixel their coverages combine. With 10,000
+shapes on an Apple GPU `benchmark:shape-cost` measured 3.7 ms per whole `render()` call in 41 draws, and 12.7 ms for the
+same fills as triangulated Three meshes.
+
 ## TypeGPU application integration
 
 `defineTypeGpuConfig({ root, format, sampleCount?, depthStencil?, transformPosition?, transformColor?, glyphInfo?,
@@ -3661,11 +3761,11 @@ renders a `pixiContainer3D` holder, which takes every prop that is not a text op
 `/react`'s does, as `Pixi3DText` does. A text belongs to one
 root, so a change of root mounts a new holder and text. The text ends with the component's
 passive effects: a Suspense boundary that hides the holder keeps the text, its edits and its listeners, and empties the
-caller's `ref` until it shows again. `Text` suspends on `font.load()` through `use` when `font` is a FontFace; a failed
-load stays failed for that face. A failed load, invalid children and input `createText()` or `update()` refuses reach an error boundary
-inside the Application, whose children render in a root of their own. `GlyphErrorBoundary` is one, a copy of `/react`'s:
-it catches every error below it, and its `reset` remounts the children and forgets a failed default-handle
-initialization, so the remount starts one new `glyph.init()`.
+caller's `ref` until it shows again. `Text` suspends on `font.load()` through `use` when `font` is a FontFace, after
+its other hooks and in the same order on a replay; a failed
+load stays failed for that face until `reset`, `dismiss` or the application's own `font.load()`. A failed load, invalid children and input `createText()` or `update()` refuses reach an error boundary
+inside the Application, whose children render in a root of their own. `GlyphErrorBoundary` is one, the same component as
+`/react`'s: it catches every error below it, and its `reset` follows the one retry rule.
 
 The binding has no publication of its own: a commit that mounts, changes or destroys a text leaves its root dirty, and
 the entry's publication draws it by the next render, or at the end of the commit's task under a renderer that has no
@@ -3674,15 +3774,28 @@ Glyph system. `GlyphProvider` selects a handle, a root or a named root of the en
 It shares `/react`'s provider surface: an immutable `handle` and `fontFaces` table (a change throws), string `font`
 names resolved through the nearest provider's table and then the FontFace catalog (an unknown name throws
 `GlyphFontError`), `fallback` (a Suspense boundary, also implied by `fontFaces`) and `errorFallback` for
-`GlyphFontError` with `dismiss`. A nested provider replaces the outer handle and table, as in `/react`. Provider faces
-and the provider's retain are passive effects, unlike `/react`'s layout effects, so a Suspense hide keeps them with the
-texts that draw them. `useFont`, `useMsdf`, `useBitmap` and `useSlug` (`src/pixi3d/react/fonts.ts`), each with
-`preload` and `clear`, are a copy of `/react`'s: one `suspend-react` resource per handle font store, source and format,
+`GlyphFontError` with `dismiss`. A nested provider replaces the outer handle and table, as in `/react`. Each
+entry's `useHold` keeps a provider's faces, a font hook's lease and `/react`'s default root and text leases until the
+component unmounts.
+A Suspense boundary ends the layout effects of the tree it hides and React `Activity` the passive ones too, so `/react`
+holds in an insertion effect, which neither ends. `@pixi/react` 9 cannot render an `Activity`, and its React renderer never
+ends an insertion effect in a tree removed while hidden, so `/pixi3d/react` holds in both a layout and a passive effect:
+the last other user can leave before the passive one runs. `/react` applies props to a text or group only when they or
+the object changed, so what the application wrote through a ref outlives hiding.
+A mounting provider or font hook calls `expectMount` in its render, because the last mounted user can leave before React
+commits that render; an abandoned one keeps the font until its next user
+leaves, a hook's until `useFont.clear` and a provider's until its table is collected. `useFont`, `useMsdf`, `useBitmap` and `useSlug`, each with
+`preload` and `clear`, are `/react`'s implementation (`src/internal/react/`, below): one `suspend-react` resource per handle font store, source and format,
 loaded by the selected root's `fonts.load`, a borrowed `fonts.peek` source during render and an immutable `fonts.acquire`
 lease per mounted component, with `/react`'s shared pending load, StrictMode reuse, a rejection kept until a preload
 retries, and `clear` leaving mounted consumers their lease. Preloads go through the default handle. The hooks reach
 the root's font store through a private symbol on the root extension (`pixi3dRootFonts`, not exported). The entry is one text per component: nested spans and an
 ordered group stay with `/react`.
+
+Both React entries share `src/internal/react/`: `font-hooks.ts` (`createUseFont` takes the entry's default handle and how
+to read a handle's font store), `provider.ts` (the immutable props check, provider FontFaces and boundaries),
+`error-boundaries.ts` and `retention.ts`. It imports neither a renderer nor a React binding, and has no package subpath;
+each entry adds its context, its root and its `Text`.
 
 Evidence: `tests/package/pixi3d-*.test.mjs` cover realization, native records, materials, anchors, split, rejection and
 the generated shaders; `esm-only.test.mjs` proves the root, `/core`, `/three`, `/three/typegpu`, `/typegpu` and
@@ -3697,7 +3810,7 @@ lease lifecycle with `preload` and `clear`, and `Text` with each font kind; `tes
 each kind on `createText` and `update` beside a Three root, a mixed-format stack's fallback draw, and the errors; `tests/package/pixi3d-publication.test.mjs` covers end-of-task
 publication, the registered system on a WebGL and a WebGPU renderer's `prerender` runner, a clean render that does not
 shape, and the reported failure; `pixi3d-culling.test.mjs` covers the stated bounds per format, the material rule,
-`boundsPadding` and `cullable`; `pixi3d-lighting.test.mjs` the winding of every quad and `receiveShadow`; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph, and `pixi3d-react-init-retry.test.mjs` from a failing one that only `GlyphErrorBoundary`'s `reset` retries. `benchmark:pixi3d-parity` renders 32 scenes
+`boundsPadding` and `cullable`; `pixi3d-lighting.test.mjs` the winding of every quad and `receiveShadow`; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph. `init-recovery.test.mjs` runs one table of failure and retry steps against `/react`, `/pixi3d/react` and `/vue`, counting the requests each step makes. `benchmark:pixi3d-parity` renders 32 scenes
 through this renderer on WebGPU and WebGL2, published by `app.render()` alone, and through Three on WebGPU and compares pixels at 8/255, with budgets for
 the intended differences above. The same workflow then runs checks the page judges without Three (`--checks`):
 `culling` moves the camera so texts cross every edge of the view, for eight scenes and for labels a caller's vertex

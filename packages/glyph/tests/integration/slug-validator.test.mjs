@@ -129,6 +129,8 @@ function makeArtifact(curveWidth = 4, curveHeight = 2) {
     extensions: {
       PMNDRS_font_slug: {
         version: 0,
+        payloadEncoding: 'ktx2',
+        compression: 'none',
         rasterKey,
         fingerprint: compatibilityFingerprint({
           glyphCount: 2,
