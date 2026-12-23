@@ -29,24 +29,10 @@ impl FlowLayoutArena {
         metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
         first_font_for_stack: impl Fn(u32) -> Option<u32> + Copy,
     ) -> Result<(Option<FlowDropCap>, Option<FlowDropCap>, usize), EngineError> {
-        let region_start =
-            usize::try_from(constraint.region_start).map_err(|_| EngineError::InvalidRequest)?;
-        let first_region_index = region_start
-            .checked_add(usize::from(constraint.resume_region))
-            .ok_or(EngineError::InvalidRequest)?;
-        let first_region = geometry
-            .regions
-            .get(first_region_index)
-            .ok_or(EngineError::InvalidRequest)?
-            .record;
-        let mut first_block =
-            f64::from(first_region.block_start) + f64::from(constraint.resume_block_offset);
-        if constraint.resume_cluster == 0 && constraint.resume_region == 0 {
-            first_block += f64::from(constraint.space_before);
-        }
+        let (first_region, first_block) = thread_start(geometry, &constraint)?;
         let drop_cap = prepare_drop_cap(
             constraint,
-            first_region,
+            geometry.regions[first_region].record,
             clusters,
             runs,
             paragraph_level,
@@ -129,6 +115,7 @@ impl FlowLayoutArena {
             constraint,
             thread_line_start,
             previous_cap,
+            max_lines,
             max_slots_per_band,
             metrics_for,
             first_font_for_stack,
@@ -284,176 +271,123 @@ impl FlowLayoutArena {
         F: Fn(u32) -> Option<u32> + Copy,
     {
         let previous = convergence.previous;
-        let candidate_lines = previous
-            .lines
-            .range(line_index..previous.lines.len())
-            .ok_or(EngineError::InvalidRequest)?;
-        let mut candidate_lines = candidate_lines.iter().copied().enumerate().peekable();
-        let previous_fragment_start = previous
-            .line_fragment_start(line_index)
-            .ok_or(EngineError::InvalidRequest)?;
-        let mut previous_fragment_cursor = previous
-            .fragments
-            .cursor_from(previous_fragment_start)
-            .ok_or(EngineError::InvalidRequest)?;
-        while let Some((offset, old_line)) = candidate_lines.next() {
-            let next_line = candidate_lines.peek().map(|(_, line)| *line);
-            let candidate = line_index
-                .checked_add(offset)
-                .ok_or(EngineError::ResultTooLarge)?;
-            if old_line.flow_thread_id != convergence.constraint.flow_thread_id {
-                return Ok(None);
+        // As a full layout does, the line starts below the one kept above it.
+        let start = match self.lines.iter().next_back() {
+            Some(above) if line_index != convergence.thread_line_start => {
+                let region_index = convergence
+                    .geometry
+                    .regions
+                    .iter()
+                    .position(|region| region.record.id == above.region_id)
+                    .ok_or(EngineError::InvalidRequest)?;
+                (region_index, above.block_start + above.height)
             }
-            let old_fragments = previous_fragment_cursor
-                .take(usize::from(old_line.fragment_count))
-                .ok_or(EngineError::InvalidRequest)?;
-            let old_last = old_fragments.last().ok_or(EngineError::InvalidRequest)?;
-            if !extend_dirty_range(dirty_ranges, dirty, old_last.line.text_end)? {
-                return Ok(None);
-            }
-            let Some(height) = self.recompose_line(
-                convergence,
-                slots,
-                old_line,
-                candidate,
-                cursor,
-                drop_cap.as_ref(),
-                corrections,
-            )?
-            else {
-                return Ok(None);
-            };
-            let new_line = *self
-                .lines
-                .iter()
-                .next_back()
-                .ok_or(EngineError::InvalidRequest)?;
-            if candidate == convergence.thread_line_start
-                && let Some(cap) = drop_cap.as_mut()
-            {
-                cap.align_to_body_baseline(new_line.block_start + new_line.baseline);
-            }
-            let metrics_stable =
-                height == old_line.height && new_line.baseline == old_line.baseline;
-            let next_cap_affected =
-                convergence.next_cap_affected(next_line, candidate, drop_cap.as_ref())?;
-            let old_cluster_end = usize::try_from(old_last.line.cluster_end)
-                .map_err(|_| EngineError::InvalidRequest)?;
-            let unmoved = cursor.start_correction
-                == convergence
-                    .previous_clusters
-                    .break_corrections
-                    .get(old_cluster_end.wrapping_sub(1))
-                    .and_then(|state| state[1].get())
-                    .unwrap_or_default();
-            #[cfg(test)]
-            crate::engine::work_attribution::record(|work| {
-                work.flow_convergence_checks += 1;
-                work.flow_dirty_end_blocks += usize::from(old_last.line.text_end < dirty.end);
-                work.flow_cursor_mismatches += usize::from(cursor.cluster() != old_cluster_end);
-                work.flow_correction_mismatches += usize::from(!unmoved);
-                work.flow_metric_mismatches += usize::from(!metrics_stable);
-                work.flow_drop_cap_blocks += usize::from(next_cap_affected);
-            });
-            // The cursor also carries the empty line a final hard break still owes. The old
-            // flow continues in this thread exactly when its cursor was not complete here,
-            // so the new one must agree before the old tail can stand for its own.
-            let old_continues = next_line
-                .is_some_and(|next| next.flow_thread_id == convergence.constraint.flow_thread_id);
-            if old_last.line.text_end >= dirty.end
-                && metrics_stable
-                && cursor.cluster() == old_cluster_end
-                && cursor.is_complete(convergence.clusters.starts.len()) != old_continues
-                && unmoved
-                && !next_cap_affected
-            {
-                return Ok(Some(candidate));
-            }
-            if !metrics_stable {
-                return Ok(None);
-            }
-        }
-        Ok(None)
-    }
-
-    /// Composes the band of one previous line again, in its region and at its block offset.
-    /// Returns the new band's height, or `None` when its region is gone or the band composes
-    /// nothing.
-    #[allow(clippy::too_many_arguments)]
-    #[inline(always)]
-    pub(super) fn recompose_line<M, F>(
-        &mut self,
-        convergence: &Convergence<'_, M, F>,
-        slots: &mut InlineSlotArena,
-        old_line: FlowLine,
-        candidate: usize,
-        cursor: &mut LineCursor,
-        drop_cap: Option<&FlowDropCap>,
-        corrections: &mut impl BreakCorrections,
-    ) -> Result<Option<f64>, EngineError>
-    where
-        M: Fn(u32) -> Option<FontMetrics> + Copy,
-        F: Fn(u32) -> Option<u32> + Copy,
-    {
-        let geometry = convergence.geometry;
-        let Some(region_index) = geometry
-            .regions
-            .iter()
-            .position(|region| region.record.id == old_line.region_id)
-        else {
-            return Ok(None);
+            _ => thread_start(convergence.geometry, &convergence.constraint)?,
         };
-        let region = geometry
-            .regions
-            .get(region_index)
-            .ok_or(EngineError::InvalidRequest)?;
-        let estimate = estimated_line_extents(
-            convergence.clusters,
-            convergence.styles,
-            cursor.cluster(),
-            convergence.metrics_for,
-            convergence.first_font_for_stack,
-        )?;
-        let drop_cap_cut = match drop_cap {
-            Some(cap) => cap.cut_for_band(
-                geometry,
-                candidate.saturating_sub(convergence.thread_line_start),
-                old_line.block_start,
-                old_line.block_start + estimate.height(),
-            )?,
-            None => None,
-        };
-        self.compose_band(
-            geometry,
-            region_index,
-            old_line.flow_thread_id,
-            old_line.region_id,
-            old_line.transform_index,
+        let mut converged = None;
+        self.compose_regions(
+            convergence.geometry,
+            start,
+            &convergence.constraint,
             convergence.clusters,
             convergence.bidi,
             convergence.styles,
             slots,
             cursor,
-            old_line.block_start,
-            composition_block_end_for_flow_thread(
-                geometry,
-                old_line.flow_thread_id,
-                region_index,
-                region.record.block_end,
-            )?,
-            estimate,
-            drop_cap_cut,
-            wrapping_for_flow_thread(geometry, old_line.flow_thread_id)?,
-            old_line.align,
-            flexible_for_flow_thread(geometry, old_line.flow_thread_id)?,
-            indent_for_flow_thread(geometry, old_line.flow_thread_id)?,
-            shrink_for_flow_thread(geometry, old_line.flow_thread_id)?,
+            drop_cap,
+            convergence.thread_line_start,
+            convergence.max_lines,
             convergence.max_slots_per_band,
             convergence.metrics_for,
             convergence.first_font_for_stack,
             corrections,
             None,
-        )
+            Some(&mut |flow, cursor, drop_cap, _| {
+                let clusters = (convergence.previous_clusters, convergence.clusters);
+                let Some(rejoin) = flow.rejoin(previous, cursor, clusters)? else {
+                    return Ok(true);
+                };
+                if !extend_dirty_range(dirty_ranges, dirty, rejoin.text_end)? {
+                    return Ok(true);
+                }
+                let next_cap_affected = convergence.next_cap_affected(
+                    previous.lines.get(rejoin.line_index + 1).copied(),
+                    rejoin.line_index,
+                    drop_cap,
+                )?;
+                #[cfg(test)]
+                crate::engine::work_attribution::record(|work| {
+                    work.flow_convergence_checks += 1;
+                    work.flow_dirty_end_blocks += usize::from(rejoin.text_end < dirty.end);
+                    work.flow_metric_mismatches += usize::from(!rejoin.in_place);
+                    work.flow_drop_cap_blocks += usize::from(next_cap_affected);
+                });
+                if rejoin.complete && rejoin.text_end >= dirty.end && !next_cap_affected {
+                    converged = Some(rejoin.line_index);
+                }
+                // Once a line has moved, every line below it has.
+                Ok(converged.is_some() || !rejoin.in_place)
+            }),
+        )?;
+        Ok(converged)
+    }
+
+    /// Compares the last line composed with the line of its index in `previous`; `None` when the
+    /// thread had no such line.
+    pub(super) fn rejoin(
+        &self,
+        previous: &Self,
+        cursor: &LineCursor,
+        (previous_clusters, clusters): (&ClusterArena, &ClusterArena),
+    ) -> Result<Option<Rejoin>, EngineError> {
+        let line_index = self.lines.len() - 1;
+        let new_line = *self
+            .lines
+            .iter()
+            .next_back()
+            .ok_or(EngineError::InvalidRequest)?;
+        let old_lines = previous
+            .lines
+            .range(line_index..previous.lines.len().min(line_index + 2));
+        let mut old_lines = old_lines
+            .iter()
+            .flat_map(|lines| lines.iter())
+            .filter(|line| line.flow_thread_id == new_line.flow_thread_id);
+        let Some(old_line) = old_lines.next() else {
+            return Ok(None);
+        };
+        let old_fragments = previous.line_fragments(line_index)?;
+        let old_last = old_fragments.last().ok_or(EngineError::InvalidRequest)?;
+        let old_end =
+            usize::try_from(old_last.line.cluster_end).map_err(|_| EngineError::InvalidRequest)?;
+        let in_place = new_line.region_id == old_line.region_id
+            && new_line.block_start == old_line.block_start
+            && new_line.height == old_line.height
+            && new_line.baseline == old_line.baseline;
+        let unmoved = cursor.start_correction
+            == previous_clusters
+                .break_corrections
+                .get(old_end.wrapping_sub(1))
+                .and_then(|state| state[1].get())
+                .unwrap_or_default();
+        // The cursor also carries the empty line a final hard break still owes. The old
+        // flow continues in this thread exactly when its cursor was not complete here,
+        // so the new one must agree before the old tail can stand for its own.
+        let old_continues = old_lines.next().is_some();
+        #[cfg(test)]
+        crate::engine::work_attribution::record(|work| {
+            work.flow_cursor_mismatches += usize::from(cursor.cluster() != old_end);
+            work.flow_correction_mismatches += usize::from(!unmoved);
+        });
+        Ok(Some(Rejoin {
+            line_index,
+            text_end: old_last.line.text_end,
+            in_place,
+            complete: in_place
+                && unmoved
+                && cursor.cluster() == old_end
+                && cursor.is_complete(clusters.starts.len()) != old_continues,
+        }))
     }
 
     /// Retains the lines after the last converged one, reconciles the thread's drop caps and
@@ -512,6 +446,17 @@ pub(super) fn reading_order_retained(
     one_slot_bands || from_right(bidi).is_some_and(|side| from_right(previous_bidi) == Some(side))
 }
 
+/// How a line composed again compares with the previous line of its index.
+pub(super) struct Rejoin {
+    pub(super) line_index: usize,
+    /// Where the previous line's text ended.
+    pub(super) text_end: u32,
+    /// The line stands where the previous one did, and is as high.
+    pub(super) in_place: bool,
+    /// It also ends in the same state, so the lines below are the previous ones.
+    pub(super) complete: bool,
+}
+
 /// The fixed inputs of one convergence rebuild of a flow thread.
 pub(super) struct Convergence<'a, M, F> {
     pub(super) previous: &'a FlowLayoutArena,
@@ -523,6 +468,7 @@ pub(super) struct Convergence<'a, M, F> {
     pub(super) constraint: FlowConstraint,
     pub(super) thread_line_start: usize,
     pub(super) previous_cap: Option<FlowDropCap>,
+    pub(super) max_lines: usize,
     pub(super) max_slots_per_band: usize,
     pub(super) metrics_for: M,
     pub(super) first_font_for_stack: F,

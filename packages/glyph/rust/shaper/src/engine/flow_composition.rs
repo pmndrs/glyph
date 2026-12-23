@@ -24,9 +24,7 @@ use super::{
         layout_next_line_witnessed, repeat_line,
     },
     positioning::paragraph_level_at,
-    retained_rope::{
-        RetainedRope, RopeCursorRange, RopeEditError, RopeRange, RopeRecord, RopeSummary,
-    },
+    retained_rope::{RetainedRope, RopeEditError, RopeRange, RopeRecord, RopeSummary},
     semantic_wire::FlowConstraint,
     shaping_state::ShapingRun,
     style_state::{ResolvedStyle, StyleSegment},
