@@ -254,6 +254,104 @@ mod tests {
     use super::*;
     use crate::vm::unicode::{self as reference, CharExt};
 
+    /// Marks that HarfBuzz 15.2.0, with Unicode 18, knows or orders otherwise than the reference:
+    /// first, last, class, and whether they take no space.
+    const MARKS: &[(u32, u32, u32, bool)] = &[
+        (0x5C8, 0x5C8, 22, true),
+        (0x5C9, 0x5C9, 12, true),
+        (0xB53, 0xB54, 0, true),
+        (0xC55, 0xC55, 4, true),
+        (0xC56, 0xC56, 5, true),
+        (0x1ADE, 0x1ADF, 230, true),
+        (0x1AEC, 0x1AED, 230, true),
+        (0x1AEE, 0x1AEF, 220, true),
+        (0x1AF0, 0x1AF0, 230, true),
+        (0x10ECB, 0x10ECB, 230, true),
+        (0x10ECC, 0x10ECD, 220, true),
+        (0x10ECE, 0x10ECF, 230, true),
+        (0x10EF0, 0x10EF2, 220, true),
+        (0x10EF3, 0x10EF3, 230, true),
+        (0x10EF4, 0x10EF4, 220, true),
+        (0x10EF5, 0x10EF5, 230, true),
+        (0x10EF6, 0x10EF6, 220, true),
+        (0x10EF7, 0x10EF9, 230, true),
+        (0x11DF0, 0x11DF0, 0, true),
+        (0x1D127, 0x1D128, 220, true),
+        (0x1D250, 0x1D252, 216, false),
+        (0x1D25B, 0x1D25C, 1, true),
+        (0x1D25F, 0x1D25F, 216, false),
+        (0x1D280, 0x1D281, 216, false),
+    ];
+    /// Letters it knows beside the reference's.
+    const LETTERS: &[(u32, u32)] = &[
+        (0x558, 0x558),
+        (0x58B, 0x58C),
+        (0x208F, 0x208F),
+        (0x209D, 0x209F),
+        (0xA7DD, 0xA7DD),
+        (0xA7E2, 0xA7E2),
+        (0xAB6C, 0xAB6D),
+        (0x107BB, 0x107BF),
+        (0x10ED9, 0x10EEE),
+        (0x11B0A, 0x11B0A),
+        (0x11DF1, 0x11DF1),
+        (0x18CD6, 0x18CDA),
+        (0x18D1F, 0x18D20),
+        (0x18E00, 0x19191),
+        (0x191A0, 0x191D2),
+        (0x1B123, 0x1B128),
+        (0x1B168, 0x1B168),
+        (0x1D6A6, 0x1D6A6),
+        (0x1DF1F, 0x1DF24),
+        (0x1DF2B, 0x1DF81),
+        (0x1DF90, 0x1DF96),
+        (0x1DFCD, 0x1DFFF),
+        (0x2B81E, 0x2B81E),
+        (0x3D000, 0x3FC3F),
+    ];
+    const MIRRORS: &[(u32, u32)] = &[
+        (0x221D, 0x1DB10),
+        (0x2E62, 0x2E63),
+        (0x2E63, 0x2E62),
+        (0x1DB03, 0x1DB04),
+        (0x1DB04, 0x1DB03),
+        (0x1DB05, 0x1DB06),
+        (0x1DB06, 0x1DB05),
+        (0x1DB08, 0x1DB09),
+        (0x1DB09, 0x1DB08),
+        (0x1DB10, 0x221D),
+    ];
+
+    /// The class of a mark and whether it takes no space.
+    fn mark(c: u32) -> Option<(u32, bool)> {
+        if let Some(mark) = MARKS.iter().find(|m| (m.0..=m.1).contains(&c)) {
+            return Some((mark.2, mark.3));
+        }
+        let category = c.general_category();
+        let nonspacing = category == reference::GeneralCategory::NON_SPACING_MARK;
+        let class = c.modified_combining_class() as u32;
+        category.is_mark().then_some((class, nonspacing))
+    }
+
+    fn is_letter(c: u32) -> bool {
+        c.general_category().is_letter() || LETTERS.iter().any(|l| (l.0..=l.1).contains(&c))
+    }
+
+    fn mirror(c: u32) -> Option<u32> {
+        let newer = MIRRORS.iter().find(|m| m.0 == c);
+        newer.map(|m| m.1).or_else(|| c.mirrored())
+    }
+
+    /// How a character joins; marks since the reference's Unicode do as others.
+    fn joins(c: u32) -> u32 {
+        let is_new = |m: &(u32, u32, u32, bool)| (m.0..=m.1).contains(&c) && m.3;
+        if MARKS.iter().any(is_new) {
+            joining(NONSPACING)
+        } else {
+            crate::vm::joining(c)
+        }
+    }
+
     fn varint(out: &mut Vec<u8>, mut v: u32) {
         while v >= 128 {
             out.push(v as u8 | 128);
@@ -287,10 +385,7 @@ mod tests {
     fn pack() -> Vec<u8> {
         let mut out = Vec::new();
         runs(&mut out, |c| {
-            let category = c.general_category();
-            let nonspacing = category == reference::GeneralCategory::NON_SPACING_MARK;
-            let class = class_of(c);
-            category.is_mark().then_some(class << 1 | nonspacing as u32)
+            mark(c).map(|(class, nonspacing)| class << 1 | nonspacing as u32)
         });
         let decimal = reference::GeneralCategory::DECIMAL_NUMBER;
         runs(&mut out, |c| (c.general_category() == decimal).then_some(0));
@@ -299,12 +394,12 @@ mod tests {
         });
         let unicode = Unicode::new();
         runs(&mut out, |c| {
-            let joins = crate::vm::joining(c);
+            let joins = joins(c);
             (joins != joining(unicode.other_props(c))).then_some(joins)
         });
-        runs(&mut out, |c| c.general_category().is_letter().then_some(0));
+        runs(&mut out, |c| is_letter(c).then_some(0));
         let mirrors: Vec<_> = (0..=0x10FFFFu32)
-            .filter_map(|c| Some((c, c.mirrored()?)))
+            .filter_map(|c| Some((c, mirror(c)?)))
             .collect();
         varint(&mut out, mirrors.len() as u32);
         let mut last = 0;
@@ -337,15 +432,6 @@ mod tests {
         out
     }
 
-    /// The length marks of Telugu used not to be put in order.
-    fn class_of(c: u32) -> u32 {
-        match c {
-            0xC55 => 4,
-            0xC56 => 5,
-            _ => c.modified_combining_class() as u32,
-        }
-    }
-
     #[test]
     fn file_is_current() {
         let packed = pack();
@@ -364,23 +450,20 @@ mod tests {
             let category = c.general_category();
             let props = unicode.props(c);
             let has = |bit: u32| props & bit != 0;
-            let class = class_of(c);
-            assert_eq!(has(CHARACTER_MARK), category.is_mark(), "{c:x}");
-            assert_eq!(
-                props >> CLASS_SHIFT & 255,
-                if category.is_mark() { class } else { 0 }
-            );
-            assert_eq!(has(NONSPACING), category == Category::NON_SPACING_MARK);
-            // The fourth Mongolian selector is newer than those tables.
+            let (class, nonspacing) = mark(c).unwrap_or_default();
+            assert_eq!(has(CHARACTER_MARK), mark(c).is_some(), "{c:x}");
+            assert_eq!(props >> CLASS_SHIFT & 255, class, "{c:x}");
+            assert_eq!(has(NONSPACING), nonspacing, "{c:x}");
+            // The reference took its list before Unicode 14 added this one.
             let is_ignorable = c == 0x180F || c.is_default_ignorable();
             assert_eq!(has(IGNORABLE), is_ignorable, "{c:x}");
             assert_eq!(has(DIGIT), category == Category::DECIMAL_NUMBER);
             assert_eq!(has(SPACE), category == Category::SPACE_SEPARATOR);
             assert_eq!(space_width(c), c.space_fallback() as u32);
             assert_eq!(unicode.is_pictograph(c), c.is_emoji_extended_pictographic());
-            assert_eq!(unicode.mirror(c), c.mirrored());
-            assert_eq!(props & 7, crate::vm::joining(c), "{c:x}");
-            assert_eq!(unicode.is_letter(c), category.is_letter(), "{c:x}");
+            assert_eq!(unicode.mirror(c), mirror(c), "{c:x}");
+            assert_eq!(props & 7, joins(c), "{c:x}");
+            assert_eq!(unicode.is_letter(c), is_letter(c), "{c:x}");
             assert_eq!(upright(c), c.vertical());
             assert_eq!(is_selector(c), c.is_variation_selector());
             assert_eq!(unicode.split(c), reference::decompose(c), "{c:x}");
