@@ -437,6 +437,37 @@ for (const spec of formats) {
     for (const data of loaded) assert.deepEqual(data, loaded[0]);
   });
 
+  for (const stem of ['inter', 'noto-sans-cjk-showcase']) {
+    test(`the Zstandard copy of the ${stem} ${kind} fixture is smaller and holds the same data`, async (t) => {
+      const suffix = { msdf: 'mtsdf', slug: 'slug', bitmap: 'bitmap-16-32' }[kind];
+      const handle = glyph.handle(`three:${stem}-${kind}-zstd`, defineThreeConfig({ defaultFontFormat: kind }));
+      t.after(() => handle.dispose());
+      const sizes = [];
+      const loaded = [];
+      for (const [name, compression] of [
+        [`${stem}-${suffix}`, 'deflate'],
+        [`${stem}-${suffix}-zstd`, 'zstd'],
+      ]) {
+        const bytes = await readFile(
+          new URL(`../../../../benches/fixtures/rendering/${name}.font.glb`, import.meta.url),
+        );
+        assert.equal(glb(bytes).document.extensions[spec.extension].compression, compression);
+        const face = glyph.fontFace(new Blob([bytes]), {
+          format: { msdf, slug, bitmap: bitmap({ strikes: [16, 32] }) }[kind],
+          family: name,
+        });
+        t.after(() => face.dispose());
+        await face[kind].load();
+        const text = handle.createText({ font: face[kind], text: 'A' });
+        t.after(() => text.dispose());
+        sizes.push(bytes.byteLength);
+        loaded.push(boundTextFont(text).variant().data);
+      }
+      assert.ok(sizes[1] < sizes[0]);
+      assert.deepEqual(loaded[1], loaded[0]);
+    });
+  }
+
   test(`a split ${kind} core loads beside a companion baked with any compression`, async (t) => {
     const root = await mkdtemp(join(tmpdir(), `pmndrs-glyph-${kind}-split-`));
     t.after(() => rm(root, { recursive: true, force: true }));
