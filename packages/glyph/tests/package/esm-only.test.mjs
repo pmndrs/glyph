@@ -193,7 +193,11 @@ test('the public FontFace graph hides loader and mutable registration machinery'
   assert.match(runtimeGraph.source, /workerUrl:\s*new URL\(["'`]\.\.\/dist\/runtime-bake-worker\.js["'`]/);
   assert.match(runtimeGraph.source, /new Worker\(/);
   assert.match(runtimeGraph.source, /type:\s*["'`]module["'`]/);
-  assert.match(runtimeWorker, /await fetch\(/, 'the runtime worker must fetch its baker Wasm');
+  assert.match(
+    runtimeWorker,
+    /["'`]\.\/internal\/compile-wasm-response\.js["'`]/,
+    'the runtime worker must load its baker Wasm through the shared loader',
+  );
   assert.match(
     fontBakerWasmGraph.source,
     /new URL\(["'`]\.\.\/\.\.\/dist\/font-baker\.wasm["'`],\s*import\.meta\.url\)/,

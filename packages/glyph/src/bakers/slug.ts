@@ -19,7 +19,7 @@ import {
   type SlugOptions,
   type SlugDescriptor,
 } from '../internal/slug-contract.js';
-import { compileWasmResponse } from '../internal/compile-wasm-response.js';
+import { loadPackagedWasm } from '../internal/compile-wasm-response.js';
 import { cacheSuccessfulPromise } from '../internal/successful-promise-cache.js';
 import { GlyphError } from '../glyph-error.js';
 import type { Fingerprint, RasterKey } from '../identity.js';
@@ -128,17 +128,8 @@ export function slugBakerFromCore(
 }
 
 async function loadDefaultSlugBaker(): Promise<ReturnType<typeof slugBakerFromCore>> {
-  const wasmUrl = new URL('../../dist/slug-baker.wasm', import.meta.url);
-  let source: BufferSource | WebAssembly.Module;
-  if (wasmUrl.protocol === 'file:') {
-    const { readFile } = await import('node:fs/promises');
-    source = await readFile(wasmUrl);
-  } else {
-    const response = await fetch(wasmUrl);
-    if (!response.ok) throw new Error(`Unable to load Slug baker Wasm (${response.status})`);
-    source = await compileWasmResponse(response);
-  }
-  return slugBakerFromCore(await createSlugBaker(source));
+  const wasm = await loadPackagedWasm(new URL('../../dist/slug-baker.wasm', import.meta.url), 'Slug baker');
+  return slugBakerFromCore(await createSlugBaker(wasm));
 }
 
 const defaultSlugBaker = cacheSuccessfulPromise(loadDefaultSlugBaker);
