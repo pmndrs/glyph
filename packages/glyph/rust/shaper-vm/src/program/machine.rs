@@ -155,7 +155,7 @@ fn spaces(program: &Program, run: &mut Run, horizontal: bool) {
         Some(if horizontal {
             program.advances[glyph]
         } else {
-            -program.heights[glyph]
+            -program.numbers.heights[glyph]
         })
     };
     for (glyph, position) in run.glyphs.iter().zip(&mut run.positions) {
@@ -1153,17 +1153,17 @@ impl<'a> Machine<'a> {
         if value == 0 {
             return false;
         }
-        let value = &self.program.values[value];
-        let [x, y, x_advance, y_advance] = value.sides;
+        let [x, y, x_advance, y_advance, says_across, says_down] =
+            self.program.numbers.values[value];
         let position = &mut self.run.positions[at];
         position.x_offset += x;
         position.y_offset += y;
         if self.horizontal {
             position.x_advance += x_advance;
-            value.says[0]
+            says_across != 0
         } else {
             position.y_advance -= y_advance;
-            value.says[1]
+            says_down != 0
         }
     }
 
@@ -1303,7 +1303,7 @@ impl<'a> Machine<'a> {
                 continue;
             }
             self.run.unsafe_to_break(last, at + 1);
-            let [entry, exit] = [entry, exit].map(|point| self.program.points[point as usize]);
+            let [entry, exit] = [entry, exit].map(|point| self.program.point(point));
             let across = self.horizontal as usize;
             let across = round(entry[across] - exit[across]);
             let ([entry_x, entry_y], [exit_x, exit_y]) = (entry.map(round), exit.map(round));
@@ -1501,7 +1501,7 @@ impl<'a> Machine<'a> {
                 continue;
             }
             let [point, anchor] =
-                [points[mark], anchors[row + class]].map(|p| self.program.points[p as usize]);
+                [points[mark], anchors[row + class]].map(|p| self.program.point(p));
             self.run.unsafe_to_break(base, at + 1);
             let offset = (round(anchor[0] - point[0]), round(anchor[1] - point[1]));
             let ahead = base as i32 - at as i32;
@@ -1557,7 +1557,7 @@ impl<'a> Machine<'a> {
             let entry = (!is_gone).then(|| self.entry(op, glyph.id & 0xFFFF));
             let entry = entry.flatten();
             let value = entry.and_then(|entry| self.pair_value(entry, other));
-            let kern = value.map_or(0, |value| self.program.values[value as usize].sides[0]);
+            let kern = value.map_or(0, |value| self.program.numbers.values[value as usize][0]);
             if kern != 0 {
                 if crosses {
                     self.cross(second, kern);

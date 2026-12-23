@@ -725,9 +725,9 @@ impl Run {
                 };
             }
             Position {
-                y_advance: -program.heights[glyph],
+                y_advance: program.numbers.heights[glyph].wrapping_neg(),
                 x_offset: -(advance / 2),
-                y_offset: -program.origins[glyph],
+                y_offset: program.numbers.origins[glyph].wrapping_neg(),
                 ..Position::default()
             }
         }));

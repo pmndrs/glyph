@@ -39,7 +39,8 @@ pub fn lines(font: &FontRef) -> Result<Lines> {
     })
 }
 
-pub fn write(font: &FontRef, out: &mut Out) -> Result<()> {
+/// Writes what a font says, with its metrics as they are by default.
+pub fn write(font: &FontRef, metrics: [i32; 5], out: &mut Out) -> Result<()> {
     let lines = lines(font)?;
     out.num(lines.units_per_em as u32);
     out.num(lines.missing);
@@ -47,7 +48,7 @@ pub fn write(font: &FontRef, out: &mut Out) -> Result<()> {
     out.num(carets.len() as u32);
     out.ascending(carets.iter().map(|c| c.0));
     out.all(carets.iter().map(|c| c.1.len() as u32));
-    out.deltas(lines.metrics);
+    out.deltas(metrics);
     out.deltas(carets.iter().flat_map(|c| &c.1).map(|caret| caret.0));
     Ok(())
 }

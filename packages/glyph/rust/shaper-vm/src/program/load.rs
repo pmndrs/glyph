@@ -1,7 +1,7 @@
 //! Unpacks a program into the tables the machine indexes.
 
 use super::automaton::{Automaton, Transducer};
-use super::design::{Design, Line, Numbers, Value, NO_BOX};
+use super::design::{self, Design, Numbers, NO_BOX};
 use super::passes::{Choice, Group, Pass};
 use super::script;
 use super::unicode::Unicode;
@@ -10,6 +10,7 @@ use super::Error;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::mem::take;
 
 /// Reads LEB128 numbers in the shapes the compiler writes. `short` is set by reading past the end,
 /// and by numbers that say something impossible.
@@ -113,18 +114,19 @@ impl<'a> Reader<'a> {
     }
     /// Fractions: a mark, and then whole numbers, or the bits of those that are not all whole.
     pub fn fractions(&mut self, n: usize) -> Option<Vec<f32>> {
-        if n > self.bytes.len() {
-            return None;
-        }
         if self.num() != 0 {
-            return Some((0..n).map(|_| self.signed() as f32).collect());
+            return Some(self.wholes(n));
         }
         let (bits, rest) = self.bytes.split_at_checked(n.checked_mul(4)?)?;
         self.bytes = rest;
-        let whole = bits.chunks_exact(4);
-        let bits = whole.map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-        // Nothing but numbers comes in.
-        bits.map(|b| Some(f32::from_bits(b)).filter(|v| v.is_finite()))
+        let bits = bits.chunks_exact(4);
+        let fraction = |b: &[u8]| f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        Some(bits.map(fraction).collect())
+    }
+    fn wholes(&mut self, n: usize) -> Vec<f32> {
+        let plain = self.all(n).into_iter();
+        plain
+            .map(|v| ((v >> 1) as i32 ^ -((v & 1) as i32)) as f32)
             .collect()
     }
     /// Runs of characters: starts as gaps from the end before, lengths, and values.
@@ -162,6 +164,7 @@ struct Range {
     value: u32,
 }
 
+#[derive(Default)]
 pub(super) struct Runs(Vec<Range>);
 
 impl Runs {
@@ -255,7 +258,7 @@ pub(super) const SPECIAL: u32 = 1 << 31;
 pub(super) const MISSING: u32 = u32::MAX;
 
 /// Metrics of a font in its units, as its `hhea` and `OS/2` tables give them.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Facts {
     pub units_per_em: u16,
     pub ascender: i16,
@@ -277,17 +280,7 @@ pub struct Program {
     /// place, or zero.
     pub(super) cases: [u32; 2],
     pub(super) advances: Vec<i32>,
-    pub(super) heights: Vec<i32>,
-    /// How far above the line the vertical origin of each glyph is.
-    pub(super) origins: Vec<i32>,
-    /// Metrics of lines, as `Facts` lists them.
-    pub(super) facts: Vec<i32>,
-    pub(super) carets: Vec<i32>,
-    pub(super) values: Vec<Value>,
-    /// Attachment points, the first standing for none.
-    pub(super) points: Vec<[f32; 2]>,
-    /// See `Numbers::boxes`.
-    pub(super) boxes: Vec<[i32; 4]>,
+    pub(super) numbers: Numbers,
 }
 
 impl core::ops::Deref for Program {
@@ -299,15 +292,19 @@ impl core::ops::Deref for Program {
 }
 
 /// What a font is wherever it is in its design.
+#[derive(Default)]
 pub struct Shared {
     pub(super) unicode: Unicode,
-    units_per_em: u16,
     height_fallbacks: u8,
     /// Ligatures with carets, and where those of each end.
     caret_glyphs: Vec<(u32, u32)>,
     /// Those of the default position, for fonts that can leave it.
-    pub(super) numbers: Numbers,
+    pub(super) advances: Vec<i32>,
+    pub(super) base: Numbers,
     pub(super) design: Design,
+    /// Whether how high glyphs are follows from the line, and whether where they hang does.
+    pub(super) gives_heights: bool,
+    pub(super) gives_origins: bool,
     pub(super) upem: i32,
     /// Classes of glyphs that are what their character makes them, or all there are.
     pub(super) classes: usize,
@@ -376,43 +373,32 @@ impl Program {
         if r.num() != VERSION {
             return Err(Error::Version);
         }
-        let mut shared = Shared::font(r).ok_or(Error::Malformed)?;
-        let numbers = if shared.design.is_fixed() {
-            core::mem::take(&mut shared.numbers)
+        // Filled in place, so that what is dropped when it cannot be used is dropped in one place.
+        let mut shared = Shared::default();
+        shared.font(r).ok_or(Error::Malformed)?;
+        let is_fixed = shared.design.axes.is_empty();
+        let (advances, numbers) = if is_fixed {
+            (take(&mut shared.advances), take(&mut shared.base))
         } else {
-            shared.numbers.clone()
+            (shared.advances.clone(), shared.base.clone())
         };
-        let Numbers {
-            lanes: [advances, heights, origins, facts, carets],
-            values,
-            points,
-            boxes,
-        } = numbers;
         let mut program = Self {
-            position: Vec::new(),
-            cases: shared.design.cases_at(&[]),
             shared: Arc::new(shared),
+            position: Vec::new(),
+            cases: [0; 2],
             advances,
-            heights,
-            origins,
-            facts,
-            carets,
-            values,
-            points,
-            boxes,
+            numbers,
         };
-        // The default of some fonts is not where nothing varies, and a few have regions that hold
-        // everywhere.
-        if !program.shared.design.is_fixed() {
-            program.set_position(&program.normalize(&[]));
-        }
-        Ok(program)
+        // Some fonts have their default where numbers vary already.
+        let position = program.design.places(&[]);
+        let walked = position.and_then(|position| program.walk(&position));
+        walked.map(|()| program).ok_or(Error::Malformed)
     }
 
     pub fn facts(&self) -> Facts {
-        let at = |i: usize| self.facts[i];
+        let at = |i: usize| self.numbers.facts[i];
         Facts {
-            units_per_em: self.units_per_em,
+            units_per_em: self.upem as u16,
             // Some fonts have the wrong sign.
             ascender: at(0).saturating_abs() as i16,
             descender: -at(1).saturating_abs() as i16,
@@ -437,7 +423,19 @@ impl Program {
     /// How far down a glyph moves the pen, and how far above the baseline it hangs from.
     pub fn vertical_metrics(&self, glyph: u16) -> Option<[i32; 2]> {
         let glyph = glyph as usize;
-        Some([*self.heights.get(glyph)?, *self.origins.get(glyph)?])
+        let numbers = &self.numbers;
+        Some([*numbers.heights.get(glyph)?, *numbers.origins.get(glyph)?])
+    }
+
+    /// Whether vertical runs can be positioned.
+    pub fn has_vertical_metrics(&self) -> bool {
+        !self.numbers.heights.is_empty()
+    }
+
+    /// Left, top, width and height of a glyph, the height being negative, where it is known: see
+    /// `Numbers::boxes`.
+    pub fn extents(&self, glyph: u16) -> Option<[i32; 4]> {
+        design::extents(self.numbers.boxes.get(glyph as usize)?)
     }
 
     /// Where the font puts carets inside a ligature, ascending from its origin and signed. Empty
@@ -452,113 +450,51 @@ impl Program {
                 .map_or(0, |before| self.caret_glyphs[before].1);
             start as usize..self.caret_glyphs[at].1 as usize
         });
-        let carets = self.carets.get(range).unwrap_or_default();
+        let carets = self.numbers.carets.get(range).unwrap_or_default();
         carets.iter().copied()
-    }
-
-    /// Whether vertical runs can be positioned.
-    pub fn has_vertical_metrics(&self) -> bool {
-        !self.heights.is_empty()
-    }
-
-    /// Left, top, width and height of a glyph, the height being negative, where it is known: see
-    /// `Numbers::boxes`.
-    pub fn extents(&self, glyph: u16) -> Option<[i32; 4]> {
-        self.boxes
-            .get(glyph as usize)
-            .copied()
-            .filter(|b| *b != NO_BOX)
     }
 }
 
 impl Shared {
-    fn font(r: &mut Reader) -> Option<Self> {
+    #[inline(never)]
+    fn font(&mut self, r: &mut Reader) -> Option<()> {
         let count = r.count();
-        let classes = r.count();
-        let kinds = r.num() as usize;
+        self.classes = r.count();
+        self.kinds = r.num() as usize;
         // A deleted glyph can have the class after the last.
-        let all = classes.checked_mul(kinds).filter(|all| *all < CLASSES)? + 1;
+        let all = self.classes.checked_mul(self.kinds);
+        let all = all.filter(|all| *all < CLASSES)? + 1;
+        self.stride = all.div_ceil(32);
         if !(1..=1 << 16).contains(&count) {
             return None;
         }
-        let of = r.all(count);
-        r.check(of.iter().all(|class| (*class as usize) < classes));
+        self.glyphs = r.all(count);
+        for (g, packed) in (0u32..).zip(&mut self.glyphs) {
+            r.check((*packed as usize) < self.classes);
+            *packed = g | *packed << 16;
+        }
         let put_in = r.num();
-        r.check((put_in as usize) < classes);
-        let numbered = (0u32..).zip(of);
-        let glyphs = numbered.map(|(g, class)| g | class << 16).collect();
-        let [units_per_em, height_fallbacks] = [0; 2].map(|_| r.num());
+        r.check((put_in as usize) < self.classes);
+        self.put_in = put_in << 16;
+        self.upem = r.num() as u16 as i32;
+        self.height_fallbacks = r.num() as u8;
         let n = r.count();
-        let caret_glyphs: Vec<_> = r.ascending(n).into_iter().zip(r.ascending(n)).collect();
-        let facts = r.lane(5);
-        let carets = r.lane(caret_glyphs.last().map_or(0, |last| last.1 as usize));
+        self.caret_glyphs = r.ascending(n).into_iter().zip(r.ascending(n)).collect();
+        self.base.facts = r.lane(5);
+        let carets = self.caret_glyphs.last().map_or(0, |last| last.1 as usize);
+        self.base.carets = r.lane(carets);
         // Deleted glyphs have metrics too, the last.
-        let advances = r.lane(count + 1);
-        let upright = Upright::read(r, count + 1);
-        let boxes = extents(r);
-        if r.short || boxes.len() > count {
+        self.advances = r.lane(count + 1);
+        self.upright(r, count + 1);
+        self.base.boxes = boxes(r);
+        if r.short || self.base.boxes.len() > count {
             return None;
         }
-        let mut line = Line::default();
-        let [heights, origins] = upright.map_or_else(Default::default, |upright| {
-            line = upright.line();
-            upright.place(count + 1, &boxes)
-        });
-        let numbers = Numbers {
-            lanes: [advances, heights, origins, facts, carets],
-            values: Vec::new(),
-            // The first stands for none.
-            points: vec![[0.0; 2]],
-            boxes,
-        };
-        let mut program = Self {
-            unicode: Unicode::new(),
-            units_per_em: units_per_em as u16,
-            height_fallbacks: height_fallbacks as u8,
-            caret_glyphs,
-            numbers,
-            design: Design::default(),
-            upem: units_per_em as i32,
-            classes,
-            kinds,
-            glyphs,
-            put_in: put_in << 16,
-            pages: vec![0; CHARACTERS as usize / PAGE],
-            chars: vec![MISSING; PAGE],
-            props: Vec::new(),
-            categories: Vec::new(),
-            automata: Vec::new(),
-            tables: Vec::new(),
-            steps: Vec::new(),
-            sequences: Vec::new(),
-            sets: Vec::new(),
-            stride: all.div_ceil(32),
-            kern_class: Vec::new(),
-            columns: Vec::new(),
-            cells: Vec::new(),
-            entries: Vec::new(),
-            seconds: Vec::new(),
-            both: Vec::new(),
-            ops: Vec::new(),
-            code: Vec::new(),
-            starts: Vec::new(),
-            triggers: Vec::new(),
-            kerns: Vec::new(),
-            substitutions: 0,
-            rules: 0,
-            kern_table: 0,
-            transducers: Vec::new(),
-            rewriting: Vec::new(),
-            placing: Vec::new(),
-            choices: Vec::new(),
-            groups: Vec::new(),
-            tracking: [0; 2],
-            features: Vec::new(),
-            styles: Vec::new(),
-            systems: Vec::new(),
-            setups: Vec::new(),
-            scripts: Vec::new(),
-        };
+        // The first stands for none.
+        self.base.points = vec![[0; 2]];
+        self.unicode = Unicode::new();
+        self.pages = vec![0; CHARACTERS as usize / PAGE];
+        self.chars = vec![MISSING; PAGE];
         let mut runs = Vec::new();
         let n = r.count();
         let mut end = 0u32;
@@ -576,20 +512,19 @@ impl Shared {
                 return None;
             }
             for _ in 0..n {
-                let glyph_of = *program.glyphs.get(glyph as usize)?;
+                let glyph_of = *self.glyphs.get(glyph as usize)?;
                 r.check(((glyph_of >> 16) as usize) < MAPPED_CLASSES);
-                program.map(end, glyph_of);
+                self.map(end, glyph_of);
                 end += 1;
                 glyph += 1;
             }
         }
         for _ in 0..r.count() {
-            program
-                .sequences
-                .push([r.num(), r.num(), *program.glyphs.get(r.num() as usize)?]);
+            self.sequences
+                .push([r.num(), r.num(), *self.glyphs.get(r.num() as usize)?]);
         }
         let sets = r.count();
-        program.sets = vec![0; r.table(sets, program.stride)?];
+        self.sets = vec![0; r.table(sets, self.stride)?];
         r.check(sets > BASES);
         for set in 0..sets {
             let n = r.count();
@@ -597,12 +532,12 @@ impl Shared {
                 if class as usize >= all {
                     return None;
                 }
-                program.sets[set * program.stride + class as usize / 32] |= 1 << (class % 32);
+                self.sets[set * self.stride + class as usize / 32] |= 1 << (class % 32);
             }
         }
-        let most = program.kerning(r)?;
-        program.operations(r, sets as u32, &most)?;
-        for _ in 0..program.ops.len() {
+        let most = self.kerning(r)?;
+        self.operations(r, sets as u32, &most)?;
+        for _ in 0..self.ops.len() {
             let triggers = (0..r.count()).map(|_| {
                 let n = r.count();
                 let start = r.ascending(n);
@@ -619,26 +554,26 @@ impl Shared {
             };
             // A round has a bit for each.
             r.check(triggers.len() <= 32 && triggers.iter().all(is_known));
-            program.triggers.push(triggers);
+            self.triggers.push(triggers);
         }
         // They come last.
         let kerns = r.count();
-        let first = program.ops.len().checked_sub(kerns)? as u32;
-        r.check(first >= program.rules && (first..).take(kerns).all(|op| program.places(op)));
-        program.kerns = (first..)
+        let first = self.ops.len().checked_sub(kerns)? as u32;
+        r.check(first >= self.rules && (first..).take(kerns).all(|op| self.places(op)));
+        self.kerns = (first..)
             .zip(r.all(kerns))
             .map(|(op, across)| (op, across != 0))
             .collect();
-        program.kern_table = r.num();
-        program.passes(r)?;
-        program.languages(r);
-        program.behaviour(r)?;
-        program.design = Design::read(r, line, &program.numbers)?;
-        if r.short || !r.bytes.is_empty() || !program.is_linked() {
+        self.kern_table = r.num();
+        self.passes(r)?;
+        self.languages(r);
+        self.behaviour(r)?;
+        self.design = Design::read(r);
+        if r.short || !r.bytes.is_empty() || !self.is_linked() {
             return None;
         }
-        program.settle_characters();
-        Some(program)
+        self.settle_characters();
+        Some(())
     }
 
     fn map(&mut self, c: u32, glyph: u32) {
@@ -739,16 +674,20 @@ impl Shared {
                 *most = value.max(*most);
             }
         }
-        let mut values = vec![[0; 4]; r.count()];
+        let mut values = vec![[0; 6]; r.count()];
         for side in 0..4 {
-            values
-                .iter_mut()
-                .for_each(|value| value[side] = r.signed() as i16 as i32);
+            for value in &mut values {
+                value[side] = r.signed() as i16 as i32;
+            }
         }
-        self.numbers.values = values.into_iter().map(Value::new).collect();
+        for value in &mut values {
+            let [x, y, along, down, says @ ..] = value;
+            *says = [*along, *down].map(|advance| (*x | *y | advance != 0) as i32);
+        }
+        self.base.values = values;
         let n = r.count();
         self.both = r.all(n).into_iter().zip(r.all(n)).collect();
-        let values = self.numbers.values.len() as u32;
+        let values = self.base.values.len() as u32;
         r.check(self.both.iter().all(|b| b.0.max(b.1 >> 1) < values));
         Some(most)
     }
@@ -758,7 +697,7 @@ impl Shared {
         let glyphs = self.glyphs.len();
         let are_glyphs = |list: &[u32]| list.iter().all(|glyph| (*glyph as usize) < glyphs);
         let are_sets = |list: &[u32]| list.iter().all(|set| *set < sets);
-        let values = self.numbers.values.len() as u32;
+        let values = self.base.values.len() as u32;
         self.substitutions = r.num();
         self.rules = r.num();
         // Operations that rules run, and those rules.
@@ -901,8 +840,8 @@ impl Shared {
                         let n = r.count();
                         code.push(n as u32);
                         r.column(n, Shape::Ascending, code);
-                        points(r, n, &mut self.numbers.points, code);
-                        points(r, n, &mut self.numbers.points, code);
+                        points(r, n, &mut self.base.points, code);
+                        points(r, n, &mut self.base.points, code);
                     }
                 }
                 MACHINE => code.push(r.num()),
@@ -921,7 +860,7 @@ impl Shared {
                         r.column(marks, Shape::Ascending, code);
                         let classes = r.num() as usize;
                         r.column(marks, Shape::Plain, code);
-                        code.extend(pairs(r, marks, &mut self.numbers.points));
+                        code.extend(pairs(r, marks, &mut self.base.points));
                         let bases = r.count();
                         r.column(bases, Shape::Ascending, code);
                         // One more than the parts of each base, and above it where the points of
@@ -941,7 +880,7 @@ impl Shared {
                             }
                             *parts |= (end as u32) << 8;
                         }
-                        points(r, end, &mut self.numbers.points, code);
+                        points(r, end, &mut self.base.points, code);
                         code[head] = (code.len() - head) as u32;
                         code[head + 1] = marks as u32;
                         code[head + 2] = classes as u32;
@@ -1099,7 +1038,6 @@ impl Shared {
         };
         let is_system = |system: &System| {
             let is_op = |(op, slots): &(u32, Vec<u32>)| {
-                // One that no feature switches is a step, by its place and one more.
                 if slots.is_empty() {
                     return (1..=steps).contains(op);
                 }
@@ -1212,16 +1150,7 @@ impl Shared {
             let [splits, joins_pairs] = [0; 2].map(|_| r.num());
             let n = r.count();
             let says: Vec<_> = r.ascending(n).into_iter().zip(r.all(n)).collect();
-            let of = |name: &u32| {
-                let says = script::find(&says, *name).unwrap_or(ON_REQUEST);
-                // Left to chance only for hosts that ask for it, else on request.
-                let is_left_out = says & RANDOM != 0 && !cfg!(feature = "rand");
-                if is_left_out {
-                    ON_REQUEST
-                } else {
-                    says
-                }
-            };
+            let of = |name: &u32| script::find(&says, *name).unwrap_or(ON_REQUEST);
             if steps.iter().any(|step| *step as usize > self.steps.len()) {
                 return None;
             }
@@ -1329,61 +1258,27 @@ impl Shared {
         let word = self.sets[set as usize * self.stride + (class >> 5) as usize];
         word >> (class & 31) & 1 != 0
     }
-}
 
-/// What a program says of vertical text.
-struct Upright {
-    /// How far above the baseline the line starts and ends.
-    line: [i32; 2],
-    heights: Option<Vec<i32>>,
-    origins: Option<Vec<i32>>,
-}
-
-impl Upright {
+    /// What the font says of vertical text. The rest follows from the line and from boxes.
     #[inline(never)]
-    fn read(r: &mut Reader, count: usize) -> Option<Self> {
+    fn upright(&mut self, r: &mut Reader, count: usize) {
         let says = r.num();
         if says == 0 {
-            return None;
+            return;
         }
-        Some(Self {
-            line: [r.signed(), r.signed()],
-            heights: (says & LISTS_HEIGHTS != 0).then(|| mostly_one(r, count)),
-            origins: (says & LISTS_ORIGINS != 0).then(|| mostly_one(r, count)),
-        })
-    }
-
-    /// What is to be worked out again wherever the font moves to.
-    fn line(&self) -> Line {
-        Line {
-            sides: self.line.map(|side| (side, 0)),
-            gives_heights: self.heights.is_none(),
-            gives_origins: self.origins.is_none(),
-        }
-    }
-
-    /// The height and origin of each glyph.
-    fn place(self, count: usize, extents: &[[i32; 4]]) -> [Vec<i32>; 2] {
-        let line = self.line.map(i32::wrapping_abs);
-        let high = line[0].wrapping_add(line[1]);
-        let center = |g: usize| centered(line, extents.get(g).copied().unwrap_or(NO_BOX));
-        [
-            self.heights.unwrap_or_else(|| vec![high; count]),
-            self.origins
-                .unwrap_or_else(|| (0..count).map(center).collect()),
-        ]
-    }
-}
-
-/// How far above the baseline a glyph hangs from that is in the middle of the line.
-pub(super) fn centered([above, below]: [i32; 2], shape: [i32; 4]) -> i32 {
-    match shape {
-        NO_BOX => above,
-        [_, top, _, height] => {
-            let room = above.saturating_add(below) as i64 + height as i64;
-            let most = i32::MIN as i64..=i32::MAX as i64;
-            (top as i64 + (room >> 1)).clamp(*most.start(), *most.end()) as i32
-        }
+        let sides = [r.signed(), r.signed()];
+        self.base.facts.extend(sides);
+        self.gives_heights = says & LISTS_HEIGHTS == 0;
+        self.gives_origins = says & LISTS_ORIGINS == 0;
+        let mut list = |is_given: bool| {
+            if is_given {
+                vec![0; count]
+            } else {
+                mostly_one(r, count)
+            }
+        };
+        self.base.heights = list(self.gives_heights);
+        self.base.origins = list(self.gives_origins);
     }
 }
 
@@ -1405,20 +1300,17 @@ fn mostly_one(r: &mut Reader, count: usize) -> Vec<i32> {
 
 /// Which glyphs have boxes and which of these can be marks, then the boxes, side by side.
 #[inline(never)]
-fn extents(r: &mut Reader) -> Vec<[i32; 4]> {
+fn boxes(r: &mut Reader) -> Vec<[i32; 4]> {
     let n = r.count();
     let present = r.all(n);
     let exists = |p: &u32| if *p == 0 { NO_BOX } else { [0; 4] };
     let mut boxes: Vec<_> = present.iter().map(exists).collect();
     // Top and bottom, then the sides of those that may be marks.
-    for (side, least) in [(1, 1), (3, 1), (0, 2), (2, 2)] {
-        let glyphs = boxes.iter_mut().zip(&present);
-        for (extents, _) in glyphs.filter(|b| *b.1 >= least) {
-            extents[side] = r.signed();
+    for (side, least) in [(3, 1), (2, 1), (0, 2), (1, 2)] {
+        for (shape, _) in boxes.iter_mut().zip(&present).filter(|b| *b.1 >= least) {
+            shape[side] = r.signed();
         }
     }
-    let there = boxes.iter_mut().zip(&present).filter(|b| *b.1 != 0);
-    there.for_each(|(extents, _)| extents[3] = extents[3].wrapping_sub(extents[1]));
     boxes
 }
 
@@ -1432,17 +1324,17 @@ pub(super) fn split(point: u32) -> (i32, i32) {
 
 /// Points as two columns of differences, and the places they are kept at.
 #[inline(never)]
-fn pairs(r: &mut Reader, n: usize, all: &mut Vec<[f32; 2]>) -> core::ops::Range<u32> {
+fn pairs(r: &mut Reader, n: usize, all: &mut Vec<[i32; 2]>) -> core::ops::Range<u32> {
     let first = all.len() as u32;
     let across = r.deltas(n);
     let points = across.into_iter().zip(r.deltas(n));
-    all.extend(points.map(|(x, y)| [x, y].map(|v| v as i16 as f32)));
+    all.extend(points.map(|(x, y)| [x, y].map(|v| (v as i16 as f32).to_bits() as i32)));
     first..all.len() as u32
 }
 
 /// Which of a number of points there are, then those.
 #[inline(never)]
-fn points(r: &mut Reader, n: usize, all: &mut Vec<[f32; 2]>, code: &mut Vec<u32>) {
+fn points(r: &mut Reader, n: usize, all: &mut Vec<[i32; 2]>, code: &mut Vec<u32>) {
     let present = r.all(n);
     let count = present.iter().filter(|p| **p != 0).count();
     let mut points = pairs(r, count, all);

@@ -2,9 +2,15 @@
 //! is nested in, and cut by what is around it. The arithmetic is in single precision, in the order
 //! that HarfBuzz has it, so that the same boxes come out.
 
-use super::wire::*;
-use alloc::vec::Vec;
-use core::f32::consts::PI;
+use crate::program::sin_cos;
+use std::f32::consts::PI;
+
+/// How what was painted apart is put together with what is below it. Any other way keeps both.
+pub const JOIN_BOTH: u32 = 0;
+pub const JOIN_NEITHER: u32 = 1;
+pub const JOIN_ABOVE: u32 = 2;
+pub const JOIN_BELOW: u32 = 3;
+pub const JOIN_SHARED: u32 = 4;
 
 /// Left, bottom, right and top.
 pub type Sides = [f32; 4];
@@ -28,7 +34,7 @@ pub enum Step<V, S> {
     /// Paints all that is seen.
     Fill,
     /// Paints apart from the rest until `Join`, which puts the two together in one of the ways
-    /// `JOIN_OVER` and so on.
+    /// `JOIN_BOTH` and so on.
     Group,
     Join(u32),
 }
@@ -107,31 +113,6 @@ fn moved([a, b, c, d, e, f]: Matrix, sides: Sides) -> Sides {
             all[3].max(*y),
         ]
     })
-}
-
-/// Sine and cosine of up to a few turns, to far more than single precision.
-fn sin_cos(angle: f32) -> (f64, f64) {
-    use core::f64::consts::FRAC_PI_2;
-    let angle = angle as f64;
-    let quarters = angle / FRAC_PI_2;
-    let quarter = (quarters + if quarters < 0.0 { -0.5 } else { 0.5 }) as i64;
-    let x = angle - quarter as f64 * FRAC_PI_2;
-    // Both series, term by term.
-    let (mut sin, mut cos, mut term) = (0.0, 0.0, 1.0);
-    for i in 1..18 {
-        let sign = if (i - 1) & 2 == 0 { 1.0 } else { -1.0 };
-        match i & 1 {
-            1 => cos += sign * term,
-            _ => sin += sign * term,
-        }
-        term *= x / i as f64;
-    }
-    match quarter & 3 {
-        0 => (sin, cos),
-        1 => (cos, -sin),
-        2 => (-sin, -cos),
-        _ => (-cos, sin),
-    }
 }
 
 fn tan(angle: f32) -> f32 {
@@ -241,24 +222,5 @@ pub fn reach(steps: impl Iterator<Item = Step<f32, Option<Sides>>>) -> Option<Si
     match painted {
         Area::Within(sides) => Some(sides),
         Area::Nothing | Area::Everything => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn angles_agree_with_the_standard_library() {
-        for i in -40_000..40_000 {
-            let angle = i as f32 / 16384.0 * PI;
-            let (sin, cos) = sin_cos(angle);
-            let expected = (angle as f64).sin_cos();
-            let is_close = |a: f64, b: f64| (a - b).abs() < 1e-13;
-            assert!(
-                is_close(sin, expected.0) && is_close(cos, expected.1),
-                "{angle}"
-            );
-        }
     }
 }

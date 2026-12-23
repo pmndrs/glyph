@@ -493,7 +493,7 @@ impl Style {
 
     pub fn is_random(self, name: u32) -> bool {
         let is_random = |f: &(u32, u32)| f.0 == name && f.1 & RANDOM != 0;
-        cfg!(feature = "rand") && self.features().iter().any(is_random)
+        self.features().iter().any(is_random)
     }
 
     /// Features that take part in plans even when a font does not have them.

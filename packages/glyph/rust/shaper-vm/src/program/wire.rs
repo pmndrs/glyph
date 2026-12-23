@@ -29,14 +29,16 @@ pub const KERN: u8 = 12;
 /// follows it.
 pub const MACHINE: u8 = 13;
 
-// Lanes of numbers that can move with the axes of a font: for each glyph its advance, its height
-// and how far its vertical origin is above the line; metrics of lines; and places of carets.
+// Lanes of numbers that can move with the axes of a font: see `Numbers`.
 pub const ADVANCES: usize = 0;
 pub const HEIGHTS: usize = 1;
 pub const ORIGINS: usize = 2;
 pub const FACTS: usize = 3;
 pub const CARETS: usize = 4;
-pub const LANES: usize = 5;
+pub const VALUES: usize = 5;
+pub const POINTS: usize = 6;
+pub const BOXES: usize = 7;
+pub const LANES: usize = 8;
 
 /// Set in a rule's action when it forms a ligature rather than running other operations.
 pub const LIGATE: u32 = 1 << 31;
@@ -88,33 +90,34 @@ pub const PER_SYLLABLE: u32 = 256;
 /// A step keeps it from some of the glyphs.
 pub const KEPT_FROM_SOME: u32 = 512;
 
-/// What becomes of a number that a row adds to: both are rounded together, the row is all of it, or,
-/// for any other, only what is added is rounded.
+/// How a column of a block is added: with those right before it first, and not with those after.
+pub const JOINS: u32 = 1;
+pub const STANDS_ALONE: u32 = 2;
+
+/// What a step makes of cells before it. `CELL_UNDER` is the third of them where the first is less than
+/// the second, and else the fourth.
+pub const CELL_ADD: u32 = 0;
+pub const CELL_MULTIPLY: u32 = 1;
+pub const CELL_LEAST: u32 = 2;
+pub const CELL_BELOW: u32 = 3;
+pub const CELL_NEAREST: u32 = 4;
+pub const CELL_SINE: u32 = 5;
+pub const CELL_COSINE: u32 = 6;
+pub const CELL_TANGENT: u32 = 7;
+pub const CELL_UNDER: u32 = 8;
+
+/// What becomes of a number that a cell moves: only the cell is rounded, both are rounded together,
+/// or they are added as fractions; or the cell is all of it, rounded, or down or up, or the least or
+/// the most of all that say so.
+pub const ADDED: u32 = 0;
 pub const ROUNDED_TOGETHER: u32 = 1;
-pub const ANEW: u32 = 2;
+pub const FRACTION: u32 = 2;
+pub const ANEW: u32 = 3;
+pub const ANEW_BELOW: u32 = 4;
+pub const ANEW_ABOVE: u32 = 5;
+pub const ANEW_LEAST: u32 = 6;
+pub const ANEW_MOST: u32 = 7;
 
-/// How what was painted apart is put together with what is below it. Any other way keeps both.
-pub const JOIN_BOTH: u32 = 0;
-pub const JOIN_NEITHER: u32 = 1;
-pub const JOIN_ABOVE: u32 = 2;
-pub const JOIN_BELOW: u32 = 3;
-pub const JOIN_SHARED: u32 = 4;
-
-/// Steps of pictures: see `area::Step`.
-pub const STEP_SHIFT: u32 = 0;
-pub const STEP_SCALE: u32 = 1;
-pub const STEP_SCALE_AROUND: u32 = 2;
-pub const STEP_TURN: u32 = 3;
-pub const STEP_TURN_AROUND: u32 = 4;
-pub const STEP_LEAN: u32 = 5;
-pub const STEP_LEAN_AROUND: u32 = 6;
-pub const STEP_MATRIX: u32 = 7;
-pub const STEP_BACK: u32 = 8;
-pub const STEP_OPEN: u32 = 9;
-pub const STEP_CLOSE: u32 = 10;
-pub const STEP_FILL: u32 = 11;
-pub const STEP_GROUP: u32 = 12;
-pub const STEP_JOIN: u32 = 13;
 /// Operations the font did not come with are done only while this is on.
 pub const NEEDED: u32 = 1024;
 

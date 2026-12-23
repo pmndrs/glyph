@@ -182,12 +182,6 @@ pub struct Order {
     pub is_late: bool,
 }
 
-impl Order {
-    pub fn bits(self) -> u32 {
-        self.joins as u32 | (self.is_late as u32) << 1
-    }
-}
-
 /// The regions of terms.
 #[derive(Default)]
 pub struct Terms {

@@ -154,7 +154,7 @@ fn line(font: &FontRef, em: i32) -> [i32; 2] {
     sides.map(i32::from)
 }
 
-/// Top and bottom of glyphs, left and width where a mark may ask for them.
+/// Top and bottom of glyphs, left and right where a mark may ask for them.
 pub fn write_boxes(boxes: &[Option<Box>], boxed: &Boxed, out: &mut Out) {
     let drawn = (0..).zip(boxes);
     let boxes: Vec<_> = drawn
@@ -173,9 +173,9 @@ pub fn write_boxes(boxes: &[Option<Box>], boxed: &Boxed, out: &mut Out) {
         boxes.for_each(|(.., shape)| out.signed(of(shape)));
     };
     side(false, |shape| shape[1]);
-    side(false, |shape| shape[1] + shape[3]);
+    side(false, |shape| shape[1].wrapping_add(shape[3]));
     side(true, |shape| shape[0]);
-    side(true, |shape| shape[2]);
+    side(true, |shape| shape[0].wrapping_add(shape[2]));
 }
 
 /// Finds the boxes of glyphs.

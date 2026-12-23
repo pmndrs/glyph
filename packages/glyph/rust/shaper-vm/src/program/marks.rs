@@ -2,7 +2,7 @@
 
 use super::load::Program;
 use super::machine::{component, ligature, parts};
-use super::plan::Plan;
+use super::plan::{Direction, Plan};
 use super::record::*;
 use super::text::class;
 use super::wire::BACKWARD;
@@ -102,8 +102,9 @@ fn around(
     };
     let (mut last_part, mut last_class) = (-1, 255);
     let (mut part, mut stack) = (whole, whole);
+    // Parts go by the direction asked for, even in text that is turned around for it.
     let leftward = if horizontal {
-        run.backward
+        plan.direction == Direction::RightToLeft
     } else {
         program.styles[plan.style].way == BACKWARD
     };

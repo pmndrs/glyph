@@ -12,7 +12,6 @@
 
 use core::ops::Range;
 
-pub(crate) mod area;
 mod automaton;
 mod design;
 mod load;
@@ -26,9 +25,9 @@ mod text;
 pub(crate) mod unicode;
 pub(crate) mod wire;
 
-#[cfg(feature = "compiler")]
-pub(crate) use design::spanned;
 pub use design::Axis;
+#[cfg(feature = "compiler")]
+pub(crate) use design::{combine, round, sin_cos};
 pub use load::{Facts, Program};
 pub use plan::{Direction, Feature, Plan};
 pub use record::{Glyph, Position, Run};

@@ -3,9 +3,8 @@
 //! Paint covers what the glyphs it goes through leave open, each moved and turned by all that it is
 //! nested in. What paint covers without such a glyph has no end, and a glyph with that is not drawn.
 
+use super::area::{self, Step, JOIN_ABOVE, JOIN_BELOW, JOIN_BOTH, JOIN_NEITHER, JOIN_SHARED};
 use super::metrics::Sides;
-use crate::program::area::{self, Step};
-use crate::program::wire::*;
 use read_fonts::tables::colr::{Affine2x3, ClipBox, Colr, CompositeMode, Paint, VarAffine2x3};
 use read_fonts::types::{F2Dot14, FWord, GlyphId};
 use read_fonts::{FontRef, ReadError, TableProvider};

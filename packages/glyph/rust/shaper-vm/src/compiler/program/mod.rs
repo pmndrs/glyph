@@ -1,5 +1,7 @@
 //! Lowers a compiled font to a shaping program: see `crate::program`.
 
+mod area;
+mod cells;
 mod colors;
 mod cover;
 mod curves;
@@ -243,14 +245,15 @@ pub fn lower(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
 /// baked able to move even if that is not asked for, since a program starts at the default.
 fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Result<Vec<u8>> {
     if !options.variations && font.table_data(Tag::new(b"fvar")).is_some() {
-        let options = super::Options {
+        let moving = super::Options {
             variations: true,
             ..options
         };
-        let moving = lower_as_asked(font, &mut passes, options)?;
-        if Program::new(&moving).is_ok_and(|program| !program.is_at_rest()) {
-            return Ok(moving);
-        }
+        let moving = lower_as_asked(font, &mut passes, moving)?;
+        let still = lower_as_asked(font, &mut passes, options)?;
+        let [a, b] = [&moving, &still].map(|bytes| Program::new(bytes));
+        let is_alike = a.is_ok_and(|a| b.is_ok_and(|b| a.rests_like(&b)));
+        return Ok(if is_alike { still } else { moving });
     }
     lower_as_asked(font, &mut passes, options)
 }
@@ -577,7 +580,6 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
     ]);
     out.all(classes.iter().map(|c| *c as u32));
     out.num(put_in as u32);
-    facts::write(font, &mut out)?;
     // Text whose marks are placed by boxes needs those of the glyphs it can come to.
     let kerns_across = ir.w(H_FLAGS) & F_KERN != 0 && ir.w(H_FLAGS) & F_KERN_CROSS != 0;
     let mut boxed = None;
@@ -595,7 +597,9 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
         varies,
         boxed,
     };
-    let design = Design::new(font, ir, real as u32, asks)?;
+    let mut design = Design::new(font, ir, real as u32, asks)?;
+    design.place(&kerning.values.items, &points.varying);
+    facts::write(font, design.facts, &mut out)?;
     design.write_metrics(&mut out);
     charmap(&characters, &mut out)?;
     out.num(low.sets.items.len() as u32);
@@ -670,10 +674,7 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
     out.num(kern_table);
     passes.write(&lowered, &mut out);
     systems.write(&mut out, &low.numbers, &own);
-    let values = (0..).zip(&kerning.values.items);
-    let values = values.filter(|(_, value)| value.rows != [0; 4]);
-    let values: Vec<_> = values.map(|(i, value)| (i, value.rows)).collect();
-    design.write(&mut out, &values, &points.varying);
+    design.write(&mut out);
     // What the reader refuses is a font that says something this does not foresee.
     if crate::program::Program::new(&out.0).is_err() {
         return refuse("a program that does not load");
