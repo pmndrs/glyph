@@ -1,10 +1,11 @@
 //! Outlines as sums over the regions of a design: what is needed of them is how far they reach,
 //! at every position a font can take.
 
+use super::curves::Curves;
 use read_fonts::tables::glyf::{Anchor, CompositeGlyphFlags, Glyf, Glyph, SimpleGlyph, Transform};
 use read_fonts::tables::gvar::{GlyphDelta, Gvar};
 use read_fonts::tables::loca::Loca;
-use read_fonts::tables::variations::TupleVariation;
+use read_fonts::tables::variations::{TupleVariation, VariationRegion};
 use read_fonts::types::{GlyphId, Point};
 use read_fonts::{FontRef, TableProvider};
 
@@ -28,7 +29,7 @@ impl Form {
         self.by.get(term).copied().unwrap_or(0.0)
     }
 
-    fn add(&mut self, term: usize, by: f32) {
+    pub fn add(&mut self, term: usize, by: f32) {
         if by != 0.0 {
             if self.by.len() <= term {
                 self.by.resize(term + 1, 0.0);
@@ -84,18 +85,85 @@ pub struct Outline {
 /// Where a region is along each axis: start, peak and end.
 pub type Tents = Vec<[i16; 4]>;
 
-pub struct Outlines<'a> {
+/// The regions of terms.
+#[derive(Default)]
+pub struct Terms {
+    /// Whether how far they reach is found in double precision.
+    pub is_fine: bool,
+    pub all: Vec<Tents>,
+}
+
+pub enum Outlines<'a> {
+    Quadratic(Quadratics<'a>),
+    Cubic(Curves<'a>),
+}
+
+impl<'a> Outlines<'a> {
+    pub fn new(font: &'a FontRef<'a>) -> Option<Self> {
+        let quadratics = Quadratics::new(font).map(Self::Quadratic);
+        quadratics.or_else(|| Curves::new(font).map(Self::Cubic))
+    }
+
+    /// A glyph away from the default position, and the regions of its forms, or nothing for one
+    /// that cannot be read.
+    pub fn read(&mut self, glyph: u32, with_points: bool) -> Option<(Outline, Terms)> {
+        match self {
+            Self::Quadratic(outlines) => {
+                let outline = outlines.read(glyph, with_points)?;
+                let all = std::mem::take(&mut outlines.terms);
+                Some((outline, Terms { is_fine: true, all }))
+            }
+            Self::Cubic(curves) => {
+                let points = match with_points {
+                    true => curves.points(GlyphId::new(glyph))?,
+                    false => Vec::new(),
+                };
+                let outline = Outline {
+                    points,
+                    sides: Default::default(),
+                };
+                let all = curves.regions.clone();
+                Some((
+                    outline,
+                    Terms {
+                        is_fine: false,
+                        all,
+                    },
+                ))
+            }
+        }
+    }
+
+    /// The points of glyphs drawn on top of each other, from where each of them starts.
+    pub fn stack(&mut self, layers: &[u32]) -> Option<(Vec<Place>, Terms)> {
+        let (mut all, mut terms) = (Vec::new(), Terms::default());
+        for layer in layers {
+            let (outline, own) = self.read(*layer, true)?;
+            let start = &outline.sides[0];
+            let points = outline
+                .points
+                .iter()
+                .map(|[x, y]| [x.minus(start), y.clone()].map(|form| form.after(terms.all.len())));
+            all.extend(points);
+            terms.is_fine = own.is_fine;
+            terms.all.extend(own.all);
+        }
+        Some((all, terms))
+    }
+}
+
+pub struct Quadratics<'a> {
     font: &'a FontRef<'a>,
     loca: Loca<'a>,
     glyf: Glyf<'a>,
     gvar: Option<Gvar<'a>>,
     /// Regions of the terms of the glyph being read.
-    pub terms: Vec<Tents>,
+    terms: Vec<Tents>,
     edges: usize,
 }
 
-impl<'a> Outlines<'a> {
-    pub fn new(font: &'a FontRef<'a>) -> Option<Self> {
+impl<'a> Quadratics<'a> {
+    fn new(font: &'a FontRef<'a>) -> Option<Self> {
         Some(Self {
             font,
             loca: font.loca(None).ok()?,
@@ -106,29 +174,10 @@ impl<'a> Outlines<'a> {
         })
     }
 
-    /// A glyph away from the default position, or nothing for one that cannot be read. `terms`
-    /// holds the regions of its forms after.
-    pub fn read(&mut self, glyph: u32, with_points: bool) -> Option<Outline> {
+    fn read(&mut self, glyph: u32, with_points: bool) -> Option<Outline> {
         self.terms.clear();
         self.edges = 0;
         self.glyph(GlyphId::new(glyph), &mut Vec::new(), with_points)
-    }
-
-    /// The points of glyphs drawn on top of each other, from where each of them starts.
-    pub fn stack(&mut self, layers: &[u32]) -> Option<Vec<Place>> {
-        let (mut all, mut terms) = (Vec::new(), Vec::new());
-        for layer in layers {
-            let outline = self.read(*layer, true)?;
-            let start = &outline.sides[0];
-            let own = outline
-                .points
-                .iter()
-                .map(|[x, y]| [x.minus(start), y.clone()].map(|form| form.after(terms.len())));
-            all.extend(own);
-            terms.append(&mut self.terms);
-        }
-        self.terms = terms;
-        Some(all)
     }
 
     fn glyph(
@@ -271,6 +320,16 @@ impl<'a> Outlines<'a> {
             }
         }
     }
+}
+
+/// Where a region of a store is.
+pub fn tents_of(region: &VariationRegion) -> Tents {
+    let along = region.region_axes().iter().enumerate();
+    let tents = along.filter_map(|(axis, along)| {
+        let ends = [along.start_coord(), along.peak_coord(), along.end_coord()];
+        crate::compiler::variations::tent(axis, ends.map(|end| end.to_bits()))
+    });
+    tents.collect()
 }
 
 fn plus(a: &Form, b: &Form) -> Form {

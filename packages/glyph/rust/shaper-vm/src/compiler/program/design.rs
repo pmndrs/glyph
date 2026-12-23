@@ -7,9 +7,9 @@
 use super::ir::Ir;
 use super::layers::{cover, Cover};
 use super::metrics::{self, Shapes, Upright};
-use super::outline::{least, negated, Form, Outlines, Place, Tents};
+use super::outline::{least, negated, tents_of, Form, Outlines, Place, Terms};
 use super::{advances, Out, Pool};
-use crate::compiler::variations::{tent, trimmed};
+use crate::compiler::variations::trimmed;
 use crate::compiler::Result;
 use crate::format::*;
 use crate::program::spanned;
@@ -246,15 +246,9 @@ impl Design {
             if difference == 0 {
                 continue;
             }
-            let axes = region.region_axes().iter().enumerate();
-            let tents = axes.filter_map(|(axis, along)| {
-                let along = [along.start_coord(), along.peak_coord(), along.end_coord()]
-                    .map(|c| c.to_bits());
-                tent(axis, along)
-            });
             let region = self.regions.add(Region {
                 is_fine: false,
-                tents: tents.collect(),
+                tents: tents_of(&region),
             });
             row.push((region, (difference as f32).to_bits()));
         }
@@ -272,9 +266,11 @@ impl Design {
     }
 
     /// The row of a number that is `by.base` more as soon as the font moves, and then moves.
-    fn form_row(&mut self, terms: &[Tents], by: &Form) -> usize {
+    fn form_row(&mut self, terms: &Terms, by: &Form) -> usize {
         let everywhere = (by.base != 0.0).then_some((&[][..], by.base));
+        let is_fine = terms.is_fine;
         let terms = terms
+            .all
             .iter()
             .map(|tents| &tents[..])
             .zip(by.by.iter().copied());
@@ -283,7 +279,7 @@ impl Design {
             .chain(terms.filter(|term| term.1 != 0.0));
         let row = terms.map(|(tents, by)| {
             let region = Region {
-                is_fine: true,
+                is_fine,
                 tents: tents.to_vec(),
             };
             (self.regions.add(region), by.to_bits())
@@ -380,7 +376,7 @@ impl Design {
 
     fn shape(&mut self, outlines: &mut Outlines, glyph: u32, needs: &Needs) {
         let g = glyph as usize;
-        let Some(outline) = outlines.read(glyph, needs.across) else {
+        let Some((outline, terms)) = outlines.read(glyph, needs.across) else {
             if needs.advance {
                 self.moves[ADVANCES].rows.push(0);
             }
@@ -392,7 +388,6 @@ impl Design {
             }
             return;
         };
-        let terms = &outlines.terms;
         let [left, right, top, bottom] = &outline.sides;
         let listed = |of: fn(&Upright) -> &Option<Vec<i32>>| {
             let list = self.upright.as_ref().and_then(|up| of(up).as_ref());
@@ -413,14 +408,14 @@ impl Design {
             (ORIGINS, needs.origin, top.clone()),
         ] {
             if is_needed {
-                let row = self.form_row(terms, &away(form, from[lane]));
+                let row = self.form_row(&terms, &away(form, from[lane]));
                 self.moves[lane].rows.push(row);
             }
         }
         if needs.across {
             match self.covers.get(&glyph) {
                 None => self.reach(
-                    terms,
+                    &terms,
                     glyph,
                     &outline.sides[0],
                     &outline.points,
@@ -428,14 +423,8 @@ impl Design {
                 ),
                 Some(Cover::Box(..) | Cover::Other) => {}
                 Some(Cover::Glyphs(layers)) => {
-                    if let Some(points) = outlines.stack(layers) {
-                        self.reach(
-                            &outlines.terms,
-                            glyph,
-                            &Form::default(),
-                            &points,
-                            needs.along,
-                        );
+                    if let Some((points, terms)) = outlines.stack(layers) {
+                        self.reach(&terms, glyph, &Form::default(), &points, needs.along);
                     }
                 }
             }
@@ -489,7 +478,7 @@ impl Design {
     }
 
     /// Keeps the points that can be the first or last of a glyph along either way.
-    fn reach(&mut self, terms: &[Tents], glyph: u32, start: &Form, points: &[Place], along: bool) {
+    fn reach(&mut self, terms: &Terms, glyph: u32, start: &Form, points: &[Place], along: bool) {
         let Some(Some(shape)) = self.boxes.get(glyph as usize) else {
             return;
         };

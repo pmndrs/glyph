@@ -1,6 +1,7 @@
 //! Lowers a compiled font to a shaping program: see `crate::program`.
 
 mod cover;
+mod curves;
 mod design;
 mod facts;
 mod grammar;
