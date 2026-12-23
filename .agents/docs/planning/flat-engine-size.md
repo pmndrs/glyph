@@ -7,6 +7,9 @@ sources:
   - id: flat-engine
     resource: ../../../packages/glyph/rust/shaper/src/engine/state/flat.rs
     title: The flat paragraph engine
+generated:
+  by: process:flat-engine-lane
+  at: '2026-12-23T00:00:00Z'
 ---
 
 # Flat engine size by area

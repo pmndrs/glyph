@@ -10,6 +10,9 @@ sources:
   - id: flat-equals-cold
     resource: ../../../packages/glyph/rust/shaper/tests/flat_equals_cold.rs
     title: Seeded edits against the retained engine laid out cold
+generated:
+  by: process:flat-engine-lane
+  at: '2026-12-23T00:00:00Z'
 ---
 
 # Flat engine: features and proof
