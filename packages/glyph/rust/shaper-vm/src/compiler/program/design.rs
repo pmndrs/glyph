@@ -492,6 +492,10 @@ impl Design {
         Ok(())
     }
 
+    pub fn varies(&self) -> bool {
+        !self.axes.is_empty()
+    }
+
     pub fn lane(&self, lane: usize) -> &[i32] {
         &self.lanes[lane]
     }
@@ -635,6 +639,15 @@ fn cases(ir: Ir, table: usize) -> Vec<Region> {
             .collect(),
     };
     records.into_iter().map(of).collect()
+}
+
+/// The case that holds at the default position.
+pub fn case_at_rest(ir: Ir, table: usize) -> Option<usize> {
+    let holds = |case: &Region| {
+        case.iter()
+            .all(|[_, least, most, _]| (*least..=*most).contains(&0))
+    };
+    cases(ir, table).iter().position(holds)
 }
 
 /// Conditions and substitutions of a table's feature variations.

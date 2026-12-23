@@ -330,9 +330,9 @@ impl Program {
             points,
         } = numbers;
         Ok(Self {
-            shared: Arc::new(shared),
             position: Vec::new(),
-            cases: [0; 2],
+            cases: shared.design.cases_at(&[]),
+            shared: Arc::new(shared),
             advances,
             heights,
             origins,

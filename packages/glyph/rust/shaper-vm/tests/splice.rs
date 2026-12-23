@@ -284,19 +284,23 @@ fn run(
         extents: true,
         ..Default::default()
     };
-    let words = match moved {
-        Some(_) => Vec::new(),
-        None => vm::compiler::compile(&font, options).map_err(|e| e.to_string())?,
-    };
-    let compiled = (!words.is_empty()).then(|| vm::Font::new(&words).unwrap());
     let coordinates = moved.map_or(&[][..], |program| program.coordinates());
     let place = coordinates.iter().map(|c| F2Dot14::from_bits(*c));
     let instance = harfrust::ShaperInstance::from_coords(&font, place);
-    let reference_data = harfrust::ShaperData::new(&font);
+    let rest = at_rest(&font).filter(|_| coordinates.is_empty());
+    let judged = rest
+        .as_ref()
+        .map_or(font.clone(), |data| FontRef::new(data).unwrap());
+    let reference_data = harfrust::ShaperData::new(&judged);
     let reference = reference_data
-        .shaper(&font)
+        .shaper(&judged)
         .instance(Some(&instance))
         .build();
+    let words = match moved {
+        Some(_) => Vec::new(),
+        None => vm::compiler::compile(&judged, options).map_err(|e| e.to_string())?,
+    };
+    let compiled = (!words.is_empty()).then(|| vm::Font::new(&words).unwrap());
     let own = match moved {
         Some(_) => None,
         None => load_program(&font).ok(),

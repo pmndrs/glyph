@@ -258,6 +258,11 @@ fn sweep(data: &[u8], index: u32, seed: u64, cases: usize) -> Result<Outcome, St
     let bytes = lower_program(&font, true)?;
     let mut program = Program::new(LIBRARY, &bytes).map_err(|e| e.to_string())?;
     let reference = harfrust::ShaperData::new(&font);
+    let rest = at_rest(&font);
+    let rest = rest
+        .as_ref()
+        .map_or(font.clone(), |data| FontRef::new(data).unwrap());
+    let reference_at_rest = harfrust::ShaperData::new(&rest);
     let mut inventory = Inventory::new(&font);
     inventory.vertical = true;
     let mut rng = Rng(seed);
@@ -291,7 +296,11 @@ fn sweep(data: &[u8], index: u32, seed: u64, cases: usize) -> Result<Outcome, St
                 if gap % 3 == 0 && r.direction < 2 {
                     r.direction += 2;
                 }
-                let shaper = reference.shaper(&font).instance(Some(&instance)).build();
+                let shaper = if instance.coords().is_empty() {
+                    reference_at_rest.shaper(&rest).build()
+                } else {
+                    reference.shaper(&font).instance(Some(&instance)).build()
+                };
                 let expected = harfrust(&shaper, &r);
                 let Some(plan) = program_plan(program, &r) else {
                     counts.lock().unwrap()[0] += 1;

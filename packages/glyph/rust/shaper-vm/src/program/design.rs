@@ -279,6 +279,14 @@ impl Design {
         Some(())
     }
 
+    /// For substitution and positioning, one more than the first case that holds, or zero.
+    pub fn cases_at(&self, position: &[i16]) -> [u32; 2] {
+        self.cases.each_ref().map(|cases| {
+            let first = cases.iter().position(|case| case.holds(position));
+            first.map_or(0, |case| case as u32 + 1)
+        })
+    }
+
     /// How far each region reaches at a position.
     fn reach(&self, position: &[i16], to: &mut Vec<(i32, f32)>) {
         to.clear();
@@ -395,7 +403,7 @@ impl Program {
         let position = &position[..position.len().min(axes)];
         let is_default = position.iter().all(|at| *at == 0);
         self.position.clear();
-        self.cases = [0; 2];
+        self.cases = design.cases_at(position);
         let mut reach = Vec::new();
         if is_default {
             reach.resize(design.regions.len(), (0, 0.0));
@@ -403,10 +411,6 @@ impl Program {
             self.position.extend(position);
             self.position.resize(axes, 0);
             design.reach(position, &mut reach);
-            self.cases = design.cases.each_ref().map(|cases| {
-                let first = cases.iter().position(|case| case.holds(position));
-                first.map_or(0, |case| case as u32 + 1)
-            });
         }
         let (mut whole, mut part) = (Vec::new(), Vec::new());
         design.wholes(&reach, &mut whole);

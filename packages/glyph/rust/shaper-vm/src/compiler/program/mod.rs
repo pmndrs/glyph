@@ -196,7 +196,7 @@ pub fn lower(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
     let props = ir.props();
     let glyphs = ir.glyphs();
     let tables = [ir.lookups(S_GSUB)?, ir.lookups(S_GPOS)?];
-    let mut systems = systems(ir, &tables)?;
+    let mut systems = systems(ir, &tables, design.varies())?;
     let mut low = Lowering {
         kinds: if ir.w(H_FLAGS) & F_GLYPH_CLASSES != 0 {
             1
@@ -777,6 +777,8 @@ struct Lists<'a> {
     lists: [(Vec<(u32, usize)>, Vec<(u32, usize)>); 2],
     /// For either table, lists of lookups that stand in for those of features, in each case.
     cases: [Vec<BTreeMap<u16, usize>>; 2],
+    /// For a font that stays at its default position, the case that holds there, if any.
+    only: Option<[Option<usize>; 2]>,
     names: Vec<u32>,
     systems: Pool<System>,
     used: [BTreeSet<u16>; 2],
@@ -794,6 +796,10 @@ struct For<'a> {
 impl Lists<'_> {
     /// What a language system does, in every case of the font's design.
     fn system(&mut self, table: usize, at: usize, whom: &For) -> Result<usize> {
+        if let Some(only) = self.only {
+            let system = self.system_in(only[table], table, at, whom)?;
+            return Ok(self.systems.add(system));
+        }
         let mut system = self.system_in(None, table, at, whom)?;
         let mut others = Vec::new();
         for case in 0..self.cases[table].len() {
@@ -989,7 +995,7 @@ impl Lists<'_> {
     }
 }
 
-fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2]) -> Result<Systems> {
+fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2], varies: bool) -> Result<Systems> {
     let sections = [S_GSUB, S_GPOS].map(|s| ir.section(s));
     let lists = sections.map(|s| match s {
         0 => Default::default(),
@@ -1016,6 +1022,7 @@ fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2]) -> Result<Systems> {
         tables,
         lists,
         cases,
+        only: (!varies).then(|| [S_GSUB, S_GPOS].map(|table| design::case_at_rest(ir, table))),
         names: names.into_iter().collect(),
         systems: Pool::new(),
         used: Default::default(),

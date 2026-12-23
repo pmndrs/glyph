@@ -114,16 +114,18 @@ fn front(font: &FontRef, options: Options, with_metrics: bool) -> Result<(Vec<u1
     flags |= if has_classes { F_GLYPH_CLASSES } else { 0 };
     measure(&out, "gdef");
 
+    // Conditions can hold at the default position too, which a program heeds.
+    let has_cases = options.variations || !with_metrics;
     let mut anchors = lookups::Anchors::default();
     if let Some(gsub) = &gsub {
         flags |= F_GSUB;
-        let table = layout::Table::gsub(gsub, options.variations);
+        let table = layout::Table::gsub(gsub, has_cases);
         sections[S_GSUB] = table.write(&mut out, &mut anchors, &mut deltas)?;
     }
     measure(&out, "gsub");
     if let Some(gpos) = &gpos {
         flags |= F_GPOS;
-        let table = layout::Table::gpos(gpos, options.variations);
+        let table = layout::Table::gpos(gpos, has_cases);
         sections[S_GPOS] = table.write(&mut out, &mut anchors, &mut deltas)?;
     }
     sections[S_ANCHORS] = anchors.write(&mut out);

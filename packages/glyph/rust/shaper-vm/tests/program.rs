@@ -41,13 +41,17 @@ fn fuzz_program(
     let font = FontRef::from_index(data, 0).map_err(|e| e.to_string())?;
     let compiled = load_program(&font)?;
     assert_facts(&font, &compiled);
-    let reference = harfrust::ShaperData::new(&font);
+    let rest = at_rest(&font);
+    let judged = rest
+        .as_ref()
+        .map_or(font.clone(), |data| FontRef::new(data).unwrap());
+    let reference = harfrust::ShaperData::new(&judged);
     let mut inventory = Inventory::new(&font).with_absent();
     inventory.vertical = true;
     let refused = Mutex::new(Refused::new());
     thread_local!(static RUN: std::cell::RefCell<program::Run> = Default::default());
     let tally = run(&inventory, seed, cases, extra, |r, _, gap| {
-        let expected = harfrust(&reference.shaper(&font).build(), r);
+        let expected = harfrust(&reference.shaper(&judged).build(), r);
         let Some(plan) = program_plan(&compiled, r) else {
             let script = String::from_utf8_lossy(&r.script).into_owned();
             *refused.lock().unwrap().entry(script).or_default() += 1;

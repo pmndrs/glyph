@@ -1,6 +1,9 @@
 //! HarfRust as the reference for the compiled-font VM.
 #![allow(dead_code)]
 
+mod rest;
+pub use rest::at_rest;
+
 use pmndrs_glyph_shaper_vm as vm;
 use read_fonts::{types::Tag, FontRef, TableProvider};
 use std::collections::{BTreeMap, BTreeSet};

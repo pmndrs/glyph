@@ -148,18 +148,47 @@ fn main() {
             }),
         );
     }
-    let mut plans = 0;
-    let mut current = plan(&program);
-    report(
-        "move and shape again",
-        time(|i| {
-            program.set_position(&places[i % 97]);
-            if !current.serves(&program) {
-                current = plan(&program);
-                plans += 1;
-            }
-            program::shape(&program, &current, &text, &mut run).expect("shapes");
-        }),
+
+    // Places next to each other along the first axis, in the same case of the design and not.
+    let steps: Vec<_> = (0..96).map(|i| program.normalize(&one(i))).collect();
+    let is_crossing = |pair: &[Vec<i16>]| {
+        let [mut a, mut b] = [program.clone(), program.clone()];
+        a.set_position(&pair[0]);
+        b.set_position(&pair[1]);
+        !plan(&a).serves(&b)
+    };
+    let crossings: Vec<bool> = steps.windows(2).map(is_crossing).collect();
+    println!(
+        "cases entered along the first axis: {}",
+        crossings.iter().filter(|c| **c).count()
     );
-    println!("plans made on the way: {plans}");
+    for (name, crosses) in [("a step in one case", false), ("a step into another", true)] {
+        let Some(at) = crossings.iter().position(|c| *c == crosses) else {
+            continue;
+        };
+        let pair = &steps[at..at + 2];
+        let plans = [0, 1].map(|side| {
+            program.set_position(&pair[side]);
+            plan(&program)
+        });
+        report(
+            &format!("{name}, moved"),
+            time(|i| program.set_position(&pair[i % 2])),
+        );
+        report(
+            &format!("{name}, moved and shaped with the plans kept"),
+            time(|i| {
+                program.set_position(&pair[i % 2]);
+                program::shape(&program, &plans[i % 2], &text, &mut run).expect("shapes");
+            }),
+        );
+        report(
+            &format!("{name}, moved, planned and shaped"),
+            time(|i| {
+                program.set_position(&pair[i % 2]);
+                let plan = plan(&program);
+                program::shape(&program, &plan, &text, &mut run).expect("shapes");
+            }),
+        );
+    }
 }
