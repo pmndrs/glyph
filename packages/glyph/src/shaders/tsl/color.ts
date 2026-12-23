@@ -1,0 +1,277 @@
+import * as TSL from 'three/tsl';
+import type { DataTexture, Node } from 'three/webgpu';
+
+import {
+  COLOR_ATLAS_WIDTH,
+  COVER_ALL,
+  COVER_EVEN_ODD,
+  MAX_DEPTH,
+  OPERATION_TEXELS,
+  PROGRAM_CLIP_BOX,
+  PROGRAM_LAYERED,
+} from '../../color/atlas.js';
+import { COMMAND_FILL, COMMAND_POP } from '../../color/record.js';
+import { BAND_OFFSET_BITS } from '../../shape/encode.js';
+import { gridLoad, paintColor } from './paint.js';
+import { arrayVariable, whileLoop } from './slug/internal/three-compat.js';
+import { slugRender } from './slug/slug-render.js';
+
+/** The grids of a font instance's `ColorAtlas`, all read with `textureLoad`. */
+export interface TslColorResources {
+  readonly table: DataTexture;
+  readonly headers: DataTexture;
+  readonly curves: DataTexture;
+}
+
+/** One glyph's program, the same at every corner of its quad. */
+export interface TslColorGlyph {
+  readonly address: Node<'int'>;
+  readonly count: Node<'int'>;
+  readonly flags: Node<'int'>;
+  /** `xMin, yMin, xMax, yMax` in font units. */
+  readonly bounds: Node<'vec4'>;
+  /** The text's own color, sRGB-encoded. */
+  readonly text: Node<'vec3'>;
+}
+
+/**
+ * Runs a glyph's program at one point and returns its color, sRGB-encoded and multiplied by its alpha. Call inside
+ * `TSL.Fn`, outside control flow.
+ */
+export function colorGlyph(glyph: TslColorGlyph, coordinate: Node<'vec2'>, resources: TslColorResources): Node<'vec4'> {
+  const load = gridLoad(resources.table, COLOR_ATLAS_WIDTH);
+  const point = coordinate.toVar('colorPoint');
+  const dx = TSL.dFdx(coordinate).toVar('colorDx');
+  const dy = TSL.dFdy(coordinate).toVar('colorDy');
+  // Coverage fades out within half a pixel along each axis of the outline, however that axis is turned.
+  const fringe = TSL.abs(dx).add(TSL.abs(dy)).toVar('colorFringe');
+  const layered = glyph.flags.bitAnd(PROGRAM_LAYERED).notEqual(0).toVar('colorLayered');
+  const layer = TSL.vec4(0).toVar('colorLayer');
+  const below = arrayVariable('vec4', MAX_DEPTH, 'colorBelow');
+  const shares = arrayVariable('float', MAX_DEPTH, 'colorShares');
+  const depth = TSL.int(0).toVar('colorDepth');
+  const next = TSL.int(0).toVar('colorNext');
+  whileLoop(next.lessThan(glyph.count), () => {
+    const at = glyph.address.add(next.mul(OPERATION_TEXELS)).toVar('colorAt');
+    next.addAssign(1);
+    const box = load(at).toVar('colorBox');
+    const apart = TSL.max(box.xy.sub(point), point.sub(box.zw)).sub(fringe).toVar('colorApart');
+    TSL.If(TSL.max(apart.x, apart.y).greaterThan(0), () => {
+      TSL.If(layered, () => {
+        next.assign(later(next, load(at.add(1)).z));
+      });
+      TSL.Continue();
+    });
+    const head = load(at.add(1)).toVar('colorHead');
+    const code = TSL.int(head.x).toVar('colorCode');
+    TSL.If(code.equal(COMMAND_POP), () => {
+      depth.subAssign(1);
+      const source = layer.mul(shares.element(depth)).toVar('colorSource');
+      layer.assign(composite(source, below.element(depth).toVar('colorBackdrop'), TSL.int(head.y)));
+      TSL.Continue();
+    });
+    const covered = TSL.float(1).toVar('colorCovered');
+    TSL.If(head.w.notEqual(COVER_ALL), () => {
+      covered.assign(coverage(load, at, head, point, dx, dy, resources));
+    });
+    TSL.If(covered.lessThanEqual(0), () => {
+      next.assign(later(next, head.z));
+      TSL.Continue();
+    });
+    TSL.If(code.equal(COMMAND_FILL), () => {
+      const paint = paintColor(load, TSL.int(head.y), point, glyph.text).toVar('colorPaint');
+      const alpha = paint.a.mul(covered).toVar('colorAlpha');
+      const source = TSL.vec4(paint.rgb.mul(alpha), alpha).toVar('colorFill');
+      TSL.If(layered, () => {
+        layer.assign(source.add(layer.mul(alpha.oneMinus())));
+      }).Else(() => {
+        layer.addAssign(source.mul(layer.a.oneMinus()));
+        TSL.If(layer.a.greaterThan(0.999), () => {
+          TSL.Break();
+        });
+      });
+    }).Else(() => {
+      below.element(depth).assign(layer);
+      shares.element(depth).assign(covered);
+      depth.addAssign(1);
+      layer.assign(TSL.vec4(0));
+    });
+  });
+  TSL.If(glyph.flags.bitAnd(PROGRAM_CLIP_BOX).notEqual(0), () => {
+    const inside = TSL.min(point.sub(glyph.bounds.xy), glyph.bounds.zw.sub(point)).div(TSL.max(fringe, 1e-12));
+    const share = TSL.saturate(inside.add(0.5));
+    layer.mulAssign(share.x.mul(share.y));
+  });
+  return layer;
+}
+
+const later = (next: Node<'int'>, after: Node<'float'>): Node<'int'> => TSL.int(TSL.max(TSL.float(next), after));
+
+function coverage(
+  load: (index: Node<'int'>) => Node<'vec4'>,
+  at: Node<'int'>,
+  head: Node<'vec4'>,
+  point: Node<'vec2'>,
+  dx: Node<'vec2'>,
+  dy: Node<'vec2'>,
+  resources: TslColorResources,
+): Node<'float'> {
+  const matrix = load(at.add(2)).toVar('colorMatrix');
+  const placed = load(at.add(3)).toVar('colorPlaced');
+  const bandTransform = load(at.add(4)).toVar('colorBands');
+  const last = load(at.add(5)).toVar('colorLast');
+  const turned = (v: Node<'vec2'>) => matrix.xy.mul(v.x).add(matrix.zw.mul(v.y));
+  return slugRender(
+    {
+      headerTexture: resources.headers,
+      headerWidth: COLOR_ATLAS_WIDTH,
+      bandCurveTexture: resources.curves,
+      bandCurveWidth: COLOR_ATLAS_WIDTH,
+      packing: {
+        point: (word) => TSL.unpackUnorm2x16(word) as unknown as Node<'vec2'>,
+        offsetBits: BAND_OFFSET_BITS,
+      },
+    },
+    {
+      curveBaseTexel: TSL.uint(0),
+      horizontalHeaderBase: TSL.uint(placed.z),
+      verticalHeaderBase: TSL.uint(placed.w),
+      referenceBase: TSL.uint(last.x),
+      horizontalBandCount: TSL.uint(last.y),
+      verticalBandCount: TSL.uint(last.z),
+      bandTransform,
+    },
+    turned(point).add(placed.xy).toVar('colorEm'),
+    {
+      evenOdd: head.w.equal(COVER_EVEN_ODD),
+      weightBoost: TSL.bool(false),
+      emsPerPixel: TSL.abs(turned(dx)).add(TSL.abs(turned(dy))),
+    },
+  );
+}
+
+/** Red, green and blue of a color multiplied by its alpha, as they are without it. */
+const straight = (color: Node<'vec4'>): Node<'vec3'> => color.rgb.div(TSL.max(color.a, 1e-6));
+const luminosity = (color: Node<'vec3'>): Node<'float'> => TSL.dot(color, TSL.vec3(0.3, 0.59, 0.11));
+const least = (color: Node<'vec3'>): Node<'float'> => TSL.min(color.x, TSL.min(color.y, color.z));
+const most = (color: Node<'vec3'>): Node<'float'> => TSL.max(color.x, TSL.max(color.y, color.z));
+
+/** W3C Compositing 1, section 13, whose modes `COLR` numbers. Both colors are multiplied by their alpha. */
+function composite(source: Node<'vec4'>, backdrop: Node<'vec4'>, mode: Node<'int'>): Node<'vec4'> {
+  const result = TSL.vec4(0).toVar('compositeResult');
+  const fraction = (value: number) => TSL.float(value);
+  // How much of the source and of the backdrop stays, for each mode that only weighs them.
+  const weights = [
+    [fraction(0), fraction(0)],
+    [fraction(1), fraction(0)],
+    [fraction(0), fraction(1)],
+    [fraction(1), source.a.oneMinus()],
+    [backdrop.a.oneMinus(), fraction(1)],
+    [backdrop.a, fraction(0)],
+    [fraction(0), source.a],
+    [backdrop.a.oneMinus(), fraction(0)],
+    [fraction(0), source.a.oneMinus()],
+    [backdrop.a, source.a.oneMinus()],
+    [backdrop.a.oneMinus(), source.a],
+    [backdrop.a.oneMinus(), source.a.oneMinus()],
+  ] as const;
+  TSL.If(mode.lessThan(weights.length), () => {
+    const weight = TSL.vec2(0).toVar('compositeWeight');
+    let chain: ReturnType<typeof TSL.If> | undefined;
+    for (const [index, [ofSource, ofBackdrop]] of weights.entries()) {
+      const set = () => {
+        weight.assign(TSL.vec2(ofSource, ofBackdrop));
+      };
+      chain = chain === undefined ? TSL.If(mode.equal(index), set) : chain.ElseIf(mode.equal(index), set);
+    }
+    result.assign(source.mul(weight.x).add(backdrop.mul(weight.y)));
+  })
+    .ElseIf(mode.equal(12), () => {
+      result.assign(TSL.min(source.add(backdrop), 1));
+    })
+    .Else(() => {
+      const s = straight(source).toVar('compositeS');
+      const b = straight(backdrop).toVar('compositeB');
+      const blended = blend(s, b, mode);
+      const both = blended.mul(source.a.mul(backdrop.a));
+      const color = source.rgb.mul(backdrop.a.oneMinus()).add(backdrop.rgb.mul(source.a.oneMinus())).add(both);
+      result.assign(TSL.vec4(color, source.a.add(backdrop.a.mul(source.a.oneMinus()))));
+    });
+  return result;
+}
+
+/** Per channel, `from` where the value has reached the edge and `before` where it has not. */
+const past = (edge: number, value: Node<'vec3'>, before: Node<'vec3'>, from: Node<'vec3'>): Node<'vec3'> =>
+  TSL.mix(before, from, TSL.step(TSL.vec3(edge), value));
+
+/** What each mode from 13 on makes of a source color over a backdrop color, neither multiplied by an alpha. */
+function blend(s: Node<'vec3'>, b: Node<'vec3'>, mode: Node<'int'>): Node<'vec3'> {
+  const result = b.toVar('blendResult');
+  const screen = (x: Node<'vec3'>, y: Node<'vec3'>) => x.add(y).sub(x.mul(y));
+  const hardLight = (x: Node<'vec3'>, y: Node<'vec3'>) => past(0.5, x, y.mul(x).mul(2), screen(y, x.mul(2).sub(1)));
+  const dodge = () => past(1e-6, b, TSL.vec3(0), TSL.min(b.div(TSL.max(s.oneMinus(), 1e-6)), 1));
+  const burn = () => past(1, b, TSL.min(b.oneMinus().div(TSL.max(s, 1e-6)), 1).oneMinus(), TSL.vec3(1));
+  const softLight = () => {
+    const curve = past(0.25, b, b.mul(16).sub(12).mul(b).add(4).mul(b), TSL.sqrt(b));
+    return past(0.5, s, b.sub(s.mul(2).oneMinus().mul(b).mul(b.oneMinus())), b.add(s.mul(2).sub(1).mul(curve.sub(b))));
+  };
+  const withLuminosity = (color: Node<'vec3'>, light: Node<'float'>) => {
+    const moved = color.add(light.sub(luminosity(color))).toVar();
+    const l = luminosity(moved).toVar();
+    const low = least(moved).toVar();
+    const high = most(moved).toVar();
+    TSL.If(low.lessThan(0), () => {
+      moved.assign(
+        l.add(
+          moved
+            .sub(l)
+            .mul(l)
+            .div(TSL.max(l.sub(low), 1e-6)),
+        ),
+      );
+    });
+    TSL.If(high.greaterThan(1), () => {
+      moved.assign(
+        l.add(
+          moved
+            .sub(l)
+            .mul(l.oneMinus())
+            .div(TSL.max(high.sub(l), 1e-6)),
+        ),
+      );
+    });
+    return moved;
+  };
+  const withSaturation = (color: Node<'vec3'>, saturation: Node<'float'>) =>
+    color
+      .sub(least(color))
+      .mul(saturation)
+      .div(TSL.max(most(color).sub(least(color)), 1e-6)) as Node<'vec3'>;
+  const saturation = (color: Node<'vec3'>) => most(color).sub(least(color));
+  const modes: readonly (() => Node<'vec3'>)[] = [
+    () => screen(b, s),
+    () => hardLight(b, s),
+    () => TSL.min(s, b),
+    () => TSL.max(s, b),
+    dodge,
+    burn,
+    () => hardLight(s, b),
+    softLight,
+    () => TSL.abs(b.sub(s)),
+    () => b.add(s).sub(b.mul(s).mul(2)),
+    () => b.mul(s),
+    () => withLuminosity(withSaturation(s, saturation(b)), luminosity(b)),
+    () => withLuminosity(withSaturation(b, saturation(s)), luminosity(b)),
+    () => withLuminosity(s, luminosity(b)),
+    () => withLuminosity(b, luminosity(s)),
+  ];
+  let chain: ReturnType<typeof TSL.If> | undefined;
+  for (const [index, make] of modes.entries()) {
+    const set = () => {
+      result.assign(make());
+    };
+    const chosen = mode.equal(index + 13);
+    chain = chain === undefined ? TSL.If(chosen, set) : chain.ElseIf(chosen, set);
+  }
+  return result;
+}

@@ -511,7 +511,7 @@ function drawPathData(pen: ShapePen, d: string, position: () => readonly [number
   }
 }
 
-function curveBounds(segments: Float32Array): ShapeBounds {
+export function curveBounds(segments: Float32Array): ShapeBounds {
   if (segments.length === 0) return { x: 0, y: 0, width: 0, height: 0 };
   const low = [Infinity, Infinity];
   const high = [-Infinity, -Infinity];

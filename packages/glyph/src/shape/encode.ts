@@ -1,5 +1,5 @@
 import { GlyphError } from '../glyph-error.js';
-import { quadraticLength, SEGMENT_STRIDE, type ShapePath } from './path.js';
+import { quadraticLength, SEGMENT_STRIDE, type ShapeBounds, type ShapePath } from './path.js';
 
 /** Floats per texel of the record table. */
 export const TEXEL = 4;
@@ -49,9 +49,12 @@ export interface FillEncoding {
  * `[verticalBands, emScale, emOffsetX, emOffsetY]`, where `em = path * emScale + emOffset`.
  */
 export function encodeFill(path: ShapePath): FillEncoding | undefined {
-  const curves = closedCurves(path);
+  return encodeCurves(closedCurves(path), path.bounds);
+}
+
+/** {@link encodeFill} for the segments of closed contours and the box of the exact curves. */
+export function encodeCurves(curves: ArrayLike<number>, bounds: ShapeBounds): FillEncoding | undefined {
   const count = curves.length / SEGMENT_STRIDE;
-  const { bounds } = path;
   if (count === 0 || bounds.width === 0 || bounds.height === 0) return undefined;
 
   const low = [Infinity, Infinity];
