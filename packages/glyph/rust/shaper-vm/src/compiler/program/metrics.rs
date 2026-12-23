@@ -2,7 +2,7 @@
 
 use super::cover::cover;
 use super::pictures::Pictures;
-use super::Out;
+use super::{Out, Set};
 use crate::program::wire::{HAS_VERTICAL, LISTS_HEIGHTS, LISTS_ORIGINS};
 use read_fonts::ps::cff::CffFontRef;
 use read_fonts::ps::cs::CommandSink;
@@ -31,7 +31,7 @@ pub fn vertical(
     shapes: &Shapes,
     em: i32,
     [real, all]: [u32; 2],
-    has_boxes: bool,
+    boxed: Option<&mut Boxed>,
     out: &mut Out,
 ) {
     let vmtx = font.vmtx().ok();
@@ -54,7 +54,10 @@ pub fn vertical(
         }),
     };
     let centers = vorg.is_none() && (vmtx.is_none() || shapes.outlines.is_none());
-    let lists = [vmtx.is_some(), !(centers && has_boxes)];
+    let lists = [vmtx.is_some(), !centers || boxed.is_none()];
+    if let Some(boxed) = boxed.filter(|_| centers) {
+        boxed.is_whole = true;
+    }
     let flag = |lists, flag| if lists { flag } else { 0 };
     out.num(HAS_VERTICAL | flag(lists[0], LISTS_HEIGHTS) | flag(lists[1], LISTS_ORIGINS));
     out.signed(above);
@@ -65,6 +68,41 @@ pub fn vertical(
     if lists[1] {
         mostly_one(&(0..all).map(origin).collect::<Vec<_>>(), out);
     }
+}
+
+/// Glyphs whose boxes marks are placed by.
+pub struct Boxed {
+    pub glyphs: Set,
+    /// Those that may be marks, the glyph for missing characters among them.
+    pub marks: Set,
+    /// Whether the font has characters that are marks.
+    pub has_marks: bool,
+    /// Whether all glyphs have theirs written, since vertical text is centered by them.
+    pub is_whole: bool,
+}
+
+/// Top and bottom of glyphs, left and width where a mark may ask for them.
+pub fn write_boxes(shapes: &Shapes, count: u32, boxed: &Boxed, out: &mut Out) {
+    let drawn = (0..count).filter(|g| boxed.is_whole || boxed.glyphs.has(*g as u16));
+    let boxes: Vec<_> = drawn
+        .filter_map(|g| Some((boxed.marks.has(g as u16), g, shapes.shape(g)?)))
+        .collect();
+    let count = boxes.last().map_or(0, |last| last.1 as usize + 1);
+    let mut present = vec![0; count];
+    for (is_mark, g, _) in &boxes {
+        present[*g as usize] = 1 + *is_mark as u32;
+    }
+    out.num(count as u32);
+    out.all(present);
+    // Glyphs stand on few heights, so these say more than distances from the last glyph.
+    let mut side = |only_marks: bool, of: fn(&Box) -> i32| {
+        let boxes = boxes.iter().filter(|b| b.0 || !only_marks);
+        boxes.for_each(|(.., shape)| out.signed(of(shape)));
+    };
+    side(false, |shape| shape[1]);
+    side(false, |shape| shape[1] + shape[3]);
+    side(true, |shape| shape[0]);
+    side(true, |shape| shape[2]);
 }
 
 /// A column by its most common value and the others, or if that is longer, as differences.
@@ -107,15 +145,6 @@ fn line(font: &FontRef, em: i32) -> [i32; 2] {
         }
     };
     sides.map(|side| (side as i32).abs())
-}
-
-pub fn write_boxes(shapes: &Shapes, glyphs: u32, out: &mut Out) {
-    let boxes: Vec<_> = (0..glyphs).map(|g| shapes.shape(g)).collect();
-    out.num(glyphs);
-    out.all(boxes.iter().map(|shape| shape.is_some() as u32));
-    for side in 0..4 {
-        out.deltas(boxes.iter().flatten().map(|shape| shape[side]));
-    }
 }
 
 /// Finds the boxes of glyphs.

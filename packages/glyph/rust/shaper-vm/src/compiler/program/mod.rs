@@ -14,6 +14,7 @@ mod steps;
 
 use super::{refuse, Result};
 use crate::format::*;
+use crate::program::record::{CHARACTER_MARK, IGNORABLE};
 use crate::program::wire::*;
 use ir::*;
 use own::Own;
@@ -458,24 +459,24 @@ pub fn lower(font: &FontRef, words: &[u16], every_script: bool) -> Result<Vec<u8
     facts::write(font, &mut out)?;
     advances(ir, real as usize, &mut out);
     let shapes = metrics::Shapes::new(font);
-    let places_marks = systems
-        .setups
-        .iter()
-        .any(|setup| !setup.positions && systems.styles[setup.style].asks() & FALLS_BACK != 0);
-    // The boxes of glyphs, for a font that leaves placing marks to the shaper in some script.
+    // Text whose marks are placed by boxes needs those of the glyphs it can come to.
     let kerns_across = ir.w(H_FLAGS) & F_KERN != 0 && ir.w(H_FLAGS) & F_KERN_CROSS != 0;
-    let has_boxes = places_marks && !kerns_across;
+    let mut boxed = None;
+    if !kerns_across {
+        boxed = boxed_glyphs(&characters, &systems.stacked(&own), &tables[0]);
+    }
+    // A program for some scripts alone leaves the marks of a font without any where they come.
+    boxed = boxed.filter(|boxed| own.is_all() || boxed.has_marks);
     if ir.section(S_VERTICAL) != 0 {
         let count = [real as u32, ir.glyphs() as u32];
         let em = ir.w(H_UPEM) as i32;
-        metrics::vertical(font, &shapes, em, count, has_boxes, &mut out);
+        metrics::vertical(font, &shapes, em, count, boxed.as_mut(), &mut out);
     } else {
         out.num(0);
     }
-    if has_boxes {
-        metrics::write_boxes(&shapes, ir.glyphs() as u32, &mut out);
-    } else {
-        out.num(0);
+    match &boxed {
+        Some(boxed) => metrics::write_boxes(&shapes, ir.glyphs() as u32, boxed, &mut out),
+        None => out.num(0),
     }
     charmap(&characters, &mut out)?;
     out.num(low.sets.items.len() as u32);
@@ -698,6 +699,74 @@ fn own(ir: Ir, (runs, _): &Characters) -> Own {
         .map(|script| script.0);
     let mapped = runs.iter().flat_map(|[c, n, _]| *c..c + n);
     Own::of(mapped, &listed.collect())
+}
+
+/// Adds the glyphs substitutions make of those there are.
+fn follow(mut found: Set, tables: &BTreeMap<u16, Lookup>) -> Set {
+    let mut pairs: Vec<(Set, Vec<u16>)> = Vec::new();
+    for lookup in tables.values() {
+        let mut one = |from: u16, to: Vec<u16>| pairs.push((Set::of([from]), to));
+        match &lookup.work {
+            Work::Single(map) => map.iter().for_each(|(g, to)| one(*g, vec![*to])),
+            Work::Alternate(map) | Work::Multiple(map) => {
+                map.iter().for_each(|(g, to)| one(*g, to.clone()))
+            }
+            Work::Reverse(rules) => rules
+                .iter()
+                .flat_map(|r| &r.map)
+                .for_each(|(g, to)| one(*g, vec![*to])),
+            Work::Match(rules) => {
+                for rule in rules {
+                    if let Action::Ligate(to) = rule.action {
+                        pairs.push((rule.start.clone(), vec![to]));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    loop {
+        let before = pairs.len();
+        pairs.retain(|(from, to)| {
+            let reached = from.0.iter().zip(&found.0).any(|(a, b)| a & b != 0);
+            if reached {
+                to.iter().for_each(|g| found.insert(*g));
+            }
+            !reached
+        });
+        if pairs.len() == before {
+            return found;
+        }
+    }
+}
+
+/// The glyphs text of some scripts can come to, if there are any.
+fn boxed_glyphs(
+    (runs, sequences): &Characters,
+    text: &Own,
+    tables: &BTreeMap<u16, Lookup>,
+) -> Option<metrics::Boxed> {
+    let unicode = crate::program::unicode::Unicode::new();
+    let mapped = runs
+        .iter()
+        .flat_map(|[c, n, g]| (0..*n).map(move |i| (c + i, g + i)));
+    let mapped = mapped.chain(sequences.iter().map(|s| (s.1, s.2)));
+    let mapped: Vec<_> = mapped.filter(|m| text.reaches(&unicode, m.0)).collect();
+    // The first stands for characters the font does not have.
+    let of = |is: &dyn Fn(u32) -> bool| {
+        let glyphs = mapped.iter().filter(|m| is(m.0)).map(|m| m.1 as u16);
+        follow(Set::of(glyphs.chain([0])), tables)
+    };
+    let is_mark = |c: u32| {
+        let props = unicode.props(c);
+        props & CHARACTER_MARK != 0 && props & IGNORABLE == 0
+    };
+    (!mapped.is_empty()).then(|| metrics::Boxed {
+        glyphs: of(&|_| true),
+        marks: of(&|c| unicode.props(c) & CHARACTER_MARK != 0),
+        has_marks: mapped.iter().any(|m| is_mark(m.0)),
+        is_whole: false,
+    })
 }
 
 /// Runs as first character, length and first glyph, then sequences of selector, character and glyph.
@@ -1040,6 +1109,25 @@ fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2], own: &Own) -> Result<Sys
 }
 
 impl Systems {
+    /// What the scripts are written with whose marks are placed by their boxes.
+    fn stacked(&self, own: &Own) -> Own {
+        let stacks = |setup: &usize| {
+            let setup = &self.setups[*setup];
+            !setup.positions && self.styles[setup.style].asks() & FALLS_BACK != 0
+        };
+        let all = self
+            .scripts
+            .iter()
+            .filter(|(_, setups)| setups.iter().flatten().any(stacks));
+        let mut names = all.map(|(script, _)| script.name).peekable();
+        match names.peek() {
+            None => Own::none(),
+            // What scripts are left out is shaped as common characters are.
+            Some(name) if own.is_all() || *name == b"Zyyy" => Own::all(),
+            Some(_) => Own::named(names.copied().collect()),
+        }
+    }
+
     /// Numbers the sets of tests.
     fn intern(&mut self, low: &mut Lowering) {
         let of = |system: &System| {

@@ -1,5 +1,6 @@
 //! A program for a font's own scripts gives what the program for every script gives, for all text
 //! these scripts are written with, and shapes text of others as common characters.
+//! Only the offset of the glyph for missing characters may differ.
 //! `GLYPH_VM_FONTS` names more fonts, with `GLYPH_VM_CASES` and `GLYPH_VM_SEED`. With
 //! `GLYPH_VM_OUTSIDE` text of any kind is compared too and differences are counted.
 
@@ -21,7 +22,15 @@ fn shaped(font: &Program, r: &Request, gap: usize) -> Option<Glyphs> {
     let glyphs = program_shaped(&run).glyphs.into_iter();
     Some(
         glyphs
-            .map(|g| (g.id, g.cluster, g.flags, g.advance, g.offset))
+            // Where a missing mark goes, and that it has no room, is not kept for fonts without marks.
+            .map(|g| {
+                let (advance, offset) = if g.id == 0 {
+                    ((0, 0), (0, 0))
+                } else {
+                    (g.advance, g.offset)
+                };
+                (g.id, g.cluster, g.flags, advance, offset)
+            })
             .collect(),
     )
 }

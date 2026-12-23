@@ -1107,8 +1107,8 @@ impl Program {
     }
 
     pub(super) fn extents(&self, glyph: u16) -> Option<[i32; 4]> {
-        let found = *self.extents.get(glyph as usize)?;
-        (found != NO_BOX).then_some(found)
+        let found = self.extents.get(glyph as usize).copied();
+        found.filter(|found| *found != NO_BOX)
     }
 
     /// How far down a glyph moves the pen, and how far above the baseline it hangs from.
@@ -1183,19 +1183,22 @@ fn mostly_one(r: &mut Reader, count: usize) -> Vec<u32> {
 
 const NO_BOX: [i32; 4] = [i32::MIN; 4];
 
-/// Which glyphs have boxes, then those, side by side.
+/// Which glyphs have boxes and which of these can be marks, then the boxes, side by side.
 #[inline(never)]
 fn extents(r: &mut Reader) -> Vec<[i32; 4]> {
     let n = r.count();
-    let mut boxes = vec![NO_BOX; n];
     let present = r.all(n);
-    let count = present.iter().filter(|p| **p != 0).count();
-    for side in 0..4 {
-        let glyphs = boxes.iter_mut().zip(&present).filter(|b| *b.1 != 0);
-        for ((extents, _), value) in glyphs.zip(r.deltas(count)) {
-            extents[side] = value as i32;
+    let exists = |p: &u32| if *p == 0 { NO_BOX } else { [0; 4] };
+    let mut boxes: Vec<_> = present.iter().map(exists).collect();
+    // Top and bottom, then the sides of those that may be marks.
+    for (side, least) in [(1, 1), (3, 1), (0, 2), (2, 2)] {
+        let glyphs = boxes.iter_mut().zip(&present);
+        for (extents, _) in glyphs.filter(|b| *b.1 >= least) {
+            extents[side] = r.signed();
         }
     }
+    let there = boxes.iter_mut().zip(&present).filter(|b| *b.1 != 0);
+    there.for_each(|(extents, _)| extents[3] = extents[3].wrapping_sub(extents[1]));
     boxes
 }
 
