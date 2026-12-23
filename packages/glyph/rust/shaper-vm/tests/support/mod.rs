@@ -903,13 +903,19 @@ pub const PROGRAM_OPTIONS: vm::compiler::Options = vm::compiler::Options {
     extents: true,
     vertical: true,
     variations: false,
+    every_script: true,
 };
 
 /// Lowers a font to a shaping program. The reference here is built without Apple's tables, so fonts
 /// that `program::compile` refuses for them are compared all the same.
 pub fn load_program(font: &FontRef) -> Result<vm::program::Program, String> {
+    load_with(font, true)
+}
+
+pub fn load_with(font: &FontRef, every_script: bool) -> Result<vm::program::Program, String> {
     let words = vm::compiler::compile(font, PROGRAM_OPTIONS).map_err(|e| e.to_string())?;
-    let bytes = vm::compiler::program::lower(font, &words).map_err(|e| e.to_string())?;
+    let bytes =
+        vm::compiler::program::lower(font, &words, every_script).map_err(|e| e.to_string())?;
     vm::program::Program::new(&bytes).map_err(|e| e.to_string())
 }
 

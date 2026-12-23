@@ -1,0 +1,133 @@
+//! A program for a font's own scripts gives what the program for every script gives, for all text
+//! these scripts are written with, and shapes text of others as common characters.
+//! `GLYPH_VM_FONTS` names more fonts, with `GLYPH_VM_CASES` and `GLYPH_VM_SEED`. With
+//! `GLYPH_VM_OUTSIDE` text of any kind is compared too and differences are counted.
+
+mod support;
+
+use pmndrs_glyph_shaper_vm::compiler::{compile, program::own::Own, program::scripts_of, Options};
+use pmndrs_glyph_shaper_vm::program::{self, Program};
+use read_fonts::FontRef;
+use std::collections::BTreeMap;
+use support::*;
+
+/// Glyph, cluster, flags, advance and offset.
+type Glyphs = Vec<(u32, u32, u32, (i32, i32), (i32, i32))>;
+
+fn shaped(font: &Program, r: &Request, gap: usize) -> Option<Glyphs> {
+    let mut run = program::Run::default();
+    let plan = program_plan(font, r)?;
+    program::shape(font, &plan, &program_text(r, &ranges(r), gap), &mut run).expect("shapes");
+    let glyphs = program_shaped(&run).glyphs.into_iter();
+    Some(
+        glyphs
+            .map(|g| (g.id, g.cluster, g.flags, g.advance, g.offset))
+            .collect(),
+    )
+}
+
+/// Leaves only what text of a script is written with.
+fn restrict(request: &mut Request, script: [u8; 4]) {
+    let text = Own::named([script].into());
+    let mut at = 0;
+    let all: Vec<_> = char::decode_utf16(request.text.iter().copied()).collect();
+    for c in all {
+        let units = c.as_ref().map_or(1, |c| c.len_utf16());
+        if c.is_ok_and(|c| !text.writes(c as u32)) {
+            request.text[at..at + units].fill(b' ' as u16);
+        }
+        at += units;
+    }
+}
+
+#[test]
+fn own_scripts_are_whole() {
+    let root = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../benches/fixtures/fonts/"
+    );
+    let mut fonts: Vec<String> = [
+        "inter-v4.1/Inter-Regular.ttf",
+        "amiri-1.002/Amiri-Regular.ttf",
+        "noto-sans-devanagari/NotoSansDevanagari.ttf",
+    ]
+    .map(|path| format!("{root}{path}"))
+    .into();
+    let more = std::env::var("GLYPH_VM_FONTS").unwrap_or_default();
+    fonts.extend(more.split(':').filter(|p| !p.is_empty()).map(String::from));
+    let mut different = 0;
+    let (mut fonts_left_out, mut left_out) = (Vec::new(), BTreeMap::<String, usize>::new());
+    for path in fonts {
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let font = FontRef::from_index(&data, 0).unwrap();
+        let [own, whole] = match [false, true].map(|every| load_with(&font, every)) {
+            [Ok(own), Ok(whole)] => [own, whole],
+            [own, whole] => {
+                let [own, whole] = [own, whole].map(|p| p.err());
+                assert_eq!(own, whole, "{path}");
+                fonts_left_out.push(format!("{path}: {}", own.unwrap()));
+                continue;
+            }
+        };
+        let options = Options {
+            extents: true,
+            ..Default::default()
+        };
+        let scripts = scripts_of(&compile(&font, options).unwrap()).unwrap();
+        let mut inventory = Inventory::new(&font).with_absent();
+        inventory.vertical = true;
+        let mut rng = Rng(number("GLYPH_VM_SEED", 1));
+        let (mut compared, mut others) = (0, 0);
+        let (mut outside, mut examples) = (BTreeMap::new(), Vec::new());
+        for _ in 0..number("GLYPH_VM_CASES", 3_000) {
+            let mut request = inventory.request(&mut rng);
+            let gap = rng.below(request.text.len() + 1);
+            if !scripts.has(&request.script) {
+                // Another script is common characters.
+                let mut common = request.clone();
+                common.script = *b"Zyyy";
+                others += 1;
+                assert_eq!(
+                    shaped(&own, &request, gap),
+                    shaped(&own, &common, gap),
+                    "{path}"
+                );
+                continue;
+            }
+            let Some(wanted) = shaped(&whole, &request, gap) else {
+                assert_eq!(shaped(&own, &request, gap), None, "{path}: {request:?}");
+                *left_out.entry(refusal(&font, &request)).or_default() += 1;
+                continue;
+            };
+            if std::env::var_os("GLYPH_VM_OUTSIDE").is_some()
+                && shaped(&own, &request, gap).as_ref() != Some(&wanted)
+            {
+                *outside
+                    .entry(String::from_utf8_lossy(&request.script).into_owned())
+                    .or_insert(0) += 1;
+                if examples.len() < 3 {
+                    examples.push(String::from_utf16_lossy(&request.text));
+                }
+            }
+            let script = request.script;
+            restrict(&mut request, script);
+            compared += 1;
+            if shaped(&own, &request, gap) != shaped(&whole, &request, gap) {
+                different += 1;
+                if different < 5 {
+                    println!("{path}: {request:?}");
+                    println!(
+                        "{:?}\n{:?}",
+                        shaped(&own, &request, gap),
+                        shaped(&whole, &request, gap)
+                    );
+                }
+            }
+        }
+        println!("{path}: {compared} compared, {others} of other scripts; outside {outside:?} {examples:?}");
+    }
+    println!("left out: {left_out:?}, fonts {fonts_left_out:?}");
+    assert_eq!(different, 0);
+    let unexpected = |f: &&String| !may_refuse(f.split_once(": ").unwrap().1);
+    assert_eq!(fonts_left_out.iter().find(unexpected), None);
+}

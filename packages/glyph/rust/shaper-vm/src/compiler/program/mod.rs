@@ -7,6 +7,7 @@ mod ir;
 mod kern;
 mod library;
 mod metrics;
+pub mod own;
 mod pictures;
 mod scripts;
 mod steps;
@@ -15,6 +16,7 @@ use super::{refuse, Result};
 use crate::format::*;
 use crate::program::wire::*;
 use ir::*;
+use own::Own;
 use read_fonts::types::Tag;
 use read_fonts::FontRef;
 use scripts::{Script, Style};
@@ -181,11 +183,12 @@ pub fn compile(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
             return refuse("a font shaped by Apple Advanced Typography tables");
         }
     }
-    lower(font, &super::compile(font, options)?)
+    lower(font, &super::compile(font, options)?, options.every_script)
 }
 
-/// Lowers a font from the front end's words, which say nothing of Apple's tables.
-pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
+/// Lowers a font from the front end's words, which say nothing of Apple's tables. See
+/// `Options::every_script`.
+pub fn lower(font: &FontRef, words: &[u16], every_script: bool) -> Result<Vec<u8>> {
     // Fonts may write glyphs they do not have. Rules go on with these as with others.
     let real = Ir(words).glyphs();
     let top = last_glyph(Ir(words))?;
@@ -198,7 +201,13 @@ pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
     let props = ir.props();
     let glyphs = ir.glyphs();
     let tables = [ir.lookups(S_GSUB)?, ir.lookups(S_GPOS)?];
-    let mut systems = systems(ir, &tables)?;
+    let characters = characters(ir)?;
+    let own = if every_script {
+        Own::all()
+    } else {
+        own(ir, &characters)
+    };
+    let mut systems = systems(ir, &tables, &own)?;
     let mut low = Lowering {
         kinds: if ir.w(H_FLAGS) & F_GLYPH_CLASSES != 0 {
             1
@@ -468,7 +477,7 @@ pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
     } else {
         out.num(0);
     }
-    charmap(ir, &mut out)?;
+    charmap(&characters, &mut out)?;
     out.num(low.sets.items.len() as u32);
     for set in &low.sets.items {
         let set = listed(set);
@@ -530,7 +539,7 @@ pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
         }
     }
     out.num(kern_table);
-    systems.write(&mut out, &low.numbers);
+    systems.write(&mut out, &low.numbers, &own);
     Ok(out.0)
 }
 
@@ -676,6 +685,21 @@ fn advances(ir: Ir, real: usize, out: &mut Out) {
     out.deltas((0..glyphs).map(advance));
 }
 
+/// The scripts a font is for, from the front end's words.
+pub fn scripts_of(words: &[u16]) -> Result<Own> {
+    Ok(own(Ir(words), &characters(Ir(words))?))
+}
+
+fn own(ir: Ir, (runs, _): &Characters) -> Own {
+    let lists = [S_GSUB, S_GPOS].map(|s| ir.section(s));
+    let lists = lists.into_iter().filter(|s| *s != 0);
+    let listed = lists
+        .flat_map(|s| ir.tagged(ir.d(s)))
+        .map(|script| script.0);
+    let mapped = runs.iter().flat_map(|[c, n, _]| *c..c + n);
+    Own::of(mapped, &listed.collect())
+}
+
 /// Runs as first character, length and first glyph, then sequences of selector, character and glyph.
 type Characters = (Vec<[u32; 3]>, Vec<(u32, u32, u32)>);
 
@@ -715,23 +739,22 @@ fn characters(ir: Ir) -> Result<Characters> {
 }
 
 /// Characters as runs of consecutive glyphs, then variation sequences.
-fn charmap(ir: Ir, out: &mut Out) -> Result<()> {
-    let (runs, sequences) = characters(ir)?;
+fn charmap((runs, sequences): &Characters, out: &mut Out) -> Result<()> {
     out.num(runs.len() as u32);
     let mut end = 0;
-    for [first, n, _] in &runs {
+    for [first, n, _] in runs {
         out.num(first - end);
         end = first + n;
     }
     out.all(runs.iter().map(|r| r[1] - 1));
     let mut end = 0;
-    for [_, n, start] in &runs {
+    for [_, n, start] in runs {
         out.signed(*start as i32 - end);
         end = (start + n) as i32;
     }
     out.num(sequences.len() as u32);
     for (selector, c, g) in sequences {
-        out.all([selector, c, g]);
+        out.all([*selector, *c, *g]);
     }
     Ok(())
 }
@@ -944,7 +967,7 @@ impl Lists<'_> {
     }
 }
 
-fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2]) -> Result<Systems> {
+fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2], own: &Own) -> Result<Systems> {
     let sections = [S_GSUB, S_GPOS].map(|s| ir.section(s));
     let lists = sections.map(|s| match s {
         0 => Default::default(),
@@ -958,7 +981,11 @@ fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2]) -> Result<Systems> {
     if names.contains(&tag(b"trak")) {
         return refuse("a tracking feature");
     }
-    names.extend(scripts::all().flat_map(|script| script.style(None, false).known()));
+    names.extend(
+        scripts::all()
+            .filter(|script| own.has(script.name))
+            .flat_map(|script| script.style(None, false).known()),
+    );
     let mut lists = Lists {
         ir,
         tables,
@@ -972,7 +999,9 @@ fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2]) -> Result<Systems> {
     let mut styles = Pool::new();
     let mut scripts = Vec::new();
     // Scripts that are shaped as common characters are not listed.
-    let mut all: Vec<_> = scripts::all().collect();
+    let mut all: Vec<_> = scripts::all()
+        .filter(|script| own.has(script.name))
+        .collect();
     all.sort_by_key(|script| script.name != b"Zyyy");
     for script in all {
         let is_first = scripts.is_empty();
@@ -1023,7 +1052,7 @@ impl Systems {
         self.sets = self.systems.iter().map(of).collect();
     }
 
-    fn write(&self, out: &mut Out, numbers: &[HashMap<u16, u32>; 2]) {
+    fn write(&self, out: &mut Out, numbers: &[HashMap<u16, u32>; 2], own: &Own) {
         let linked = library::Linked::new(&self.styles);
         out.num(self.features.len() as u32);
         out.all(self.features.iter().copied());
@@ -1080,6 +1109,6 @@ impl Systems {
             out.all(parameters);
             out.all(setups.map(|setup| setup.map_or(0, |at| at as u32 + 1)));
         }
-        linked.write(out, &self.styles);
+        linked.write(out, &self.styles, own);
     }
 }
