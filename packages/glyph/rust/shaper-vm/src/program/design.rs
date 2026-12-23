@@ -107,6 +107,33 @@ pub(crate) fn round(value: f32) -> i32 {
     below(value as f64 + 0.5)
 }
 
+/// What a number of a lane is where the font is: `from` is that at the default position, `to` what
+/// is there so far, and `by` the cell that moves it.
+fn moved(way: u32, lane: usize, from: i32, to: i32, by: f32) -> i32 {
+    let new = match way {
+        ANEW => round(by),
+        // Lengths have no sign and take one bit more, which HarfBuzz keeps.
+        ADDED if lane <= HEIGHTS => {
+            return (from as f32 + floor(by as f64 + 0.5) as f32) as u32 as i32;
+        }
+        // Boxes are in single precision from then on.
+        ADDED if lane == BOXES => from.saturating_add(round(by)) as f32 as i32,
+        ADDED => from.saturating_add(round(by)),
+        ROUNDED_TOGETHER => round(from as f32 + by),
+        FRACTION => (f32::from_bits(from as u32) + by).to_bits() as i32,
+        ANEW_BELOW => below(by as f64),
+        ANEW_ABOVE => above(by),
+        ANEW_LEAST => below(by as f64).min(to),
+        _ => above(by).max(to),
+    };
+    // Nothing advances backwards, and fonts that would have it so stand still.
+    if lane <= HEIGHTS {
+        new.max(0)
+    } else {
+        new
+    }
+}
+
 /// Sine and cosine of up to a few turns, to far more than single precision.
 pub(crate) fn sin_cos(angle: f32) -> (f64, f64) {
     use core::f64::consts::FRAC_PI_2;
@@ -384,28 +411,12 @@ impl Program {
                 for (number, cell) in numbers.into_iter().zip(r.deltas(n)) {
                     let (from, to) = (*from.get(number as usize)?, to.get_mut(number as usize)?);
                     let by = *cells.get(cell as usize)? as f32;
-                    *to = match way {
-                        // Nothing varies here, not even by a region that is everywhere.
-                        _ if is_origin => from,
-                        ANEW => round(by),
-                        // Lengths have no sign and take one bit more, which HarfBuzz keeps.
-                        ADDED if lane <= HEIGHTS => {
-                            (from as f32 + floor(by as f64 + 0.5) as f32) as u32 as i32
-                        }
-                        // Boxes are in single precision from then on.
-                        ADDED if lane == BOXES => from.saturating_add(round(by)) as f32 as i32,
-                        ADDED => from.saturating_add(round(by)),
-                        ROUNDED_TOGETHER => round(from as f32 + by),
-                        FRACTION => (f32::from_bits(from as u32) + by).to_bits() as i32,
-                        ANEW_BELOW => below(by as f64),
-                        ANEW_ABOVE => above(by),
-                        ANEW_LEAST => below(by as f64).min(*to),
-                        _ => above(by).max(*to),
+                    // Nothing varies here, not even by a region that is everywhere.
+                    *to = if is_origin {
+                        from
+                    } else {
+                        moved(way, lane, from, *to, by)
                     };
-                    // Nothing advances backwards, and fonts that would have it so stand still.
-                    if lane <= HEIGHTS && way != ADDED {
-                        *to = (*to).max(0);
-                    }
                 }
             }
             if r.short || !r.bytes.is_empty() {
