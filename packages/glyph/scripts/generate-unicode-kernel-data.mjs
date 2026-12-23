@@ -67,7 +67,10 @@ const INERT_GRAPHEME = new Set(['Other', 'Control', 'LF', 'LV', 'LVT']);
 const codePoints = (path) => require(`@unicode/unicode-17.0.0/${path}/code-points.js`);
 const initial = new Set(codePoints('General_Category/Initial_Punctuation'));
 const final = new Set(codePoints('General_Category/Final_Punctuation'));
-const conjunct = new Set(codePoints('Binary_Property/InCB'));
+// The vendored grapheme table also joins the conjuncts of two scripts Unicode leaves apart (see its GLYPH-FORK.md).
+const conjunct = new Set(
+  ['Binary_Property/InCB', 'Script/Gurmukhi', 'Script/Kannada'].flatMap((property) => codePoints(property)),
+);
 const pictographic = new Set(codePoints('Binary_Property/Extended_Pictographic'));
 const unassigned = new Set(codePoints('General_Category/Unassigned'));
 const nameOfClass = Object.fromEntries(Object.entries(names).map(([name, value]) => [value, name]));

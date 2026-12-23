@@ -6,7 +6,7 @@ use std::{env, fs, path::PathBuf};
 
 use pmndrs_glyph_shaper::engine::{
     ParagraphSource,
-    editing::{Editing, GlyphInfo, LayoutSource, TextPosition, TextUnit},
+    editing::{Editing, GlyphInfo, LayoutSource, TextDirection, TextPosition, TextUnit},
     oracle::{
         fonts::{FontLibrary, FontRoot, font_spec},
         matrix::utf16,
@@ -57,6 +57,21 @@ pub fn session_document(library: &FontLibrary, stacks: &[&[&str]], document: &Do
         .step_document(document, &[], Route::FULL)
         .expect("cold layout");
     session
+}
+
+/// The offsets a caret rests at on its way through the text, one grapheme at a time.
+pub fn stops(queries: &Queries<'_>) -> Vec<u32> {
+    let mut stops = vec![0];
+    loop {
+        let from = TextPosition::downstream(stops[stops.len() - 1]);
+        let to = queries
+            .move_position(from, TextDirection::Forward, TextUnit::Grapheme, None)
+            .expect("move");
+        if to.position.offset == from.offset {
+            return stops;
+        }
+        stops.push(to.position.offset);
+    }
 }
 
 /// Fills the word and sentence lanes of every paragraph the session holds.
