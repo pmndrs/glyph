@@ -3,9 +3,8 @@
 
 use super::scripts;
 use super::tag;
-use crate::program::unicode::Unicode;
-use crate::vm::unicode::{CharExt, GeneralCategory};
-use std::collections::BTreeSet;
+use crate::vm::unicode::{decompose, CharExt, GeneralCategory};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The scripts of characters, from Unicode 18 as HarfBuzz 15.2.0 has it: how many names there are
 /// and those, then runs as the distance from the last one, the length but one and the name's
@@ -84,8 +83,8 @@ pub struct Own {
     names: Option<BTreeSet<[u8; 4]>>,
     /// Runs of the scripts' own characters, common ones and those they borrow.
     characters: Vec<(u32, u32)>,
-    /// Characters the font has, none for all there are.
-    mapped: Option<BTreeSet<u32>>,
+    /// Characters the font has and their glyphs, none for all there are.
+    mapped: Option<BTreeMap<u32, u32>>,
 }
 
 /// Spaces, hyphens and a circle that others stand in for.
@@ -140,14 +139,14 @@ impl Own {
     }
 
     /// The scripts whose characters a font has, and those it lists under a tag.
-    pub fn of(mapped: impl Iterator<Item = u32>, listed: &BTreeSet<u32>) -> Self {
+    pub fn of(mapped: impl Iterator<Item = (u32, u32)>, listed: &BTreeSet<u32>) -> Self {
         let runs = runs();
-        let mapped: BTreeSet<u32> = mapped.collect();
+        let mapped: BTreeMap<u32, u32> = mapped.collect();
         let script_of = |c: &u32| {
             let run = runs[..runs.partition_point(|run| run.0 <= *c)].last()?;
             (*c <= run.1).then_some(run.2)
         };
-        let telling = mapped.iter().filter(|c| is_telling(**c));
+        let telling = mapped.keys().filter(|c| is_telling(**c));
         let mut names: BTreeSet<_> = telling.filter_map(script_of).collect();
         for script in scripts::all() {
             if script.tags().iter().any(|t| listed.contains(&tag(t))) {
@@ -161,7 +160,7 @@ impl Own {
         }
         let mut own = Self::named(names);
         // Text of any script can have those of none, which nobody but the font knows.
-        let others = mapped.iter().filter(|c| script_of(c).is_none());
+        let others = mapped.keys().filter(|c| script_of(c).is_none());
         own.characters.extend(others.map(|c| (*c, *c)));
         own.characters.sort();
         own.mapped = Some(mapped);
@@ -169,17 +168,21 @@ impl Own {
     }
 
     /// Whether the font has a character, or parts of it, or it needs no glyph of its own.
-    pub(super) fn shows(&self, unicode: &Unicode, c: u32) -> bool {
-        let Some(mapped) = &self.mapped else {
-            return true;
-        };
+    pub(super) fn shows(&self, c: u32) -> bool {
+        let mapped = self.mapped.as_ref();
         let is_replaced = |run: &(u32, u32)| (run.0..=run.1).contains(&c);
-        mapped.contains(&c)
+        mapped.is_none_or(|mapped| mapped.contains_key(&c))
             || c.is_default_ignorable()
             || REPLACED.iter().any(is_replaced)
-            || unicode.split(c).is_some_and(|(first, second)| {
-                self.shows(unicode, first) && (second == 0 || self.shows(unicode, second))
+            || decompose(c).is_some_and(|(first, second)| {
+                self.shows(first) && (second == 0 || self.shows(second))
             })
+    }
+
+    /// Whether the font has a glyph for one character but not the same for another.
+    pub(super) fn parts(&self, one: u32, other: u32) -> bool {
+        let mapped = self.mapped.as_ref();
+        mapped.is_none_or(|m| m.contains_key(&one) && m.get(&one) != m.get(&other))
     }
 
     /// Text of the scripts with these names alone.
@@ -215,7 +218,7 @@ impl Own {
 
     /// Whether text of its scripts, for this font, has a character.
     pub fn is_for(&self, c: u32) -> bool {
-        self.writes(c) && self.shows(&Unicode::new(), c)
+        self.writes(c) && self.shows(c)
     }
 
     pub fn writes(&self, c: u32) -> bool {
@@ -224,10 +227,10 @@ impl Own {
     }
 
     /// The same, or can come from what it writes when text is composed or taken apart.
-    pub fn reaches(&self, unicode: &Unicode, c: u32) -> bool {
+    pub fn reaches(&self, c: u32) -> bool {
         self.writes(c)
-            || unicode.split(c).is_some_and(|(first, second)| {
-                self.reaches(unicode, first) && (second == 0 || self.writes(second))
+            || decompose(c).is_some_and(|(first, second)| {
+                self.reaches(first) && (second == 0 || self.writes(second))
             })
     }
 }
@@ -238,7 +241,7 @@ mod tests {
 
     #[test]
     fn scripts_have_their_characters() {
-        let deva = Own::of([0x915].into_iter(), &BTreeSet::new());
+        let deva = Own::of([(0x915, 1)].into_iter(), &BTreeSet::new());
         let is_written = |c| deva.writes(c);
         assert!([0x915, 0x964, 0x200D, 0x25CC, 0x301]
             .into_iter()
@@ -249,7 +252,7 @@ mod tests {
         // Tamil borrows signs from the midst of those of Grantha.
         let both = Own::named([*b"Taml", *b"Gran"].into());
         assert!((0x11301..=0x11303).all(|c| both.writes(c)));
-        let hebrew = Own::of([0x5D0, 0x41].into_iter(), &[tag(b"arab")].into());
+        let hebrew = Own::of([(0x5D0, 1), (0x41, 2)].into_iter(), &[tag(b"arab")].into());
         let names: Vec<_> = scripts::all()
             .filter(|s| hebrew.has(&s.name))
             .map(|s| s.name)

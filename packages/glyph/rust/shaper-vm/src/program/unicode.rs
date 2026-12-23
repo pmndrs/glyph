@@ -1,7 +1,7 @@
 //! The Unicode properties shaping reads, unpacked from `unicode.bin`.
 //!
-//! The file holds one column after another of LEB128 numbers, ascending values as gaps, so that
-//! the module compresses well. `tests::file_is_current` writes and checks it.
+//! The file holds one column after another of LEB128 numbers, ascending values as gaps, but not the
+//! ideographs that are in Unicode twice, as fonts bring them. `tests::file_is_current` checks it.
 
 use super::load::{Reader, Runs};
 use super::record::*;
@@ -10,20 +10,16 @@ use alloc::vec::Vec;
 
 static PACKED: &[u8] = include_bytes!("unicode.bin");
 
+/// From here on characters that stand for one other are ideographs.
+pub(crate) const DOUBLES: u32 = 0xF900;
 const HANGUL: u32 = 0xAC00;
 const LEAD: u32 = 0x1100;
 const VOWEL: u32 = 0x1161;
 const TAIL: u32 = 0x11A7;
 
-struct Pair {
-    whole: u32,
-    first: u32,
-    /// Zero when the character stands for one other.
-    second: u32,
-}
-
+/// What programs know of characters. They can share it.
 #[derive(Default)]
-pub(crate) struct Unicode {
+pub struct Unicode {
     /// Marks with their reordering class doubled, and one more where they take no space.
     marks: Runs,
     digits: Runs,
@@ -33,13 +29,14 @@ pub(crate) struct Unicode {
     /// Letters, by which a line of digits is told from one of words.
     letters: Runs,
     mirrors: Vec<(u32, u32)>,
-    pairs: Vec<Pair>,
+    /// Characters with their halves, the second zero when they stand for one other.
+    pairs: Vec<[u32; 3]>,
     /// Open addressing from the two halves to a pair's index plus one.
     composed: Vec<u16>,
 }
 
-fn slot(first: u32, second: u32, slots: usize) -> usize {
-    (first.wrapping_mul(0x9E37_79B1) ^ second.wrapping_mul(0x85EB_CA77)) as usize >> 7 & (slots - 1)
+fn slot(first: u32, second: u32) -> usize {
+    (first.wrapping_mul(0x9E37_79B1) ^ second.wrapping_mul(0x85EB_CA77)) as usize >> 7 & 4095
 }
 
 impl Unicode {
@@ -47,31 +44,25 @@ impl Unicode {
         let r = &mut Reader::new(PACKED);
         let [marks, digits, pictographs, joining, letters] = [0; 5].map(|_| r.runs());
         let n = r.count();
-        let mut mirrors: Vec<_> = r.ascending(n).into_iter().map(|c| (c, 0)).collect();
-        for (c, other) in &mut mirrors {
-            *other = c.wrapping_add_signed(r.signed());
-        }
+        let mirrored = r.ascending(n).into_iter();
+        let mirrors = mirrored.map(|c| (c, c.wrapping_add_signed(r.signed())));
+        let mirrors = mirrors.collect();
         let n = r.count();
         let (wholes, firsts, seconds) = (r.ascending(n), r.deltas(n), r.all(n));
         let pairs = wholes.into_iter().zip(firsts).zip(seconds);
-        let mut pairs: Vec<_> = pairs
-            .map(|((whole, first), second)| Pair {
-                whole,
-                first,
-                second,
-            })
-            .collect();
+        let pairs = pairs.map(|((whole, first), second)| [whole, first, second]);
+        let mut pairs: Vec<_> = pairs.collect();
         let mut composed = alloc::vec![0; 4096];
-        for (i, pair) in pairs.iter_mut().enumerate() {
+        for (i, [_, first, second]) in pairs.iter_mut().enumerate() {
             // The low bit tells whether the halves compose again.
-            if pair.second & 1 != 0 {
-                let mut at = slot(pair.first, pair.second >> 1, composed.len());
+            if *second & 1 != 0 {
+                let mut at = slot(*first, *second >> 1);
                 while composed[at] != 0 {
                     at = (at + 1) & 4095;
                 }
                 composed[at] = i as u16 + 1;
             }
-            pair.second >>= 1;
+            *second >>= 1;
         }
         Self {
             marks,
@@ -148,8 +139,8 @@ impl Unicode {
                 tail => (c - tail, TAIL + tail),
             });
         }
-        let i = self.pairs.binary_search_by_key(&c, |p| p.whole).ok()?;
-        Some((self.pairs[i].first, self.pairs[i].second))
+        let i = self.pairs.binary_search_by_key(&c, |p| p[0]).ok()?;
+        Some((self.pairs[i][1], self.pairs[i][2]))
     }
 
     pub fn join(&self, first: u32, second: u32) -> Option<u32> {
@@ -161,11 +152,11 @@ impl Unicode {
         if syllable < 11172 && syllable % 28 == 0 && tail < 28 {
             return Some(first + tail);
         }
-        let mut at = slot(first, second, self.composed.len());
-        while let Some(i) = self.composed[at].checked_sub(1) {
-            let pair = &self.pairs[i as usize];
-            if (pair.first, pair.second) == (first, second) {
-                return Some(pair.whole);
+        let mut at = slot(first, second);
+        while let Some(i) = self.composed.get(at)?.checked_sub(1) {
+            let [whole, halves @ ..] = self.pairs[i as usize];
+            if halves == [first, second] {
+                return Some(whole);
             }
             at = (at + 1) & 4095;
         }
@@ -411,6 +402,7 @@ mod tests {
         let pairs: Vec<_> = (0..=0x10FFFF)
             .filter(|c| !(0xAC00..0xD7A4).contains(c))
             .filter_map(|c| Some((c, reference::decompose(c)?)))
+            .filter(|(c, (_, second))| *c < DOUBLES || *second != 0)
             .collect();
         varint(&mut out, pairs.len() as u32);
         last = 0;
@@ -464,7 +456,8 @@ mod tests {
             assert_eq!(unicode.is_letter(c), is_letter(c), "{c:x}");
             assert_eq!(upright(c), c.vertical());
             assert_eq!(is_selector(c), c.is_variation_selector());
-            assert_eq!(unicode.split(c), reference::decompose(c), "{c:x}");
+            let halves = reference::decompose(c).filter(|(_, b)| c < DOUBLES || *b != 0);
+            assert_eq!(unicode.split(c), halves, "{c:x}");
             if let Some((a, b)) = reference::decompose(c) {
                 assert_eq!(unicode.join(a, b), reference::compose(a, b), "{a:x} {b:x}");
             }
