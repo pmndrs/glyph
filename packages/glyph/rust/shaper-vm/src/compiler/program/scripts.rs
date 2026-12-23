@@ -29,16 +29,14 @@ pub struct Style {
     pub way: u32,
 }
 
-/// One script of the library.
+/// One script.
 pub struct Script {
     pub name: &'static [u8; 4],
     kind: Kind,
     way: u32,
 }
 
-/// Scripts by their kind and way. A program has all of them whatever characters its font has: text
-/// the font has no glyphs for comes out as missing glyphs, which hosts look for to try another
-/// font.
+/// Scripts by their kind and way.
 #[rustfmt::skip]
 const SCRIPTS: &[(Kind, u32, &[u8])] = &[
     (Kind::Plain, FORWARD, b"LatnGrekCyrlZyyyZinhZzzzAghbArmnBamuBassBopoBraiCansCariCherCoptDsrt\
@@ -67,7 +65,7 @@ KraiOnaoSunuTodrTutgBerfTayoTols"),
 /// Scripts of the last kind whose letters join.
 const JOINED: &[u8] = b"AdlmChrsRohgMandManiMongNkooOugrPhagPhlpSogd";
 
-/// All scripts, in the order fonts list their setups in.
+/// All scripts there are.
 pub fn all() -> impl Iterator<Item = Script> {
     SCRIPTS.iter().flat_map(|(kind, way, names)| {
         let names = names.chunks_exact(4).map(|name| name.try_into().unwrap());
@@ -192,28 +190,6 @@ impl Script {
             way: self.way,
         }
     }
-}
-
-/// Every style some font can ask for, in the library's order.
-pub fn styles() -> Vec<Style> {
-    let mut styles = Vec::new();
-    for script in all() {
-        let general = [*b"DFLT", *b"latn"];
-        let listed = script
-            .tags()
-            .into_iter()
-            .chain(general)
-            .map(|t| Some(tag(&t)));
-        for listed in listed.chain([None]) {
-            for vertical in [false, true] {
-                let style = script.style(listed, vertical);
-                if !styles.contains(&style) {
-                    styles.push(style);
-                }
-            }
-        }
-    }
-    styles
 }
 
 const DEFAULTS: &[(&[u8; 4], u32)] = &[
@@ -374,7 +350,6 @@ fn items(kind: Kind) -> Vec<Item> {
 /// Features a style turns on or off whatever is asked for.
 fn fixed(kind: Kind) -> &'static [(&'static [u8; 4], u32)] {
     match kind {
-        Kind::Hangul => &[(b"calt", NEVER)],
         Kind::Indic => &[(b"liga", NEVER)],
         Kind::Khmer => &[(b"liga", NEVER), (b"clig", FORCED)],
         _ => &[],
@@ -441,7 +416,7 @@ impl Style {
 
     /// Whether the machine can do all it asks for.
     pub fn is_finished(self) -> bool {
-        matches!(self.kind, Kind::Plain | Kind::Arabic | Kind::Syriac)
+        !matches!(self.kind, Kind::Khmer | Kind::Myanmar | Kind::Zawgyi)
     }
 
     /// What it says of each feature it names.

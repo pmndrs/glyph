@@ -67,11 +67,17 @@ fn join_syllables() {
     start = 0
     while start < count {
         end = first(start, count, syllable != g[start].syllable)
-        if g[start].type in {7, 9} {
+        # Circles and the like take marks without being letters.
+        base = start
+        if g[base].category in {U_R, U_CS} { base += 1 }
+        if g[start].type in {6, 7, 9} || base < end && g[base].category == U_GB {
+            if can_join { unsafe_to_concat(before, end) }
             can_join = 0
         } else {
             form = isolated
+            unsafe_to_concat(before, end)
             if can_join {
+                unsafe_to_break(before, end)
                 form = initial
                 if joined { form = medial }
                 for i in before..start { g[i].mask = without(g[i].mask, all) | form }
@@ -79,6 +85,8 @@ fn join_syllables() {
             }
             joined = can_join
             can_join = 1
+            i = first(start, end, category == U_ZWNJ)
+            if i < end { can_join = 0 }
             for i in start..end { g[i].mask = without(g[i].mask, all) | form }
         }
         before = start
@@ -120,11 +128,11 @@ step universal_prebase {
 }
 
 step universal_arrange {
-    insert_circles(U_BROKEN, U_R, U_B, 0)
+    insert_circles(U_BROKEN, U_R, U_B, 0, 0)
     start = 0
     while start < count {
         end = first(start, count, syllable != g[start].syllable)
-        if g[start].type in {1, 2, 3, U_BROKEN} { arrange_universal(start, end) }
+        if g[start].type in {1, 2, 3, 6, U_BROKEN} { arrange_universal(start, end) }
         start = end
     }
 }

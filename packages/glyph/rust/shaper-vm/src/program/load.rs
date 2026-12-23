@@ -1,7 +1,8 @@
 //! Unpacks a program into the tables the machine indexes.
 
-use super::design::{lane, Design, Numbers, Value, NO_BOX};
-use super::script::{self, Automaton};
+use super::automaton::Automaton;
+use super::design::{Design, Line, Numbers, Value, NO_BOX};
+use super::script;
 use super::unicode::Unicode;
 use super::wire::*;
 use super::Error;
@@ -75,6 +76,10 @@ impl Reader<'_> {
     }
     pub fn deltas(&mut self, n: usize) -> Vec<u32> {
         self.read(n, Shape::Deltas)
+    }
+    /// The same for numbers with a sign.
+    pub fn lane(&mut self, n: usize) -> Vec<i32> {
+        self.deltas(n).into_iter().map(|v| v as i32).collect()
     }
     /// Fractions: a mark, and then whole numbers, or the bits of those that are not all whole.
     pub fn fractions(&mut self, n: usize) -> Option<Vec<f32>> {
@@ -316,8 +321,8 @@ pub struct Shared {
 }
 
 impl Program {
-    /// Unpacks a compiled font, with the library it was compiled for.
-    pub fn new(library: &[u8], bytes: &[u8]) -> Result<Self, Error> {
+    /// Unpacks a compiled font.
+    pub fn new(bytes: &[u8]) -> Result<Self, Error> {
         let r = &mut Reader {
             bytes,
             short: false,
@@ -325,15 +330,7 @@ impl Program {
         if r.num() != VERSION {
             return Err(Error::Version);
         }
-        if r.num() != fingerprint(library) {
-            return Err(Error::Library);
-        }
         let mut shared = Shared::font(r).ok_or(Error::Malformed)?;
-        let r = &mut Reader {
-            bytes: library,
-            short: false,
-        };
-        shared.library(r).ok_or(Error::Malformed)?;
         let numbers = if shared.design.is_fixed() {
             core::mem::take(&mut shared.numbers)
         } else {
@@ -379,17 +376,21 @@ impl Program {
         }
     }
 
+    /// One more than the last glyph shaping can give: most often how many the font has, but some
+    /// fonts have rules that write glyphs beyond those.
     pub fn glyph_count(&self) -> usize {
         self.glyphs.len()
     }
 
-    /// Advance, height, and how far the vertical origin is above the line. The last two are zero
-    /// for a font compiled without them.
-    pub fn metrics(&self, glyph: u16) -> Option<[i32; 3]> {
+    /// How far along the line a glyph moves the pen.
+    pub fn advance(&self, glyph: u16) -> Option<i32> {
+        self.advances.get(glyph as usize).copied()
+    }
+
+    /// How far down a glyph moves the pen, and how far above the baseline it hangs from.
+    pub fn vertical_metrics(&self, glyph: u16) -> Option<[i32; 2]> {
         let glyph = glyph as usize;
-        let down = |lane: &[i32]| lane.get(glyph).copied().unwrap_or(0);
-        let advance = *self.advances.get(glyph)?;
-        Some([advance, down(&self.heights), down(&self.origins)])
+        Some([*self.heights.get(glyph)?, *self.origins.get(glyph)?])
     }
 
     /// Where the font puts carets inside a ligature, ascending from its origin and signed. Empty
@@ -415,7 +416,7 @@ impl Program {
 
     /// Left, top, width and height of a glyph, the height being negative, where it is known: see
     /// `Numbers::boxes`.
-    pub fn bounds(&self, glyph: u16) -> Option<[i32; 4]> {
+    pub fn extents(&self, glyph: u16) -> Option<[i32; 4]> {
         self.boxes
             .get(glyph as usize)
             .copied()
@@ -432,17 +433,23 @@ impl Shared {
         let [units_per_em, height_fallbacks] = [0; 2].map(|_| r.num());
         let n = r.count();
         let caret_glyphs: Vec<_> = r.ascending(n).into_iter().zip(r.ascending(n)).collect();
-        let carets = caret_glyphs.last().map_or(0, |last| last.1 as usize);
-        let down = if r.num() != 0 { count } else { 0 };
-        // The first point stands for none.
-        let mut numbers = Numbers {
+        let facts = r.lane(5);
+        let carets = r.lane(caret_glyphs.last().map_or(0, |last| last.1 as usize));
+        let advances = r.lane(count);
+        let upright = Upright::read(r, count);
+        let boxes = extents(r);
+        let mut line = Line::default();
+        let [heights, origins] = upright.map_or_else(Default::default, |upright| {
+            line = upright.line();
+            upright.place(count, &boxes)
+        });
+        let numbers = Numbers {
+            lanes: [advances, heights, origins, facts, carets],
+            values: Vec::new(),
+            // The first stands for none.
             points: vec![[0.0; 2]],
-            ..Numbers::default()
+            boxes,
         };
-        for (to, n) in numbers.lanes.iter_mut().zip([count, down, down, 5, carets]) {
-            *to = lane(r.deltas(n));
-        }
-        numbers.boxes = extents(r);
         let mut program = Self {
             unicode: Unicode::new(),
             units_per_em: units_per_em as u16,
@@ -538,6 +545,7 @@ impl Shared {
             .collect();
         program.kern_table = r.num();
         program.languages(r);
+        program.behaviour(r)?;
         let systems = program.systems.len();
         let mut others = program.systems.iter().flat_map(|system| &system.others);
         if others.any(|other| *other as usize >= systems) {
@@ -552,7 +560,7 @@ impl Shared {
         if whens.any(|when| *when as usize > last) {
             return None;
         }
-        program.design = Design::read(r, &program.numbers)?;
+        program.design = Design::read(r, line, &program.numbers)?;
         program.settle_characters();
         (!r.short && r.bytes.is_empty()).then_some(program)
     }
@@ -690,8 +698,13 @@ impl Shared {
                     self.starts.resize(op.starts + self.glyphs.len(), 0);
                     let n = r.count();
                     let firsts = r.ascending(n);
+                    let starts = &mut self.starts[op.starts..];
                     for (first, entry) in firsts.into_iter().zip(r.deltas(n)) {
-                        self.starts[op.starts + first as usize] = entry as u16 + 1;
+                        let Some(start) = starts.get_mut(first as usize) else {
+                            r.short = true;
+                            break;
+                        };
+                        *start = entry as u16 + 1;
                     }
                 }
                 MATCH => {
@@ -892,27 +905,22 @@ impl Shared {
             });
         }
         for _ in 0..r.count() {
+            let name = r.num();
+            let parameters = [0; PARAMETERS].map(|_| r.num() as i32);
             let setups = [0; 2].map(|_| r.num() as usize);
-            self.scripts.push((0, [0; PARAMETERS], setups));
+            self.scripts.push((name, parameters, setups));
         }
     }
 
-    /// Reads what fonts share: characters' categories, automata, tables and steps, and what the
-    /// scripts ask for.
-    fn library(&mut self, r: &mut Reader) -> Option<()> {
+    /// Reads what its scripts need: categories of characters, automata, tables and steps, and what
+    /// each style of shaping asks for.
+    fn behaviour(&mut self, r: &mut Reader) -> Option<()> {
         for _ in 0..r.count() {
             let other = r.num();
             self.categories.push((r.runs(), other));
         }
         for _ in 0..r.count() {
-            let n = r.count();
-            let classes = r.all(n).into_iter().map(|c| c as u8).collect();
-            let [columns, n] = [0; 2].map(|_| r.count());
-            self.automata.push(Automaton {
-                classes,
-                columns,
-                entries: r.all(n),
-            });
+            self.automata.push(Automaton::read(r)?);
         }
         for _ in 0..r.count() {
             let n = r.count();
@@ -952,12 +960,7 @@ impl Shared {
                 features: self.features.iter().map(of).collect(),
             });
         }
-        // The font lists its setups in the order the library does the scripts.
-        for script in &mut self.scripts {
-            script.0 = r.num();
-            script.1 = [0; PARAMETERS].map(|_| r.num() as i32);
-        }
-        (!r.short && r.bytes.is_empty()).then_some(())
+        Some(())
     }
 
     /// Checks the instructions of a step, and has them name features by their places in the font.
@@ -1047,10 +1050,75 @@ impl Shared {
     }
 }
 
-/// What tells one library from another.
-pub fn fingerprint(library: &[u8]) -> u32 {
-    let mix = |hash: u32, byte: &u8| (hash ^ *byte as u32).wrapping_mul(0x0100_0193);
-    library.iter().fold(0x811C_9DC5, mix)
+/// What a program says of vertical text.
+struct Upright {
+    /// How far above the baseline the line starts and ends.
+    line: [i32; 2],
+    heights: Option<Vec<i32>>,
+    origins: Option<Vec<i32>>,
+}
+
+impl Upright {
+    #[inline(never)]
+    fn read(r: &mut Reader, count: usize) -> Option<Self> {
+        let says = r.num();
+        if says == 0 {
+            return None;
+        }
+        Some(Self {
+            line: [r.signed(), r.signed()],
+            heights: (says & LISTS_HEIGHTS != 0).then(|| mostly_one(r, count)),
+            origins: (says & LISTS_ORIGINS != 0).then(|| mostly_one(r, count)),
+        })
+    }
+
+    /// What is to be worked out again wherever the font moves to.
+    fn line(&self) -> Line {
+        Line {
+            sides: self.line.map(|side| (side, 0)),
+            gives_heights: self.heights.is_none(),
+            gives_origins: self.origins.is_none(),
+        }
+    }
+
+    /// The height and origin of each glyph.
+    fn place(self, count: usize, extents: &[[i32; 4]]) -> [Vec<i32>; 2] {
+        let line = self.line.map(i32::wrapping_abs);
+        let high = line[0].wrapping_add(line[1]);
+        let center = |g: usize| centered(line, extents.get(g).copied().unwrap_or(NO_BOX));
+        [
+            self.heights.unwrap_or_else(|| vec![high; count]),
+            self.origins
+                .unwrap_or_else(|| (0..count).map(center).collect()),
+        ]
+    }
+}
+
+/// How far above the baseline a glyph hangs from that is in the middle of the line.
+pub(super) fn centered([above, below]: [i32; 2], shape: [i32; 4]) -> i32 {
+    match shape {
+        NO_BOX => above,
+        [_, top, _, height] => {
+            let room = above.wrapping_add(below).wrapping_add(height);
+            top.wrapping_add(room >> 1)
+        }
+    }
+}
+
+/// A column of which most values may be the same.
+#[inline(never)]
+fn mostly_one(r: &mut Reader, count: usize) -> Vec<i32> {
+    let Some(others) = r.count().checked_sub(1) else {
+        return r.lane(count);
+    };
+    let mut column = vec![r.signed(); count];
+    for (glyph, value) in r.ascending(others).into_iter().zip(r.lane(others)) {
+        match column.get_mut(glyph as usize) {
+            Some(place) => *place = value,
+            None => r.short = true,
+        }
+    }
+    column
 }
 
 /// Which glyphs have boxes, then those, side by side.

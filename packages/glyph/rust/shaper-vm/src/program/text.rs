@@ -1,6 +1,5 @@
 //! From characters to the first glyphs: clusters, direction, normalization and feature masks.
 
-use alloc::vec::Vec;
 use super::load::{Program, SPECIAL};
 use super::marks;
 use super::plan::{Direction, Plan};
@@ -9,6 +8,7 @@ use super::script;
 use super::unicode::*;
 use super::wire::*;
 use super::{Error, Text};
+use alloc::vec::Vec;
 
 const SLASH: u32 = 0x2044;
 const JOINER_OF_GRAPHEMES: u32 = 0x034F;
@@ -109,6 +109,11 @@ pub(super) fn load(
             EITHER => backward,
             _ => backward || !is_number(program, run),
         };
+    if across && !backward && style.way != FORWARD && style.way != EITHER && has_digits(run) {
+        // The whole text decided that.
+        run.unsafe_to_concat(0, run.glyphs.len());
+        run.beyond_pairs(0, run.glyphs.len());
+    }
     if run.backward != backward {
         // Text is shaped in the direction of its script, or down, whatever is asked for.
         each_grapheme(run, |run, start, end| {
@@ -201,12 +206,14 @@ fn look_around(text: &Text, run: &mut Run) {
     }
 }
 
+fn has_digits(run: &Run) -> bool {
+    let is_indicator = |c: &u32| (0x1F1E6..=0x1F1FF).contains(c);
+    run.glyphs.iter().any(|g| g.props & DIGIT != 0) || run.lane.iter().any(is_indicator)
+}
+
 /// Whether text of a script that runs right to left is a number or a flag, which do not.
 fn is_number(program: &Program, run: &Run) -> bool {
-    let is_indicator = |c: &u32| (0x1F1E6..=0x1F1FF).contains(c);
-    let is_digit = |g: &Glyph| g.props & DIGIT != 0;
-    (run.glyphs.iter().any(is_digit) || run.lane.iter().any(is_indicator))
-        && !run.lane.iter().any(|c| program.unicode.is_letter(*c))
+    has_digits(run) && !run.lane.iter().any(|c| program.unicode.is_letter(*c))
 }
 
 /// Marks characters that belong with the one before. Marks already are.
@@ -215,19 +222,25 @@ fn find_graphemes(unicode: &Unicode, run: &mut Run) -> bool {
     let mut i = 0;
     while i < run.lane.len() {
         let c = run.lane[i];
+        let next = run.lane.get(i + 1).copied();
         let continues = match c {
             0x1F3FB..=0x1F3FF | 0xFF9E | 0xFF9F | 0xE0020..=0xE007F => true,
             _ if is_indicator(c) => {
-                i > 0 && is_indicator(run.lane[i - 1]) && run.glyphs[i - 1].props & CONTINUES == 0
+                let second = i > 0
+                    && is_indicator(run.lane[i - 1])
+                    && run.glyphs[i - 1].props & CONTINUES == 0;
+                if !second && next.is_some_and(|next| !is_indicator(next)) {
+                    // It would make a flag with another.
+                    run.unsafe_to_concat(i, i + 2);
+                }
+                second
             }
             0x200D => {
-                if run
-                    .lane
-                    .get(i + 1)
-                    .is_some_and(|c| unicode.is_pictograph(*c))
-                {
+                if next.is_some_and(|c| unicode.is_pictograph(c)) {
                     run.glyphs[i].props |= CONTINUES;
                     i += 1;
+                } else if next.is_some() {
+                    run.unsafe_to_concat(i, i + 2);
                 }
                 true
             }
@@ -258,6 +271,8 @@ struct Rewrite<'a> {
     splits: Option<&'a Vec<(u32, u32)>>,
     run: &'a mut Run,
     at: usize,
+    /// Whether some character was split, which may have to be put together again.
+    is_split: bool,
 }
 
 impl Rewrite<'_> {
@@ -319,6 +334,7 @@ impl Rewrite<'_> {
             return self.keep(id);
         }
         if self.split(c, little) {
+            self.is_split = true;
             self.at += 1;
             return;
         }
@@ -402,6 +418,7 @@ fn normalize(program: &Program, plan: &Plan, order: u32, run: &mut Run) -> Resul
         splits: table(style.splits),
         run,
         at: 0,
+        is_split: false,
     };
     let is_mark = |run: &Run, i: usize| run.glyphs[i].props & CHARACTER_MARK != 0;
     let mut has_marks = false;
@@ -416,6 +433,9 @@ fn normalize(program: &Program, plan: &Plan, order: u32, run: &mut Run) -> Resul
         let end = (mark..count)
             .find(|i| !is_mark(text.run, *i))
             .unwrap_or(count);
+        // Marks can belong to another cluster, in text turned around, and what they do to a base
+        // depends on it.
+        text.run.unsafe_to_concat(text.at, end);
         if text.run.lane[text.at..end].iter().any(|c| is_selector(*c)) {
             text.selected(end);
         } else {
@@ -424,6 +444,7 @@ fn normalize(program: &Program, plan: &Plan, order: u32, run: &mut Run) -> Resul
             }
         }
     }
+    let is_split = text.is_split;
     core::mem::swap(&mut run.glyphs, &mut run.spare.0);
     core::mem::swap(&mut run.lane, &mut run.spare.1);
     // Without sides the two would only trade places, and a warm run grow the other.
@@ -443,7 +464,7 @@ fn normalize(program: &Program, plan: &Plan, order: u32, run: &mut Run) -> Resul
             }
         }
     }
-    if has_marks && plan.asks & COMPOSES != 0 {
+    if (has_marks || is_split) && plan.asks & COMPOSES != 0 {
         let counts = plan.asks & UNLESS_ANCHORED == 0 || !plan.is_anchored;
         let pairs = table(style.joins_pairs).filter(|_| counts);
         compose(program, pairs, plan.asks & KEEPS_MARKS_APART != 0, run);
@@ -538,9 +559,9 @@ fn fractions(run: &mut Run, [before, slash, after]: [u32; 3]) {
             .find(|j| !is_digit(run, *j))
             .map_or(0, |j| j + 1);
         let end = (i + 1..count).find(|j| !is_digit(run, *j)).unwrap_or(count);
+        // More digits on either side would belong to it too.
+        run.unsafe_to_concat(start.saturating_sub(1), (end + 1).min(count));
         if start == i || end == i + 1 {
-            // Digits on the other side would have made a fraction.
-            run.unsafe_to_concat(i, i + 1);
             i += 1;
             continue;
         }

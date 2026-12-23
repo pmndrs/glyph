@@ -155,3 +155,41 @@ those differences are to be classed under the gate.
   distances stay fixed. Joiners, differing features and parts of ligatures fall back to the plain walk. Prediction, before
   measuring: operation 31 from 124 to under 30 ns, the frame under 75, Amiri under 130. It ends if the first shape on a
   freshly loaded font gets slower or Amiri gains less than 10%.
+
+## Script behaviour linked into fonts, and the general machine's cost
+
+- **Question.** Does a page pay less when each font carries the script behaviour it needs instead of sharing a library?
+- **Prediction.** Linking wins for a few fonts and loses for many syllabic ones.
+- **Sizes**, Brotli bytes, Unicode 17 data. _Bare_ is a font without behaviour, to go with a shared library of 11,246.
+  _Covered_ links scripts the font has characters of; for measuring, scripts that are not finished were linked too.
+
+| Font                     |   Bare | Covered |
+| ------------------------ | -----: | ------: |
+| Inter                    | 22,846 |  23,074 |
+| Amiri                    | 28,193 |  28,819 |
+| Noto Sans Devanagari     |  9,828 |  14,802 |
+| Noto Sans Javanese       |  5,809 |   9,297 |
+| Noto Serif Balinese      |  2,217 |   5,866 |
+| Noto Sans CJK JP         | 97,570 |  98,227 |
+| Apple SD Gothic Neo (KR) | 20,168 |  21,044 |
+
+The first four and the Japanese one on a page: 174,219 linked, 175,492 shared. The core drops from 56,964 to 44,535.
+
+- **Correction.** Covered is not exact. HarfRust picks the shaper by the script of the text, so text of a script the font
+  lacks still gets joined, reordered and composed. 1,000 random texts a script: Inter differed for Arabic, Hebrew, Thai,
+  Lao, Hangul and Khmer; fonts that list neither `DFLT` nor `latn` differed for all syllabic scripts too. Only missing
+  glyphs were concerned, but the output must be the same.
+- **Kept.** Each font links what HarfRust would use with it for any script. With all scripts on that is about 26.3 kB for
+  Inter. Sharing identical parts between loaded fonts was dropped by the user: a part loads in 3 to 43 microseconds and
+  takes 26 kB at most.
+- **Speed of the general machine** (`705f61b51`) against `ad0c44b34`: Node 24, WebAssembly, p10 of 25 rounds, load average
+  about 50, so rough. To be repeated on a quiet machine.
+
+| Text        | Before, 8 / 16 / 32 / 512 | After                 |
+| ----------- | ------------------------- | --------------------- |
+| Frame       | 198 / 184 / 179 / 168     | 210 / 195 / 187 / 172 |
+| Animation   | 328 / 326 / 315 / 306     | 338 / 333 / 324 / 310 |
+| Inter prose | 80 / 72 / 69 / 59         | 86 / 77 / 73 / 65     |
+| Amiri prose | 221 / 202 / 196 / 177     | 279 / 249 / 239 / 213 |
+
+The Arabic loss of 17 to 21% comes with joining run by a general automaton. Accepted until the gate.

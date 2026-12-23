@@ -4,7 +4,7 @@
 //! takes, and the time to move it and to shape a line. With a last path both programs are
 //! written, the second as `<program>.fixed`.
 use pmndrs_glyph_shaper_vm::compiler::{program::lower, Options};
-use pmndrs_glyph_shaper_vm::program::{self, Direction, Plan, Program, Run, Text, LIBRARY};
+use pmndrs_glyph_shaper_vm::program::{self, Direction, Plan, Program, Run, Text};
 use read_fonts::FontRef;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
@@ -75,7 +75,7 @@ fn main() {
         std::fs::write(format!("{path}.fixed"), &fixed).expect("output");
     }
 
-    let load = |bytes: &[u8]| Program::new(LIBRARY, bytes).expect("a program");
+    let load = |bytes: &[u8]| Program::new(bytes).expect("a program");
     let (mut program, whole) = live(|| load(&bytes));
     let (still, without) = live(|| load(&fixed));
     let (other, own) = live(|| program.clone());
@@ -87,7 +87,7 @@ fn main() {
         let part = (i % 97) as i64 + 1;
         let at = |a: &program::Axis| a.min as i64 + (a.max as i64 - a.min as i64) * part / 100;
         axes.iter()
-            .map(|a| (a.tag, at(a) as i32))
+            .map(|a| (a.tag, at(a) as f32 / 65536.0))
             .collect::<Vec<_>>()
     };
     let one = |i: usize| between(i)[..1].to_vec();

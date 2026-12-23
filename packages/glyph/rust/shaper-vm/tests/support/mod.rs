@@ -1,10 +1,6 @@
 //! HarfRust as the reference for the compiled-font VM.
 #![allow(dead_code)]
 
-mod rest;
-pub use rest::at_rest;
-
-use pmndrs_glyph_harfbuzz_oracle as hb;
 use pmndrs_glyph_shaper_vm as vm;
 use read_fonts::{types::Tag, FontRef, TableProvider};
 use std::collections::{BTreeMap, BTreeSet};
@@ -75,6 +71,7 @@ impl Request {
     }
 }
 
+#[derive(Clone)]
 pub struct Shaped {
     pub glyphs: Vec<Glyph>,
     pub kern_flagged: Option<bool>,
@@ -94,42 +91,6 @@ fn decode(units: &[u16], first: usize) -> Vec<(char, u32)> {
 
 pub fn harfrust(shaper: &harfrust::Shaper, r: &Request) -> Shaped {
     harfrust_with(shaper, r, None)
-}
-
-/// What HarfBuzz makes of a request, but for flags, which are those of `actual`: builds of HarfBuzz
-/// differ in them, and joining pieces decides whether they are right. Also counts glyphs that lack
-/// a flag HarfBuzz sets, and those with one it does not.
-pub fn harfbuzz(font: &hb::Font, r: &Request, actual: &Shaped) -> (Shaped, [usize; 2]) {
-    let mut request = hb::Request::new("", r.direction, r.script);
-    request.text = r.text.clone();
-    request.item = r.item.clone();
-    request.language = r.language.map(|tag| hb::language_of(tag.to_be_bytes()));
-    let features = r.features.iter();
-    request.features = features
-        .map(|(tag, value, start, end)| hb::Feature::ranged(*tag, *value, *start, *end))
-        .collect();
-    request.level = r.level;
-    request.flags = r.flags;
-    let glyphs = font.shape(&request);
-    let both = glyphs.iter().zip(&actual.glyphs);
-    let flags = both.map(|(e, a)| [e.flags & !a.flags & 3, a.flags & !e.flags & 3]);
-    let flags = flags.fold([0; 2], |[lacks, more], [e, a]| {
-        [lacks + (e != 0) as usize, more + (a != 0) as usize]
-    });
-    let glyphs = glyphs.into_iter().enumerate();
-    let expected = Shaped {
-        kern_flagged: actual.kern_flagged,
-        glyphs: glyphs
-            .map(|(i, g)| Glyph {
-                id: g.id,
-                cluster: g.cluster,
-                flags: actual.glyphs.get(i).map_or(g.flags, |actual| actual.flags),
-                advance: g.advance,
-                offset: g.offset,
-            })
-            .collect(),
-    };
-    (expected, flags)
 }
 
 /// Glyph boxes a host supplies to both shapers, in the engine's layout.
@@ -328,6 +289,19 @@ pub fn difference(a: &Shaped, b: &Shaped) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// The first way a program's result falls short of what is expected of it. It may mark more than
+/// that as unsafe, since a text joined where it says nothing has to come out right.
+pub fn shortfall(expected: &Shaped, actual: &Shaped) -> Option<&'static str> {
+    let mut wider = Shaped {
+        glyphs: expected.glyphs.clone(),
+        kern_flagged: expected.kern_flagged,
+    };
+    for (wider, actual) in wider.glyphs.iter_mut().zip(&actual.glyphs) {
+        wider.flags |= actual.flags & 7;
+    }
+    difference(&wider, actual)
 }
 
 /// What a font can shape, grouped for generating text.
@@ -590,6 +564,8 @@ pub struct Tally {
     pub glyphs: usize,
     pub classes: BTreeMap<&'static str, usize>,
     pub first: Option<String>,
+    /// The first of each class.
+    pub samples: BTreeMap<&'static str, String>,
 }
 
 impl Tally {
@@ -604,6 +580,9 @@ impl Tally {
         }
         if self.first.is_none() {
             self.first = other.first;
+        }
+        for (class, sample) in other.samples {
+            self.samples.entry(class).or_insert(sample);
         }
     }
 }
@@ -763,13 +742,23 @@ pub fn run(
                         if let Some(class) = difference(&expected, &actual) {
                             *tally.classes.entry(class).or_default() += 1;
                             let size = request.text.len();
-                            if tally.first.is_none() || size < 6 {
-                                tally.first = Some(format!(
+                            if !tally.samples.contains_key(class) || size < 6 {
+                                let request = shrink(request, |r| {
+                                    let gap = gap.min(r.text.len());
+                                    let (expected, actual) = both(r, &mut buffer, gap);
+                                    difference(&expected, &actual).is_some()
+                                });
+                                let gap = gap.min(request.text.len());
+                                let (expected, actual) = both(&request, &mut buffer, gap);
+                                let class = difference(&expected, &actual).unwrap();
+                                let sample = format!(
                                     "{class}\n{request:?}\n{:?}\nexpected {:#?}\nactual {:#?}",
                                     String::from_utf16_lossy(&request.text),
                                     Rows(&expected.glyphs),
                                     Rows(&actual.glyphs),
-                                ));
+                                );
+                                tally.samples.insert(class, sample.clone());
+                                tally.first = Some(sample);
                             }
                         }
                     }
@@ -783,6 +772,48 @@ pub fn run(
         Ok::<_, String>(())
     })?;
     Ok(total)
+}
+
+/// The least that is left of a request while it still differs.
+fn shrink(mut request: Request, mut differs: impl FnMut(&Request) -> bool) -> Request {
+    let mut tries: Vec<Request> = Vec::new();
+    loop {
+        tries.clear();
+        for size in [16, 4, 1] {
+            for at in 0..request.text.len().saturating_sub(size - 1) {
+                let mut less = request.clone();
+                less.text.drain(at..at + size);
+                let moved = |i: usize| if i > at { i.max(at + size) - size } else { i };
+                less.item = moved(less.item.start)..moved(less.item.end);
+                if !less.item.is_empty() {
+                    tries.push(less);
+                }
+            }
+        }
+        for i in 0..request.features.len() {
+            let mut less = request.clone();
+            less.features.remove(i);
+            tries.push(less);
+        }
+        let mut plain = [(); 4].map(|_| request.clone());
+        plain[0].level = 0;
+        plain[1].language = None;
+        plain[2].flags = 323;
+        plain[3].item = 0..request.text.len();
+        tries.extend(plain);
+        let size = |r: &Request| {
+            let options = (r.level != 0) as usize + r.language.is_some() as usize;
+            let outside = r.text.len() - r.item.len();
+            let flags = (r.flags != 323) as usize;
+            (r.text.len() + r.features.len() + options + flags, outside)
+        };
+        let now = size(&request);
+        let found = tries.iter().find(|less| size(less) < now && differs(less));
+        match found {
+            Some(less) => request = less.clone(),
+            None => return request,
+        }
+    }
 }
 
 struct Rows<'a>(&'a [Glyph]);
@@ -852,7 +883,7 @@ const PROGRAM_OPTIONS: vm::compiler::Options = vm::compiler::Options {
 /// that `program::compile` refuses for them are compared all the same.
 pub fn load_program(font: &FontRef) -> Result<vm::program::Program, String> {
     let bytes = lower_program(font, false)?;
-    vm::program::Program::new(vm::program::LIBRARY, &bytes).map_err(|e| e.to_string())
+    vm::program::Program::new(&bytes).map_err(|e| e.to_string())
 }
 
 /// The bytes of a program, with or without what the font does away from its default position.
@@ -888,6 +919,49 @@ pub fn program_plan(font: &vm::program::Program, r: &Request) -> Option<vm::prog
         &languages,
         &features,
     )
+}
+
+/// Scripts no program has steps for yet. No other request may be refused.
+pub const UNFINISHED: [&[u8; 4]; 3] = [b"Khmr", b"Mymr", b"Qaag"];
+
+/// What a refused request is counted under. It fails for one that should have been shaped.
+pub fn refusal(font: &FontRef, r: &Request) -> String {
+    refusal_of(font, r).unwrap_or_else(|why| panic!("{why}: {r:?}"))
+}
+
+/// The same, or an error for a request that should have been shaped.
+pub fn refusal_of(font: &FontRef, r: &Request) -> Result<String, String> {
+    let script = String::from_utf8_lossy(&r.script);
+    let way = ["to the right", "to the left", "down", "up"][r.direction as usize];
+    let features = font.gsub().ok().and_then(|gsub| gsub.feature_list().ok());
+    let is_stretch =
+        |f: &read_fonts::tables::layout::FeatureRecord| f.feature_tag() == Tag::new(b"stch");
+    let stretches = features.is_some_and(|list| list.feature_records().iter().any(is_stretch));
+    if UNFINISHED.contains(&&r.script) {
+        Ok(format!("{script} {way}, not finished"))
+    } else if stretches && [b"Arab", b"Syrc"].contains(&&r.script) {
+        Ok(format!("{script} {way}, stretching is not finished"))
+    } else {
+        Err(format!("{script} {way}, refused"))
+    }
+}
+
+/// How the compiler begins to say why it refuses a font that it may refuse for now. No font of the
+/// repository is one of these.
+const REFUSED_FONTS: &[&str] = &[
+    "U+",
+    "a font without head or hhea",
+    "a glyph map value of 0xFFFF",
+    "a lookup with too many subtable combinations",
+    "a required feature",
+    "an unreadable ligature",
+    "rules nested more than six deep",
+];
+
+/// Whether a font may be refused for a reason.
+pub fn may_refuse(why: &str) -> bool {
+    let why = why.strip_prefix("font cannot be compiled: ").unwrap_or(why);
+    REFUSED_FONTS.iter().any(|start| why.starts_with(start))
 }
 
 const WHOLE: (u32, u32) = (0, u32::MAX);
@@ -930,22 +1004,8 @@ pub fn program_shaped(run: &vm::program::Run) -> Shaped {
     }
 }
 
-/// Whether the reference differs only by having found a kern subtable's glyphs where there are none
-/// any more, which `STALE` in `program.rs` explains. The marks it adds are then added here too.
-pub fn is_stale(expected: &Shaped, actual: &mut Shaped, flags: u32) -> bool {
-    const WANT_CONCAT: u32 = 0x40;
-    let is = (expected.kern_flagged, actual.kern_flagged) == (Some(true), Some(false));
-    if is {
-        actual.kern_flagged = Some(true);
-        if flags & WANT_CONCAT != 0 {
-            // It kerns too, and marks beyond pairs where it passes over marks.
-            for (actual, expected) in actual.glyphs.iter_mut().zip(&expected.glyphs) {
-                actual.flags |= 2 | expected.flags & 4;
-            }
-        }
-    }
-    is
-}
+/// Tables of Apple's own shaping, which the compiler has no operations for yet.
+pub const APPLE_TABLES: &[&[u8; 4]] = &[b"morx", b"mort", b"kerx", b"trak"];
 
 /// A font with some tables replaced, or removed when there is nothing to put in their place.
 pub fn with_tables(font: &FontRef, changes: &[([u8; 4], &[u8])]) -> Vec<u8> {

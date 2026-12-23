@@ -19,7 +19,7 @@ const MATRAS = {M, MPst}
 const CIRCLE = 0x25CC
 
 # Gives each broken syllable a dotted circle to stand on, after its repha.
-fn insert_circles(broken, repha, category, position) {
+fn insert_circles(broken, repha, category, position, props) {
     if flags & NO_DOTTED_CIRCLE || glyph(CIRCLE) < 0 { return }
     done = 0
     i = first(0, count, type == broken)
@@ -30,11 +30,13 @@ fn insert_circles(broken, repha, category, position) {
             from = i
             while i < count && g[i].syllable == own && g[i].category == repha { i += 1 }
             insert(i, from, CIRCLE)
-            g[i].props = 0
+            g[i].props = props
             g[i].category = category
             g[i].position = position
             g[i].origin = 0
         }
+        # Numbers of syllables come round again, so one is only compared with its neighbor.
+        if g[i].type != broken { done = 0 }
         i += 1
     }
 }
@@ -52,24 +54,38 @@ step lookalikes {
     if flags & NO_DOTTED_CIRCLE { return }
     i = 0
     while i + 1 < count {
+        next = i
+        seen(next)
         a = g[i].char
-        b = g[i + 1].char
-        if traits & IS_DEVANAGARI && a == 0x930 && b == 0x94D && g[i + 2].char == 0x907 {
-            i += 2
-            insert(i, i, CIRCLE)
-            g[i].props = without(g[i].props, CONTINUES)
-            i += 1
+        b = g[next].char
+        if traits & IS_DEVANAGARI && a == 0x930 && b == 0x94D {
+            last = next
+            seen(last)
+            if g[last].char == 0x907 {
+                part(i, last)
+                next = last
+            }
         }
         found = 0
         if without(a, 0x17FFF) == 0 && a >> 16 == b >> 16 {
             pair = ((a & 0x10000) << 15) | ((a & 0x7FFF) << 16) | (b & 0xFFFF)
             if lookup(LOOKALIKES, pair) == script { found = 1 }
         }
-        i += 1
-        if found {
-            insert(i, i, CIRCLE)
-            g[i].props = without(g[i].props, CONTINUES)
-            i += 2
-        }
+        if found { part(i, next) }
+        i = next
     }
+}
+
+# Moves to the next character that is not to be ignored.
+fn seen(i) {
+    i += 1
+    while i < count && g[i].props & IGNORABLE { i += 1 }
+}
+
+# Puts a circle before the record at a place, which moves on with it.
+fn part(from, i) {
+    insert(i, i, CIRCLE)
+    g[i].props = without(g[i].props, CONTINUES)
+    i += 1
+    unsafe_to_break(from, i + 1)
 }

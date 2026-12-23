@@ -5,13 +5,14 @@
 //! operations, already in the order they run, with the classes that can start each. Building a
 //! plan only fills masks in, and an operation visits only the positions it can start at.
 //!
-//! What a script needs beyond that is not in the machine. It is in the library that fonts share:
-//! the order its features apply in, categories of its characters, automata that find syllables and
+//! What a script needs beyond that is not in the machine. The compiler links it into the font: the
+//! order its features apply in, categories of its characters, automata that find syllables and
 //! joined letters, and steps that reorder or rewrite the run. The compiler refuses what no
 //! operation expresses.
 
 use core::ops::Range;
 
+mod automaton;
 mod design;
 mod load;
 mod machine;
@@ -26,24 +27,18 @@ pub(crate) mod wire;
 #[cfg(feature = "compiler")]
 pub(crate) use design::spanned;
 pub use design::Axis;
-pub use load::{fingerprint, Facts, Program};
+pub use load::{Facts, Program};
 pub use plan::{Direction, Feature, Plan};
 pub use record::{Glyph, Position, Run};
-
-/// The library fonts are compiled for. Hosts ship it beside them; `compiler::program::library`
-/// writes it.
-pub const LIBRARY: &[u8] = include_bytes!("library.bin");
 
 /// Why a program is refused, or does not finish.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Error {
     /// The font was compiled for another version of this machine.
     Version,
-    /// The font was compiled for another library.
-    Library,
     /// The bytes are not a program.
     Malformed,
-    /// A step went on for longer than any that ends.
+    /// The text takes more work than any that ends would.
     Endless,
     /// The plan was made for a position where other features apply.
     Moved,
@@ -53,9 +48,8 @@ impl core::fmt::Display for Error {
     fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         f.write_str(match self {
             Self::Version => "the font program is of another version",
-            Self::Library => "the font program was compiled for another library",
             Self::Malformed => "the font program is malformed",
-            Self::Endless => "a step of the font program does not end",
+            Self::Endless => "the font program does not finish with this text",
             Self::Moved => "the plan was made for another position of the font",
         })
     }

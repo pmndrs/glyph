@@ -177,7 +177,8 @@ impl Plan {
         if !horizontal && !program.has_vertical_metrics() {
             return None;
         }
-        let (_, parameters, setups) = program.scripts.iter().find(|s| s.0 == script)?;
+        let mut listed = program.scripts.iter();
+        let (_, parameters, setups) = listed.find(|s| s.0 == script).or(program.scripts.first())?;
         let setup = &program.setups[setups[!horizontal as usize].checked_sub(1)?];
         let style = &program.styles[setup.style];
         let chosen = [0, 1].map(|table| {
@@ -292,9 +293,13 @@ impl Plan {
             used: 32,
         };
         for (table, system) in systems.iter().enumerate() {
+            // What comes next starts a round of its own.
             rounds.used = 32;
             // What switches an operation on: a feature by its place; one place for each more to
             // say while it takes part, and again while it does not; and last, always.
+            if table == 1 && !setup.positions {
+                break;
+            }
             for (op, slots) in &system.ops {
                 if slots.is_empty() {
                     rounds.script(*op);
@@ -358,7 +363,13 @@ impl Plan {
             }
         }
         let [frac, numr, dnom] = [b"frac", b"numr", b"dnom"].map(first);
-        let ranged = features.iter().filter(|f| !f.is_whole).map(|f| {
+        let ranged = features.iter().filter(|f| !f.is_whole);
+        let ranged = ranged.map(|f| {
+            // A last setting for the whole text takes back all ranges before it.
+            let last = features.iter().rfind(|other| other.tag == f.tag);
+            if last.is_some_and(|last| last.is_whole) {
+                return (0, 0);
+            }
             let (mask, shift) = named(&f.tag.to_be_bytes());
             // A last setting for all of the text also takes back the ranges set before.
             let last = features.iter().rfind(|other| other.tag == f.tag);
@@ -371,7 +382,7 @@ impl Plan {
         let crosses = kerns && program.kern_table & HAS_KERN_CROSS != 0;
         let keeps_places = !setup.positions && !crosses;
         let has_machine = kerns && program.kern_table & HAS_KERN_STATES != 0;
-        let is_anchored = first(b"mark") != 0;
+        let is_anchored = setup.positions && first(b"mark") != 0;
         Some(Self {
             direction,
             cases: program.cases,

@@ -43,6 +43,8 @@ step hangul_text {
             start = i
             compose_or_split(i, end, c)
             if i == start { i += 1 }
+            # Marks stand on a circle as on a syllable.
+            if c == CIRCLE { end = i }
         }
     }
 }
@@ -53,12 +55,16 @@ fn compose_or_split(i, end, c) {
     jamo(c, kind)
     jamo(next, next_kind)
     if kind == LEAD_JAMO {
-        if next_kind != VOWEL_JAMO { return }
+        if next_kind != VOWEL_JAMO {
+            unsafe_to_concat(i, i + 2)
+            return
+        }
         tail = g[i + 2].char
         jamo(tail, tail_kind)
         length = 3
         if tail_kind != TAIL_JAMO {
             length = 2
+            unsafe_to_concat(i, i + 3)
             tail = TAILS
         }
         unsafe_to_break(i, i + length)
@@ -89,6 +95,7 @@ fn compose_or_split(i, end, c) {
     vowel = index / 28
     tail = index - vowel * 28
     vowel -= lead * 21
+    if tail == 0 { unsafe_to_concat(i, i + 2) }
     if tail == 0 && next > TAILS && next < TAILS + 28 {
         if glyph(c + next - TAILS) >= 0 {
             merge(i, i + 2)

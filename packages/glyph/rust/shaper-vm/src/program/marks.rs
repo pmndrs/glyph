@@ -78,7 +78,7 @@ fn around(
     let (on, at) = (run.glyphs[base], run.positions[base]);
     let marks = run.glyphs[base + 1..end].iter();
     let marks = marks.zip(&mut run.positions[base + 1..end]);
-    let Some([_, top, _, height]) = program.bounds(on.glyph()) else {
+    let Some([_, top, _, height]) = program.extents(on.glyph()) else {
         for (_, position) in marks.filter(|(g, _)| g.props & NONSPACING != 0) {
             position.flatten(!run.backward);
         }
@@ -128,7 +128,7 @@ fn around(
         if class != last_class {
             (last_class, stack) = (class, part);
         }
-        if let Some(mark) = program.bounds(mark.glyph()) {
+        if let Some(mark) = program.extents(mark.glyph()) {
             let double = horizontal.then_some(!run.backward);
             (position.x_offset, position.y_offset) =
                 stack_mark(&mut stack, mark, class, program.upem / 16, double);

@@ -4,6 +4,7 @@
 //! Steps are untrusted. Loading checks each instruction, every place outside the run reads as
 //! nothing, and a step that goes on for too long fails the run.
 
+use super::automaton::scan;
 use super::load::Program;
 use super::machine::component;
 use super::plan::Plan;
@@ -11,20 +12,11 @@ use super::record::*;
 use super::text::class;
 use super::wire::*;
 use super::Error;
-use alloc::vec::Vec;
-
-pub(super) struct Automaton {
-    /// The column of each category.
-    pub classes: Vec<u8>,
-    pub columns: usize,
-    /// By state, then column. State zero is where nothing goes on, and one the start.
-    pub entries: Vec<u32>,
-}
 
 // A record's side: its syllable in the low byte, then its category, its position and a number
 // steps use as they like.
-const CATEGORY_SHIFT: u32 = 8;
-const POSITION_SHIFT: u32 = 16;
+pub(super) const CATEGORY_SHIFT: u32 = 8;
+pub(super) const POSITION_SHIFT: u32 = 16;
 const ORIGIN_SHIFT: u32 = 24;
 
 struct Steps<'a> {
@@ -32,8 +24,6 @@ struct Steps<'a> {
     plan: &'a Plan,
     run: &'a mut Run,
     registers: [i32; REGISTERS],
-    /// How much longer the step may go on, in records looked at or thereabouts.
-    fuel: u64,
 }
 
 /// Runs the step with a number, one more than its place.
@@ -45,7 +35,8 @@ pub(super) fn step(program: &Program, plan: &Plan, run: &mut Run, step: u32) -> 
     let count = run.glyphs.len();
     let mut registers = [0; REGISTERS];
     registers[0] = count as i32;
-    registers[1] = run.flags as i32;
+    let keeps = if run.level > 1 { KEEPS_CLUSTERS } else { 0 };
+    registers[1] = (run.flags | keeps) as i32;
     registers[2] = plan.version as i32;
     registers[3..][..PARAMETERS].copy_from_slice(&plan.parameters);
     let steps = Steps {
@@ -53,8 +44,6 @@ pub(super) fn step(program: &Program, plan: &Plan, run: &mut Run, step: u32) -> 
         plan,
         run,
         registers,
-        // Steps move one glyph past each of the others at worst.
-        fuel: 16 * (count as u64 + 64).pow(2),
     };
     steps.run(&program.code[program.steps[at]..])
 }
@@ -166,7 +155,7 @@ impl Steps<'_> {
 
     /// Takes note of work, so that a step ends.
     fn burn(&mut self, records: usize) {
-        self.fuel = self.fuel.saturating_sub(records as u64 + 1);
+        self.run.spend(records + 1);
     }
 
     fn run(mut self, code: &[u32]) -> Result<(), Error> {
@@ -235,7 +224,7 @@ impl Steps<'_> {
             at = if goes {
                 // Only a jump makes a step go on for longer than it is.
                 self.burn(0);
-                if self.fuel == 0 {
+                if self.run.work == 0 {
                     return Err(Error::Endless);
                 }
                 word[length] as usize
@@ -260,6 +249,8 @@ impl Steps<'_> {
                 let (from, to) = self.range(word[0], word[1]);
                 if matches!(self.run.level, 0 | 3) {
                     self.run.merge_grapheme(from, to);
+                } else {
+                    self.run.unsafe_to_break(from, to);
                 }
                 2
             }
@@ -267,6 +258,12 @@ impl Steps<'_> {
                 let (from, to) = self.range(word[0], word[1]);
                 self.burn(to - from);
                 self.run.unsafe_to_break(from, to);
+                2
+            }
+            UNSAFE_TO_CONCAT => {
+                let (from, to) = self.range(word[0], word[1]);
+                self.burn(to - from);
+                self.run.unsafe_to_concat(from, to);
                 2
             }
             ROTATE => {
@@ -412,95 +409,4 @@ impl Steps<'_> {
 pub(super) fn find(table: &[(u32, u32)], key: u32) -> Option<u32> {
     let at = table.binary_search_by_key(&key, |entry| entry.0).ok()?;
     Some(table[at].1)
-}
-
-/// Runs an automaton over a run, between the categories of what is around it.
-fn scan(automaton: &Automaton, [before, after]: [Option<u32>; 2], run: &mut Run) {
-    let count = run.glyphs.len();
-    run.side.resize(count, 0);
-    let column = |category: u32| {
-        let column = automaton.classes.get(category as usize);
-        column.map_or(PAST, |column| *column as u32)
-    };
-    let entry = |state: u32, column: u32| {
-        let at = state as usize * automaton.columns + column as usize;
-        automaton.entries.get(at).copied().unwrap_or(0)
-    };
-    let next = |run: &Run, from: usize| {
-        let read = |i: &usize| column(run.side[*i] >> CATEGORY_SHIFT & 255) != PAST;
-        (from..count).find(read).unwrap_or(count)
-    };
-    let label = |run: &mut Run, at: usize, label: u32| {
-        if label != 0 {
-            let side = &mut run.side[at];
-            *side = *side & !(255 << POSITION_SHIFT) | label << POSITION_SHIFT;
-        }
-    };
-    let start_after = before.map_or(0, |category| entry(1, column(category)) & 255);
-    let mut state = start_after.max(1);
-    let mut start = next(run, 0);
-    let (mut at, mut last) = (start, None);
-    // The longest syllable so far: where it ends and its type.
-    let mut found: Option<(usize, u32)> = None;
-    let mut serial = 1;
-    loop {
-        let word = if at < count {
-            entry(state, column(run.side[at] >> CATEGORY_SHIFT & 255))
-        } else {
-            0
-        };
-        if word & 255 != 0 {
-            let [this, that] = [8, 16].map(|shift| word >> shift & 255);
-            if word & ACCEPTS == 0 {
-                label(run, at, this);
-            }
-            match last {
-                Some(last) => {
-                    label(run, last, that);
-                    if word & LINKS != 0 {
-                        run.joined(last, at + 1);
-                    } else if word & (WAITS | REACHES) != 0 {
-                        run.unsafe_to_concat(last, at + 1);
-                    }
-                }
-                None if word & REACHES != 0 => run.unsafe_to_concat(0, at + 1),
-                None => {}
-            }
-            last = Some(at);
-            state = word & 255;
-            at = next(run, at + 1);
-            if word & ACCEPTS != 0 {
-                found = Some((at, this));
-            }
-            continue;
-        }
-        // The text cannot go on, or is over.
-        let Some((end, kind)) = found.take() else {
-            if at < count {
-                // Nothing starts with this record. It is passed over.
-                start = next(run, at + 1);
-                (at, state) = (start, 1);
-                continue;
-            }
-            break;
-        };
-        for side in &mut run.side[start..end] {
-            *side = *side & !255 | serial << 4 | kind & 15;
-        }
-        run.unsafe_to_break(start, end);
-        serial = serial % 15 + 1;
-        (start, at, state, last) = (end, end, 1, None);
-        if start == count {
-            break;
-        }
-    }
-    if let (Some(last), Some(after)) = (last, after) {
-        let word = entry(state, column(after));
-        label(run, last, word >> 16 & 255);
-        if word & LINKS != 0 {
-            run.joined(last, count);
-        } else if word & WAITS != 0 {
-            run.unsafe_to_concat(last, count);
-        }
-    }
 }

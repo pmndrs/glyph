@@ -171,6 +171,27 @@ pub struct Glyph {
 impl Glyph {
     pub const UNSAFE_TO_BREAK: u32 = 1;
     pub const UNSAFE_TO_CONCAT: u32 = 2;
+    /// Beside `UNSAFE_TO_CONCAT` in what is expected: only the build for size sets it, so it is not
+    /// required.
+    pub const IN_DISPUTE: u32 = 8;
+}
+
+/// Marks the unsafe-to-concat flags that the same text has not in the build for speed. The two
+/// builds agree on everything else, or this panics.
+pub fn mark_disputes(glyphs: &mut [Glyph], fast: &[Glyph]) {
+    let plain = |g: &Glyph| Glyph {
+        flags: g.flags & Glyph::UNSAFE_TO_BREAK,
+        ..*g
+    };
+    assert!(
+        glyphs.iter().map(plain).eq(fast.iter().map(plain)),
+        "two builds of HarfBuzz differ in more than unsafe-to-concat"
+    );
+    for (g, f) in glyphs.iter_mut().zip(fast) {
+        if g.flags & !f.flags & Glyph::UNSAFE_TO_CONCAT != 0 {
+            g.flags |= Glyph::IN_DISPUTE;
+        }
+    }
 }
 
 /// `glyph=cluster@x,y+advance#flags`, an offset or a vertical advance only when it is not 0.
@@ -222,10 +243,14 @@ pub struct Extra {
     /// Glyphs called unsafe to break before, or to concatenate, that HarfBuzz does not call so.
     pub to_break: usize,
     pub to_concat: usize,
+    /// Glyphs without an unsafe-to-concat flag that only the build for size sets.
+    pub in_dispute: usize,
+    /// Dotted circles that HarfBuzz leaves out by mistake: see `unwrapped`.
+    pub circles: usize,
 }
 
 /// `Err` says where a result first falls short of HarfBuzz's, with both in full. Every flag that
-/// HarfBuzz sets has to be there. More of them are allowed and counted, because HarfBuzz calls some
+/// HarfBuzz sets has to be there, but for those marked `IN_DISPUTE`. More of them are allowed and counted, because HarfBuzz calls some
 /// places safe that are not: whether pieces joined there equal the whole decides, not this.
 /// Flags HarfBuzz does not have are ignored.
 pub fn compare(expected: &[Glyph], actual: &[Glyph]) -> Result<Extra, String> {
@@ -242,7 +267,8 @@ pub fn compare(expected: &[Glyph], actual: &[Glyph]) -> Result<Extra, String> {
                 "missing unsafe-to-break",
             ),
             (
-                e.flags & !a.flags & Glyph::UNSAFE_TO_CONCAT != 0,
+                e.flags & !a.flags & Glyph::UNSAFE_TO_CONCAT != 0
+                    && e.flags & Glyph::IN_DISPUTE == 0,
                 "missing unsafe-to-concat",
             ),
         ];
@@ -253,6 +279,8 @@ pub fn compare(expected: &[Glyph], actual: &[Glyph]) -> Result<Extra, String> {
         let more = a.flags & !e.flags;
         extra.to_break += (more & Glyph::UNSAFE_TO_BREAK != 0) as usize;
         extra.to_concat += (more & Glyph::UNSAFE_TO_CONCAT != 0) as usize;
+        let less = e.flags & !a.flags;
+        extra.in_dispute += (less & Glyph::UNSAFE_TO_CONCAT != 0) as usize;
     }
     if wrong.is_none() && expected.len() != actual.len() {
         wrong = Some(("number of glyphs", expected.len().min(actual.len())));
@@ -266,4 +294,86 @@ pub fn compare(expected: &[Glyph], actual: &[Glyph]) -> Result<Extra, String> {
             ))
         }
     }
+}
+
+/// The ends of the run and each place between that is safe to break. The glyphs are in the order of
+/// the text.
+pub(crate) fn safe_places(r: &Request, glyphs: &[Glyph]) -> Vec<u32> {
+    let mut cuts = vec![r.item.start as u32];
+    let mut at = 0;
+    while at < glyphs.len() {
+        let cluster = glyphs[at].cluster;
+        let size = glyphs[at..]
+            .iter()
+            .take_while(|g| g.cluster == cluster)
+            .count();
+        let is_safe = |g: &Glyph| g.flags & Glyph::UNSAFE_TO_BREAK == 0;
+        if cluster > cuts[cuts.len() - 1] && glyphs[at..at + size].iter().all(is_safe) {
+            cuts.push(cluster);
+        }
+        at += size;
+    }
+    cuts.push(r.item.end as u32);
+    cuts
+}
+
+/// What HarfBuzz means where it leaves out a dotted circle by mistake: the one difference from it
+/// that is wanted.
+///
+/// A broken syllable gets a dotted circle, but not when the broken one before it is 15 syllables
+/// back, because the number that tells syllables apart wraps. The shortest text is U+093E, 14 full
+/// stops and U+093E, in the script Deva. A text would then change when it is cut and joined again.
+///
+/// `None` unless that is all that is different. Between places HarfBuzz calls safe to break, each
+/// stretch of `actual` has to be what HarfBuzz gives in `whole`; or else `whole` has there what
+/// HarfBuzz gives for the stretch when told to insert no circles, and `actual` what it gives when not.
+/// The number is that of such stretches.
+pub fn unwrapped(
+    r: &Request,
+    whole: &[Glyph],
+    actual: &[Glyph],
+    mut shape: impl FnMut(&Request) -> Vec<Glyph>,
+) -> Option<(Vec<Glyph>, usize)> {
+    /// `HB_BUFFER_FLAG_DO_NOT_INSERT_DOTTED_CIRCLE`.
+    const NO_CIRCLES: u32 = 0x10;
+    let is_back = r.direction == RTL || r.direction == BTT;
+    let in_order = |glyphs: &[Glyph]| {
+        let mut glyphs = glyphs.to_vec();
+        if is_back {
+            glyphs.reverse();
+        }
+        glyphs
+    };
+    let (whole, actual) = (in_order(whole), in_order(actual));
+    let cuts = safe_places(r, &whole);
+    let part = |glyphs: &[Glyph], from: u32, to: u32| -> Vec<Glyph> {
+        let of = glyphs.iter().filter(|g| (from..to).contains(&g.cluster));
+        of.copied().collect()
+    };
+    let drawn = |a: &[Glyph], b: &[Glyph]| {
+        let plain = |g: &Glyph| Glyph { flags: 0, ..*g };
+        a.iter().map(plain).eq(b.iter().map(plain))
+    };
+    let (mut expected, mut circles) = (Vec::new(), 0);
+    for ends in cuts.windows(2) {
+        let (was, is) = (
+            part(&whole, ends[0], ends[1]),
+            part(&actual, ends[0], ends[1]),
+        );
+        if drawn(&was, &is) {
+            expected.extend(was);
+            continue;
+        }
+        let mut one = r.clone();
+        one.item = ends[0] as usize..ends[1] as usize;
+        let with = in_order(&shape(&one));
+        one.flags |= NO_CIRCLES;
+        let without = in_order(&shape(&one));
+        if !drawn(&with, &is) || !drawn(&without, &was) {
+            return None;
+        }
+        expected.extend(with);
+        circles += 1;
+    }
+    (circles > 0 && expected.len() == actual.len()).then(|| (in_order(&expected), circles))
 }

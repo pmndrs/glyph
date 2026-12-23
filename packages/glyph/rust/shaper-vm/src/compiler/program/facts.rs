@@ -39,7 +39,6 @@ pub fn lines(font: &FontRef) -> Result<Lines> {
     })
 }
 
-/// Writes everything but the numbers themselves, which are lanes.
 pub fn write(font: &FontRef, out: &mut Out) -> Result<()> {
     let lines = lines(font)?;
     out.num(lines.units_per_em as u32);
@@ -48,6 +47,8 @@ pub fn write(font: &FontRef, out: &mut Out) -> Result<()> {
     out.num(carets.len() as u32);
     out.ascending(carets.iter().map(|c| c.0));
     out.all(carets.iter().map(|c| c.1.len() as u32));
+    out.deltas(lines.metrics);
+    out.deltas(carets.iter().flat_map(|c| &c.1).map(|caret| caret.0));
     Ok(())
 }
 

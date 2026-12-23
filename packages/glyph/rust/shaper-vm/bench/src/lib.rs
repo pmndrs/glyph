@@ -121,7 +121,7 @@ mod shaper {
     }
     impl State {
         pub fn new(font: &'static [u8], script: u32, rtl: bool) -> Option<Self> {
-            let program = program::Program::new(program::LIBRARY, font).ok()?;
+            let program = program::Program::new(font).ok()?;
             let direction = if rtl {
                 program::Direction::RightToLeft
             } else {

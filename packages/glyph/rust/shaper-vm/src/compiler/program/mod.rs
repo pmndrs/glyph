@@ -6,15 +6,18 @@ mod facts;
 mod grammar;
 mod ir;
 mod kern;
-pub mod library;
+mod layers;
+mod library;
+mod metrics;
 mod outline;
+mod pictures;
 mod scripts;
 mod steps;
 
 use super::{refuse, OrRefuse, Result};
 use crate::format::*;
 use crate::program::wire::*;
-use crate::program::{Program, LIBRARY};
+use crate::program::Program;
 use design::Design;
 use ir::*;
 use read_fonts::types::Tag;
@@ -208,8 +211,7 @@ pub fn lower(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
             ..options
         };
         let moving = lower_as_asked(font, options)?;
-        let program = Program::new(LIBRARY, &moving);
-        if program.is_ok_and(|program| !program.is_at_rest()) {
+        if Program::new(&moving).is_ok_and(|program| !program.is_at_rest()) {
             return Ok(moving);
         }
     }
@@ -217,18 +219,21 @@ pub fn lower(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
 }
 
 fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
-    // Boxes are written only where marks are placed by them.
-    let options = super::Options {
-        extents: true,
-        ..options
-    };
     let (words, _) = super::front(font, options, false)?;
-    let ir = Ir(&words);
-    let design = Design::new(font, ir, options.vertical, options.variations)?;
+    // Fonts may write glyphs they do not have. Rules go on with these as with others.
+    let real = Ir(&words).glyphs();
+    let top = last_glyph(Ir(&words))?;
+    let widened = (top >= real).then(|| {
+        let mut words = words.clone();
+        words[H_NUM_GLYPHS] = top + 1;
+        words
+    });
+    let ir = Ir(widened.as_deref().unwrap_or(&words));
+    let varies = options.variations && design::varies(font);
     let props = ir.props();
     let glyphs = ir.glyphs();
     let tables = [ir.lookups(S_GSUB)?, ir.lookups(S_GPOS)?];
-    let mut systems = systems(ir, &tables, design.varies())?;
+    let mut systems = systems(ir, &tables, varies)?;
     let mut low = Lowering {
         kinds: if ir.w(H_FLAGS) & F_GLYPH_CLASSES != 0 {
             1
@@ -473,18 +478,28 @@ fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
     let mut out = Out::default();
     out.all([
         crate::program::wire::VERSION,
-        crate::program::fingerprint(crate::program::LIBRARY),
         glyphs as u32,
         members.len() as u32,
         low.kinds as u32,
     ]);
     out.all(classes.iter().map(|c| *c as u32));
     facts::write(font, &mut out)?;
-    out.num(design.has_vertical as u32);
-    for lane in 0..LANES {
-        out.deltas(design.lane(lane).iter().copied());
-    }
-    design.write_boxes(&mut out);
+    let kerns_across = ir.w(H_FLAGS) & F_KERN != 0 && ir.w(H_FLAGS) & F_KERN_CROSS != 0;
+    let design = Design::new(
+        font,
+        ir,
+        real as u32,
+        design::Asks {
+            vertical: options.vertical,
+            varies,
+            // For a font that leaves placing marks to the shaper in some script.
+            places_marks: !kerns_across
+                && systems.setups.iter().any(|setup| {
+                    !setup.positions && systems.styles[setup.style].asks() & FALLS_BACK != 0
+                }),
+        },
+    )?;
+    design.write_metrics(&mut out);
     charmap(ir, &mut out)?;
     out.num(low.sets.items.len() as u32);
     for set in &low.sets.items {
@@ -683,8 +698,55 @@ impl Points {
     }
 }
 
-/// Characters as runs of consecutive glyphs, then variation sequences.
-fn charmap(ir: Ir, out: &mut Out) -> Result<()> {
+/// The last glyph characters or substitutions lead to.
+fn last_glyph(ir: Ir) -> Result<u16> {
+    let mut last = 0;
+    let mut see = |g: u16| last = last.max(g);
+    let (runs, sequences) = characters(ir)?;
+    runs.iter().for_each(|r| see((r[2] + r[1] - 1) as u16));
+    sequences.iter().for_each(|s| see(s.2 as u16));
+    for lookup in ir.lookups(S_GSUB)?.values() {
+        match &lookup.work {
+            Work::Single(map) => map.values().for_each(|g| see(*g)),
+            Work::Alternate(map) | Work::Multiple(map) => {
+                map.values().flatten().for_each(|g| see(*g))
+            }
+            Work::Reverse(tables) => {
+                let maps = tables.iter().flat_map(|t| t.map.values());
+                maps.for_each(|g| see(*g))
+            }
+            Work::Match(rules) => rules.iter().for_each(|rule| {
+                if let Action::Ligate(g) = rule.action {
+                    see(g)
+                }
+            }),
+            _ => {}
+        }
+    }
+    if last == u16::MAX {
+        return refuse("glyph 65535 in a substitution or for a character");
+    }
+    Ok(last)
+}
+
+/// `real` glyphs are the font's own; others have no advance.
+fn advances(ir: Ir, real: usize) -> Vec<i32> {
+    let glyphs = ir.glyphs() as usize;
+    let last = |at: usize, g: usize| ir.w(at + 1 + g.min(ir.w(at) as usize - 1)) as i32;
+    let at = ir.section(S_ADVANCES);
+    let half = ir.w(H_UPEM) as i32 / 2;
+    let advance = |g| match ir.w(at) {
+        _ if g >= real => 0,
+        0 => half,
+        _ => last(at, g),
+    };
+    (0..glyphs).map(advance).collect()
+}
+
+/// Runs as first character, length and first glyph, then sequences of selector, character and glyph.
+type Characters = (Vec<[u32; 3]>, Vec<(u32, u32, u32)>);
+
+fn characters(ir: Ir) -> Result<Characters> {
     let Some(font) = crate::Font::new(ir.0) else {
         return refuse("words the reference reader does not load");
     };
@@ -697,18 +759,6 @@ fn charmap(ir: Ir, out: &mut Out) -> Result<()> {
             Some([first, n, start]) if *first + *n == c && *start + *n == g => *n += 1,
             _ => runs.push([c, 1, g]),
         }
-    }
-    out.num(runs.len() as u32);
-    let mut end = 0;
-    for [first, n, _] in &runs {
-        out.num(first - end);
-        end = first + n;
-    }
-    out.all(runs.iter().map(|r| r[1] - 1));
-    let mut end = 0;
-    for [_, n, start] in &runs {
-        out.signed(*start as i32 - end);
-        end = (start + n) as i32;
     }
     let mut sequences = Vec::new();
     let at = ir.section(S_UVS);
@@ -728,6 +778,24 @@ fn charmap(ir: Ir, out: &mut Out) -> Result<()> {
         }
     }
     sequences.sort();
+    Ok((runs, sequences))
+}
+
+/// Characters as runs of consecutive glyphs, then variation sequences.
+fn charmap(ir: Ir, out: &mut Out) -> Result<()> {
+    let (runs, sequences) = characters(ir)?;
+    out.num(runs.len() as u32);
+    let mut end = 0;
+    for [first, n, _] in &runs {
+        out.num(first - end);
+        end = first + n;
+    }
+    out.all(runs.iter().map(|r| r[1] - 1));
+    let mut end = 0;
+    for [_, n, start] in &runs {
+        out.signed(*start as i32 - end);
+        end = (start + n) as i32;
+    }
     out.num(sequences.len() as u32);
     for (selector, c, g) in sequences {
         out.all([selector, c, g]);
@@ -739,7 +807,7 @@ fn charmap(ir: Ir, out: &mut Out) -> Result<()> {
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Doing {
     Lookup(u16, Vec<u16>),
-    Step(u32),
+    Step(&'static str),
 }
 
 /// A feature, one more than its place, and glyphs it replaces when they stand side by side.
@@ -770,12 +838,14 @@ struct Setup {
 struct Systems {
     features: Vec<u32>,
     used: [BTreeSet<u16>; 2],
+    styles: Vec<Style>,
     systems: Vec<System>,
     /// Sets of each system's tests.
     sets: Vec<Vec<Vec<u32>>>,
     setups: Vec<Setup>,
-    /// Setups of each script across and down, none where it needs what is not finished.
-    scripts: Vec<[Option<usize>; 2]>,
+    /// Scripts the program has, with their setups across and down, none where it needs what is not
+    /// finished.
+    scripts: Vec<(Script, [Option<usize>; 2])>,
 }
 
 struct Lists<'a> {
@@ -913,7 +983,7 @@ impl Lists<'_> {
                 .steps
                 .iter()
                 .filter(|s| table == 0 && s.0 == stage);
-            doing.extend(steps.map(|s| Doing::Step(library::step(s.1))));
+            doing.extend(steps.map(|s| Doing::Step(s.1)));
         }
         let mut tests = Vec::new();
         for name in if table == 0 { whom.style.tested() } else { &[] } {
@@ -929,7 +999,7 @@ impl Lists<'_> {
                     let has_context = !rule.back.is_empty() || !rule.ahead.is_empty();
                     if (1..=2).contains(&rule.input.len()) && !(alone && has_context) {
                         let sets = [&rule.start].into_iter().chain(&rule.input);
-                        tests.push((slot(&tag(name)) as u32 + 1, sets.cloned().collect()));
+                        tests.push((slot(&tag(name)) as u32, sets.cloned().collect()));
                     }
                 }
             }
@@ -955,7 +1025,7 @@ impl Lists<'_> {
     fn setup(
         &mut self,
         script: &Script,
-        styles: &[Style],
+        styles: &mut Pool<Style>,
         vertical: bool,
     ) -> Result<Option<Setup>> {
         let listed = [0, 1].map(|table| self.listed(table, script));
@@ -995,7 +1065,7 @@ impl Lists<'_> {
             }
         }
         Ok(Some(Setup {
-            style: styles.iter().position(|s| *s == style).unwrap(),
+            style: styles.add(style),
             version,
             tables,
             positions: self.ir.section(S_GPOS) != 0 && style.trusts_positions(names[1]),
@@ -1014,8 +1084,7 @@ fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2], varies: bool) -> Result<
     if names.contains(&tag(b"trak")) {
         return refuse("a tracking feature");
     }
-    let styles = scripts::styles();
-    names.extend(styles.iter().flat_map(|style| style.known()));
+    names.extend(scripts::all().flat_map(|script| script.style(None, false).known()));
     let cases = [S_GSUB, S_GPOS].map(|table| {
         let cases = design::variations(ir, table).into_iter();
         cases
@@ -1037,11 +1106,16 @@ fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2], varies: bool) -> Result<
     };
     let stretch = lists.names.binary_search(&tag(b"stch")).ok();
     let mut setups: Pool<Setup> = Pool::new();
+    let mut styles = Pool::new();
     let mut scripts = Vec::new();
-    for script in scripts::all() {
+    // Scripts that are shaped as common characters are not listed.
+    let mut all: Vec<_> = scripts::all().collect();
+    all.sort_by_key(|script| script.name != b"Zyyy");
+    for script in all {
+        let is_first = scripts.is_empty();
         let mut both = [None; 2];
         for (vertical, place) in both.iter_mut().enumerate() {
-            let Some(setup) = lists.setup(&script, &styles, vertical == 1)? else {
+            let Some(setup) = lists.setup(&script, &mut styles, vertical == 1)? else {
                 continue;
             };
             // Letters that stretch are not finished either.
@@ -1051,15 +1125,21 @@ fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2], varies: bool) -> Result<
                 stretch.is_some_and(|f| lists.systems.items[s].features.contains(&(f as u16)))
             };
             let stretches =
-                !matches!(styles[setup.style].kind, scripts::Kind::Plain) && all.any(has);
+                !matches!(styles.items[setup.style].kind, scripts::Kind::Plain) && all.any(has);
             *place = (!stretches).then(|| setups.add(setup));
         }
-        scripts.push(both);
+        let is_same = scripts
+            .first()
+            .is_some_and(|first: &(Script, _)| first.1 == both);
+        if is_first || !is_same {
+            scripts.push((script, both));
+        }
     }
     Ok(Systems {
         features: lists.names,
         used: lists.used,
         sets: Vec::new(),
+        styles: styles.items,
         systems: lists.systems.items,
         setups: setups.items,
         scripts,
@@ -1080,6 +1160,7 @@ impl Systems {
     }
 
     fn write(&self, out: &mut Out, numbers: &[HashMap<u16, u32>; 2]) {
+        let linked = library::Linked::new(&self.styles);
         out.num(self.features.len() as u32);
         out.all(self.features.iter().copied());
         out.num(self.systems.len() as u32);
@@ -1095,7 +1176,7 @@ impl Systems {
                         out.ascending(slots.iter().map(|s| *s as u32));
                     }
                     // Without features.
-                    Doing::Step(step) => out.all([*step, 0]),
+                    Doing::Step(step) => out.all([linked.step(step), 0]),
                 }
             }
             out.num(sets.len() as u32);
@@ -1120,8 +1201,23 @@ impl Systems {
             out.num(setup.positions as u32);
         }
         out.num(self.scripts.len() as u32);
-        for setups in &self.scripts {
+        for (script, setups) in &self.scripts {
+            out.num(tag(script.name));
+            let styles = setups
+                .iter()
+                .flatten()
+                .map(|s| self.styles[self.setups[*s].style]);
+            let has_steps = styles
+                .into_iter()
+                .any(|style| style.kind != scripts::Kind::Plain);
+            let parameters = if has_steps {
+                script.parameters()
+            } else {
+                [0; PARAMETERS]
+            };
+            out.all(parameters);
             out.all(setups.map(|setup| setup.map_or(0, |at| at as u32 + 1)));
         }
+        linked.write(out, &self.styles);
     }
 }

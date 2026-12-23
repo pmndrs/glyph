@@ -1,4 +1,4 @@
-{"font":"benches/fixtures/fonts/font-awesome-free-6.7.2/fa-solid-900.ttf","harfbuzz":"15.2.0","hash":"eec68871ef25cfff"}
+{"font":"benches/fixtures/fonts/font-awesome-free-6.7.2/fa-solid-900.ttf","harfbuzz":"15.2.0","hash":"eec68871ef25cfff","library":"/opt/homebrew/Cellar/harfbuzz/15.2.0/lib/libharfbuzz.0.dylib"}
 {"dir":"ltr","features":[["kern",2,0,1],["liga",1],["mark",2]],"glyphs":"25=0+384#0","script":"Latn","text":"d"}
 {"dir":"ltr","features":[["ccmp",3],["ccmp",1,1,3],["kern",2,3,6]],"glyphs":"27=0+320#0|29=1+384#0|32=2+320#0|29=3+384#0|24=4+384#0|28=5+448#0|24=6+384#0","script":"Latn","text":"fhKHcgC"}
 {"dir":"ltr","glyphs":"44=0+576#0|32=2+320#0|1093=3+512#0|29=4+384#0|44=5+576#0|41=6+384#0|41=7+384#0|41=8+384#0|47=9+384#0","script":"Latn","text":"w⁠khWtTtz"}

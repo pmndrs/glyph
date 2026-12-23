@@ -1,17 +1,23 @@
 //! Variable fonts and vertical text: a program moved along the axes of its font against HarfBuzz
 //! at the same place.
 
+//!
+//! `GLYPH_VM_FACES` names a file with a font on each line, as in `vertical.rs`. `GLYPH_VM_CASES` sets
+//! the texts of each, `GLYPH_VM_PLACES` how many places in between are tried, and `GLYPH_VM_SEED` all.
+
+#[path = "support/judge.rs"]
+mod judge;
 #[path = "support/made.rs"]
 mod made;
 mod support;
 
+use judge::*;
 use pmndrs_glyph_harfbuzz_oracle as hb;
-use pmndrs_glyph_shaper_vm::program::{self, Program, LIBRARY};
+use pmndrs_glyph_shaper_vm::program::{self, Program};
 use read_fonts::tables::layout::Condition;
 use read_fonts::tables::os2::SelectionFlags;
 use read_fonts::types::{Fixed, Tag};
 use read_fonts::{FontRef, TableProvider};
-use std::cell::RefCell;
 use std::{env, fs};
 use support::*;
 
@@ -118,45 +124,81 @@ fn borders(font: &FontRef, axes: usize, rng: &mut Rng) -> Vec<Vec<i16>> {
     all
 }
 
-/// The numbers of every glyph and of the font. False if a metric is one off because the exact sum
-/// is all but halfway: without `HVAR`, HarfBuzz adds up the points around a glyph in single
-/// precision, and what that loses decides the last unit. A step away on the axis they agree again.
-fn assert_numbers(font: &FontRef, program: &Program, data: &[u8], index: u32) -> bool {
+/// Advance, height, and how far the vertical origin is above the baseline.
+fn metrics(program: &Program, glyph: u16) -> Option<[i32; 3]> {
+    let [height, origin] = program.vertical_metrics(glyph)?;
+    Some([program.advance(glyph)?, height, origin])
+}
+
+/// Compares the numbers of every glyph and of the font where a program is now.
+///
+/// HarfBuzz adds up points in single precision, and where the exact sum is all but where rounding
+/// turns, what that loses decides the last unit. Such metrics agree again a step away on some axis,
+/// and such sides of boxes are all but a whole number. These are counted by themselves.
+fn compare_numbers(font: &FontRef, program: &Program, data: &[u8], index: u32) -> Counts {
+    let mut found = Counts::default();
     let axes = font.fvar().and_then(|t| t.axes()).unwrap().len();
     let mut at = program.coordinates().to_vec();
     at.resize(axes, 0);
     let judge = &hb::Font::new(data, index).unwrap().at_normalized(&at);
     let from_outlines = font.hvar().is_err() || font.vvar().is_err();
-    let mut is_same = true;
-    // The font may have been given Apple's way to name glyphs that are not there.
+    let mut wrong = |found: &mut Counts, what: &str, details: String| {
+        found.count(format!("glyphs or fonts wrong: {what}"));
+        found.wrong.push(format!("{what} {details}"));
+    };
     for glyph in 0..font.maxp().unwrap().num_glyphs() {
         let id = glyph as u32;
-        let actual = program.metrics(glyph).expect("a glyph");
+        found.count("glyphs at places");
+        let actual = metrics(program, glyph).unwrap_or_default();
         let expected = judge.metrics(id);
-        let near = |step: i16| {
-            let at: Vec<_> = at.iter().map(|v| v.saturating_add(step)).collect();
-            let judge = hb::Font::new(data, index).unwrap().at_normalized(&at);
-            judge.metrics(id) == actual
+        // Whether a step away on some axis agrees with what a program says here.
+        let near = |agrees: &dyn Fn(&hb::Font) -> bool| {
+            (0..axes)
+                .flat_map(|axis| [(axis, -1), (axis, 1)])
+                .any(|(axis, step)| {
+                    let mut at = at.clone();
+                    at[axis] = at[axis].saturating_add(step);
+                    agrees(&hb::Font::new(data, index).unwrap().at_normalized(&at))
+                })
         };
-        let is_close = || from_outlines && (near(-1) || near(1));
-        assert!(
-            actual == expected || is_close(),
-            "metrics of glyph {glyph} at {at:?}: {actual:?}, not {expected:?}"
-        );
-        is_same &= actual == expected;
-        if let Some(actual) = program.bounds(glyph) {
+        let told = |a: &dyn std::fmt::Debug, e: &dyn std::fmt::Debug| {
+            format!("of glyph {glyph} at {at:?}: {a:?}, not {e:?}")
+        };
+        if actual != expected {
+            if from_outlines && near(&|judge| judge.metrics(id) == actual) {
+                found.count(ONE_OFF);
+            } else {
+                wrong(&mut found, "metrics", told(&actual, &expected));
+            }
+        }
+        if let Some(actual) = program.extents(glyph) {
             let mut expected = judge.extents(id).unwrap_or_default();
             if (actual[0], actual[2]) == (0, 0) {
                 // Fonts that only need heights say nothing across.
                 (expected[0], expected[2]) = (0, 0);
             }
-            assert_eq!(actual, expected, "box of glyph {glyph} at {at:?}");
+            let sides = |[x, y, width, height]: [i32; 4]| [x, y + height, x + width, y];
+            let (ours, theirs) = (sides(actual), sides(expected));
+            let is_close = |fine: [f32; 4]| {
+                let mut all = ours.iter().zip(theirs).zip(fine);
+                all.all(|((a, e), fine)| {
+                    *a == e || (a - e).abs() == 1 && (fine - fine.round()).abs() < 0.04
+                })
+            };
+            if actual == expected {
+            } else if judge.fine_sides(id).is_some_and(is_close) {
+                found.count(ONE_OFF);
+            } else {
+                wrong(&mut found, "box", told(&actual, &expected));
+            }
         }
         let mut expected = judge.carets(id);
         let mut actual: Vec<_> = program.ligature_carets(glyph).collect();
         expected.sort();
         actual.sort();
-        assert_eq!(actual, expected, "carets of glyph {glyph} at {at:?}");
+        if actual != expected {
+            wrong(&mut found, "carets", told(&actual, &expected));
+        }
     }
     let facts = program.facts();
     let os2 = font.os2().ok();
@@ -164,170 +206,144 @@ fn assert_numbers(font: &FontRef, program: &Program, data: &[u8], index: u32) ->
         let asks = SelectionFlags::USE_TYPO_METRICS;
         os2.fs_selection().contains(asks)
     });
-    // HarfBuzz gives the typographic ones instead where a font asks for them.
-    if !typographic {
-        assert_eq!(Some(facts.ascender as i32), judge.metric(*b"hasc"));
-        assert_eq!(Some(facts.descender as i32), judge.metric(*b"hdsc"));
-        assert_eq!(Some(facts.line_gap as i32), judge.metric(*b"hlgp"));
-    }
     let given = |of: fn(&read_fonts::tables::os2::Os2) -> Option<i16>| {
         let height = os2.as_ref().and_then(of);
         height.is_some_and(|height| height > 0)
     };
-    if given(|os2| os2.s_cap_height()) {
-        assert_eq!(Some(facts.cap_height as i32), judge.metric(*b"cpht"));
+    let [cap, x] = [
+        given(|os2| os2.s_cap_height()),
+        given(|os2| os2.sx_height()),
+    ];
+    for (tag, actual, is_compared) in [
+        // HarfBuzz gives the typographic ones instead where a font asks for them.
+        (b"hasc", facts.ascender as i32, !typographic),
+        (b"hdsc", facts.descender as i32, !typographic),
+        (b"hlgp", facts.line_gap as i32, !typographic),
+        (b"cpht", facts.cap_height as i32, cap),
+        (b"xhgt", facts.x_height as i32, x),
+    ] {
+        let name = String::from_utf8_lossy(tag);
+        if !is_compared {
+            found.count(format!("metrics of lines not compared: {name}"));
+        } else if Some(actual) != judge.metric(*tag) {
+            let expected = judge.metric(*tag);
+            wrong(
+                &mut found,
+                &name,
+                format!("at {at:?}: {actual}, not {expected:?}"),
+            );
+        }
     }
-    if given(|os2| os2.sx_height()) {
-        assert_eq!(Some(facts.x_height as i32), judge.metric(*b"xhgt"));
-    }
-    is_same
+    found
 }
 
-struct Outcome {
-    positions: usize,
-    tally: Tally,
-    refused: usize,
-    /// Places not shaped at, where a metric is one off by HarfBuzz's own precision.
-    close: usize,
-    /// Glyphs that lack a flag of HarfBuzz's, and those with one it does not set.
-    flagged: [usize; 2],
-}
+const ONE_OFF: &str = "glyphs with a metric or box one off by HarfBuzz's own precision";
 
 /// Shapes a font at seeded places like HarfBuzz, half of the texts running down or up.
-fn sweep(data: &[u8], index: u32, seed: u64, cases: usize) -> Result<Outcome, String> {
-    thread_local!(static RUN: RefCell<program::Run> = Default::default());
+fn check(data: &[u8], index: u32, seed: u64, cases: usize) -> Result<Counts, String> {
     let font = FontRef::from_index(data, index).map_err(|e| e.to_string())?;
-    let has = |tag| font.table_data(Tag::new(tag)).is_some();
-    if has(b"morx") && !has(b"GSUB") || has(b"kerx") && !has(b"GPOS") {
-        return Err("shaped by Apple's tables".into());
-    }
-    if has(b"trak") {
-        // HarfBuzz spaces letters by the size, which is for others to do.
-        return sweep(&with_tables(&font, &[(*b"trak", &[])]), 0, seed, cases);
+    let has = |tag: &&&[u8; 4]| font.table_data(Tag::new(tag)).is_some();
+    if APPLE_TABLES.iter().any(|tag| has(&tag)) {
+        // HarfBuzz would shape by these first.
+        let without: Vec<_> = APPLE_TABLES.iter().map(|tag| (**tag, &[][..])).collect();
+        let mut found = check(&with_tables(&font, &without), 0, seed, cases)?;
+        found.count("fonts without their tables for Apple's shaping");
+        return Ok(found);
     }
     let bytes = lower_program(&font, true)?;
-    let mut program = Program::new(LIBRARY, &bytes).map_err(|e| e.to_string())?;
-    let mut inventory = Inventory::new(&font);
-    inventory.vertical = true;
-    let mut rng = Rng(seed);
+    let mut program = Program::new(&bytes).map_err(|e| e.to_string())?;
+    let mut found = Counts::default();
     let axes = axes(&font);
+    if axes.is_empty() {
+        found.count("fonts without axes");
+        return Ok(found);
+    }
+    let inventory = Inventory::new(&font);
+    let mut rng = Rng(seed);
     let settings = settings(&axes, &mut rng, number("GLYPH_VM_PLACES", 8) as usize);
     let places = settings.iter().map(|s| place(data, index, &program, s));
     let mut places: Vec<_> = places.collect();
     places.extend(borders(&font, axes.len(), &mut rng).into_iter().take(200));
-    let mut outcome = Outcome {
-        positions: places.len(),
-        tally: Tally::default(),
-        refused: 0,
-        close: 0,
-        flagged: [0; 2],
-    };
-    let counts = std::sync::Mutex::new([0; 3]);
-    for (i, place) in places.iter().enumerate() {
+    let mut run = program::Run::default();
+    for place in &places {
+        found.count("places");
         program.set_position(place);
         let judge = hb::Font::new(data, index)?.at_normalized(place);
-        if !assert_numbers(&font, &program, data, index) {
-            // Text would only show the same again.
-            outcome.close += 1;
+        let numbers = compare_numbers(&font, &program, data, index);
+        let is_same = numbers.wrong.is_empty() && numbers.of(ONE_OFF) == 0;
+        found.merge(numbers);
+        if inventory.scripts.is_empty() {
+            found.count("places without text: no characters");
             continue;
         }
-        let program = &program;
-        let tally = run(
-            &inventory,
-            seed + i as u64,
-            cases / places.len() + 6,
-            &[],
-            |r, _, gap| {
-                // More vertical text than the judge asks for by itself.
-                let mut r = r.clone();
-                if gap % 3 == 0 && r.direction < 2 {
-                    r.direction += 2;
-                }
-                let Some(plan) = program_plan(program, &r) else {
-                    counts.lock().unwrap()[0] += 1;
-                    let none = || Shaped {
-                        kern_flagged: None,
-                        glyphs: Vec::new(),
-                    };
-                    return (none(), none());
-                };
-                RUN.with_borrow_mut(|run| {
-                    let ranges = ranges(&r);
-                    let text = &program_text(&r, &ranges, gap);
-                    program::shape(program, &plan, text, run).expect("shapes");
-                    let actual = program_shaped(run);
-                    let (expected, flagged) = harfbuzz(&judge, &r, &actual);
-                    let mut counts = counts.lock().unwrap();
-                    counts[1] += flagged[0];
-                    counts[2] += flagged[1];
-                    (expected, actual)
-                })
-            },
-        )?;
-        if let (None, Some(first)) = (&outcome.tally.first, &tally.first) {
-            outcome.tally.first = Some(format!("at {place:?}\n{first}"));
+        if !is_same {
+            // Text would only show the same again.
+            found.count("places without text: a metric differs");
+            continue;
         }
-        outcome.tally.merge(tally);
+        for case in 0..cases / places.len() + 6 {
+            let mut r = inventory.request(&mut rng);
+            if case % 2 == 1 {
+                r.direction = 2 + (case % 4 / 2) as u8;
+            }
+            let before = found.wrong.len();
+            compare_text(&font, &program, &judge, &r, &mut run, &mut found);
+            for wrong in &mut found.wrong[before..] {
+                *wrong = format!("at {place:?}, {wrong}");
+            }
+        }
     }
-    let [refused, lacking, more] = counts.into_inner().unwrap();
     // Coming back leaves nothing behind.
     program.set_position(&program.normalize(&[]));
-    let fresh = Program::new(LIBRARY, &bytes).unwrap();
+    let fresh = Program::new(&bytes).map_err(|e| e.to_string())?;
     let mut at = fresh.coordinates().to_vec();
     at.resize(axes.len(), 0);
     assert_eq!(at, hb::Font::new(data, index)?.at(&[]).coordinates());
     for glyph in 0..fresh.glyph_count() as u16 {
-        assert_eq!(program.metrics(glyph), fresh.metrics(glyph));
-        assert_eq!(program.bounds(glyph), fresh.bounds(glyph));
+        assert_eq!(metrics(&program, glyph), metrics(&fresh, glyph));
+        assert_eq!(program.extents(glyph), fresh.extents(glyph));
     }
     assert_eq!(program.facts(), fresh.facts());
-    outcome.refused = refused;
-    outcome.flagged = [lacking, more];
-    Ok(outcome)
+    Ok(found)
 }
 
-/// Shapes every face of `GLYPH_VM_FONTS`, printing the ones that are refused.
+/// Shapes the faces of the list `GLYPH_VM_FACES`.
 #[test]
-fn other_fonts() {
-    let Ok(paths) = env::var("GLYPH_VM_FONTS") else {
-        return;
-    };
-    let (mut failed, mut cases) = (0, 0);
-    for path in paths.split(':') {
-        let name = path.rsplit('/').next().unwrap();
-        let data = fs::read(path).unwrap();
-        let faces = match read_fonts::FileRef::new(&data) {
-            Ok(read_fonts::FileRef::Collection(all)) => all.len(),
-            _ => 1,
-        };
-        for face in 0..faces.min(number("GLYPH_VM_FACES", 1) as u32) {
-            let seed = number("GLYPH_VM_SEED", 1);
-            let outcome = sweep(&data, face, seed, number("GLYPH_VM_CASES", 6_000) as usize);
-            match outcome {
-                Ok(outcome) => {
-                    println!(
-                        "{name} {face}: {} places, {} cases, {:?}, refused {}, one off at {}, flags lacking and more {:?}",
-                        outcome.positions,
-                        outcome.tally.cases,
-                        outcome.tally.classes,
-                        outcome.refused,
-                        outcome.close,
-                        outcome.flagged,
-                    );
-                    cases += outcome.tally.cases;
-                    if let Some(first) = outcome.tally.first {
-                        failed += 1;
-                        if failed <= number("GLYPH_VM_SHOW", 3) {
-                            println!("{first}");
-                        }
-                    }
-                }
-                Err(reason) => println!("{name} {face}: REFUSED {reason}"),
-            }
-        }
+#[ignore = "needs variable fonts in GLYPH_VM_FACES, and the repository has none"]
+fn faces() {
+    let (faces, is_list) = listed(&[]);
+    assert!(is_list, "GLYPH_VM_FACES names no list");
+    let seed = number("GLYPH_VM_SEED", 1);
+    let cases = number("GLYPH_VM_CASES", 6_000) as usize;
+    let total = check_all(&faces, is_list, |data, index| {
+        check(data, index, seed, cases)
+    });
+    total.print();
+    assert_eq!(total.of("fonts wrong"), 0, "fonts that differ");
+}
+
+/// Axes bent so that the default is not where nothing varies, by a list out of order as in Apple's
+/// PingFang UI.
+#[test]
+fn default_can_be_away_from_the_origin() {
+    let path = "benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf";
+    let data = fs::read(repository(path)).unwrap();
+    let varied = made::varied(&FontRef::new(&data).unwrap(), 3);
+    let font = FontRef::new(&varied).unwrap();
+    let axes = font.fvar().unwrap().axes().unwrap().len();
+    let bent = [[-ONE, -ONE], [0, -393], [-40, 0], [0, 0], [ONE, ONE]];
+    let mut table = [1u16, 0, 0, axes as u16].map(u16::to_be_bytes).concat();
+    for _ in 0..axes {
+        table.extend((bent.len() as u16).to_be_bytes());
+        table.extend(bent.iter().flatten().flat_map(|v| v.to_be_bytes()));
     }
-    println!("all fonts: {cases} cases, {failed} fonts differ");
-    assert_eq!(failed, 0);
+    let data = with_tables(&font, &[(*b"avar", &table)]);
+    let font = FontRef::new(&data).unwrap();
+    let program = Program::new(&lower_program(&font, false).unwrap()).unwrap();
+    assert!(program.coordinates().iter().any(|at| *at != 0));
+    let found = check(&data, 0, 1, 3_000).unwrap();
+    assert_eq!(found.wrong.first(), None);
+    assert!(found.of("texts down") > 0);
 }
 
 /// Fonts made to vary in everything. `GLYPH_VM_MADE` says how many, from the seed on.
@@ -339,6 +355,7 @@ fn made_fonts() {
         "noto-sans-cjk-showcase-v0/NotoSansCJKjp-Showcase.otf",
     ];
     let first = number("GLYPH_VM_SEED", 1);
+    let mut total = Counts::default();
     for seed in first..first + number("GLYPH_VM_MADE", 9) {
         let name = FONTS[seed as usize % 3];
         let data = fs::read(repository(&format!("benches/fixtures/fonts/{name}"))).unwrap();
@@ -346,14 +363,17 @@ fn made_fonts() {
         if let Ok(folder) = env::var("GLYPH_VM_KEEP") {
             fs::write(format!("{folder}/{seed}.ttf"), &varied).unwrap();
         }
-        match sweep(&varied, 0, seed, number("GLYPH_VM_CASES", 1_500) as usize) {
-            Ok(outcome) => {
-                let first = outcome.tally.first;
-                assert!(first.is_none(), "{name}, seed {seed}: {}", first.unwrap());
-                assert!(outcome.tally.cases > outcome.refused);
-            }
-            Err(reason) => panic!("{name}, seed {seed}: {reason}"),
+        let cases = number("GLYPH_VM_CASES", 1_500) as usize;
+        let found = check(&varied, 0, seed, cases)
+            .unwrap_or_else(|why| panic!("{name}, seed {seed}, refused: {why}"));
+        if let Some(wrong) = found.wrong.first() {
+            panic!("{name}, seed {seed}: {wrong}");
         }
+        total.merge(found);
+    }
+    total.print();
+    for way in WAYS {
+        assert!(total.of(&format!("texts {way}")) > 0, "no text {way}");
     }
 }
 
@@ -405,12 +425,12 @@ fn damaged_tables() {
                 continue;
             }
         };
-        let mut program = Program::new(LIBRARY, &bytes).expect("what the compiler wrote");
+        let mut program = Program::new(&bytes).expect("what the compiler wrote");
         let inventory = Inventory::new(&font);
         for place in [vec![], vec![ONE; 3], vec![-ONE; 3], vec![5000, -9000, 1]] {
             program.set_position(&place);
             let judge = hb::Font::new(&damaged, 0).unwrap().at_normalized(&place);
-            let is_like = |g: u16| program.metrics(g) == Some(judge.metrics(g as u32));
+            let is_like = |g: u16| metrics(&program, g) == Some(judge.metrics(g as u32));
             like += (0..font.maxp().unwrap().num_glyphs()).all(is_like) as usize;
             all += 1;
             for _ in 0..40 {
@@ -447,7 +467,7 @@ fn damaged_programs() {
             let at = damaged.len() - 1 - rng.below(extra);
             damaged[at] = rng.next() as u8;
         }
-        let Ok(mut program) = Program::new(LIBRARY, &damaged) else {
+        let Ok(mut program) = Program::new(&damaged) else {
             continue;
         };
         loaded += 1;
@@ -476,12 +496,13 @@ fn fixed_programs_are_at_rest() {
         let font = FontRef::new(&varied).unwrap();
         let [fixed, moving] = [false, true].map(|varies| {
             let bytes = lower_program(&font, varies).unwrap();
-            Program::new(LIBRARY, &bytes).unwrap()
+            Program::new(&bytes).unwrap()
         });
         assert!(!moving.axes().is_empty());
         elsewhere += !fixed.axes().is_empty() as usize;
         at_rest += fixed.axes().is_empty() as usize;
-        assert!(assert_numbers(&font, &fixed, &varied, 0));
+        let numbers = compare_numbers(&font, &fixed, &varied, 0);
+        assert_eq!(numbers.wrong, [""; 0]);
         let inventory = Inventory::new(&font);
         let mut rng = Rng(seed);
         for _ in 0..200 {
@@ -518,7 +539,7 @@ fn stale_plans_are_errors() {
     for seed in 1..12 {
         let varied = made::varied(&FontRef::new(&data).unwrap(), seed);
         let bytes = lower_program(&FontRef::new(&varied).unwrap(), true).unwrap();
-        let mut program = Program::new(LIBRARY, &bytes).unwrap();
+        let mut program = Program::new(&bytes).unwrap();
         let plan = program_plan(&program, &request).unwrap();
         let shape = |program: &Program, plan: &program::Plan| {
             let text = program_text(&request, &[], 0);

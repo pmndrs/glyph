@@ -3,6 +3,7 @@
 
 mod support;
 
+use pmndrs_glyph_harfbuzz_oracle as oracle;
 use pmndrs_glyph_shaper_vm::program;
 use read_fonts::tables::gdef::CaretValue;
 use read_fonts::tables::glyf::Glyph as Outline;
@@ -13,22 +14,74 @@ use std::sync::Mutex;
 use std::{env, fs};
 use support::*;
 
-/// Tables of Apple's own shaping, which the compiler has no operations for yet.
-const APPLE_TABLES: &[&[u8; 4]] = &[b"morx", b"mort", b"kerx", b"trak"];
-
-/// Refused requests by script, which are not compared.
+/// Refused requests by reason, which are not compared.
 type Refused = BTreeMap<String, usize>;
 
-/// Among them, cases the reference decides by glyphs that are no longer there. To see whether a
-/// kern subtable matters to a run it searches its whole array, past the end that ligatures and
-/// deletions have moved; what it finds there makes it mark every glyph unsafe to concatenate.
-/// These are compared with those marks added, and counted.
-const STALE: &str = "stale kern glyphs";
+const BEYOND: u32 = 4;
 
-/// More of them than one in a thousand cases would hide kern subtables that are really missed.
-fn assert_few_stale(cases: usize, refused: &Refused) {
-    let stale = refused.get(STALE).copied().unwrap_or_default();
-    assert!(stale <= cases / 1000 + 1, "{stale} stale of {cases}");
+/// Glyphs marked where the reference marks nothing. Many of its places are wrong to join at.
+const MORE_BREAKS: &str = "glyphs more unsafe to break";
+const MORE_CONCATS: &str = "glyphs more unsafe to concatenate";
+
+/// What HarfBuzz makes of a request. Of the flags, only what this shaper alone says is taken from
+/// its own result: `joined_wrong` checks that.
+fn harfbuzz(font: &oracle::Font, r: &Request, actual: &Shaped) -> Shaped {
+    let feature = |f: &([u8; 4], u32, u32, u32)| oracle::Feature::ranged(f.0, f.1, f.2, f.3);
+    let request = oracle::Request {
+        text: r.text.clone(),
+        item: r.item.clone(),
+        direction: r.direction,
+        script: r.script,
+        language: r.language.map(|l| oracle::language_of(l.to_be_bytes())),
+        features: r.features.iter().map(feature).collect(),
+        level: r.level,
+        flags: r.flags,
+    };
+    let glyphs = font.shape(&request);
+    let mut expected = given(&glyphs, actual);
+    if r.flags & 0x180 == 0x100 {
+        for (e, a) in expected.glyphs.iter_mut().zip(&actual.glyphs) {
+            e.flags = e.flags & 3 | a.flags & BEYOND;
+        }
+    }
+    if shortfall(&expected, actual).is_some() {
+        // HarfBuzz takes some syllables for one far away and leaves their circles out. What it
+        // calls unsafe to concatenate depends on them too, so there only the join check counts.
+        let mut glyphs = plain(actual);
+        glyphs.iter_mut().for_each(|g| g.flags |= 2);
+        if font
+            .check(&request, &glyphs)
+            .is_ok_and(|extra| extra.circles != 0)
+        {
+            return actual.clone();
+        }
+    }
+    expected
+}
+
+fn plain(shaped: &Shaped) -> Vec<oracle::Glyph> {
+    let glyph = |g: &Glyph| oracle::Glyph {
+        id: g.id,
+        cluster: g.cluster,
+        flags: g.flags,
+        advance: g.advance,
+        offset: g.offset,
+    };
+    shaped.glyphs.iter().map(glyph).collect()
+}
+
+fn given(glyphs: &[oracle::Glyph], actual: &Shaped) -> Shaped {
+    let glyph = |g: &oracle::Glyph| Glyph {
+        id: g.id,
+        cluster: g.cluster,
+        flags: g.flags,
+        advance: g.advance,
+        offset: g.offset,
+    };
+    Shaped {
+        glyphs: glyphs.iter().map(glyph).collect(),
+        kern_flagged: actual.kern_flagged,
+    }
 }
 
 fn fuzz_program(
@@ -41,37 +94,190 @@ fn fuzz_program(
     let font = FontRef::from_index(data, 0).map_err(|e| e.to_string())?;
     let compiled = load_program(&font)?;
     assert_facts(&font, &compiled);
-    let rest = at_rest(&font);
-    let judged = rest
-        .as_ref()
-        .map_or(font.clone(), |data| FontRef::new(data).unwrap());
-    let reference = harfrust::ShaperData::new(&judged);
+    // HarfBuzz would shape by Apple's tables first.
+    let without: Vec<_> = APPLE_TABLES.iter().map(|tag| (**tag, &[][..])).collect();
+    let data = with_tables(&font, &without);
+    let reference = oracle::Font::new(&data, 0)?;
     let mut inventory = Inventory::new(&font).with_absent();
     inventory.vertical = true;
     let refused = Mutex::new(Refused::new());
+    let more = [Mutex::new(0), Mutex::new(0)];
     thread_local!(static RUN: std::cell::RefCell<program::Run> = Default::default());
     let tally = run(&inventory, seed, cases, extra, |r, _, gap| {
-        let expected = harfrust(&reference.shaper(&judged).build(), r);
         let Some(plan) = program_plan(&compiled, r) else {
-            let script = String::from_utf8_lossy(&r.script).into_owned();
-            *refused.lock().unwrap().entry(script).or_default() += 1;
-            let same = Shaped {
-                glyphs: expected.glyphs.clone(),
-                ..expected
+            *refused
+                .lock()
+                .unwrap()
+                .entry(refusal(&font, r))
+                .or_default() += 1;
+            let nothing = || Shaped {
+                glyphs: Vec::new(),
+                kern_flagged: None,
             };
-            return (expected, same);
+            return (nothing(), nothing());
         };
         RUN.with_borrow_mut(|run| {
             program::shape(&compiled, &plan, &program_text(r, &ranges(r), gap), run)
                 .expect("shapes");
-            let mut actual = program_shaped(run);
-            if is_stale(&expected, &mut actual, r.flags) {
-                *refused.lock().unwrap().entry(STALE.into()).or_default() += 1;
+            let actual = program_shaped(run);
+            let mut expected = harfbuzz(&reference, r, &actual);
+            if shortfall(&expected, &actual).is_none() {
+                let mut wider = [0; 2];
+                for (e, a) in expected.glyphs.iter_mut().zip(&actual.glyphs) {
+                    wider[0] += (a.flags & !e.flags & 1 != 0) as usize;
+                    wider[1] += (a.flags & !e.flags & 2 != 0) as usize;
+                    e.flags |= a.flags & 7;
+                }
+                *more[0].lock().unwrap() += wider[0];
+                *more[1].lock().unwrap() += wider[1];
+                if let Some(wrong) = joined_wrong(&compiled, &plan, r, &actual, gap) {
+                    return wrong;
+                }
             }
             (expected, actual)
         })
     })?;
+    let [breaks, concats] = more.map(|n| n.into_inner().unwrap());
+    for (what, n) in [(MORE_BREAKS, breaks), (MORE_CONCATS, concats)] {
+        if n != 0 {
+            refused.lock().unwrap().insert(what.into(), n);
+        }
+    }
     Ok((tally, refused.into_inner().unwrap()))
+}
+
+/// Takes a text apart at two places the program calls safe, joins what is before the one and after
+/// the other, and compares that with the shape of such a text. What is wrong is given with flag 8.
+fn joined_wrong(
+    program: &program::Program,
+    plan: &program::Plan,
+    r: &Request,
+    whole: &Shaped,
+    chance: usize,
+) -> Option<(Shaped, Shaped)> {
+    const WHOLE: (u32, u32) = (0, u32::MAX);
+    let is_whole = r.item == (0..r.text.len()) && r.features.iter().all(|f| (f.2, f.3) == WHOLE);
+    if !is_whole || r.level != 0 || r.flags & 0x40 == 0 {
+        return None;
+    }
+    let all = r.text.len() <= 12;
+    let find = |r: &Request, whole: &Shaped, chance| {
+        let beyond = || wrong_join(program, plan, r, whole, chance, BEYOND);
+        let wrong = wrong_join(program, plan, r, whole, chance, 3);
+        if r.flags & 0x180 == 0x100 {
+            wrong.or_else(beyond)
+        } else {
+            wrong
+        }
+    };
+    let mut wrong = find(r, whole, (!all).then_some(chance))?;
+    // The shortest text that is still wrong, taking away one unit after another.
+    let mut shortest = r.clone();
+    let mut at = 0;
+    while at < shortest.text.len() {
+        let mut shorter = shortest.clone();
+        shorter.text.remove(at);
+        shorter.item = 0..shorter.text.len();
+        let mut run = program::Run::default();
+        let text = program_text(&shorter, &[], 0);
+        program::shape(program, plan, &text, &mut run).expect("shapes");
+        match find(&shorter, &program_shaped(&run), None) {
+            Some(found) => (wrong, shortest, at) = (found, shorter, 0),
+            None => at += 1,
+        }
+    }
+    let ((i, j), wrong) = wrong;
+    let hex = |units: &[u16]| units.iter().map(|u| format!("{u:x} ")).collect::<String>();
+    let short = |shaped: &Shaped| -> String {
+        let one = |g: &Glyph| format!("{}@{}{:?}{:?} ", g.id, g.cluster, g.advance, g.offset);
+        shaped.glyphs.iter().map(one).collect()
+    };
+    let script = String::from_utf8_lossy(&r.script);
+    println!(
+        "JOIN {script} {} [{}] 0..{i} and {j}.. {:?}\n  whole  {}\n  joined {}",
+        r.direction,
+        hex(&shortest.text).trim_end(),
+        r.features,
+        short(&wrong.0),
+        short(&wrong.1)
+    );
+    Some(wrong)
+}
+
+/// The first two places wrong to join at of some, or of all, with the shape of the text and what
+/// joining gives. Where only `BEYOND` is not set, the two glyphs that meet can move.
+#[allow(clippy::type_complexity)]
+fn wrong_join(
+    program: &program::Program,
+    plan: &program::Plan,
+    r: &Request,
+    whole: &Shaped,
+    chance: Option<usize>,
+    unsafe_flags: u32,
+) -> Option<((usize, usize), (Shaped, Shaped))> {
+    let backward = r.direction == 1 || r.direction == 3;
+    let in_order = |shaped: &Shaped| {
+        let mut glyphs = shaped.glyphs.clone();
+        if backward {
+            glyphs.reverse();
+        }
+        glyphs
+    };
+    let glyphs = in_order(whole);
+    // Clusters that ascend, as they do at this level.
+    let starts = 1..glyphs.len();
+    let safe: Vec<usize> = starts
+        .filter(|i| {
+            glyphs[*i].cluster != glyphs[i - 1].cluster && glyphs[*i].flags & unsafe_flags == 0
+        })
+        .collect();
+    let n = safe.len();
+    let all = (0..n * n).map(|at| (safe[at / n], safe[at % n]));
+    let some = chance.map_or((0, n * n), |chance| (chance * 7, 6));
+    for (a, b) in all.skip(some.0 % (n * n).max(1)).take(some.1) {
+        let [i, j] = [a, b].map(|at| glyphs[at].cluster as usize);
+        let cut = |unit: &u16| (0xD800..0xDC00).contains(unit);
+        // HarfBuzz numbers syllables from 1 to 15 over and over, and a broken one that has the
+        // number of the broken one before it gets no dotted circle. No flag can say that.
+        let is_indic = r.text.iter().any(|c| (0x900..0xD80).contains(c));
+        let is_long = is_indic && i + r.text.len() - j > 14;
+        if i == j || is_long || cut(&r.text[i - 1]) {
+            continue;
+        }
+        let text = [&r.text[..i], &r.text[j..]].concat();
+        let request = Request {
+            item: 0..text.len(),
+            text,
+            ..r.clone()
+        };
+        let mut run = program::Run::default();
+        program::shape(program, plan, &program_text(&request, &[], 0), &mut run).expect("shapes");
+        let mut expected = in_order(&program_shaped(&run));
+        let moved = glyphs[b..].iter().map(|g| Glyph {
+            cluster: g.cluster + i as u32 - j as u32,
+            ..*g
+        });
+        let mut actual: Vec<_> = glyphs[..a].iter().copied().chain(moved).collect();
+        expected
+            .iter_mut()
+            .chain(&mut actual)
+            .for_each(|g| g.flags = 8);
+        if unsafe_flags == BEYOND && expected.len() == actual.len() {
+            for at in [a - 1, a] {
+                if let (Some(e), Some(a)) = (expected.get(at), actual.get_mut(at)) {
+                    (a.advance, a.offset) = (e.advance, e.offset);
+                }
+            }
+        }
+        if expected != actual {
+            let shaped = |glyphs| Shaped {
+                glyphs,
+                kern_flagged: None,
+            };
+            return Some(((i, j), (shaped(expected), shaped(actual))));
+        }
+    }
+    None
 }
 
 /// Long lines of what people type, punctuation and digits first: the judge's own texts are short
@@ -185,6 +391,50 @@ fn inter_typed() {
     );
 }
 
+/// What HarfBuzz made of the repository's fonts, recorded for machines without it.
+#[test]
+fn recorded() {
+    let mut extra = 0;
+    let mut refused = 0;
+    for file in oracle::frozen::all().unwrap() {
+        let program = load_program(&FontRef::new(&file.data).unwrap()).unwrap();
+        for (i, (request, expected)) in file.cases.iter().enumerate() {
+            let language = request.language.as_ref().map(|language| {
+                let tag = language.strip_prefix("x-hbot-").expect("an OpenType tag");
+                read_fonts::types::Tag::from_u32(u32::from_str_radix(tag, 16).unwrap())
+            });
+            let r = Request {
+                text: request.text.clone(),
+                item: request.item.clone(),
+                direction: request.direction,
+                script: request.script,
+                language,
+                features: request
+                    .features
+                    .iter()
+                    .map(|f| (f.tag, f.value, f.start, f.end))
+                    .collect(),
+                level: request.level,
+                flags: request.flags,
+            };
+            let Some(plan) = program_plan(&program, &r) else {
+                refusal(&FontRef::new(&file.data).unwrap(), &r);
+                refused += 1;
+                continue;
+            };
+            let mut run = program::Run::default();
+            program::shape(&program, &plan, &program_text(&r, &ranges(&r), 0), &mut run).unwrap();
+            let actual = program_shaped(&run);
+            let actual = plain(&actual);
+            match oracle::compare(expected, &actual) {
+                Ok(more) => extra += more.to_break + more.to_concat,
+                Err(wrong) => panic!("{} {i}: {request:?}\n{wrong}", file.font),
+            }
+        }
+    }
+    println!("{extra} glyphs more unsafe, {refused} refused");
+}
+
 #[test]
 fn inter() {
     let path = repository("benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
@@ -201,10 +451,16 @@ fn inter() {
         "inter: {} cases, {} glyphs, {:?}, refused {refused:?}",
         tally.cases, tally.glyphs, tally.classes
     );
-    if let Some(first) = &tally.first {
-        panic!("{} of {} differ: {first}", tally.mismatches(), tally.cases);
+    if !tally.samples.is_empty() {
+        let samples: Vec<_> = tally.samples.into_values().collect();
+        panic!(
+            "differs: {}",
+            samples.join(
+                "
+"
+            )
+        );
     }
-    assert_few_stale(tally.cases, &refused);
 }
 
 #[test]
@@ -218,10 +474,16 @@ fn amiri() {
         "amiri: {} cases, {} glyphs, {:?}, refused {refused:?}",
         tally.cases, tally.glyphs, tally.classes
     );
-    if let Some(first) = &tally.first {
-        panic!("{} of {} differ: {first}", tally.mismatches(), tally.cases);
+    if !tally.samples.is_empty() {
+        let samples: Vec<_> = tally.samples.into_values().collect();
+        panic!(
+            "differs: {}",
+            samples.join(
+                "
+"
+            )
+        );
     }
-    assert_few_stale(tally.cases, &refused);
 }
 
 fn big_endian(words: &[u16]) -> Vec<u8> {
@@ -268,7 +530,8 @@ fn assert_facts(font: &FontRef, program: &program::Program) {
     };
     assert_eq!(program.facts(), expected);
     let glyphs = font.maxp().unwrap().num_glyphs();
-    assert_eq!(program.glyph_count(), glyphs as usize);
+    // More where rules write glyphs the font does not have.
+    assert!(program.glyph_count() >= glyphs as usize);
     let list = font.gdef().ok().and_then(|t| t.lig_caret_list()?.ok());
     for glyph in 0..glyphs {
         let expected = list.as_ref().and_then(|list| {
@@ -381,7 +644,13 @@ fn other_fonts() {
     let (mut cases, mut all_refused) = (0, Refused::new());
     for path in paths.split(':') {
         let name = path.rsplit('/').next().unwrap();
-        let data = fs::read(path).unwrap();
+        let mut data = fs::read(path).unwrap();
+        // Tables to leave out, so that scripts a font covers without listing them are tried too.
+        if let Ok(without) = env::var("GLYPH_VM_WITHOUT") {
+            let names = without.split(',').map(|t| t.as_bytes().try_into().unwrap());
+            let without: Vec<_> = names.map(|tag: [u8; 4]| (tag, &[][..])).collect();
+            data = with_tables(&FontRef::from_index(&data, 0).unwrap(), &without);
+        }
         let font = FontRef::from_index(&data, 0).unwrap();
         let has = |tag: &&[u8; 4]| font.table_data(Tag::new(tag)).is_some();
         let apple = if APPLE_TABLES.iter().any(has) {
@@ -404,10 +673,13 @@ fn other_fonts() {
                 for (reason, count) in refused {
                     *all_refused.entry(reason).or_default() += count;
                 }
-                if let Some(first) = tally.first {
+                if !tally.samples.is_empty() {
                     failed += 1;
                     if failed <= number("GLYPH_VM_SHOW", 3) {
-                        println!("{first}");
+                        tally
+                            .samples
+                            .values()
+                            .for_each(|sample| println!("{sample}"));
                     }
                 }
             }
@@ -416,5 +688,4 @@ fn other_fonts() {
     }
     println!("all fonts: {cases} cases, refused {all_refused:?}");
     assert_eq!(failed, 0);
-    assert_few_stale(cases, &all_refused);
 }

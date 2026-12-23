@@ -7,12 +7,12 @@
 //! let font = Font::new(&data, 0)?;                      // or .at(&[(*b"wght", 650.0)])
 //! let mut request = Request::new("ffi", LTR, *b"Latn");
 //! request.features.push(Feature::ranged(*b"liga", 0, 1, 3));
-//! let extra_flags = compare(&font.shape(&request), &mine)?;
+//! let extra = font.check(&request, &mine)?;
 //! ```
 
 pub mod frozen;
 mod library;
 mod request;
 
-pub use library::{library, Font, VERSION};
+pub use library::{is_expected_build, library, library_path, Font, VERSION};
 pub use request::*;

@@ -1,7 +1,7 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 
 // Kinds of operation.
 pub const SINGLE: u8 = 0;
@@ -90,6 +90,13 @@ pub const ENTRY_PUSH: u32 = 4;
 pub const ENTRY_STAY: u32 = 8;
 pub const ENTRY_VALUES: u32 = 16;
 
+// What a program says of vertical text.
+pub const HAS_VERTICAL: u32 = 1;
+/// How far the pen moves for each glyph, which otherwise is as far as the line is high.
+pub const LISTS_HEIGHTS: u32 = 2;
+/// Where each glyph starts above the baseline. Glyphs are otherwise centered by their boxes.
+pub const LISTS_ORIGINS: u32 = 4;
+
 /// How a rule's failed attempts mark the glyphs they examined.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -168,7 +175,7 @@ pub const REMOVE: u32 = 31;
 /// Where there is no table of that number, the category is how the character joins.
 pub const CLASSIFY: u32 = 32;
 /// Runs an automaton over the categories: its number, and the categories before and after the
-/// run or less than zero. See `ACCEPTS`.
+/// run or less than zero.
 pub const SCAN: u32 = 33;
 /// A number of features by name: a record at position `n` gets the `n`th, counted from one.
 pub const SELECT: u32 = 34;
@@ -187,15 +194,17 @@ pub const ADVANCE_OF: u32 = 40;
 pub const AROUND: u32 = 41;
 /// A register and a character: its properties.
 pub const PROPERTIES: u32 = 42;
+/// A range of places whose outcome could be another one with other text around it.
+pub const UNSAFE_TO_CONCAT: u32 = 43;
 
 /// What the words of each instruction are: `r`egister, `v`alue, `f`ield, feature `n`ame, `t`est,
 /// number of a `c`lass table, `a`utomaton or `l`ookup table, place to `g`o, number as `i`t is, and
 /// `s`everal names after their count.
-pub const SHAPES: [&[u8]; 43] = [
+pub const SHAPES: [&[u8]; 44] = [
     b"", b"g", b"ri", b"rv", b"rfv", b"fvv", b"rvv", b"rvv", b"rvv", b"rvv", b"rvv", b"rvv",
     b"rvv", b"rvv", b"rvv", b"rvv", b"rvv", b"vvg", b"vvg", b"vvg", b"vvg", b"vvvg", b"vvvg",
     b"rvvftvv", b"rvvftvv", b"vv", b"vv", b"vv", b"vvv", b"vv", b"vvv", b"vv", b"c", b"avv", b"s",
-    b"", b"rn", b"rnvvv", b"rlv", b"rv", b"rv", b"rvv", b"rv",
+    b"", b"rn", b"rnvvv", b"rlv", b"rv", b"rv", b"rvv", b"rv", b"vv",
 ];
 
 pub const FIND_IN: u32 = 0;
@@ -224,28 +233,37 @@ pub const PART: u32 = 10;
 pub const ORDER: u32 = 11;
 pub const FIELDS: u32 = 12;
 
+/// A flag steps see beside those of the buffer: clusters are never merged, and what would have been
+/// is only unsafe to break.
+pub const KEEPS_CLUSTERS: u32 = 1 << 31;
+
 pub const REGISTERS: usize = 64;
 /// Registers after those for the glyph count and the buffer's flags: which of its tags the font
 /// lists the script under, then what the library says of the script.
 pub const PARAMETERS: usize = 4;
 pub const FIRST_FREE: u32 = 3 + PARAMETERS as u32;
 
-/// An automaton reads the category of one record after another. Its entries are words: the next
-/// state, zero where the text cannot go on; labels for this record and for the last one, zero for
-/// none; and these bits.
-///
-/// Labels go to the records' positions. Where an entry accepts, a syllable of the type its label
-/// says may end instead; the longest is taken when the text cannot go on, and the automaton starts
-/// over after it.
-pub const ACCEPTS: u32 = 1 << 24;
-/// This record changed the last one, so the two belong together.
-pub const LINKS: u32 = 1 << 25;
-/// The last record could still have been changed.
-pub const WAITS: u32 = 1 << 26;
-/// This record could have been changed by one before.
-pub const REACHES: u32 = 1 << 27;
-/// The column of categories that are looked past.
+// Automata: see `automaton`. State zero is where nothing goes on.
+pub const START: u32 = 1;
+/// The class of symbols that are looked past.
 pub const PAST: u32 = 255;
+
+// Flags of edges. An edge `SCAN` takes has two labels for its operand: in the low byte that of
+// this record, and above it that of the last one, zero for none. Labels go to the records'
+// positions.
+/// Reads the same symbol again.
+pub const STAY: u32 = 1;
+/// The line cannot be broken before this record without changing the outcome.
+pub const CUTS: u32 = 2;
+/// A syllable may end with this record, and its type is the operand. The longest is taken when the
+/// text cannot go on, and the automaton starts over after it.
+pub const ACCEPTS: u32 = 4;
+/// This record changed the last one, so the two belong together.
+pub const LINKS: u32 = 8;
+/// The last record could still have been changed, or a syllable that ends here gone on.
+pub const WAITS: u32 = 16;
+/// This record could have been changed by one before, or belonged to a syllable before.
+pub const REACHES: u32 = 32;
 
 // Bits of what a style asks for.
 /// Characters with glyphs are split all the same: those without marks, and those with.

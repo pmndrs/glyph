@@ -5,12 +5,24 @@
 const CONSONANTS = {C, CS, Ra, CM, V, PLACEHOLDER, DOTTEDCIRCLE}
 const BROKEN = 4
 
+const IN_WORD = 1
+const FOLLOWS_WORD = 2
+
 step indic_letters {
-    # Whether a record is part of a word goes in the bits that said how it joins.
+    # Whether a record is part of a word goes in the bits that said how it joins, and whether the
+    # character before the text is.
+    follows = 0
+    c = around(0, 0)
+    if c >= 0 {
+        insert(0, 0, c)
+        classify(IN_WORDS)
+        if g[0].category { follows = FOLLOWS_WORD }
+        remove(0, 1)
+    }
     classify(IN_WORDS)
     for i in 0..count {
-        p = without(g[i].props, JOINING)
-        if g[i].category || p & MARK { p |= 1 }
+        p = without(g[i].props, JOINING) | follows
+        if g[i].category { p |= IN_WORD }
         g[i].props = p
     }
     classify(SYLLABIC_LETTERS)
@@ -44,7 +56,8 @@ step indic_arrange {
             if g[i].position == BASE { place_consonant(i, virama) }
         }
     }
-    insert_circles(BROKEN, Repha, DOTTEDCIRCLE, END)
+    # A circle counts as part of a word.
+    insert_circles(BROKEN, Repha, DOTTEDCIRCLE, END, 0)
     start = 0
     while start < count {
         end = first(start, count, syllable != g[start].syllable)
@@ -267,8 +280,11 @@ step indic_settle {
         settle_reph(start, end, base)
         if prebase { settle_prebase(start, end, base) }
         if g[start].position == LEFT_MATRA {
-            if start == 0 || (g[start - 1].props & JOINING) == 0 {
+            before = g[start - 1].props & IN_WORD
+            if start == 0 { before = g[0].props & FOLLOWS_WORD }
+            if before == 0 {
                 g[start].mask |= mask(init)
+                unsafe_to_concat(start - 1, start + 1)
             } else {
                 unsafe_to_break(start - 1, start + 1)
             }

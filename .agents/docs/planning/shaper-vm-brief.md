@@ -83,21 +83,22 @@ As of the commit that added this section. Constants are in `src/program/wire.rs`
 ### What ships
 
 - **The machine**, `src/program`, in wasm. It knows no script and no feature.
-- **The library**, `library.bin`, once a page: character categories, automata, lookup tables, steps, styles and scripts.
-  It is made by `compiler/program/library.rs` from data there and from `compiler/program/steps/*.step`. After changing
-  either, run `GLYPH_VM_WRITE_LIBRARY=1 cargo test --release --features oracle --lib the_library`.
-- **The font program**, one per font: `Program::new(LIBRARY, bytes)`. It carries the library's fingerprint, and another
-  library is an error. All loading and shaping errors are `program::Error`; nothing falls back.
+- **The font program**, a whole program for one font: `Program::new(bytes)`. The compiler links in the character
+  categories, automata, lookup tables, steps and styles that HarfRust would use with this font, for any script of the
+  text and not only for those the font covers. Their sources are `compiler/program/library.rs` and
+  `compiler/program/steps/*.step`. A program depends on the version of the instruction set and on nothing else. All
+  loading and shaping errors are `program::Error`; nothing falls back.
 
-Both are streams of LEB128 numbers. `Out` writes them (`num`, `signed`, `all`, `ascending`, `deltas`) and `Reader`
+It is a stream of LEB128 numbers. `Out` writes them (`num`, `signed`, `all`, `ascending`, `deltas`) and `Reader`
 reads them back in the same order (`num`, `count`, `all`, `ascending`, `deltas`, `runs`). `count` refuses a length
 longer than what is left, so no length can ask for more memory than the file has bytes.
 
 ### Font sections, in order
 
-Version, library fingerprint; glyph count, glyph classes and how often they repeat; class of each glyph; facts (em, line
+Version; glyph count, glyph classes and how often they repeat; class of each glyph; facts (em, line
 metrics, carets); advances; vertical advances and origins; glyph boxes; character map; variation sequences; glyph
-sets; kerning; operations; rules by class; triggers; the legacy `kern` table; features; systems; setups; scripts.
+sets; kerning; operations; rules by class; triggers; the legacy `kern` table; features; systems; setups; scripts; categories;
+automata; lookup tables; steps; styles.
 
 **To add a section**, write it in `compiler/program/mod.rs::lower` and read it in `load.rs::Program::font` at the same
 place, before `features`, starting with a count so that a font without it costs one byte. Raise `VERSION`. There is no
@@ -141,7 +142,7 @@ runs for too long is `Error::Endless`.
 
 ### Automata
 
-One table layout for every state machine, those of the library and those of a font:
+One table layout for every state machine:
 
 - a class for each symbol (character category or glyph), `PAST` for one that is looked past;
 - a cell for each state and class, which is the number of an edge; equal edges are stored once;
@@ -149,8 +150,9 @@ One table layout for every state machine, those of the library and those of a fo
 
 Flags common to all: `STAY` reads the same symbol again, `CUTS` makes the place before it unsafe to break. `SCAN` adds
 `ACCEPTS`, `LINKS`, `WAITS` and `REACHES`, and its operand is two labels. A font's machine takes the operand as the place
-of an action list. `SCAN` today packs an edge in its cell; it moves to this layout in the next commit, with the
-shared loader `load.rs::automaton`.
+of an action list.
+
+Where HarfRust itself is wrong the VM copies it for now: see [copied reference defects](shaper-vm-reference-defects.md).
 
 ### Decisions on requests so far
 

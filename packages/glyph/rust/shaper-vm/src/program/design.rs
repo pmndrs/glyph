@@ -7,7 +7,7 @@
 //! All sums are of 32-bit floats in the order of the font, and rounded where they are added, since
 //! that is what the results have to equal.
 
-use super::load::{Program, Reader};
+use super::load::{centered, Program, Reader};
 use super::wire::*;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -119,11 +119,12 @@ struct Moves {
 
 /// What is above the line and below it, for fonts that do not say where glyphs go in text down.
 #[derive(Default)]
-struct Line {
-    sides: [(i32, u32); 2],
-    gives_heights: bool,
+pub(super) struct Line {
+    /// How far, and the row that adds to it.
+    pub sides: [(i32, u32); 2],
+    pub gives_heights: bool,
     /// Whether glyphs are put with the middle of their boxes at the middle of the line.
-    gives_origins: bool,
+    pub gives_origins: bool,
 }
 
 /// How far the outlines of some glyphs reach.
@@ -317,8 +318,11 @@ impl Design {
         self.axes.is_empty()
     }
 
-    pub fn read(r: &mut Reader, numbers: &Numbers) -> Option<Self> {
-        let mut design = Self::default();
+    pub fn read(r: &mut Reader, line: Line, numbers: &Numbers) -> Option<Self> {
+        let mut design = Self {
+            line,
+            ..Self::default()
+        };
         let count = r.count();
         if count == 0 {
             return Some(design);
@@ -336,7 +340,12 @@ impl Design {
                 uses: uses(r, lane.len(), rows)?,
             };
         }
-        design.line(r, rows)?;
+        for side in &mut design.line.sides {
+            side.1 = r.num();
+            if side.1 >= rows {
+                return None;
+            }
+        }
         design.reaches = Reaches::read(r, &numbers.boxes, rows)?;
         design.values = uses(r, numbers.values.len(), rows + 1)?;
         design.points = uses(r, numbers.points.len(), rows)?;
@@ -387,20 +396,6 @@ impl Design {
             })
             .collect();
         Some(())
-    }
-
-    fn line(&mut self, r: &mut Reader, rows: u32) -> Option<()> {
-        let gives = r.num();
-        self.line = Line {
-            gives_heights: gives & 1 != 0,
-            gives_origins: gives & 2 != 0,
-            sides: [0; 2].map(|_| (r.signed(), r.num())),
-        };
-        self.line
-            .sides
-            .iter()
-            .all(|side| side.1 < rows)
-            .then_some(())
     }
 
     /// For substitution and positioning, one more than the first case that holds, or zero.
@@ -535,6 +530,9 @@ impl Program {
     /// Moves the font to another position, 2.14 along each axis, by rewriting the numbers that
     /// depend on it. Plans are kept, except where other features apply: see `Plan::serves`.
     pub fn set_position(&mut self, position: &[i16]) {
+        if self.design.is_fixed() {
+            return;
+        }
         let shared = self.shared.clone();
         let (design, base) = (&shared.design, &shared.numbers);
         let axes = design.axes.len();
@@ -606,10 +604,7 @@ impl Program {
         }
         if line.gives_origins {
             for (origin, shape) in self.origins.iter_mut().zip(&self.boxes) {
-                *origin = match *shape {
-                    NO_BOX => above,
-                    [_, top, _, height] => top.wrapping_add(line_height.wrapping_add(height) >> 1),
-                };
+                *origin = centered([above, below], *shape);
             }
         }
     }
@@ -666,9 +661,4 @@ impl Case {
             (*least..=*most).contains(&at)
         })
     }
-}
-
-/// A lane of one number for each glyph and its like.
-pub(super) fn lane(numbers: Vec<u32>) -> Vec<i32> {
-    numbers.into_iter().map(|v| v as i32).collect()
 }

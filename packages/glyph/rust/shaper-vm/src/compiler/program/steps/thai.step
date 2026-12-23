@@ -21,7 +21,7 @@ step thai_text {
                 start -= 1
             }
             if start < i - 1 {
-                merge(start, i + 1)
+                if (flags & KEEPS_CLUSTERS) == 0 { merge(start, i + 1) }
                 rotate(start, i, i - 1 - start)
             }
             if start > 0 { merge_grapheme(start - 1, i + 1) }

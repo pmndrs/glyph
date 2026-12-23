@@ -139,11 +139,11 @@ pub struct Run {
     pub(super) backward: bool,
     /// Whether some glyph moves with another.
     pub(super) attached: bool,
-    /// Records this pass has made room for beyond those it took.
-    pub(super) grown: usize,
     /// Whether the kern table has hung every glyph on its neighbour.
     pub(super) crossed: bool,
     pub(super) kern_table: Option<bool>,
+    /// How much more may be done, in records looked at or made: see `spend`.
+    pub(super) work: usize,
     /// Whether some glyph may be a mark, ignorable or a space the font lacks.
     pub(super) has_marks: bool,
     pub(super) has_ignorables: bool,
@@ -157,13 +157,22 @@ impl Run {
         self.positions.clear();
         self.side.clear();
         (self.write, self.read, self.serial) = (0, 0, 0);
-        (self.grown, self.chance) = (0, 1);
+        self.chance = 1;
         (self.flags, self.level, self.placing) = (text.flags, text.level, false);
         self.at_once = text.level < 2;
         (self.mixed, self.backward) = (false, false);
         (self.attached, self.crossed) = (false, false);
         self.kern_table = None;
+        let length = text.units[0].len() + text.units[1].len();
+        self.work = length.saturating_mul(4096).max(65536);
         (self.has_marks, self.has_ignorables, self.has_spaces) = (false, false, false);
+    }
+
+    /// Takes note of work that is not bounded by the text and the program's size. A run that has
+    /// none left fails with `Error::Endless`, once what it is in the middle of is over.
+    #[inline]
+    pub(super) fn spend(&mut self, work: usize) {
+        self.work = self.work.saturating_sub(work);
     }
 
     pub fn glyphs(&self) -> &[Glyph] {
@@ -235,7 +244,6 @@ impl Run {
         }
         self.write = number;
         self.read = number + gap;
-        self.grown = self.grown.min(self.read);
     }
 
     /// Makes room to write `count` records in place of the current one.
@@ -244,8 +252,9 @@ impl Run {
         if room >= count {
             return;
         }
-        let more = count - room;
         let end = self.glyphs.len();
+        // Room for later ones too, or each would move the rest of a long run.
+        let more = count - room + (end - self.read) / 16;
         self.glyphs.resize(end + more, Glyph::default());
         self.lane.resize(end + more, 0);
         self.glyphs.copy_within(self.read..end, self.read + more);
@@ -255,7 +264,6 @@ impl Run {
             self.side.copy_within(self.read..end, self.read + more);
         }
         self.read += more;
-        self.grown += more;
     }
 
     /// Deletes the current record, giving its cluster to a neighbour.
@@ -285,7 +293,7 @@ impl Run {
         self.glyphs.truncate(self.write);
         self.lane.truncate(self.write);
         self.side.truncate(self.write);
-        (self.write, self.read, self.grown) = (0, 0, 0);
+        (self.write, self.read) = (0, 0);
     }
 
     /// Gives records `start..end`, by number, one cluster, along with whatever shares a cluster
@@ -350,33 +358,17 @@ impl Run {
 
     /// A range that starts at or before the gap as what lies on either side of it.
     fn halves(&self, start: usize, end: usize) -> [core::ops::Range<usize>; 2] {
-        if start <= self.write && !self.placing {
+        if end <= self.write || self.placing {
+            [start..end, end..end]
+        } else if start <= self.write {
             [start..self.write, self.read..end]
         } else {
-            [start..start, start..end]
+            [start..end, end..end]
         }
-    }
-
-    /// Whether a range is short enough to be marked.
-    fn reaches(start: usize, end: usize) -> bool {
-        end.wrapping_sub(start) <= 255
-    }
-
-    /// The same for a chained rule. The reference takes its length from a start among glyphs
-    /// written and an end among glyphs read, so growth before it counts against it.
-    pub(super) fn reaches_back(&self, start: usize, end: usize) -> bool {
-        Self::reaches(start, end.wrapping_sub(self.grown))
     }
 
     /// Marks every cluster boundary inside `start..end`.
     pub(super) fn mark_inside(&mut self, start: usize, end: usize, bits: u32) {
-        if Self::reaches(start, end) {
-            self.mark_all_inside(start, end, bits);
-        }
-    }
-
-    /// The same for a range of any length.
-    pub(super) fn mark_all_inside(&mut self, start: usize, end: usize, bits: u32) {
         let halves = self.halves(start, end);
         let mut cluster = u32::MAX;
         for half in &halves {
@@ -384,7 +376,7 @@ impl Run {
             if let [first, .., last] | [first @ last] = half {
                 cluster = cluster.min(first.cluster).min(last.cluster);
             }
-            if self.level == 1 {
+            if self.level != 0 {
                 cluster = half.iter().fold(cluster, |c, g| c.min(g.cluster));
             }
         }
@@ -395,7 +387,7 @@ impl Run {
             };
             let (first, last) = (first.cluster, last.cluster);
             // The run of records that share the end the least cluster is at, when it is at one.
-            let marked = if self.level == 2 || cluster != first && cluster != last {
+            let marked = if self.level >= 2 || cluster != first && cluster != last {
                 0..half.len()
             } else if cluster == first {
                 half.iter().rposition(|g| g.cluster == first).unwrap_or(0)..half.len()
@@ -411,31 +403,19 @@ impl Run {
     }
 
     pub(super) fn unsafe_to_break(&mut self, start: usize, end: usize) {
-        if Self::reaches(start, end) {
-            self.break_inside(start, end);
-        }
-    }
-
-    pub(super) fn break_inside(&mut self, start: usize, end: usize) {
-        self.mark_all_inside(start, end, BREAK | CONCAT | self.beyond());
+        self.mark_inside(start, end, BREAK | CONCAT | self.beyond());
     }
 
     /// Marks a range some rule beyond pairs of neighbours looked at.
-    pub(super) fn beyond_pairs(&mut self, start: usize, end: usize, is_whole: bool) {
+    pub(super) fn beyond_pairs(&mut self, start: usize, end: usize) {
         let bits = self.beyond();
-        if bits != 0 && (is_whole || Self::reaches(start, end)) {
-            self.mark_all_inside(start, end, bits);
+        if bits != 0 {
+            self.mark_inside(start, end, bits);
         }
     }
 
     /// Marks every record of `start..end` unsafe to concatenate, when that is asked for.
     pub(super) fn unsafe_to_concat(&mut self, start: usize, end: usize) {
-        if Self::reaches(start, end) {
-            self.concat(start, end);
-        }
-    }
-
-    pub(super) fn concat(&mut self, start: usize, end: usize) {
         if self.flags & WANT_CONCAT == 0 {
             return;
         }
@@ -444,11 +424,11 @@ impl Run {
         }
         let beyond = self.beyond();
         if beyond != 0 {
-            self.mark_all_inside(start, end, beyond);
+            self.mark_inside(start, end, beyond);
         }
     }
 
-    /// The same for a range within reach, in a run whose clusters ascend: all but the first
+    /// The same in a run whose clusters ascend: all but the first
     /// cluster are inside.
     pub(super) fn concat_ascending(&mut self, start: usize, end: usize) {
         if self.flags & WANT_CONCAT == 0 {
@@ -507,9 +487,6 @@ impl Run {
         };
         let tatweel = self.flags & WANT_TATWEEL != 0;
         for cluster in self.glyphs.chunk_by_mut(|a, b| a.cluster == b.cluster) {
-            if tatweel && cluster.len() == 1 {
-                continue;
-            }
             let mut flags = cluster.iter().fold(0, |flags, g| flags | g.mask);
             if tatweel {
                 // A stretch goes only where nothing else holds the line together, and does so.

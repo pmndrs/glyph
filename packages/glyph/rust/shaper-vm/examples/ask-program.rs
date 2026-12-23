@@ -7,7 +7,7 @@
 //! - `shape <ltr|rtl|ttb|btt> <script> <units in hexadecimal>…` writes a count and for each glyph
 //!   its number, cluster, advance and offset.
 use pmndrs_glyph_shaper_vm::compiler::{program::lower, Options};
-use pmndrs_glyph_shaper_vm::program::{self, Direction, Plan, Program, Run, Text, LIBRARY};
+use pmndrs_glyph_shaper_vm::program::{self, Direction, Plan, Program, Run, Text};
 use read_fonts::FontRef;
 use std::io::Write;
 
@@ -24,7 +24,7 @@ fn main() {
         eprintln!("{error}");
         std::process::exit(3)
     });
-    let mut program = Program::new(LIBRARY, &bytes).expect("a program");
+    let mut program = Program::new(&bytes).expect("a program");
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
     let mut write = |numbers: &[i32]| {
         for number in numbers {
@@ -42,8 +42,8 @@ fn main() {
             }
             Some("numbers") => {
                 for glyph in 0..program.glyph_count() as u16 {
-                    write(&program.metrics(glyph).expect("a glyph"));
-                    write(&program.bounds(glyph).unwrap_or([i32::MIN; 4]));
+                    write(&metrics(&program, glyph));
+                    write(&program.extents(glyph).unwrap_or([i32::MIN; 4]));
                 }
             }
             Some("shape") => {
@@ -86,4 +86,10 @@ fn main() {
             _ => {}
         }
     }
+}
+
+/// Advance, height, and how far the vertical origin is above the baseline.
+fn metrics(program: &Program, glyph: u16) -> [i32; 3] {
+    let [height, origin] = program.vertical_metrics(glyph).expect("vertical metrics");
+    [program.advance(glyph).expect("a glyph"), height, origin]
 }

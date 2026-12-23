@@ -4,13 +4,11 @@
 //! or between clusters only a simple pair reaches (`engine/state/shape_scope.rs`), and the fresh
 //! shape has to agree to both ends.
 
-#[cfg(feature = "variations")]
 #[path = "support/made.rs"]
 mod made;
 mod support;
 
 use pmndrs_glyph_shaper_vm as vm;
-use read_fonts::types::F2Dot14;
 use read_fonts::FontRef;
 use std::{env, fs};
 use support::*;
@@ -123,10 +121,9 @@ fn holds(old: Run, fresh: Run, (cut, alone): Cut, delta: isize) -> bool {
 }
 
 struct Shaper<'a> {
-    /// Shapes every window and every cold run too, so a splice that fails here fails there.
+    /// Shapes what the program refuses too, which the port has to equal.
     reference: &'a harfrust::Shaper<'a>,
-    /// The bytecode machine, which is not asked away from the default position.
-    font: Option<(&'a vm::Font<'a>, vm::Plan, Vec<vm::Feature>, vm::Buffer)>,
+    port: Option<(&'a vm::Font<'a>, vm::Plan, Vec<vm::Feature>, vm::Buffer)>,
     /// The same font as a shaping program, when that covers it and the script.
     program: Option<(
         &'a vm::program::Program,
@@ -134,29 +131,33 @@ struct Shaper<'a> {
         vm::program::Run,
     )>,
     shaped: usize,
-    /// Shapes the program made too.
+    /// Shapes the program made.
     programmed: usize,
 }
 
 impl Shaper<'_> {
     fn shape(&mut self, r: &Request, gap: usize) -> Shaped {
         self.shaped += r.item.len();
-        let mut expected = harfrust(self.reference, r);
-        if let Some((font, plan, features, buffer)) = &mut self.font {
+        let mut out = if let Some((program, plan, run)) = &mut self.program {
+            let ranges = ranges(r);
+            vm::program::shape(program, plan, &program_text(r, &ranges, gap), run).expect("shapes");
+            self.programmed += 1;
+            program_shaped(run)
+        } else {
+            let (font, plan, features, buffer) = self.port.as_mut().expect("a shaper");
             load(buffer, r, gap);
             let out = collect(&vm::shape(font, plan, features, buffer).unwrap());
-            assert_eq!(difference(&expected, &out), None, "{r:?}");
-        }
-        if let Some((program, plan, run)) = &mut self.program {
-            vm::program::shape(program, plan, &program_text(r, &ranges(r), gap), run)
-                .expect("shapes");
-            assert_eq!(difference(&expected, &program_shaped(run)), None, "{r:?}");
-            self.programmed += 1;
-        }
+            assert_eq!(
+                difference(&harfrust(self.reference, r), &out),
+                None,
+                "{r:?}"
+            );
+            out
+        };
         if r.direction & 1 == 1 {
-            expected.glyphs.reverse();
+            out.glyphs.reverse();
         }
-        expected
+        out
     }
 }
 
@@ -235,8 +236,10 @@ struct Outcome {
     whole: usize,
     mismatches: usize,
     syllabic_mismatches: usize,
-    /// Shapes compared with the shaping program too.
+    /// Shapes the program made.
     programmed: usize,
+    /// Texts the program refuses, which only the port edits, if the font has not moved.
+    refused: std::collections::BTreeMap<String, usize>,
     units: usize,
     window_units: usize,
     classes: std::collections::BTreeMap<&'static str, usize>,
@@ -244,15 +247,15 @@ struct Outcome {
 
 /// Whether a script is shaped by syllable (Indic, Khmer, Myanmar and universal shapers).
 ///
-/// The engine's cuts are not exact there, with HarfRust or the VM (every shape in this test is
-/// asserted equal in both), because HarfRust carries state across the whole buffer that no glyph
+/// The engine's cuts are not exact there with HarfRust or its port, because HarfRust carries state across the whole buffer that no glyph
 /// flag reports:
 /// - the normalizer recomposes only if some cluster of the buffer has several characters, which
 ///   also reaches well-formed text;
 /// - a broken syllable gets no dotted circle when its serial, which wraps after 15, is that of
 ///   the last broken one.
-/// Removing both from both shapers leaves only rare Javanese and Bengali cases of unknown cause. Such
-/// mismatches are counted and printed; every other script must have none.
+///
+/// Removing both leaves only rare Javanese and Bengali cases of unknown cause. Such mismatches are
+/// counted and printed. Every other script must have none, and programs none in any script.
 fn syllabic(script: &[u8; 4]) -> bool {
     const OTHER: &[&[u8; 4]] = &[
         b"Latn", b"Cyrl", b"Grek", b"Armn", b"Geor", b"Arab", b"Syrc", b"Hebr", b"Thai", b"Laoo",
@@ -284,28 +287,18 @@ fn run(
         extents: true,
         ..Default::default()
     };
-    let coordinates = moved.map_or(&[][..], |program| program.coordinates());
-    let place = coordinates.iter().map(|c| F2Dot14::from_bits(*c));
-    let instance = harfrust::ShaperInstance::from_coords(&font, place);
-    let rest = at_rest(&font).filter(|_| coordinates.is_empty());
-    let judged = rest
-        .as_ref()
-        .map_or(font.clone(), |data| FontRef::new(data).unwrap());
-    let reference_data = harfrust::ShaperData::new(&judged);
-    let reference = reference_data
-        .shaper(&judged)
-        .instance(Some(&instance))
-        .build();
     let words = match moved {
         Some(_) => Vec::new(),
-        None => vm::compiler::compile(&judged, options).map_err(|e| e.to_string())?,
+        None => vm::compiler::compile(&font, options).map_err(|e| e.to_string())?,
     };
     let compiled = (!words.is_empty()).then(|| vm::Font::new(&words).unwrap());
+    let reference_data = harfrust::ShaperData::new(&font);
+    let reference = reference_data.shaper(&font).build();
     let own = match moved {
         Some(_) => None,
-        None => load_program(&font).ok(),
+        None => Some(load_program(&font)?),
     };
-    let program = moved.or(own.as_ref());
+    let program = moved.or(own.as_ref()).ok_or("no program")?;
     let inventory = Inventory::new(&font);
     let mut rng = Rng(seed);
     let mut outcome = Outcome::default();
@@ -323,21 +316,27 @@ fn run(
         request.features.retain(|f| (f.2, f.3) == (0, u32::MAX));
         request.level = 1 - (rng.below(4) == 0) as u8;
         request.direction = is_rtl(&request.script) as u8;
-        if moved.is_some() && rng.chance(30) {
+        // Only programs are asked for text that runs down or up.
+        if !UNFINISHED.contains(&&request.script) && rng.below(4) == 0 {
             request.direction = 2 + rng.below(2) as u8;
         }
         request.flags = ENGINE_FLAGS;
         request.item = 0..request.text.len();
+        let plan = program_plan(program, &request);
+        if plan.is_none() {
+            let why = refusal(&font, &request);
+            *outcome.refused.entry(why).or_default() += 1;
+            if compiled.is_none() {
+                continue;
+            }
+        }
         let mut shaper = Shaper {
             reference: &reference,
-            font: compiled.as_ref().map(|font| {
+            port: compiled.as_ref().map(|font| {
                 let (plan, features) = vm_plan(font, &request);
                 (font, plan, features, vm::Buffer::default())
             }),
-            program: program.and_then(|program| {
-                let plan = program_plan(program, &request)?;
-                Some((program, plan, vm::program::Run::default()))
-            }),
+            program: plan.map(|plan| (program, plan, vm::program::Run::default())),
             shaped: 0,
             programmed: 0,
         };
@@ -373,7 +372,7 @@ fn run(
                 Some(spliced) => {
                     outcome.windows += 1;
                     if spliced != cold {
-                        if syllabic(&next.script) {
+                        if syllabic(&next.script) && shaper.program.is_none() {
                             outcome.syllabic_mismatches += 1;
                             continue_with(&mut glyphs, &mut request, cold, next);
                             continue;
@@ -448,7 +447,6 @@ fn spliced_windows_equal_cold_shapes() {
 }
 
 /// The same for fonts that vary, somewhere in their design spaces and also down the page.
-#[cfg(feature = "variations")]
 #[test]
 fn spliced_windows_equal_cold_shapes_when_moved() {
     let mut fonts: Vec<(String, Vec<u8>)> = Vec::new();
@@ -474,7 +472,7 @@ fn spliced_windows_equal_cold_shapes_when_moved() {
     for (name, data) in &fonts {
         let font = FontRef::from_index(data, 0).unwrap();
         let bytes = lower_program(&font, true).unwrap();
-        let mut program = vm::program::Program::new(vm::program::LIBRARY, &bytes).unwrap();
+        let mut program = vm::program::Program::new(&bytes).unwrap();
         let mut rng = Rng(11);
         for seed in 0..3 {
             let axes = 0..program.axes().len();
