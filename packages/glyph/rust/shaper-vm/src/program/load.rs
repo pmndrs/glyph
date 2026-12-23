@@ -977,12 +977,10 @@ impl Program {
         };
         let is_system = |system: &System| {
             let is_op = |(op, slots): &(u32, Vec<u32>)| {
-                let limit = if slots.is_empty() {
-                    steps + 1
-                } else {
-                    self.rules
-                };
-                *op < limit && slots.iter().all(is_slot)
+                if slots.is_empty() {
+                    return (1..=steps).contains(op);
+                }
+                *op < self.rules && slots.iter().all(is_slot)
             };
             let is_test = |test: &(u32, Vec<u32>)| test.1.iter().all(|set| (*set as usize) < sets);
             system.ops.iter().all(is_op) && system.tests.iter().all(is_test)
@@ -1083,16 +1081,7 @@ impl Program {
             let [splits, joins_pairs] = [0; 2].map(|_| r.num());
             let n = r.count();
             let says: Vec<_> = r.ascending(n).into_iter().zip(r.all(n)).collect();
-            let of = |name: &u32| {
-                let says = script::find(&says, *name).unwrap_or(ON_REQUEST);
-                // Left to chance only for hosts that ask for it, else on request.
-                let is_left_out = says & RANDOM != 0 && !cfg!(feature = "rand");
-                if is_left_out {
-                    ON_REQUEST
-                } else {
-                    says
-                }
-            };
+            let of = |name: &u32| script::find(&says, *name).unwrap_or(ON_REQUEST);
             if steps.iter().any(|step| *step as usize > self.steps.len()) {
                 return None;
             }
