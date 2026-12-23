@@ -104,14 +104,9 @@ pub(super) fn prepare_drop_cap(
     if envelope.advance <= 0.0 {
         return Ok(None);
     }
-    let body_metrics = line_metrics_for_cluster(
-        clusters,
-        styles,
-        cluster_end,
-        metrics_for,
-        first_font_for_stack,
-    )?;
-    let body_extents = positive_extents(body_metrics.extents, styles, clusters, cluster_end)?;
+    let body_style = line_style(clusters, styles, cluster_end)?;
+    let body_metrics = line_metrics_for_style(body_style, metrics_for, first_font_for_stack)?;
+    let body_extents = positive_extents_for_style(body_metrics.extents, body_style)?;
     let cap_over = cap_over_alignment_for_cluster(clusters, styles, 0, metrics_for)?;
     let inline_start = f64::from(region.inline_start);
     let inline_end = f64::from(region.inline_end);

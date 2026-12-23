@@ -650,3 +650,37 @@ fn measurement_only_publication_reports_line_glyph_spans() {
         );
     }
 }
+
+/// A word in larger type leaves a line when a letter before it grows. The line must lose its height.
+#[test]
+fn a_line_is_no_taller_than_what_is_left_on_it() {
+    let model = Model {
+        text: utf16("iiii b c"),
+        layout: Layout {
+            // Wide enough for `iiii b` and `b c`, and not for `iiii b c` or `iWWW b`.
+            width: 56.0,
+            ..Layout::default()
+        },
+        spans: vec![Span {
+            id: 2,
+            start: 5,
+            end: 8,
+            style: SpanStyle {
+                font_size: Some(32.0),
+                ..SpanStyle::default()
+            },
+        }],
+        ..Model::default()
+    };
+    let edits = vec![replace(1, 3, "WWW")];
+    let next = edited(&model, &edits);
+    assert_changes_equal_cold(
+        &["inter"],
+        &model,
+        &[Change {
+            next,
+            edits,
+            route: Route::FULL,
+        }],
+    );
+}
