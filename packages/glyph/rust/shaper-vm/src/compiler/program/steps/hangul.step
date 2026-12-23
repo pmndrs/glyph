@@ -29,7 +29,7 @@ step hangul_text {
             if start < end && end == i {
                 unsafe_to_break(start, i)
                 if width != 0 {
-                    merge_grapheme(start, i + 1)
+                    merge(start, i + 1)
                     rotate(start, i + 1, i - start)
                 }
             } else if (flags & NO_DOTTED_CIRCLE) == 0 && glyph(CIRCLE) >= 0 {
