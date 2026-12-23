@@ -202,6 +202,8 @@ impl Plan {
         let mut masks = vec![(0, 0); program.features.len()];
         // Features last asked for over the whole text, which leaves no say to ranges before.
         let mut settled = vec![false; program.features.len()];
+        // Whether each takes part, even one that the font lacks.
+        let mut takes_part = vec![false; program.features.len()];
         let mut mask = WHOLE;
         let mut free = 4;
         for (slot, (tag, says)) in program.features.iter().zip(&style.features).enumerate() {
@@ -265,11 +267,15 @@ impl Plan {
             } else {
                 (32 - max.leading_zeros()).min(8)
             };
+            if max == 0 || free + bits > 31 {
+                continue;
+            }
+            takes_part[slot] = true;
             // What a font can do without operations still holds bits: a range of such a feature
             // changes the bit it shares with others.
             let is_known = (on || found || waits) && says & KNOWN != 0
                 || systems.iter().any(|s| s.features.contains(&(slot as u32)));
-            if max == 0 || free + bits >= 31 || !is_known {
+            if !is_known {
                 continue;
             }
             if shared {
@@ -280,6 +286,12 @@ impl Plan {
                 mask |= default << masks[slot].1 & masks[slot].0;
             }
         }
+        // What a language always does, some of it where a feature takes part or does not.
+        for state in [true, false] {
+            let holds = takes_part.iter().map(|takes_part| *takes_part == state);
+            masks.extend(holds.map(|holds| if holds { (WHOLE, 31) } else { (0, 0) }));
+        }
+        masks.push((WHOLE, 31));
         let named = |tag: &[u8; 4]| {
             let tag = u32::from_be_bytes(*tag);
             let slot = program.features.binary_search(&tag).ok();
@@ -291,7 +303,7 @@ impl Plan {
         };
 
         // Joined forms are made up only when all of them may be used.
-        let made_up = program.features.len() as u32;
+        let made_up = made_up(program.features.len()) as u32;
         let is_off = |(says, (mask, _)): (&u32, &(u32, u32))| says & NEEDED != 0 && *mask == 0;
         let makes_up = !style.features.iter().zip(&masks).any(is_off);
         let mut rounds = Rounds {
@@ -320,7 +332,7 @@ impl Plan {
                         .map(|slot| *slot as usize)
                         .filter(|s| masks[*s].0 != 0)
                 };
-                let says = |slot: usize| style.features[slot];
+                let says = |slot: usize| style.features.get(slot).copied().unwrap_or(ALWAYS);
                 let mask = on().fold(0, |mask, slot| mask | masks[slot].0);
                 let mut stops = 0;
                 for (says_so, joiner) in [(MANUAL, JOINER), (APART, NON_JOINER)] {

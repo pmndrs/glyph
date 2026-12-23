@@ -648,10 +648,11 @@ impl Run {
         self.glyphs[at] = glyph;
     }
 
-    /// Turns the order of glyphs around, and of their positions if they have some.
+    /// Turns the order of glyphs around, and of what else there is for each.
     pub(super) fn reverse(&mut self) {
         self.glyphs.reverse();
         self.positions.reverse();
+        self.side.reverse();
     }
 
     /// Deletes ignorable glyphs, giving their clusters to a neighbour.
@@ -685,8 +686,8 @@ impl Run {
             }
         }
         self.glyphs.truncate(self.write);
-        self.lane.truncate(self.write);
         self.side.truncate(self.write);
+        self.lane.truncate(self.write);
         self.positions.truncate(self.write);
         (self.write, self.read) = (0, 0);
     }

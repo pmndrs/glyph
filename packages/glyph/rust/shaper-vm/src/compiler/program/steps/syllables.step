@@ -18,6 +18,48 @@ const JOINERS = {ZWJ, ZWNJ}
 const MATRAS = {M, MPst}
 const CIRCLE = 0x25CC
 
+# Syllables longer than this are arranged in pieces.
+const LONGEST = 64
+
+# Numbers the pieces of syllables that are too long. One that is has two records so far apart.
+fn cut_long() {
+    i = LONGEST / 2
+    while i < count {
+        if g[i].syllable == g[i - LONGEST / 2].syllable {
+            start = 0
+            while start < count {
+                end = first(start, count, syllable != g[start].syllable)
+                if end - start > LONGEST { cut(start) }
+                start = end
+            }
+            return
+        }
+        i += LONGEST / 2
+    }
+}
+
+# Every piece but the last gets a number that neither its neighbors nor the syllable before have.
+# Text is not to be cut between them.
+fn cut(start) {
+    end = first(start, count, syllable != g[start].syllable)
+    merge(start, end)
+    before = 0
+    if start { before = g[start - 1].syllable / 16 }
+    own = g[start].syllable / 16
+    one = 1
+    while one == before || one == own { one += 1 }
+    other = one + 1
+    while other == before || other == own { other += 1 }
+    kind = g[start].type
+    while end - start > LONGEST {
+        for i in start..start + LONGEST { g[i].syllable = one * 16 + kind }
+        next = other
+        other = one
+        one = next
+        start += LONGEST
+    }
+}
+
 # Gives each broken syllable a dotted circle to stand on, after its repha.
 fn insert_circles(broken, repha, category, position, props) {
     if flags & NO_DOTTED_CIRCLE || glyph(CIRCLE) < 0 { return }

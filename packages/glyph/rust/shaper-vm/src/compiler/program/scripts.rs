@@ -163,7 +163,7 @@ impl Script {
 
     /// Whether rules count only without a context when steps ask what they would do.
     pub fn tests_alone(&self, version: u32) -> bool {
-        self.kind == Kind::Indic && version != 2 && &self.name != b"Mlym"
+        self.kind == Kind::Indic && version == 2 && &self.name != b"Mlym"
     }
 
     /// Tags fonts list the script under, best first.
@@ -424,7 +424,11 @@ impl Style {
             Kind::Plain => Kind::Plain,
             _ => Kind::Untaught(falls_back),
         };
-        Self { kind, ..self }
+        Self {
+            kind,
+            stretches: false,
+            ..self
+        }
     }
 
     /// `is_replaced` is whether the font has the feature contextual forms are replaced by.
@@ -489,7 +493,7 @@ impl Style {
 
     pub fn is_random(self, name: u32) -> bool {
         let is_random = |f: &(u32, u32)| f.0 == name && f.1 & RANDOM != 0;
-        cfg!(feature = "rand") && self.features().iter().any(is_random)
+        self.features().iter().any(is_random)
     }
 
     /// Features that take part in plans even when a font does not have them.

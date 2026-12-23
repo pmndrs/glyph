@@ -35,6 +35,7 @@ step indic_letters {
 
 step indic_syllables {
     scan(INDIC_SYLLABLES, -1, -1)
+    cut_long()
 }
 
 # Whether a consonant has a form below or after the base. Fonts list it on either side of the
@@ -63,7 +64,9 @@ step indic_arrange {
     insert_circles(BROKEN, Repha, DOTTEDCIRCLE, END, 0)
     start = first(0, count, type in {0, 1, 2, BROKEN, PLAIN})
     while start < count {
-        end = first(start, count, syllable != g[start].syllable)
+        end = first(start, min(count, start + LONGEST), syllable != g[start].syllable)
+        # A circle may have made one too long again.
+        if end < count && g[end].syllable == g[start].syllable { cut(start) }
         plain = 0
         if g[start].type == PLAIN {
             if old == 0 && (end - start < 3
@@ -308,7 +311,7 @@ step indic_settle {
     start = 0
     if skipped { start = first(0, count, type not in {5, PLAIN}) }
     while start < count {
-        end = first(start, count, syllable != g[start].syllable)
+        end = first(start, min(count, start + LONGEST), syllable != g[start].syllable)
         prebase = mask(pref)
         settle_base(start, end, base, prebase)
         settle_matras(start, end, base)

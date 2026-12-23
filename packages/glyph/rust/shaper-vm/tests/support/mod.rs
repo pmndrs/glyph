@@ -1025,7 +1025,6 @@ const REFUSED_FONTS: &[&str] = &[
     "a font without head or hhea",
     "a glyph map value of 0xFFFF",
     "a lookup with too many subtable combinations",
-    "a required feature",
     "an unreadable ligature",
     "rules nested more than six deep",
 ];

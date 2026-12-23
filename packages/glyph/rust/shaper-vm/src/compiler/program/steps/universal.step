@@ -30,11 +30,12 @@ step universal_syllables {
         }
     }
     scan(UNIVERSAL_SYLLABLES, -1, -1)
+    cut_long()
     unsafe_to_break(0, first(0, count, syllable != 0))
     if mask(rphf) {
         start = 0
         while start < count {
-            end = first(start, count, syllable != g[start].syllable)
+            end = first(start, min(count, start + LONGEST), syllable != g[start].syllable)
             stop = min(end, start + 3)
             if g[start].category == U_R { stop = start + 1 }
             for i in start..stop { g[i].mask |= mask(rphf) }
@@ -66,7 +67,7 @@ fn join_syllables() {
     before = 0
     start = 0
     while start < count {
-        end = first(start, count, syllable != g[start].syllable)
+        end = first(start, min(count, start + LONGEST), syllable != g[start].syllable)
         # Circles and the like take marks without being letters.
         base = start
         if g[base].category in {U_R, U_CS} { base += 1 }
@@ -85,7 +86,8 @@ fn join_syllables() {
             }
             joined = can_join
             can_join = 1
-            i = first(start, end, category == U_ZWNJ)
+            # One before a mark counts too, though the syllable was read without it.
+            i = first(start, end, props & NON_JOINER)
             if i < end { can_join = 0 }
             for i in start..end { g[i].mask = without(g[i].mask, all) | form }
         }
@@ -103,7 +105,7 @@ step universal_repha {
     if mask(rphf) == 0 { return }
     start = 0
     while start < count {
-        end = first(start, count, syllable != g[start].syllable)
+        end = first(start, min(count, start + LONGEST), syllable != g[start].syllable)
         i = start
         while i < end && g[i].mask & mask(rphf) {
             if g[i].props & SUBSTITUTED {
@@ -120,7 +122,7 @@ step universal_repha {
 step universal_prebase {
     start = 0
     while start < count {
-        end = first(start, count, syllable != g[start].syllable)
+        end = first(start, min(count, start + LONGEST), syllable != g[start].syllable)
         i = first(start, end, props & SUBSTITUTED)
         if i < end { g[i].category = U_VPre }
         start = end
@@ -131,7 +133,7 @@ step universal_arrange {
     insert_circles(U_BROKEN, U_R, U_B, 0, 0)
     start = 0
     while start < count {
-        end = first(start, count, syllable != g[start].syllable)
+        end = first(start, min(count, start + LONGEST), syllable != g[start].syllable)
         if g[start].type in {1, 2, 3, 6, U_BROKEN} { arrange_universal(start, end) }
         start = end
     }

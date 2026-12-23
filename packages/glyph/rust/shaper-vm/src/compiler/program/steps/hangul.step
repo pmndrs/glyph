@@ -25,7 +25,7 @@ step hangul_text {
     while i < count {
         c = g[i].char
         if c == 0x302E || c == 0x302F {
-            width = advance(glyph(c))
+            width = advance(c)
             if start < end && end == i {
                 unsafe_to_break(start, i)
                 if width != 0 {
@@ -33,7 +33,10 @@ step hangul_text {
                     rotate(start, i + 1, i - start)
                 }
             } else if (flags & NO_DOTTED_CIRCLE) == 0 && glyph(CIRCLE) >= 0 {
-                if width != 0 { insert(i + 1, i, CIRCLE) } else { insert(i, i, CIRCLE) }
+                circle = i
+                if width != 0 { circle += 1 }
+                insert(circle, i, CIRCLE)
+                g[circle].props = 0
                 i += 1
             }
             i += 1
