@@ -17,7 +17,7 @@ import type { DefaultHandle } from '../default-handle.js';
 import { fontResourceKey } from '../font-resource-key.js';
 import { Attempt } from '../retry.js';
 
-import { Retention } from './retention.js';
+import { neverChanges, Retention } from './retention.js';
 
 type SelectedHookFontConfig<Format> = Readonly<{ format: FontFaceFormatInput<Format> }>;
 type DefaultHookFontConfig = Readonly<{ format?: FontFaceFormat }>;
@@ -266,9 +266,6 @@ interface MountedFontStore {
   readonly retain: () => () => void;
   readonly getSnapshot: () => Font<RasterFormatMetadata>;
 }
-
-/** React compares the snapshot of a mounting component again after its commit, and no later change needs a render. */
-const neverChanges = (): (() => void) => () => undefined;
 
 /**
  * A render reads the handle store's own immutable source; the commit that mounts the component acquires the lease

@@ -30,3 +30,9 @@ export class Retention {
     };
   }
 }
+
+/**
+ * Subscribes a store whose value a hold settles while the component mounts: React compares the snapshot again after that
+ * commit, and no later change needs a render.
+ */
+export const neverChanges = (): (() => void) => () => undefined;

@@ -92,7 +92,9 @@ for (const [name, element] of Object.entries(content)) {
           assert.equal(texts.size, 1, `${where}: one text for as long as it is mounted`);
           const [text] = texts;
           assert.equal(text.disposed, false, where);
-          assert.equal(text.measure().glyphCount, 2, where);
+          // The application's own edit outlives hiding, because no prop has changed.
+          assert.equal(text.measure().glyphCount, step === modes.indexOf('visible') ? 2 : 6, where);
+          text.text = 'Edited';
         }
         await renderer.update(tree());
         await act(async () => undefined);

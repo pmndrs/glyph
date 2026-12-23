@@ -3749,11 +3749,13 @@ It shares `/react`'s provider surface: an immutable `handle` and `fontFaces` tab
 names resolved through the nearest provider's table and then the FontFace catalog (an unknown name throws
 `GlyphFontError`), `fallback` (a Suspense boundary, also implied by `fontFaces`) and `errorFallback` for
 `GlyphFontError` with `dismiss`. A nested provider replaces the outer handle and table, as in `/react`. Each
-entry's `useHold` keeps a provider's faces, a font hook's lease and `/react`'s default root until the component unmounts.
+entry's `useHold` keeps a provider's faces, a font hook's lease and `/react`'s default root and text leases until the
+component unmounts.
 A Suspense boundary ends the layout effects of the tree it hides and React `Activity` the passive ones too, so `/react`
 holds in an insertion effect, which neither ends. `@pixi/react` 9 cannot render an `Activity`, and its React renderer never
 ends an insertion effect in a tree removed while hidden, so `/pixi3d/react` holds in both a layout and a passive effect:
-the last other user can leave before the passive one runs. `useFont`, `useMsdf`, `useBitmap` and `useSlug`, each with
+the last other user can leave before the passive one runs. `/react` applies props to a text or group only when they or
+the object changed, so what the application wrote through a ref outlives hiding. `useFont`, `useMsdf`, `useBitmap` and `useSlug`, each with
 `preload` and `clear`, are `/react`'s implementation (`src/internal/react/`, below): one `suspend-react` resource per handle font store, source and format,
 loaded by the selected root's `fonts.load`, a borrowed `fonts.peek` source during render and an immutable `fonts.acquire`
 lease per mounted component, with `/react`'s shared pending load, StrictMode reuse, a rejection kept until a preload

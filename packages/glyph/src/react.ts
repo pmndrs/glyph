@@ -8,6 +8,7 @@ import {
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactElement,
@@ -39,6 +40,7 @@ import {
   withProviderBoundaries,
   type DeclaredFontFaces,
 } from './internal/react/provider.js';
+import { neverChanges, Retention } from './internal/react/retention.js';
 import { Attempt } from './internal/retry.js';
 import {
   type Constraints,
@@ -444,7 +446,6 @@ function TextObject({
     return [threeTextConstructionToken, desired, host];
   });
   const object = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-  const invalidate = useThree((state) => state.invalidate);
   const frameStore = useStore();
   useLayoutEffect(() => retainGlyphFrame(frameStore, root), [frameStore, root]);
   const publishObject = useMemo(
@@ -452,11 +453,7 @@ function TextObject({
     [store],
   );
 
-  useLayoutEffect(() => {
-    if (object === undefined) return;
-    markFrameworkScene(object);
-    if (updateTextFromFramework(object, desiredTextUpdate(desired))) invalidate();
-  }, [desired, invalidate, object]);
+  useApplied(object, desired, applyText);
 
   return createElement<ThreeElement<typeof ThreeText>>('pmndrsGlyphText', {
     ...objectProps,
@@ -464,6 +461,33 @@ function TextObject({
     onLayout,
     ref: publishObject,
   });
+}
+
+function applyText(
+  object: ThreeText<RasterFormatMetadata>,
+  desired: DesiredR3fTextProperties<RasterFormatMetadata>,
+): boolean {
+  markFrameworkScene(object);
+  return updateTextFromFramework(object, desiredTextUpdate(desired));
+}
+
+/**
+ * Applies `desired` to `object` in the commit that changed either, and asks for a frame when `apply` changed something.
+ * React runs a layout effect again when it shows a tree it had hidden, and the application may have written to the object
+ * since: what it has already been given is not applied twice.
+ */
+function useApplied<Object, Desired>(
+  object: Object | undefined,
+  desired: Desired,
+  apply: (object: Object, desired: Desired) => boolean,
+): void {
+  const invalidate = useThree((state) => state.invalidate);
+  const applied = useRef<{ readonly object: Object; readonly desired: Desired }>(undefined);
+  useLayoutEffect(() => {
+    if (object === undefined || (applied.current?.object === object && applied.current.desired === desired)) return;
+    if (apply(object, desired)) invalidate();
+    applied.current = { object, desired };
+  }, [apply, desired, invalidate, object]);
 }
 
 interface GlyphFrame {
@@ -566,15 +590,12 @@ function TextGroupObject({
 }): ReactElement {
   const [constructorArguments] = useState(() => textGroupArguments(threeRootHost(root), options));
   const object = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-  const invalidate = useThree((state) => state.invalidate);
   const publishObject = useMemo(() => (value: ThreeTextGroup | null) => store.publish(value ?? undefined), [store]);
   const { batching, material, renderOrder } = options;
 
   // Group presentation is complete desired state owned here, not by r3f prop diffing, so a removed prop resets.
-  useLayoutEffect(() => {
-    if (object === undefined) return;
-    if (applyTextGroupOptions(object, { batching, material, renderOrder })) invalidate();
-  }, [batching, invalidate, material, object, renderOrder]);
+  const desired = useMemo(() => ({ batching, material, renderOrder }), [batching, material, renderOrder]);
+  useApplied(object, desired, applyTextGroupOptions);
 
   return createElement<ThreeElement<typeof ThreeTextGroup>>(
     'pmndrsGlyphTextGroup',
@@ -609,7 +630,8 @@ function useHandleFontFaces(
     if (!threeHandleFonts(handle).isLoaded(selection)) suspend(loadSuspenseFont, fontSuspenseKey(handle, selection));
   }
   const store = useMemo(() => createMountedFontStore(handle, selections), [handle, selections]);
-  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  useHold(store.retain);
+  return useSyncExternalStore(neverChanges, store.getSnapshot, store.getSnapshot);
 }
 
 function loadSuspenseFont(
@@ -665,41 +687,32 @@ function createObjectStore<Value>(): ObjectStore<Value> {
 }
 
 interface MountedFontStore {
-  readonly subscribe: (listener: () => void) => () => void;
+  readonly retain: () => () => void;
   readonly getSnapshot: () => ReadonlyMap<FontFaceSelection, Font<RasterFormatMetadata>>;
 }
 
 const emptyLoadedFonts: ReadonlyMap<FontFaceSelection, Font<RasterFormatMetadata>> = new Map();
 const emptyMountedFontStore: MountedFontStore = {
-  subscribe: () => () => undefined,
+  retain: () => () => undefined,
   getSnapshot: () => emptyLoadedFonts,
 };
 
+/** The loaded fonts, and from the mount on the component's own leases of them. */
 function createMountedFontStore(handle: ThreeHandle, selections: readonly FontFaceSelection[]): MountedFontStore {
   if (selections.length === 0) return emptyMountedFontStore;
-  const source = new Map(selections.map((selection) => [selection, threeHandleFonts(handle).peek(selection)]));
-  let current = source;
-  let mounted: readonly Font<RasterFormatMetadata>[] | undefined;
-  const listeners = new Set<() => void>();
+  const fonts = threeHandleFonts(handle);
+  const source = new Map(selections.map((selection) => [selection, fonts.peek(selection)]));
+  let mounted: Map<FontFaceSelection, Font<RasterFormatMetadata>> | undefined;
+  const retention = new Retention(() => {
+    for (const font of mounted!.values()) font.dispose();
+    mounted = undefined;
+  });
   return {
-    subscribe(listener) {
-      listeners.add(listener);
-      if (mounted === undefined) {
-        const acquired = new Map<FontFaceSelection, Font<RasterFormatMetadata>>();
-        for (const selection of selections) acquired.set(selection, threeHandleFonts(handle).acquire(selection));
-        mounted = [...acquired.values()];
-        current = acquired;
-        for (const subscriber of listeners) subscriber();
-      }
-      return () => {
-        if (!listeners.delete(listener) || listeners.size !== 0 || mounted === undefined) return;
-        const released = mounted;
-        mounted = undefined;
-        current = source;
-        for (const font of released) font.dispose();
-      };
+    retain() {
+      mounted ??= new Map(selections.map((selection) => [selection, fonts.acquire(selection)]));
+      return retention.retain();
     },
-    getSnapshot: () => current,
+    getSnapshot: () => mounted ?? source,
   };
 }
 
