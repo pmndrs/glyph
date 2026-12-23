@@ -25,7 +25,9 @@ const { values } = parseArgs({
   },
 });
 const steps = Number(values.steps);
-const letters = Array.from('the quick brown fox jumps over a lazy dog ', (c) => c.charCodeAt(0));
+const typed =
+  values.corpus === 'bidi' ? 'النص العربي يمكن كتابته من اليمين ' : 'the quick brown fox jumps over a lazy dog ';
+const letters = Array.from(typed, (c) => c.charCodeAt(0));
 const paste = Array.from({ length: 200 }, (_, i) => letters[i % letters.length]);
 
 const scripts = {

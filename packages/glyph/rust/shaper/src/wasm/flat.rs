@@ -91,6 +91,7 @@ pub extern "C" fn pmndrs_glyph_flat_create(
             foreground_rgba: 0xffff_ffff,
             width,
             wrap: wrap as u8,
+            direction: crate::bidi::DIRECTION_AUTO,
         };
         match FlatParagraph::new(&mut context, config) {
             Ok(paragraph) => {

@@ -373,6 +373,95 @@ fn walk_plain(text: &[u16], classes: &mut [u8], mut index: usize, to: usize) -> 
     Walk::Continue(index)
 }
 
+/// What a character can do to the levels around it.
+#[cfg(feature = "flat")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Reach {
+    /// Class L (0), or R and AL (1). Nothing resolves across it but what it is part of.
+    Strong(u8),
+    /// Between two strong characters of one direction, and no number, it takes their level.
+    Neutral,
+    /// Numbers, brackets, separators and explicit controls.
+    Far,
+}
+
+/// The reach of the character at `index` and its length in units.
+#[cfg(feature = "flat")]
+pub(crate) fn reach(text: &[u16], index: usize) -> (Reach, usize) {
+    let (class, length) = unit_class(text, index);
+    let reach = match class {
+        0 => Reach::Strong(0),
+        1 | 2 => Reach::Strong(1),
+        // ES, ET, CS, NSM and WS.
+        4 | 5 | 7 | 8 | 12 => Reach::Neutral,
+        13 if generated::BIDI_BRACKETS
+            .binary_search_by_key(&text[index], |entry| entry.0)
+            .is_err() =>
+        {
+            Reach::Neutral
+        }
+        _ => Reach::Far,
+    };
+    (reach, length)
+}
+
+/// How many characters of `text` can give a level other than 0 to a paragraph.
+#[cfg(feature = "flat")]
+pub(crate) fn count_complex(text: &[u16]) -> usize {
+    let mut index = 0;
+    let mut count = 0;
+    while index < text.len() {
+        if text[index] < 0x80 {
+            index += 1;
+            continue;
+        }
+        let (class, length) = unit_class(text, index);
+        count += usize::from(NEEDS_RESOLUTION >> class & 1 != 0);
+        index += length;
+    }
+    count
+}
+
+/// Whether a bidi paragraph starts at `position`, which is not the start of the text.
+#[cfg(feature = "flat")]
+pub(crate) fn separates(text: &[u16], position: usize) -> bool {
+    is_paragraph_separator(text[position - 1])
+}
+
+/// Rule L1 over the levels of one line, whose text is `text`.
+#[cfg(feature = "flat")]
+pub(crate) fn reset_line_levels(text: &[u16], levels: &mut [u8], paragraph: u8) {
+    let mut reset_from = Some(0);
+    let mut previous = paragraph;
+    let mut index = 0;
+    while index < text.len() {
+        let (class, length) = unit_class(text, index);
+        let end = index + length;
+        match class {
+            // B and S.
+            10 | 11 => {
+                levels[reset_from.unwrap_or(index)..end].fill(paragraph);
+                reset_from = None;
+            }
+            // WS and the isolates.
+            12 | 19..=22 => {
+                reset_from.get_or_insert(index);
+            }
+            // BN and the embeddings.
+            9 | 14..=18 => {
+                reset_from.get_or_insert(index);
+                levels[index..end].fill(previous);
+            }
+            _ => reset_from = None,
+        }
+        previous = levels[end - 1];
+        index = end;
+    }
+    if let Some(from) = reset_from {
+        levels[from..].fill(paragraph);
+    }
+}
+
 impl BidiAnalysis {
     /// The counts of bidi paragraph `index`, read from the class lane.
     ///

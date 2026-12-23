@@ -15,7 +15,7 @@ use std::{
 };
 
 use pmndrs_glyph_shaper::engine::{
-    flat::{FlatConfig, FlatError, FlatParagraph},
+    flat::{FlatConfig, FlatError, FlatLine, FlatParagraph},
     oracle::{
         capture::capture,
         fonts::{FontLibrary, FontRoot, font_spec},
@@ -121,7 +121,93 @@ const PLAIN: &[&str] = &[
     "th",
 ];
 
+/// Characters whose levels depend on text far from them stand among the letters.
+const BIDI: &[&str] = &[
+    "\u{627}\u{644}\u{646}\u{635} ",
+    "\u{643}\u{62a}\u{627}\u{628}",
+    "\u{644}\u{627}",
+    "\u{628}\u{64e}\u{651}",
+    "\u{648}",
+    "\u{647}\u{647}\u{647} ",
+    " ",
+    "  ",
+    "the ",
+    "office",
+    "AV",
+    "42",
+    " 1,234.5 ",
+    "\u{662}\u{660}",
+    "(",
+    ")",
+    "[\u{641}\u{64a}]",
+    "100% ",
+    "\u{60c} ",
+    ". ",
+    "-",
+    "+",
+    "\n",
+    "\r\n",
+    "\u{2028}",
+    "\u{200f}",
+    "\u{200e}",
+    "\u{200d}",
+    "\u{200c}",
+    "\u{202b}",
+    "\u{202e}abc\u{202c}",
+];
+
+const ARABIC: &[&str] = &[
+    "\u{627}\u{644}\u{646}\u{635} ",
+    "\u{643}\u{62a}\u{627}\u{628} ",
+    "\u{644}\u{627}",
+    "\u{628}\u{64e}\u{651}",
+    "\u{627}\u{644}\u{644}\u{647} ",
+    "\u{64a}\u{645}\u{643}\u{646} ",
+    "\u{639}\u{631}\u{628}\u{64a} ",
+    "\u{648}",
+    "\u{64e}",
+    " ",
+    "\u{60c} ",
+    ". ",
+    "\n",
+];
+
 const CASES: &[Case] = &[
+    Case {
+        font: "amiri",
+        pieces: BIDI,
+    },
+    Case {
+        font: "amiri",
+        pieces: ARABIC,
+    },
+    Case {
+        font: "inter",
+        pieces: &[
+            "the ",
+            "AVATAR ",
+            "office",
+            "To",
+            " ",
+            "  ",
+            "42 ",
+            "1,5",
+            "(",
+            ")",
+            "[a]",
+            ". ",
+            "+",
+            "\n",
+            "\u{200f}",
+            "\u{200e}",
+            "\u{202e}",
+            "\u{202e}Wave\u{202c}",
+            "\u{202d}",
+            "\u{202c}",
+            "\u{202b}",
+            "e\u{301}",
+        ],
+    },
     Case {
         font: "inter",
         pieces: LATIN,
@@ -170,9 +256,10 @@ const CASES: &[Case] = &[
     },
 ];
 
-fn model(text: &[u16], width: f32, spacing: (f32, f32)) -> Model {
+fn model(text: &[u16], width: f32, spacing: (f32, f32), direction: u8) -> Model {
     let mut root = RootStyle {
         font_size: FONT_SIZE,
+        direction,
         ..RootStyle::default()
     };
     (root.letter_spacing, root.word_spacing) = spacing;
@@ -314,11 +401,41 @@ fn compare(flat: &FlatParagraph, cold: &Capture) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether `rtl` draws the lines of `ltr`, the same text in a left-to-right paragraph, each moved
+/// to the right edge.
+///
+/// That is what a right-to-left paragraph of left-to-right runs looks like, and the retained
+/// engine gets it wrong when the text also holds a newline, whose level is odd: it draws a line
+/// start that shaping reaches across twice, which pushes the line out of its column, and puts the
+/// space that ends a line on its other side.
+fn moved_to_the_end(ltr: &FlatParagraph, rtl: &FlatParagraph, width: f32) -> bool {
+    let (Ok(from), Ok(to)) = (Drawn::of(ltr), Drawn::of(rtl)) else {
+        return false;
+    };
+    // Lines without glyphs have no baseline here; the ones with some are met in order.
+    let free = |line: &FlatLine| (f64::from(width) - line.advance).max(0.0);
+    let mut lines = ltr.lines().iter();
+    let mut at = None;
+    from.rows.len() == to.rows.len()
+        && ltr.lines().len() == rtl.lines().len()
+        && (0..from.rows.len()).all(|row| {
+            let ([x, y], [to_x, to_y]) = (from.placements[row], to.placements[row]);
+            let moved = f64::from(to_x) - f64::from(x);
+            let near = |line: &FlatLine| {
+                (moved - free(line)).abs() <= f64::from(width) * f64::from(f32::EPSILON) * 2.0
+            };
+            if at.is_none_or(|(baseline, _)| baseline != y) {
+                at = lines.find(|line| near(line)).map(|line| (y, *line));
+            }
+            from.rows[row] == to.rows[row] && y == to_y && at.is_some_and(|(_, line)| near(&line))
+        })
+}
+
 /// Fields the flat test codec stores, four to a buffer, before the placement slot.
 const FIELDS: usize = 16;
 
 /// What a renderer that reads the buffers draws, record by record.
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 struct Drawn {
     rows: Vec<[u32; FIELDS]>,
     placements: Vec<[f32; 2]>,
@@ -443,6 +560,7 @@ fn seeded_edits_equal_a_cold_layout() {
             }
             let mut width = 300.0;
             let spacing = [(0.0, 0.0), (0.7, 3.1), (0.0, 0.0)][round];
+            let direction = ((round as u64 + seed) % 3) as u8;
             let mut own = Session::new(&library, &stacks).expect("session");
             let mut counts: BTreeMap<String, usize> = BTreeMap::new();
             let config = FlatConfig {
@@ -454,6 +572,7 @@ fn seeded_edits_equal_a_cold_layout() {
                 foreground_rgba: FOREGROUND,
                 width,
                 wrap: 2,
+                direction,
             };
             let mut flat = FlatParagraph::new(&mut own.flat_context().unwrap(), config).unwrap();
             let (mut history, mut original) = (Vec::<TextEdit>::new(), text.clone());
@@ -551,7 +670,7 @@ fn seeded_edits_equal_a_cold_layout() {
                 uploaded.read(&flat);
                 let mut fresh = Session::new(&library, &stacks).expect("session");
                 let output = fresh
-                    .step(&model(&text, width, spacing), &[], Route::FULL)
+                    .step(&model(&text, width, spacing, direction), &[], Route::FULL)
                     .expect("cold");
                 let cold = capture(&fresh, &output).expect("capture");
                 let set = {
@@ -561,12 +680,39 @@ fn seeded_edits_equal_a_cold_layout() {
                     set.set_text(&mut context, &text).map(|()| set)
                 };
                 let compared = compare(&flat, &cold).and_then(|()| {
-                    let set = set.map_err(|error| format!("set at once: {error:?}"))?;
-                    if Drawn::of(&flat)? != Drawn::of(&set)? {
+                    let set = set
+                        .as_ref()
+                        .map_err(|error| format!("set at once: {error:?}"))?;
+                    if Drawn::of(&flat)? != Drawn::of(set)? {
                         return Err("the edited records are not the bits of a cold set".into());
                     }
                     Ok(())
                 });
+                if compared.is_err()
+                    && direction == 2
+                    && let Ok(set) = &set
+                    && Drawn::of(&flat).is_ok_and(|drawn| Drawn::of(set).as_ref() == Ok(&drawn))
+                {
+                    let mut fresh = Session::new(&library, &stacks).expect("session");
+                    let output = fresh
+                        .step(&model(&text, width, spacing, 1), &[], Route::FULL)
+                        .expect("cold");
+                    let forward = capture(&fresh, &output).expect("capture");
+                    let config = FlatConfig {
+                        width,
+                        direction: 1,
+                        ..config
+                    };
+                    let mut context = own.flat_context().unwrap();
+                    let mut plain = FlatParagraph::new(&mut context, config).unwrap();
+                    plain.set_text(&mut context, &text).unwrap();
+                    if compare(&plain, &forward).is_ok() && moved_to_the_end(&plain, set, width) {
+                        *counts
+                            .entry("retained engine misplaces left-to-right lines".into())
+                            .or_default() += 1;
+                        continue;
+                    }
+                }
                 if let Err(error) = compared {
                     // Whether a flat paragraph set at once has the same difference.
                     let config = FlatConfig { width, ..config };
@@ -578,11 +724,15 @@ fn seeded_edits_equal_a_cold_layout() {
                     let mut kept = Session::new(&library, &stacks).expect("session");
                     let mut replayed = original.clone();
                     let mut output = kept
-                        .step(&model(&replayed, width, spacing), &[], Route::FULL)
+                        .step(
+                            &model(&replayed, width, spacing, direction),
+                            &[],
+                            Route::FULL,
+                        )
                         .expect("replay");
                     for edit in &history {
                         edit.apply(&mut replayed);
-                        let next = model(&replayed, width, spacing);
+                        let next = model(&replayed, width, spacing, direction);
                         output = kept
                             .step(&next, std::slice::from_ref(edit), Route::FULL)
                             .expect("replay");
@@ -661,6 +811,7 @@ fn a_substitution_redraws_the_segment_around_it() {
             foreground_rgba: FOREGROUND,
             width: 2000.0,
             wrap: 2,
+            direction: 0,
         };
         let other = utf16(other)[0];
         for at in 0..utf16(&text).len() {
@@ -677,4 +828,43 @@ fn a_substitution_redraws_the_segment_around_it() {
             );
         }
     }
+}
+
+/// A right-to-left paragraph whose text is left to right breaks where shaping reaches across, and
+/// a newline, which alone has an odd level, does not change what its lines draw.
+#[test]
+fn corrected_edges_in_a_right_to_left_paragraph() {
+    let library = library("fredoka");
+    let stacks: [&[&str]; 1] = [&["fredoka"]];
+    let mut own = Session::new(&library, &stacks).expect("session");
+    let mut context = own.flat_context().unwrap();
+    let config = FlatConfig {
+        font_size: FONT_SIZE,
+        line_height: 1.2,
+        letter_spacing: 0.0,
+        word_spacing: 0.0,
+        raster_pixel_ratio: 1.0,
+        foreground_rgba: FOREGROUND,
+        width: 120.0,
+        wrap: 2,
+        direction: 2,
+    };
+    let text = utf16(("To Wa AV Yo ".repeat(12)).trim_end());
+    let mut set = |text: &[u16]| {
+        let mut flat = FlatParagraph::new(&mut context, config).unwrap();
+        flat.set_text(&mut context, text).unwrap();
+        flat
+    };
+    let (plain, broken) = (set(&text), set(&[&text[..], &[0x0a]].concat()));
+    assert!(plain.cluster_flags().any(|flags| flags & (1 << 6) != 0));
+    assert!(Drawn::of(&plain).unwrap() == Drawn::of(&broken).unwrap());
+    let cold = |text: &[u16]| {
+        let mut fresh = Session::new(&library, &stacks).expect("session");
+        let output = fresh
+            .step(&model(text, 120.0, (0.0, 0.0), 2), &[], Route::FULL)
+            .expect("cold");
+        capture(&fresh, &output).expect("capture")
+    };
+    // With the newline the retained engine draws the glyphs of such a line start twice.
+    compare(&plain, &cold(&text)).unwrap();
 }
