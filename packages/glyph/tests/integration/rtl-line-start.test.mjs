@@ -1,5 +1,6 @@
-// A newline has the direction of its paragraph, but it is not drawn. So a right-to-left paragraph of left-to-right words
-// is laid out alike with and without one, also where a line starts with a word that is shaped again on its own.
+// A line or paragraph break has the direction of its paragraph, but it is not drawn. So a right-to-left paragraph of
+// left-to-right words is laid out alike with and without one, also where a line starts with a word that is shaped again
+// on its own.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -31,7 +32,7 @@ for (const [name, file, text, words] of [
         const glyphs = node.glyphs();
         const letters = [...glyphs.glyphIds]
           .map((id, index) => ({ id, cluster: glyphs.clusters[index], x: Math.round(glyphs.x[index] * 100) / 100 + 0 }))
-          .filter(({ cluster }) => source[cluster] !== ' ' && source[cluster] !== '\n');
+          .filter(({ cluster }) => !/\s/u.test(source[cluster]));
         return { letters, starts: [...glyphs.lineTextStarts].filter((start) => start < text.length) };
       } finally {
         node.dispose();
@@ -40,10 +41,13 @@ for (const [name, file, text, words] of [
     let wrapped = 0;
     for (let width = 11; width <= 80; width += 1) {
       const plain = drawn(text, width);
-      const broken = drawn(`${text}\n`, width);
-      assert.equal(broken.letters.length, plain.letters.length, `width ${width}`);
-      assert.deepEqual(broken.starts, plain.starts, `width ${width}`);
-      assert.deepEqual(broken.letters, plain.letters, `width ${width}`);
+      for (const newline of ['\n', '\u2029']) {
+        const broken = drawn(`${text}${newline}`, width);
+        const at = `${JSON.stringify(newline)}, width ${width}`;
+        assert.equal(broken.letters.length, plain.letters.length, at);
+        assert.deepEqual(broken.starts, plain.starts, at);
+        assert.deepEqual(broken.letters, plain.letters, at);
+      }
       wrapped += Number(plain.starts.length === words);
     }
     assert.ok(wrapped > 0, 'no width puts each word on a line of its own');
