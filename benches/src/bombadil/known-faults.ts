@@ -34,7 +34,7 @@ export const KNOWN_FAULTS = {
   'joiner-emoji-caret': {
     renderers: EVERY,
     avoids:
-      'a move or a click missed the caret stop of a joiner between a CJK letter and an emoji, which the shaper had joined',
+      'a move or a click missed the caret stop of a joiner between a letter, mark or icon and an emoji, which the shaper had joined',
   },
   'last-text-kept': {
     renderers: ['three'],

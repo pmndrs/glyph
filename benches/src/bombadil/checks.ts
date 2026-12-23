@@ -115,7 +115,8 @@ const INVISIBLE_AFTER = /^\p{Default_Ignorable_Code_Point}/u;
 // A grapheme of marks alone, as after a tab, a break, a space or an emoji.
 const MARKS_BEFORE = /(?:^|[^\p{L}\p{M}\u200c\u200d])\p{M}[\p{M}\u200c\u200d]*$/u;
 const MARK_AFTER = /^\p{M}/u;
-const CJK_JOINER_BEFORE = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}]\u200d$/u;
+/** Before a joiner, after which the shaper takes an emoji into the same cluster. Other letters are right. */
+const JOINER_BEFORE = /(?:[\p{M}\p{Co}]|(?![\p{sc=Latn}\p{sc=Grek}\p{sc=Cyrl}\p{sc=Arab}\p{sc=Hebr}])\p{L})\u200d$/u;
 const EMOJI_AFTER = /^\p{Extended_Pictographic}/u;
 
 export interface CaretQuestions {
@@ -131,7 +132,7 @@ export interface CaretQuestions {
    * click does not find the stop either.
    */
   readonly passedJoined?: (() => void) | undefined;
-  /** The same for a joiner between a CJK letter and an emoji (known fault `joiner-emoji-caret`). */
+  /** The same for a joiner between a letter, mark or icon and an emoji (known fault `joiner-emoji-caret`). */
   readonly passedJoiner?: (() => void) | undefined;
 }
 
@@ -151,7 +152,7 @@ export function checkCarets(
       return questions.passedInvisible;
     }
     const joined =
-      CJK_JOINER_BEFORE.test(before) && EMOJI_AFTER.test(after)
+      JOINER_BEFORE.test(before) && EMOJI_AFTER.test(after)
         ? questions.passedJoiner
         : MARKS_BEFORE.test(before) || MARK_AFTER.test(after)
           ? questions.passedJoined
