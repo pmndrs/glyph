@@ -185,6 +185,7 @@
     "./mtsdf-baker.wasm": "./dist/mtsdf-baker.wasm",
     "./slug-baker.wasm": "./dist/slug-baker.wasm",
     "./font-baker.wasm": "./dist/font-baker.wasm",
+    "./zstd-decoder.wasm": "./dist/zstd-decoder.wasm",
     "./package.json": "./package.json",
     "./typegpu": {
       "types": {

@@ -135,6 +135,7 @@ test('the published contract is ESM-only', async () => {
           './slug-baker.wasm',
           './font-baker.wasm',
           './text-shaper.wasm',
+          './zstd-decoder.wasm',
         ].includes(subpath),
         `unexpected non-JavaScript resource export ${subpath}`,
       );
