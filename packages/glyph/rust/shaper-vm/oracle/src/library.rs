@@ -72,6 +72,9 @@ library! {
     hb_buffer_get_glyph_positions: fn(Ptr, *mut c_uint) -> *const Position;
     hb_language_from_string: fn(*const c_char, c_int) -> Ptr;
     hb_font_get_face: fn(Ptr) -> Ptr;
+    hb_ot_layout_has_substitution: fn(Ptr) -> c_int;
+    hb_ot_layout_has_positioning: fn(Ptr) -> c_int;
+    hb_ot_layout_has_glyph_classes: fn(Ptr) -> c_int;
     hb_font_get_var_coords_normalized: fn(Ptr, *mut c_uint) -> *const c_int;
     hb_font_get_glyph_v_advance: fn(Ptr, u32) -> i32;
     hb_font_get_glyph_v_origin: fn(Ptr, u32, *mut i32, *mut i32) -> c_int;
@@ -270,6 +273,20 @@ impl<'a> Font<'a> {
         unsafe {
             (self.hb.hb_font_get_glyph_v_origin)(self.font, glyph, &mut x, &mut y);
             [-(self.hb.hb_font_get_glyph_v_advance)(self.font, glyph), y]
+        }
+    }
+
+    /// Whether HarfBuzz reads the font's GSUB, its GPOS, and classes from its GDEF.
+    pub fn layout_tables(&self) -> [bool; 3] {
+        // SAFETY: the face lives as long as the font.
+        unsafe {
+            let face = (self.hb.hb_font_get_face)(self.font);
+            [
+                self.hb.hb_ot_layout_has_substitution,
+                self.hb.hb_ot_layout_has_positioning,
+                self.hb.hb_ot_layout_has_glyph_classes,
+            ]
+            .map(|has| has(face) != 0)
         }
     }
 

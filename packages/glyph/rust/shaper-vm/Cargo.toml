@@ -71,6 +71,10 @@ name = "aat"
 required-features = ["oracle-aat"]
 
 [[test]]
+name = "sound"
+required-features = ["oracle"]
+
+[[test]]
 name = "hostile"
 required-features = ["oracle"]
 

@@ -15,7 +15,7 @@ mod macroman;
 mod metrics;
 mod out;
 pub mod program;
-pub(crate) mod sound;
+pub mod sound;
 mod variations;
 
 use crate::format::*;
@@ -96,16 +96,18 @@ fn front(font: &FontRef, options: Options, has_cases: bool) -> Result<(Vec<u16>,
         at = out.words.len();
     };
 
-    let gsub = font.gsub().ok();
-    let gpos = font.gpos().ok();
+    let has_gsub = sound::table(font, b"GSUB", sound::has_gsub).is_some();
+    let gsub = font.gsub().ok().filter(|_| has_gsub);
+    let has_gpos = sound::table(font, b"GPOS", sound::has_gpos).is_some();
+    let gpos = font.gpos().ok().filter(|_| has_gpos);
     let len = |tag: &[u8; 4]| {
         font.table_data(Tag::new(tag))
             .map_or(0, |data| data.len() as u32)
     };
-    let gdef = font
-        .gdef()
-        .ok()
-        .filter(|_| !blocklist::is_gdef_blocklisted(len(b"GDEF"), len(b"GSUB"), len(b"GPOS")));
+    let has_gdef = sound::table(font, b"GDEF", sound::has_gdef).is_some();
+    let gdef = font.gdef().ok().filter(|_| {
+        has_gdef && !blocklist::is_gdef_blocklisted(len(b"GDEF"), len(b"GSUB"), len(b"GPOS"))
+    });
 
     let store = gdef.as_ref().and_then(|gdef| gdef.item_var_store()?.ok());
     let mut deltas = variations::Deltas::new(store, options.variations);
