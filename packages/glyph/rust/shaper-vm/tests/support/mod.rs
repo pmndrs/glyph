@@ -913,9 +913,11 @@ pub fn load_program(font: &FontRef) -> Result<vm::program::Program, String> {
 }
 
 pub fn load_with(font: &FontRef, every_script: bool) -> Result<vm::program::Program, String> {
-    let words = vm::compiler::compile(font, PROGRAM_OPTIONS).map_err(|e| e.to_string())?;
-    let bytes =
-        vm::compiler::program::lower(font, &words, every_script).map_err(|e| e.to_string())?;
+    let options = vm::compiler::Options {
+        every_script,
+        ..PROGRAM_OPTIONS
+    };
+    let bytes = vm::compiler::program::lower(font, options).map_err(|e| e.to_string())?;
     vm::program::Program::new(&bytes).map_err(|e| e.to_string())
 }
 

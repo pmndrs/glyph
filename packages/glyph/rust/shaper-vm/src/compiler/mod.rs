@@ -79,6 +79,11 @@ pub fn compile(font: &FontRef, options: Options) -> Result<Vec<u16>> {
 
 /// Compiles one font face and reports how many words each step added.
 pub fn compile_with_sizes(font: &FontRef, options: Options) -> Result<(Vec<u16>, Sizes)> {
+    front(font, options, options.variations)
+}
+
+/// Reads a font. With `has_cases` it keeps what stands in for features under conditions.
+fn front(font: &FontRef, options: Options, has_cases: bool) -> Result<(Vec<u16>, Sizes)> {
     let mut out = Out::new();
     let mut sizes = Sizes::new();
     let mut sections = [0; SECTION_COUNT];
@@ -116,13 +121,13 @@ pub fn compile_with_sizes(font: &FontRef, options: Options) -> Result<(Vec<u16>,
     let mut anchors = lookups::Anchors::default();
     if let Some(gsub) = &gsub {
         flags |= F_GSUB;
-        let table = layout::Table::gsub(gsub, options.variations);
+        let table = layout::Table::gsub(gsub, has_cases);
         sections[S_GSUB] = table.write(&mut out, &mut anchors, &mut deltas)?;
     }
     measure(&out, "gsub");
     if let Some(gpos) = &gpos {
         flags |= F_GPOS;
-        let table = layout::Table::gpos(gpos, options.variations);
+        let table = layout::Table::gpos(gpos, has_cases);
         sections[S_GPOS] = table.write(&mut out, &mut anchors, &mut deltas)?;
     }
     sections[S_ANCHORS] = anchors.write(&mut out);

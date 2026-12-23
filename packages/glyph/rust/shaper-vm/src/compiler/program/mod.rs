@@ -221,12 +221,14 @@ pub fn compile(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
             return refuse("a font shaped by Apple Advanced Typography tables");
         }
     }
-    lower(font, &super::compile(font, options)?, options.every_script)
+    lower(font, options)
 }
 
-/// Lowers a font from the front end's words, which say nothing of Apple's tables. See
-/// `Options::every_script`.
-pub fn lower(font: &FontRef, words: &[u16], every_script: bool) -> Result<Vec<u8>> {
+/// The same for any font, as if Apple's tables were not there.
+pub fn lower(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
+    // Some conditions on features hold at the default position.
+    let (words, _) = super::front(font, options, true)?;
+    let words = &words[..];
     // Fonts may write glyphs they do not have. Rules go on with these as with others.
     let real = Ir(words).glyphs();
     let mut widened = None;
@@ -249,7 +251,7 @@ pub fn lower(font: &FontRef, words: &[u16], every_script: bool) -> Result<Vec<u8
     let glyphs = ir.glyphs();
     let mut tables = [ir.lookups(S_GSUB)?, ir.lookups(S_GPOS)?];
     let characters = characters(ir)?;
-    let own = if every_script {
+    let own = if options.every_script {
         Own::all()
     } else {
         own(ir, &characters)
@@ -969,6 +971,8 @@ struct Lists<'a> {
     tables: &'a [BTreeMap<u16, Lookup>; 2],
     /// Offsets of scripts and of features by name.
     lists: [(Vec<(u32, usize)>, Vec<(u32, usize)>); 2],
+    /// Lists of lookups that stand in for those of features at the default position.
+    others: [BTreeMap<u16, usize>; 2],
     names: Vec<u32>,
     /// Lookups that stand in for forms the font has no feature for, with their features.
     made_up: &'a [(u32, u16)],
@@ -996,16 +1000,20 @@ impl Lists<'_> {
     /// What a language system does. One the font does not have only takes the script's steps.
     fn system(&mut self, table: usize, at: usize, whom: &For) -> Result<usize> {
         let ir = self.ir;
-        let features = &self.lists[table].1;
+        let list_of = |feature: usize| {
+            let (name, list) = self.lists[table].1.get(feature).copied()?;
+            let other = self.others[table].get(&(feature as u16));
+            Some((name, other.copied().unwrap_or(list)))
+        };
         let mut found = BTreeMap::new();
         let mut required = None;
         if at != 0 {
             if ir.w(at) != u16::MAX {
-                required = features.get(ir.w(at) as usize).copied();
+                required = list_of(ir.w(at) as usize);
             }
             for i in ir.words(at + 2, ir.w(at + 1) as usize) {
                 // One the font does not have says nothing.
-                let Some((name, list)) = features.get(*i as usize).copied() else {
+                let Some((name, list)) = list_of(*i as usize) else {
                     continue;
                 };
                 // The first feature of a name counts.
@@ -1014,8 +1022,10 @@ impl Lists<'_> {
         }
         if whom.vertical {
             // Vertical forms are used even where the language does not list them.
-            if let Some((name, list)) = features.iter().find(|f| f.0 == tag(b"vert")) {
-                found.entry(*name).or_insert(*list);
+            let mut features = self.lists[table].1.iter();
+            let at = features.position(|f| f.0 == tag(b"vert"));
+            if let Some((name, list)) = at.and_then(list_of) {
+                found.entry(name).or_insert(list);
             }
         }
         let slot = |name: &u32| self.names.binary_search(name).unwrap() as u16;
@@ -1171,6 +1181,29 @@ impl Lists<'_> {
     }
 }
 
+/// What the first conditions that hold at the default position put in place of features.
+fn others_at_rest(ir: Ir, section: usize) -> BTreeMap<u16, usize> {
+    let at = match section {
+        0 => 0,
+        section => ir.d(section + 6),
+    };
+    let count = if at == 0 { 0 } else { ir.w(at) as usize };
+    let mut records = (0..count).map(|i| (ir.d(at + 1 + i * 4), ir.d(at + 3 + i * 4)));
+    let holds = |conditions: usize| match conditions {
+        0 => true,
+        at if ir.w(at) == crate::format::NEVER => false,
+        at => (0..ir.w(at) as usize).all(|i| {
+            let [least, most] = [2, 3].map(|side| ir.w(at + i * 3 + side) as i16);
+            (least..=most).contains(&0)
+        }),
+    };
+    let Some((_, at)) = records.find(|record| holds(record.0)) else {
+        return BTreeMap::new();
+    };
+    let other = |i: usize| (ir.w(at + 1 + i * 3), ir.d(at + 2 + i * 3));
+    (0..ir.w(at) as usize).map(other).collect()
+}
+
 fn systems(
     ir: Ir,
     tables: &[BTreeMap<u16, Lookup>; 2],
@@ -1182,9 +1215,6 @@ fn systems(
         0 => Default::default(),
         s => (ir.tagged(ir.d(s)), ir.tagged(ir.d(s + 2))),
     });
-    if sections.iter().any(|s| *s != 0 && ir.d(s + 6) != 0) {
-        return refuse("features that vary");
-    }
     let mut names: BTreeSet<u32> = BTreeSet::new();
     names.extend(lists.iter().flat_map(|l| &l.1).map(|f| f.0));
     if names.contains(&tag(b"trak")) {
@@ -1200,6 +1230,7 @@ fn systems(
         ir,
         tables,
         lists,
+        others: sections.map(|section| others_at_rest(ir, section)),
         names: names.into_iter().collect(),
         made_up,
         systems: Pool::new(),
