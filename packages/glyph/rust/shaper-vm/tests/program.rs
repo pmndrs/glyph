@@ -907,6 +907,54 @@ fn rules_that_fail_mark_what_they_saw() {
     assert!(tally.first.is_none(), "{}", tally.first.unwrap());
 }
 
+/// Rules and ligatures of 64 glyphs apply, and those of more never do.
+#[test]
+fn rules_of_more_than_64_glyphs_never_apply() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let charmap = font.cmap().unwrap();
+    let [a, b] = ['a', 'b'].map(|c| charmap.map_codepoint(c).unwrap().to_u32() as u16);
+    let half = |t: [u8; 2]| u16::from_be_bytes(t);
+    #[rustfmt::skip]
+    let head = [
+        1, 0, 10, 30, 44,
+        // The script list, its script and its language system.
+        1, half(*b"DF"), half(*b"LT"), 8, 4, 0, 0, 0xFFFF, 1, 0,
+        // The feature list and its feature, of the first lookup.
+        1, half(*b"ca"), half(*b"lt"), 8, 0, 1, 0,
+    ];
+    let texts = [40, 64, 65, 140].map(|n| Request::new(&"a".repeat(n), 0, b"Latn"));
+    for (length, is_ligature) in [(64, false), (65, false), (64, true), (65, true)] {
+        let others = vec![a; length as usize - 1];
+        // A lookup of one rule for `a`; the second lookup, which the rule names, makes it `b`.
+        let kind = if is_ligature { 4 } else { 5 };
+        let mut first = vec![kind, 0, 1, 8, 1, 8, 1, 14, 1, 1, a, 1, 4];
+        if is_ligature {
+            first.extend([&[b, length][..], &others].concat());
+        } else {
+            first.extend([&[length, 1][..], &others, &[0, 1]].concat());
+        }
+        let second = [1, 0, 1, 8, 1, 6, b.wrapping_sub(a), 1, 1, a];
+        let lookups = [2, 6, 6 + first.len() as u16 * 2];
+        let gsub = big_endian(&[&head[..], &lookups, &first, &second].concat());
+        let changed = with_tables(&font, &[(*b"GSUB", &gsub)]);
+        let compiled = load_program(&FontRef::new(&changed).unwrap()).unwrap();
+        let reference = oracle::Font::new(&changed, 0).unwrap();
+        let mut run = program::Run::default();
+        let mut applies = false;
+        for r in &texts {
+            let plan = program_plan(&compiled, r).unwrap();
+            program::shape(&compiled, &plan, &program_text(r, &[], 0), &mut run).unwrap();
+            let actual = program_shaped(&run);
+            applies |= actual.glyphs.iter().any(|glyph| glyph.id == b as u32);
+            let expected = harfbuzz(&reference, r, &actual);
+            let details = || format!("{:?}, not {:?}", actual.glyphs, expected.glyphs);
+            assert_eq!(shortfall(&expected, &actual), None, "{}", details());
+        }
+        assert_eq!(applies, length == 64, "{length} {is_ligature}");
+    }
+}
+
 /// Shapes `GLYPH_VM_FONTS`, or the fonts of the repository, printing which fonts and scripts are
 /// refused, and failing if one should not be. Fonts with Apple's tables are compared without them,
 /// as the reference here is built, and listed apart: `aat` compares them with those.
