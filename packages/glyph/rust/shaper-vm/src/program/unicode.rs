@@ -111,7 +111,7 @@ impl Unicode {
             // Hidden from substitution contexts no more than any other letter, and never ignored:
             // the Mongolian selectors, tags and the grapheme joiner are matched when a rule names
             // them.
-            0x034F | 0x180B..=0x180D | 0xE0020..=0xE007F => IGNORABLE | HIDDEN,
+            0x034F | 0x180B..=0x180D | 0x180F | 0xE0020..=0xE007F => IGNORABLE | HIDDEN,
             0x200C => IGNORABLE | NON_JOINER,
             0x200D => IGNORABLE | JOINER,
             0x00AD | 0x061C | 0x17B4 | 0x17B5 | 0x180E | 0x200B | 0x200E | 0x200F => IGNORABLE,
@@ -362,7 +362,9 @@ mod tests {
                 if category.is_mark() { class } else { 0 }
             );
             assert_eq!(has(NONSPACING), category == Category::NON_SPACING_MARK);
-            assert_eq!(has(IGNORABLE), c.is_default_ignorable(), "{c:x}");
+            // The reference took its list before Unicode 14 added this one.
+            let is_ignorable = c == 0x180F || c.is_default_ignorable();
+            assert_eq!(has(IGNORABLE), is_ignorable, "{c:x}");
             assert_eq!(has(DIGIT), category == Category::DECIMAL_NUMBER);
             assert_eq!(has(SPACE), category == Category::SPACE_SEPARATOR);
             assert_eq!(space_width(c), c.space_fallback() as u32);

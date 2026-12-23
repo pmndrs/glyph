@@ -14,7 +14,8 @@ use crate::format::*;
 use crate::program::wire::*;
 use ir::*;
 use passes::Passes;
-use read_fonts::FontRef;
+use read_fonts::types::GlyphId;
+use read_fonts::{FontRef, TableProvider};
 use scripts::{Script, Style};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -444,12 +445,12 @@ fn lower_with(font: &FontRef, words: &[u16], mut passes: Passes) -> Result<Vec<u
     ]);
     out.all(classes.iter().map(|c| *c as u32));
     facts::write(font, &mut out)?;
-    metrics(ir, real as usize, &mut out);
+    metrics(font, ir, real as usize, &mut out);
     let places_marks = systems.setups.iter().any(|setup| {
         let asks = systems.styles[setup.style].asks();
         setup.how & !REWRITES == FROM_NOWHERE && asks & FALLS_BACK != 0
     });
-    extents(ir, places_marks, &mut out)?;
+    extents(font, ir, places_marks, &mut out)?;
     charmap(ir, &mut out)?;
     out.num(low.sets.items.len() as u32);
     for set in &low.sets.items {
@@ -669,9 +670,10 @@ fn last_glyph(ir: Ir) -> Result<u16> {
     Ok(last)
 }
 
-/// `real` glyphs are the font's own; others have no advance.
-fn metrics(ir: Ir, real: usize, out: &mut Out) {
-    let glyphs = ir.glyphs() as usize;
+/// `real` glyphs are the font's own; others have no advance. A deleted glyph has the metrics after
+/// those of all others.
+fn metrics(font: &FontRef, ir: Ir, real: usize, out: &mut Out) {
+    let glyphs = ir.glyphs() as usize + 1;
     let last = |at: usize, g: usize| ir.w(at + 1 + g.min(ir.w(at) as usize - 1)) as i32;
     let at = ir.section(S_ADVANCES);
     let half = ir.w(H_UPEM) as i32 / 2;
@@ -685,13 +687,19 @@ fn metrics(ir: Ir, real: usize, out: &mut Out) {
     out.num((at != 0) as u32);
     if at != 0 {
         let signed = |at: usize| move |g: usize| last(at, g) as u16 as i16 as i32;
-        out.deltas((0..glyphs).map(signed(at)));
+        // Without vertical metrics all are as tall as a line.
+        let says = font.vmtx().is_ok();
+        let height = |g| match signed(at)(g) {
+            _ if says && g >= real => 0,
+            height => height,
+        };
+        out.deltas((0..glyphs).map(height));
         out.deltas((0..glyphs).map(signed(at + 1 + ir.w(at) as usize)));
     }
 }
 
 /// Glyph boxes, for a font that leaves placing marks to the shaper in some script.
-fn extents(ir: Ir, places_marks: bool, out: &mut Out) -> Result<()> {
+fn extents(font: &FontRef, ir: Ir, places_marks: bool, out: &mut Out) -> Result<()> {
     let flags = ir.w(H_FLAGS);
     if !places_marks || flags & F_KERN != 0 && flags & F_KERN_CROSS != 0 {
         out.num(0);
@@ -701,11 +709,28 @@ fn extents(ir: Ir, places_marks: bool, out: &mut Out) -> Result<()> {
     if at == 0 {
         return refuse("a font without positioning, compiled without glyph boxes");
     }
+    let bearings = font.hmtx().ok();
+    let outlines = font.loca(None).ok().zip(font.glyf().ok());
     let bounds = |g: usize| -> [i32; 4] {
         if g >= ir.w(at) as usize {
             return [i16::MAX as i32, 0, i16::MIN as i32, 0];
         }
-        std::array::from_fn(|i| ir.w(at + 1 + g * 4 + i) as i16 as i32)
+        let [left, bottom, right, top] = std::array::from_fn(|i| ir.w(at + 1 + g * 4 + i) as i16);
+        let mut sides = [left, bottom, right, top].map(i32::from);
+        // An outline starts where the metrics say, not where its box does. What has none at all is
+        // nowhere, but one can be there and be empty.
+        let has_outline = sides != [0; 4]
+            || outlines.as_ref().is_some_and(|(loca, glyf)| {
+                matches!(loca.get_glyf(GlyphId::new(g as u32), glyf), Ok(Some(_)))
+            });
+        if has_outline && (left, right) != (i16::MAX, i16::MIN) {
+            let start = bearings
+                .as_ref()
+                .and_then(|h| h.side_bearing(GlyphId::new(g as u32)));
+            let start = start.map_or(sides[0].min(sides[2]), i32::from);
+            sides = [start, sides[1], start + sides[2] - sides[0], sides[3]];
+        }
+        sides
     };
     let boxes = || (0..ir.glyphs() as usize).map(bounds);
     let exists = |b: &[i32; 4]| (b[0], b[2]) != (i16::MAX as i32, i16::MIN as i32);

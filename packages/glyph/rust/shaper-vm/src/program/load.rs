@@ -309,11 +309,12 @@ impl Program {
         let n = r.count();
         let caret_glyphs: Vec<_> = r.ascending(n).into_iter().zip(r.ascending(n)).collect();
         let carets = r.deltas(caret_glyphs.last().map_or(0, |last| last.1 as usize));
-        let advances = r.deltas(count);
+        // Deleted glyphs have metrics too, the last.
+        let advances = r.deltas(count + 1);
         let mut vertical = Vec::new();
         if r.num() != 0 {
-            let heights = r.deltas(count);
-            vertical = heights.into_iter().zip(r.deltas(count)).collect();
+            let heights = r.deltas(count + 1);
+            vertical = heights.into_iter().zip(r.deltas(count + 1)).collect();
         }
         let mut program = Self {
             unicode: Unicode::new(),
@@ -961,8 +962,8 @@ impl Program {
     }
 
     pub(super) fn extents(&self, glyph: u16) -> Option<[i32; 4]> {
-        let found = self.extents[glyph as usize];
-        (found != NO_BOX).then_some(found)
+        let found = self.extents.get(glyph as usize).copied();
+        found.filter(|found| *found != NO_BOX)
     }
 
     /// Whether vertical runs can be positioned.
