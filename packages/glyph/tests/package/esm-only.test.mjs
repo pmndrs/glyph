@@ -215,7 +215,7 @@ test('the public FontFace graph hides loader and mutable registration machinery'
   assert.ok(rasterBakerGraph.paths.every((path) => !path.includes('/dist/node/')));
   assert.ok(
     [...rasterBakerGraph.staticImports, ...rasterBakerGraph.dynamicImports].every(
-      (specifier) => !/raster-deflate|node:zlib/.test(specifier),
+      (specifier) => !/raster-compress|node:zlib/.test(specifier),
     ),
   );
   assert.ok((await readFile(new URL('../../dist/font-baker.wasm', import.meta.url))).byteLength > 0);

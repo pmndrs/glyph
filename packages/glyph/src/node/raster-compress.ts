@@ -1,4 +1,5 @@
-import { constants, deflateSync, inflateSync } from 'node:zlib';
+// A namespace, because importing a missing name fails and Node before 22.15 has no `zstdCompressSync`.
+import * as zlib from 'node:zlib';
 
 import type { RasterBakeArtifact, RasterBakeRequest } from '../bake.js';
 import type { JsonValue } from '../raster.js';
@@ -12,7 +13,7 @@ import { NodeBakeError } from '../internal/node-bake-error.js';
 import { asArray, asInteger, requireNonArrayObject } from '../internal/raster-artifact-validation.js';
 import type { ResolvedRasterBakePlan } from '../internal/raster-bake-plan.js';
 import { validateNativeKtx2 } from '../internal/raster-ktx.js';
-import type { Compression, PayloadEncoding } from '../internal/raster-storage.js';
+import { RASTER_DECOMPRESSORS, type Compression, type PayloadEncoding } from '../internal/raster-storage.js';
 import { SLUG_EXTENSION, SLUG_FILTERED_ENCODING, SLUG_GLYPH_RECORD_STRIDE } from '../internal/slug-contract.js';
 import { BITMAP_EXTENSION, BITMAP_FILTERED_ENCODING } from '../internal/bitmap-contract.js';
 import {
@@ -27,7 +28,17 @@ import { DENSE_GLYPH_RECORD_STRIDE } from '../internal/raster-records.js';
 
 export type { Compression };
 
-const COMPRESSIONS: readonly Compression[] = ['deflate', 'none'];
+const COMPRESSIONS: readonly Compression[] = ['deflate', 'zstd', 'none'];
+/** Compresses one payload. A deflate stream always ends in a checksum; a Zstandard frame has to be asked for one. */
+export const COMPRESS: Readonly<Record<Exclude<Compression, 'none'>, (bytes: Uint8Array) => Uint8Array>> = {
+  deflate: (bytes) => zlib.deflateSync(bytes, { level: zlib.constants.Z_BEST_COMPRESSION }),
+  zstd: (bytes) =>
+    zlib.zstdCompressSync(bytes, {
+      // More than any frame needs. Node writes a second, empty frame after one that exactly fills its output chunk.
+      chunkSize: bytes.byteLength + (bytes.byteLength >> 8) + 1024,
+      params: { [zlib.constants.ZSTD_c_compressionLevel]: 19, [zlib.constants.ZSTD_c_checksumFlag]: 1 },
+    }),
+};
 const R8_FORMAT = {
   vkFormat: VK_FORMAT_R8_UNORM,
   blockWidth: 1,
@@ -48,8 +59,8 @@ const CURVE_FORMAT = {
     KHR_DF_CHANNEL_RGBSDA_ALPHA,
   ],
 } as const;
-/** Bounds `--check`, which inflates a file the caller named: the runtime's own raster-memory limit. */
-const MAX_INFLATED_BYTES = 256 * 1024 * 1024;
+/** Bounds `--check`, which decompresses a file the caller named: the runtime's own raster-memory limit. */
+const MAX_DECOMPRESSED_BYTES = 256 * 1024 * 1024;
 
 export function compressionNamed(name: unknown): Compression | undefined {
   return COMPRESSIONS.find((compression) => compression === name);
@@ -59,17 +70,23 @@ export function compressionNamed(name: unknown): Compression | undefined {
 export function normalizeCompression(value: unknown): Compression {
   if (value === undefined) return 'deflate';
   const named = compressionNamed(value);
+  if (named === 'zstd' && typeof zlib.zstdCompressSync !== 'function') {
+    throw new NodeBakeError(
+      'COMPRESSION_UNAVAILABLE',
+      `compression "zstd" needs Node 22.15 or newer (23.8 or newer for Node 23), and this is Node ${process.versions.node}; update Node or use "deflate"`,
+    );
+  }
   if (named !== undefined) return named;
   throw new NodeBakeError(
     'UNKNOWN_COMPRESSION',
-    `unknown compression ${JSON.stringify(value)}; accepted: "deflate" (the default) and "none" (uncompressed)`,
+    `unknown compression ${JSON.stringify(value)}; accepted: "deflate" (the default), "zstd" and "none" (uncompressed)`,
   );
 }
 
 /** One view that compression rewrites. */
 interface Payload {
   readonly view: number;
-  /** The filtered bytes to deflate, from the plain view. */
+  /** The filtered bytes to compress, from the plain view. */
   filter(plain: Uint8Array): Uint8Array;
   /** The page variant whose KTX2 container the filtered bytes no longer have. */
   readonly variant?: Record<string, unknown>;
@@ -158,20 +175,25 @@ export function compressRasterPlans(
       ...plan,
       baker: {
         ...plan.baker,
-        bake: async (request: RasterBakeRequest<JsonValue>) => compressBake(compressor, await plan.baker.bake(request)),
+        bake: async (request: RasterBakeRequest<JsonValue>) =>
+          compressBake(compressor, compression, await plan.baker.bake(request)),
       },
     };
   });
 }
 
-function compressBake(compressor: RasterCompressor, result: RasterBakeArtifact): RasterBakeArtifact {
+function compressBake(
+  compressor: RasterCompressor,
+  compression: Exclude<Compression, 'none'>,
+  result: RasterBakeArtifact,
+): RasterBakeArtifact {
   const artifact = result.artifacts[0]!;
   const { document, views } = readArtifact(artifact.bytes);
   const extension = extensionOf(document, compressor.extension);
   extension.payloadEncoding = compressor.encoding;
-  extension.compression = 'deflate';
+  extension.compression = compression;
   const compress = (payload: Payload): number => {
-    const stream = deflateSync(payload.filter(views[payload.view]!), { level: constants.Z_BEST_COMPRESSION });
+    const stream = COMPRESS[compression](payload.filter(views[payload.view]!));
     views[payload.view] = stream;
     delete payload.variant?.container;
     return stream.byteLength;
@@ -191,9 +213,9 @@ function compressBake(compressor: RasterCompressor, result: RasterBakeArtifact):
 }
 
 /** Whether every compressed payload of an existing file is one stream the loader accepts. */
-export function payloadsInflate(bytes: Uint8Array): boolean {
+export async function payloadsDecompress(bytes: Uint8Array): Promise<boolean> {
   try {
-    inflateArtifact(bytes);
+    await decompressArtifact(bytes);
     return true;
   } catch {
     return false;
@@ -201,38 +223,36 @@ export function payloadsInflate(bytes: Uint8Array): boolean {
 }
 
 /**
- * Whether two artifacts differ only in how their payloads were deflated, which may vary between Node builds: JSON
+ * Whether two artifacts differ only in how their payloads were compressed, which may vary between Node builds: JSON
  * metadata and filtered bytes must all match. `expected` is a file the caller named, so one that cannot be read this
  * way does not match.
  */
-export function equalInflatedArtifacts(expected: Uint8Array, actual: Uint8Array): boolean {
-  let inflated: Uint8Array;
+export async function equalDecompressedArtifacts(expected: Uint8Array, actual: Uint8Array): Promise<boolean> {
+  let decompressed: Uint8Array;
   try {
-    inflated = inflateArtifact(expected);
+    decompressed = await decompressArtifact(expected);
   } catch {
     return false;
   }
-  return Buffer.from(inflated).equals(inflateArtifact(actual));
+  return Buffer.from(decompressed).equals(await decompressArtifact(actual));
 }
 
-function inflateArtifact(bytes: Uint8Array): Uint8Array {
+async function decompressArtifact(bytes: Uint8Array): Promise<Uint8Array> {
   const { document, views } = readArtifact(bytes);
   for (const compressor of COMPRESSORS) {
     const extensions = requireNonArrayObject(document.extensions, '/extensions');
     if (extensions[compressor.extension] === undefined) continue;
     const extension = extensionOf(document, compressor.extension);
-    if (extension.compression !== 'deflate') continue;
+    const compression = compressionNamed(extension.compression);
+    if (compression === undefined || compression === 'none') continue;
     const { pages, records } = compressor.payloads(extension);
     for (const { view } of [...pages.flat(), ...records]) {
       const stream = views[view]!;
-      // `info` adds the engine, whose `bytesWritten` is the input it consumed; the Node types omit that return shape.
-      const { buffer, engine } = inflateSync(stream, {
-        info: true,
-        maxOutputLength: MAX_INFLATED_BYTES,
-      }) as unknown as { readonly buffer: Uint8Array; readonly engine: { readonly bytesWritten: number } };
-      // `inflateSync` ignores what follows the stream and the loader rejects it.
-      if (engine.bytesWritten !== stream.byteLength) throw new Error('bytes follow a compressed stream');
-      views[view] = buffer;
+      // Node measures the payload, but it also accepts bytes after a stream and a cut-off frame. The loader's own
+      // decompressor settles it.
+      const measure = compression === 'zstd' ? zlib.zstdDecompressSync : zlib.inflateSync;
+      const { byteLength } = measure(stream, { maxOutputLength: MAX_DECOMPRESSED_BYTES });
+      views[view] = await RASTER_DECOMPRESSORS[compression](stream, byteLength, 'payload');
     }
   }
   return repack(document, views);
@@ -281,7 +301,7 @@ function texturePage(value: unknown) {
   };
 }
 
-/** A Bitmap page is deflated as it is: every image filter tried made these coverage texels larger. */
+/** A Bitmap page is compressed as it is: every image filter tried made these coverage texels larger. */
 function bitmapPage(value: unknown): readonly Payload[] {
   const { variant, view, width, height } = texturePage(value);
   return [{ view, variant, filter: (plain) => validateNativeKtx2(plain, width, height, R8_FORMAT) }];

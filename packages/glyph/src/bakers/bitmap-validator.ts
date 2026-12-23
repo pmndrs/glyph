@@ -53,7 +53,6 @@ import {
   canonicalizeBitmapDescriptor,
   type BitmapDescriptor,
 } from '../internal/bitmap-contract.js';
-import { inflateRaster } from '../internal/raster-inflate.js';
 import { readPayloadStorage } from '../internal/raster-storage.js';
 import { mergeBytes } from '../internal/raster-unfilter.js';
 
@@ -209,7 +208,7 @@ async function validateBitmapSemantics(
   const extension = requireNonArrayObject(extensions[BITMAP_EXTENSION], `/extensions/${BITMAP_EXTENSION}`);
   const storage = readPayloadStorage(extension, BITMAP_FILTERED_ENCODING, 'bitmap');
   if ('problem' in storage) fail('PAYLOAD_STORAGE', storage.problem, `/extensions/${BITMAP_EXTENSION}`);
-  const { compressed } = storage;
+  const { decompress } = storage;
   const schemaIssues = evaluateExtensionSchema(
     extension,
     withSchemaId(bitmapSchema, 'extensions/PMNDRS_font_bitmap/schema/glTF.PMNDRS_font_bitmap.schema.json'),
@@ -230,7 +229,7 @@ async function validateBitmapSemantics(
     ],
   );
   if (schemaIssues.length !== 0) throw new BitmapArtifactValidationError(schemaIssues);
-  const container = compressed ? undefined : 'ktx2';
+  const container = decompress ? undefined : 'ktx2';
   if (
     extension.version !== BITMAP_FORMAT_VERSION ||
     extension.rasterKey !== context.rasterKey ||
@@ -300,7 +299,7 @@ async function validateBitmapSemantics(
     const recordView = asInteger(strike.recordBufferView, `${path}/recordBufferView`, 0, views.length - 1);
     claimRasterView(claimedViews, views, recordView, `${path}/recordBufferView`, 'bitmap');
     const expectedRecordBytes = checkedProduct(context.glyphCount, RECORD_STRIDE, `${path}/records`);
-    if (!compressed && views[recordView]?.byteLength !== expectedRecordBytes) {
+    if (decompress === undefined && views[recordView]?.byteLength !== expectedRecordBytes) {
       fail('RECORD_LENGTH', 'record view must contain exactly glyphCount × 20 bytes', `${path}/recordBufferView`);
     }
     const pageValues = asArray(strike.pages, `${path}/pages`);
@@ -313,13 +312,13 @@ async function validateBitmapSemantics(
       if (page.mipLevelCount !== 1 || page.colorSpace !== 'linear') {
         fail('PAGE_BASELINE', 'grayscale bitmap pages must be single-level linear resources', pagePath);
       }
-      // The declared size is checked before any variant of the page is read or inflated.
+      // The declared size is checked before any variant of the page is read or decompressed.
       gpuBytes = checkedSum(gpuBytes, checkedProduct(width, height, pagePath), pagePath);
       if (gpuBytes > limits.maxGpuBytes) {
         fail('GPU_BUDGET', 'bitmap pages exceed the configured GPU byte budget', pagePath);
       }
       const variants = asArray(page.variants, `${pagePath}/variants`);
-      if (compressed && variants.length !== 1) {
+      if (decompress && variants.length !== 1) {
         fail('VARIANT_COUNT', 'compressed bitmap pages must contain exactly the r8unorm variant', pagePath);
       }
       const seenFormats = new Set<string>();
@@ -354,12 +353,12 @@ async function validateBitmapSemantics(
         const source = requireNonArrayObject(variant.source, `${variantPath}/source`);
         const resource = await resolveRasterPageSource(source, variantPath, parsed, views, claimedViews, 'bitmap');
         let bytes = resource.bytes;
-        if (!compressed) validateNativeKtx2(bytes, width, height, format, variantPath);
+        if (decompress === undefined) validateNativeKtx2(bytes, width, height, format, variantPath);
         else {
           try {
-            bytes = await inflateRaster(bytes, width * height, 'bitmap page');
+            bytes = await decompress(bytes, width * height, 'bitmap page');
           } catch (error) {
-            fail('DEFLATE_INVALID', String(error), variantPath);
+            fail('COMPRESSED_PAYLOAD', String(error), variantPath);
           }
         }
         if (gpuFormat === 'r8unorm') {
@@ -378,14 +377,14 @@ async function validateBitmapSemantics(
       pages.push(baselinePage);
     }
     let records = sliceRasterView(parsed, views[recordView]!);
-    if (compressed) {
+    if (decompress !== undefined) {
       try {
         records = mergeBytes(
-          await inflateRaster(records, context.glyphCount * RECORD_STRIDE, 'bitmap records'),
+          await decompress(records, context.glyphCount * RECORD_STRIDE, 'bitmap records'),
           RECORD_STRIDE,
         );
       } catch (error) {
-        fail('DEFLATE_INVALID', String(error), `${path}/recordBufferView`);
+        fail('COMPRESSED_PAYLOAD', String(error), `${path}/recordBufferView`);
       }
     }
     validateDenseRasterRecords(records, pages, context.glyphCount, path, 'bitmap');

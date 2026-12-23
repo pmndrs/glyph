@@ -36,7 +36,8 @@
       "type": "string",
       "enum": [
         "none",
-        "deflate"
+        "deflate",
+        "zstd"
       ]
     },
     "coverage": {
@@ -136,7 +137,8 @@
         },
         "compression": {
           "enum": [
-            "deflate"
+            "deflate",
+            "zstd"
           ]
         },
         "strikes": {
