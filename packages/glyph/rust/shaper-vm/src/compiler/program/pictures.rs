@@ -1,6 +1,7 @@
 //! Boxes of glyphs that a font has pictures of.
 
 use super::metrics::Box;
+use crate::program::round;
 use read_fonts::tables::bitmap::{BitmapData, BitmapMetrics, BitmapSize};
 use read_fonts::types::{GlyphId, Tag};
 use read_fonts::{FontRef, TableProvider};
@@ -110,6 +111,18 @@ impl<'a> Pictures<'a> {
     }
 }
 
+/// The nearest whole number, halves up, below zero too.
 fn scaled(v: i32, by: f32) -> i32 {
-    (v as f32 * by).round() as i32
+    round(v as f32 * by)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scaled;
+
+    /// A picture 9 pixels high where a pixel is 12.5 units, seen in a font of planets.
+    #[test]
+    fn half_a_unit_rounds_up_below_zero_too() {
+        assert_eq!([scaled(-9, 12.5), scaled(9, 12.5)], [-112, 113]);
+    }
 }

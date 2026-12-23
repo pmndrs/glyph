@@ -213,8 +213,15 @@ fn regions(r: &mut Reader, position: &[i16]) -> Option<Vec<f32>> {
     Some(regions)
 }
 
-/// Adds up rows of differences that count in the same regions, and appends the sums.
-fn sums(r: &mut Reader, regions: &[f32], cells: &mut Vec<f64>) -> Option<()> {
+/// Adds up rows of differences that count in the same regions, and appends the sums. Only loading
+/// reads columns of regions that are not reached. `parts` is room to work in.
+fn sums(
+    r: &mut Reader,
+    regions: &[f32],
+    loads: bool,
+    parts: &mut Vec<f64>,
+    cells: &mut Vec<f64>,
+) -> Option<()> {
     let columns = r.count();
     let says = r.num();
     let rows = r.table(says as usize >> 1, 1)?;
@@ -228,17 +235,29 @@ fn sums(r: &mut Reader, regions: &[f32], cells: &mut Vec<f64>) -> Option<()> {
     };
     let first = cells.len();
     cells.resize(first + rows, 0.0);
-    // What is still to be added to each sum, together.
-    let mut parts = vec![0.0; rows];
     let sums = &mut cells[first..];
+    // What is still to be added to each sum, together.
+    parts.clear();
+    parts.resize(rows, 0.0);
     for _ in 0..columns {
         let says = r.num();
         let region = *regions.get(says as usize >> 2)?;
-        let differences = r.fractions(rows)?;
-        if region == 0.0 {
+        let (is_whole, mut column) = r.fractions(rows)?;
+        if region == 0.0 && !loads {
             continue;
         }
-        for ((sum, part), difference) in sums.iter_mut().zip(&mut parts).zip(differences) {
+        for (sum, part) in sums.iter_mut().zip(&mut *parts) {
+            let difference = if is_whole {
+                let v = column.small();
+                ((v >> 1) as i32 ^ -((v & 1) as i32)) as f32
+            } else {
+                let (bits, rest) = column.bytes.split_first_chunk()?;
+                column.bytes = rest;
+                f32::from_le_bytes(*bits)
+            };
+            if region == 0.0 {
+                continue;
+            }
             if says & JOINS == 0 {
                 *sum = add(*sum, core::mem::take(part));
             }
@@ -247,24 +266,27 @@ fn sums(r: &mut Reader, regions: &[f32], cells: &mut Vec<f64>) -> Option<()> {
                 *sum = add(*sum, core::mem::take(part));
             }
         }
+        if column.short || !column.bytes.is_empty() {
+            return None;
+        }
     }
     for (sum, part) in sums.iter_mut().zip(parts) {
-        *sum = add(*sum, part);
+        *sum = add(*sum, *part);
     }
     Some(())
 }
 
 /// Every sum and step at a position, after a zero.
-fn cells(r: &mut Reader, position: &[i16]) -> Option<Vec<f64>> {
+fn cells(r: &mut Reader, position: &[i16], loads: bool) -> Option<Vec<f64>> {
     let regions = regions(r, position)?;
-    let mut cells = vec![0.0];
+    let (mut parts, mut cells) = (Vec::new(), vec![0.0]);
     for _ in 0..r.count() {
-        sums(r, &regions, &mut cells)?;
+        sums(r, &regions, loads, &mut parts, &mut cells)?;
     }
     for _ in 0..r.count() {
-        let step = r.num();
+        let step = r.small();
         let mut cell = || {
-            let back = r.num() as usize;
+            let back = r.small() as usize;
             cells.get(cells.len().wrapping_sub(back)).copied()
         };
         let (a, b) = (cell()?, cell()?);
@@ -335,7 +357,7 @@ impl Design {
         if leans.iter().any(|cell| *cell != 0) {
             let rough = |place: &i32| round(*place as f32 / 4.0) as i16;
             let rough: Vec<_> = places.iter().map(rough).collect();
-            let cells = cells(&mut Reader::new(&self.moves), &rough)?;
+            let cells = cells(&mut Reader::new(&self.moves), &rough, false)?;
             for (cell, place) in leans.iter().zip(&mut places) {
                 if let Some(cell) = cell.checked_sub(1) {
                     let by = round(*cells.get(cell as usize)? as f32 * 4.0);
@@ -381,12 +403,12 @@ impl Program {
     /// depend on it. Plans are kept, except where other features apply: see `Plan::serves`.
     pub fn set_position(&mut self, position: &[i16]) {
         // Loading has walked all that this does.
-        let walked = self.walk(position);
+        let walked = self.walk(position, false);
         debug_assert!(walked.is_some());
     }
 
     /// `None` when what varies is malformed.
-    pub(super) fn walk(&mut self, position: &[i16]) -> Option<()> {
+    pub(super) fn walk(&mut self, position: &[i16], loads: bool) -> Option<()> {
         let shared = self.shared.clone();
         let Shared { design, base, .. } = &*shared;
         if !design.axes.is_empty() {
@@ -394,7 +416,7 @@ impl Program {
             at.resize(design.axes.len(), 0);
             let is_origin = at.iter().all(|at| *at == 0);
             let r = &mut Reader::new(&design.moves);
-            let cells = cells(r, &at)?;
+            let cells = cells(r, &at, loads)?;
             for case in &mut self.cases {
                 *case = *cells.get(r.num() as usize)? as u32;
             }
