@@ -40,10 +40,10 @@ impl FlatStyles {
         }
     }
 
-    pub(super) fn one_stack(&self) -> bool {
-        self.segments.iter().all(|segment| {
-            segment.style.font_stack_handle == self.segments[0].style.font_stack_handle
-        })
+    pub(super) fn font_stacks(&self) -> impl Iterator<Item = u32> + '_ {
+        self.segments
+            .iter()
+            .map(|segment| segment.style.font_stack_handle)
     }
 
     /// Of the paragraph, which the retained engine also takes from the first style.

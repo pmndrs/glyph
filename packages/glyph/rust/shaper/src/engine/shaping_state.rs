@@ -317,6 +317,20 @@ impl ShapeArena {
         self.beyond_pairs.clear();
     }
 
+    /// Keeps the first `runs` and `glyphs`.
+    #[cfg(feature = "flat")]
+    pub(crate) fn truncate(&mut self, runs: usize, glyphs: usize) {
+        self.runs.truncate(runs);
+        self.glyph_ids.truncate(glyphs);
+        self.clusters.truncate(glyphs);
+        self.x_advances.truncate(glyphs);
+        self.y_advances.truncate(glyphs);
+        self.x_offsets.truncate(glyphs);
+        self.y_offsets.truncate(glyphs);
+        self.glyph_flags.truncate(glyphs);
+        self.beyond_pairs.truncate(glyphs);
+    }
+
     pub(crate) fn append(
         &mut self,
         source_run: usize,

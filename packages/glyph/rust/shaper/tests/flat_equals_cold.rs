@@ -15,7 +15,7 @@ use std::{
 };
 
 use pmndrs_glyph_shaper::engine::{
-    flat::{FlatConfig, FlatContext, FlatError, FlatLine, FlatParagraph, FlatStyles},
+    flat::{FlatConfig, FlatContext, FlatDraw, FlatError, FlatLine, FlatParagraph, FlatStyles},
     oracle::{
         capture::capture,
         corpus::grapheme_boundaries,
@@ -23,7 +23,7 @@ use pmndrs_glyph_shaper::engine::{
         fuzz::{nests, remap_spans},
         lanes::Capture,
         matrix::utf16,
-        model::{Layout, Model, Paint, RootStyle, Span, SpanStyle, TextEdit},
+        model::{FIRST_STACK_HANDLE, Layout, Model, Paint, RootStyle, Span, SpanStyle, TextEdit},
         rng::Rng,
         session::{Route, Session},
     },
@@ -34,22 +34,29 @@ const FOREGROUND: u32 = 0xff33_66cc;
 /// The cluster flag of a chunk whose prefix is negative: a cache of the retained engine.
 const CHUNK_NEGATIVE: u8 = 1 << 5;
 
-fn library(key: &str) -> FontLibrary {
+/// Where the fonts are that the repository does not hold.
+fn fetched_fonts() -> Option<PathBuf> {
+    std::env::var_os("GLYPH_ADVERSARIAL_FONTS").map(PathBuf::from)
+}
+
+fn library(keys: &[&str]) -> FontLibrary {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let font = font_spec(key).expect("a font the oracle names");
-    assert!(font.root == FontRoot::Repository);
-    let bytes = fs::read(
-        root.join("../../../../benches/fixtures/fonts")
-            .join(font.path),
-    )
-    .expect("read the font");
     let mut library = FontLibrary::default();
-    library.insert(key, bytes).expect("prepare the font");
+    for key in keys {
+        let font = font_spec(key).expect("a font the oracle names");
+        let root = match font.root {
+            FontRoot::Repository => root.join("../../../../benches/fixtures/fonts"),
+            _ => fetched_fonts().expect("the case was skipped"),
+        };
+        let bytes = fs::read(root.join(font.path)).expect("read the font");
+        library.insert(key, bytes).expect("prepare the font");
+    }
     library
 }
 
 struct Case {
-    font: &'static str,
+    /// The stack, and the name of the case.
+    fonts: &'static [&'static str],
     /// What edits insert; the text starts as many of them.
     pieces: &'static [&'static str],
 }
@@ -176,15 +183,15 @@ const ARABIC: &[&str] = &[
 
 const CASES: &[Case] = &[
     Case {
-        font: "amiri",
+        fonts: &["amiri"],
         pieces: BIDI,
     },
     Case {
-        font: "amiri",
+        fonts: &["amiri"],
         pieces: ARABIC,
     },
     Case {
-        font: "inter",
+        fonts: &["inter"],
         pieces: &[
             "the ",
             "AVATAR ",
@@ -211,23 +218,23 @@ const CASES: &[Case] = &[
         ],
     },
     Case {
-        font: "inter",
+        fonts: &["inter"],
         pieces: LATIN,
     },
     Case {
-        font: "fredoka",
+        fonts: &["fredoka"],
         pieces: PLAIN,
     },
     Case {
-        font: "source-serif",
+        fonts: &["source-serif"],
         pieces: LATIN,
     },
     Case {
-        font: "dancing-script",
+        fonts: &["dancing-script"],
         pieces: PLAIN,
     },
     Case {
-        font: "devanagari",
+        fonts: &["devanagari"],
         pieces: &[
             "\u{915}\u{94d}\u{937}",
             "\u{928}\u{92e}\u{938}\u{94d}\u{924}\u{947} ",
@@ -242,7 +249,7 @@ const CASES: &[Case] = &[
         ],
     },
     Case {
-        font: "cjk-jp",
+        fonts: &["cjk-jp"],
         pieces: &[
             "\u{5b57}",
             "\u{6f22}\u{5b57}",
@@ -254,6 +261,157 @@ const CASES: &[Case] = &[
             "abc ",
             "\n",
             "\u{3001}",
+        ],
+    },
+];
+
+/// Text whose glyphs come from several fonts, and some from none.
+const FALLBACK: &[Case] = &[
+    Case {
+        fonts: &["inter", "amiri", "devanagari", "cjk-jp"],
+        pieces: &[
+            "the ",
+            "office ",
+            "AV",
+            "e\u{301}",
+            " ",
+            "42",
+            ". ",
+            "\u{627}\u{644}\u{646}\u{635} ",
+            "\u{643}\u{62a}\u{627}\u{628}",
+            "\u{628}\u{64e}\u{651}",
+            "\u{60c} ",
+            "\u{928}\u{92e}\u{938}\u{94d}\u{924}\u{947} ",
+            "\u{915}\u{94d}\u{937}",
+            "\u{93f}",
+            "\u{6f22}\u{5b57}",
+            "\u{3042}\u{30a2}",
+            "\u{3002}",
+            "\u{300c}",
+            "\u{1f600}",
+            "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+            "\u{2603}",
+            "\u{fe0f}",
+            "\u{200d}",
+            "\u{25cc}",
+            "\n",
+        ],
+    },
+    // Letters one by one, in one script, between fonts whose shaping reaches across letters.
+    Case {
+        fonts: &["fredoka", "source-serif", "inter"],
+        pieces: &[
+            "To Wa ",
+            "AVATAR ",
+            "\u{416}\u{430}",
+            "\u{3b1}\u{3b2} ",
+            "\u{1ea}",
+            "V\u{1ea}V ",
+            "office",
+            "f\u{1e9e}i",
+            "a\u{301}\u{323}",
+            "\u{259}",
+            "\u{2192}",
+            "x",
+            "y ",
+            "\u{308}",
+            "extra\u{1ea}ordinarily",
+            "\u{2713}",
+            " ",
+            "\n",
+        ],
+    },
+    Case {
+        fonts: &["inter", "amiri"],
+        pieces: BIDI,
+    },
+    Case {
+        fonts: &["dot-gothic", "cjk-jp"],
+        pieces: &[
+            "\u{6f22}\u{5b57}",
+            "\u{3042}",
+            "\u{30a2}\u{30fc}",
+            "\u{9f98}",
+            "\u{9f49}\u{7c72}",
+            "\u{3002}",
+            "\u{300c}",
+            "\u{300d}",
+            "abc ",
+            "\u{2160}",
+            "\u{20bb7}",
+            "\u{845b}\u{e0100}",
+            "\u{3099}",
+            "\n",
+        ],
+    },
+    // Two right-to-left scripts, isolates and embeddings.
+    Case {
+        fonts: &["inter", "hebrew", "amiri"],
+        pieces: &[
+            "\u{5e9}\u{5dc}\u{5d5}\u{5dd} ",
+            "\u{5d1}\u{5b0}\u{5bc}",
+            "\u{5d0}",
+            "\u{5be}",
+            "\u{5f4}",
+            "\u{627}\u{644}\u{646}\u{635} ",
+            "\u{643}\u{62a}",
+            "the ",
+            "AV",
+            "42 ",
+            "1,234.5",
+            "(",
+            ")",
+            "\u{2066}",
+            "\u{2067}",
+            "\u{2068}",
+            "\u{2069}",
+            "\u{2067}\u{5d0} a\u{2069}",
+            "\u{202b}",
+            "\u{202c}",
+            "\u{20aa}",
+            " ",
+            "\n",
+        ],
+    },
+    Case {
+        fonts: &["inter", "emoji"],
+        pieces: &[
+            "the ",
+            "AV",
+            "\u{1f600}",
+            "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} ",
+            "\u{1f44d}\u{1f3fd}",
+            "\u{1f3fd}",
+            "\u{1f1fa}\u{1f1f8}",
+            "\u{1f1fa}",
+            "1\u{fe0f}\u{20e3}",
+            "\u{2764}\u{fe0f}",
+            "\u{2764}",
+            "\u{200d}",
+            "\u{fe0f}",
+            "# ",
+            "\n",
+        ],
+    },
+    Case {
+        fonts: &["thai", "bengali", "hangul", "nastaliq"],
+        pieces: &[
+            "\u{e2a}\u{e27}\u{e31}\u{e2a}\u{e14}\u{e35} ",
+            "\u{e17}\u{e35}\u{e48}",
+            "\u{e33}",
+            "\u{995}\u{9cd}\u{9b7}",
+            "\u{9ac}\u{9be}\u{982}\u{9b2}\u{9be} ",
+            "\u{9bf}",
+            "\u{9cb}",
+            "\u{d55c}\u{ae00} ",
+            "\u{1112}\u{1161}\u{11ab}",
+            "\u{1161}",
+            "\u{627}\u{631}\u{62f}\u{648} ",
+            "\u{6a9}\u{6cc}",
+            "\u{6d4} ",
+            "abc ",
+            " ",
+            "\n",
         ],
     },
 ];
@@ -298,10 +456,10 @@ fn styled(model: Model, spans: &[Span]) -> Model {
 }
 
 /// One property, or two, that a span sets.
-fn span_style(rng: &mut Rng) -> SpanStyle {
+fn span_style(rng: &mut Rng, stacks: usize) -> SpanStyle {
     let mut style = SpanStyle::default();
     for _ in 0..1 + rng.below(2) {
-        match rng.below(11) {
+        match rng.below(if stacks == 1 { 11 } else { 14 }) {
             0 | 1 => style.font_size = Some([9.0, 13.0, 40.0][rng.below(3)]),
             2 => style.letter_spacing = Some([1.0, -0.5][rng.below(2)]),
             3 => style.word_spacing = Some([4.0, -1.0][rng.below(2)]),
@@ -315,6 +473,7 @@ fn span_style(rng: &mut Rng) -> SpanStyle {
                 style.feature = Some((*tag, value));
             }
             9 => style.language = Some(["tr", "ur", "mr", "ja"][rng.below(4)]),
+            11.. => style.font_stack = Some(rng.below(stacks) as u32),
             _ => {
                 style.paint = Paint {
                     opacity: Some(0.4),
@@ -329,7 +488,12 @@ fn span_style(rng: &mut Rng) -> SpanStyle {
 }
 
 /// Adds a span, drops one, or gives one another style. Says what it did.
-fn change_spans(rng: &mut Rng, spans: &mut Vec<Span>, text: &[u16]) -> Option<String> {
+fn change_spans(
+    rng: &mut Rng,
+    spans: &mut Vec<Span>,
+    text: &[u16],
+    stacks: usize,
+) -> Option<String> {
     let bounds = grapheme_boundaries(text);
     if !spans.is_empty() && rng.chance(1, 2) {
         let at = rng.below(spans.len());
@@ -337,7 +501,7 @@ fn change_spans(rng: &mut Rng, spans: &mut Vec<Span>, text: &[u16]) -> Option<St
             let span = spans.remove(at);
             format!("drop span {}..{}", span.start, span.end)
         } else {
-            spans[at].style = span_style(rng);
+            spans[at].style = span_style(rng, stacks);
             format!("restyle {:?}", spans[at])
         });
     }
@@ -349,12 +513,58 @@ fn change_spans(rng: &mut Rng, spans: &mut Vec<Span>, text: &[u16]) -> Option<St
         id: spans.iter().map(|span| span.id).max().unwrap_or(1) + 1,
         start: bounds[first],
         end: bounds[last],
-        style: span_style(rng),
+        style: span_style(rng, stacks),
     };
     (first < last && nests(spans, span)).then(|| {
         spans.push(span);
         format!("add {span:?}")
     })
+}
+
+/// Whether the draws read the resources and programs the retained engine's glyphs do.
+fn compare_draws(
+    flat: &FlatParagraph,
+    context: &FlatContext<'_>,
+    cold: &Capture,
+) -> Result<(), String> {
+    let draws = flat.draws(context).map_err(|error| format!("{error:?}"))?;
+    let key = |draw: &FlatDraw| {
+        [
+            draw.technique,
+            u32::from(draw.program_variant),
+            draw.resource.id,
+        ]
+    };
+    if draws.windows(2).any(|pair| key(&pair[0]) == key(&pair[1])) {
+        return Err("two draws that one can draw".into());
+    }
+    let mut keys = Vec::new();
+    let mut next = 0;
+    for record in flat.drawn_records() {
+        while draws
+            .get(next)
+            .is_some_and(|draw| draw.record_start + draw.record_count <= record)
+        {
+            next += 1;
+        }
+        let draw = draws
+            .get(next)
+            .filter(|draw| draw.record_start <= record)
+            .ok_or_else(|| format!("no draw holds record {record}"))?;
+        keys.push(key(draw));
+    }
+    for (at, lane) in ["technique", "program_variant", "resource_id"]
+        .iter()
+        .enumerate()
+    {
+        let drawn: Vec<u32> = keys.iter().map(|key| key[at]).collect();
+        same(
+            lane,
+            &drawn,
+            &cold.u32_rows(&format!("gather.glyph.{lane}")),
+        )?;
+    }
+    Ok(())
 }
 
 fn u8_rows(capture: &Capture, name: &str) -> Vec<u8> {
@@ -539,15 +749,29 @@ struct Drawn {
 
 impl Drawn {
     fn of(flat: &FlatParagraph) -> Result<Self, String> {
-        let words = |buffer: usize| -> Vec<u32> {
-            flat.buffers().get(buffer).map_or_else(Vec::new, |bytes| {
-                bytes
-                    .chunks_exact(4)
-                    .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
-                    .collect()
-            })
+        // Each row is one program's, and the others' are zero there.
+        let words = |buffer: usize| -> Result<Vec<u32>, String> {
+            let stride = if buffer == FIELDS / 4 { 1 } else { 4 };
+            let mut all = vec![0; flat.record_capacity() as usize * stride];
+            for table in flat.tables() {
+                let words = table.buffers[buffer].chunks_exact(4);
+                for (row, (all, words)) in all
+                    .chunks_exact_mut(stride)
+                    .zip(words.collect::<Vec<_>>().chunks_exact(stride))
+                    .enumerate()
+                {
+                    for (all, word) in all.iter_mut().zip(words) {
+                        let word = u32::from_le_bytes((*word).try_into().unwrap());
+                        if word != 0 && *all != 0 {
+                            return Err(format!("two programs wrote row {row}"));
+                        }
+                        *all |= word;
+                    }
+                }
+            }
+            Ok(all)
         };
-        let lanes: Vec<Vec<u32>> = (0..=FIELDS / 4).map(words).collect();
+        let lanes = (0..=FIELDS / 4).map(words).collect::<Result<Vec<_>, _>>()?;
         let mut drawn = Self {
             rows: Vec::new(),
             placements: Vec::new(),
@@ -595,8 +819,13 @@ struct Uploaded {
 impl Uploaded {
     fn read(&mut self, flat: &FlatParagraph) {
         let capacity = flat.record_capacity();
-        self.buffers.resize(flat.buffers().len(), Vec::new());
-        for (held, bytes) in self.buffers.iter_mut().zip(flat.buffers()) {
+        let buffers: Vec<_> = flat
+            .tables()
+            .iter()
+            .flat_map(|table| &table.buffers)
+            .collect();
+        self.buffers.resize(buffers.len(), Vec::new());
+        for (held, bytes) in self.buffers.iter_mut().zip(buffers) {
             assert!(held.len() <= bytes.len(), "a buffer shrank");
             held.resize(bytes.len(), 0);
             let stride = bytes.len() / capacity.max(1) as usize;
@@ -604,7 +833,7 @@ impl Uploaded {
                 let span = span.start as usize * stride..span.end as usize * stride;
                 held[span.clone()].copy_from_slice(&bytes[span]);
             }
-            assert!(held == bytes, "dirty records miss a change");
+            assert!(*held == *bytes, "dirty records miss a change");
         }
         let placements = flat.placements();
         if placements.len() < self.placements.len() {
@@ -636,28 +865,50 @@ fn setting(name: &str, default: u64) -> u64 {
 
 #[test]
 fn seeded_edits_equal_a_cold_layout() {
-    edits_equal_a_cold_layout(false);
+    edits_equal_a_cold_layout(CASES, false, 0);
 }
 
 /// The same with nested spans, which come, go and change between the edits.
 #[test]
 fn seeded_styled_edits_equal_a_cold_layout() {
-    edits_equal_a_cold_layout(true);
+    edits_equal_a_cold_layout(CASES, true, 0);
 }
 
-fn edits_equal_a_cold_layout(with_spans: bool) {
+/// Text that needs several fonts, whose glyphs read several resources through two programs.
+#[test]
+fn seeded_fallback_edits_equal_a_cold_layout() {
+    edits_equal_a_cold_layout(FALLBACK, false, 3);
+}
+
+/// The same with spans, some of which name another stack of the same fonts.
+#[test]
+fn seeded_styled_fallback_edits_equal_a_cold_layout() {
+    edits_equal_a_cold_layout(FALLBACK, true, 3);
+}
+
+fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
     let steps = setting("FLAT_STEPS", 120);
     let seed = setting("FLAT_SEED", 1);
     let mut failures = Vec::new();
     let trace = std::env::var_os("FLAT_TRACE").is_some();
     let only = std::env::var("FLAT_FONT").ok();
-    for case in CASES {
-        if only.as_ref().is_some_and(|only| only != case.font) {
+    for case in cases {
+        let name = case.fonts.join("+");
+        if only.as_ref().is_some_and(|only| *only != name) {
             continue;
         }
-        let library = library(case.font);
-        let stack = [case.font];
-        let stacks: [&[&str]; 1] = [&stack];
+        let fetched = |key: &&str| font_spec(key).unwrap().root != FontRoot::Repository;
+        if case.fonts.iter().any(fetched) && fetched_fonts().is_none() {
+            println!("{name}: SKIPPED, GLYPH_ADVERSARIAL_FONTS is not set");
+            continue;
+        }
+        let library = library(case.fonts);
+        let backwards: Vec<&str> = case.fonts.iter().rev().copied().collect();
+        let mut stacks: Vec<&[&str]> = vec![case.fonts];
+        if with_spans && case.fonts.len() > 1 {
+            stacks.push(&backwards);
+        }
+        let session = || Session::with_pages(&library, &stacks, pages).expect("session");
         for (round, length) in [30_usize, 400, 1500].into_iter().enumerate() {
             let mut rng = Rng::new(seed.wrapping_mul(1000) + round as u64);
             let mut text = Vec::new();
@@ -667,9 +918,10 @@ fn edits_equal_a_cold_layout(with_spans: bool) {
             let mut width = 300.0;
             let spacing = [(0.0, 0.0), (0.7, 3.1), (0.0, 0.0)][round];
             let direction = ((round as u64 + seed) % 3) as u8;
-            let mut own = Session::new(&library, &stacks).expect("session");
+            let mut own = session();
             let mut counts: BTreeMap<String, usize> = BTreeMap::new();
             let config = FlatConfig {
+                font_stack: FIRST_STACK_HANDLE,
                 font_size: FONT_SIZE,
                 line_height: 1.2,
                 letter_spacing: spacing.0,
@@ -692,13 +944,14 @@ fn edits_equal_a_cold_layout(with_spans: bool) {
                 began = Instant::now();
                 let mut action = String::from("set");
                 if trace {
-                    println!("{} {length} step {step} units {}", case.font, text.len());
+                    println!("{} {length} step {step} units {}", name, text.len());
                 }
                 let mut edit = None;
                 let mut resized = false;
                 if step == 0 {
                 } else if with_spans && rng.chance(1, 3) {
-                    let Some(change) = change_spans(&mut rng, &mut spans, &text) else {
+                    let Some(change) = change_spans(&mut rng, &mut spans, &text, stacks.len())
+                    else {
                         continue;
                     };
                     action = change;
@@ -754,7 +1007,7 @@ fn edits_equal_a_cold_layout(with_spans: bool) {
                     remap_spans(&mut spans, &made, &text);
                     edit = Some(made);
                 }
-                let mut fresh = Session::new(&library, &stacks).expect("session");
+                let mut fresh = session();
                 let wanted = styled(model(&text, width, spacing, direction), &spans);
                 let Ok(output) = fresh.step(&wanted, &[], Route::FULL) else {
                     // The retained engine refuses some text whose baseline shift is about its line
@@ -763,7 +1016,7 @@ fn edits_equal_a_cold_layout(with_spans: bool) {
                     for span in &mut level.spans {
                         span.style.baseline_shift = None;
                     }
-                    let mut fresh = Session::new(&library, &stacks).expect("session");
+                    let mut fresh = session();
                     fresh.step(&level, &[], Route::FULL).expect("cold");
                     valid = false;
                     *counts
@@ -800,10 +1053,7 @@ fn edits_equal_a_cold_layout(with_spans: bool) {
                         continue;
                     }
                     Err(error) => {
-                        failures.push(format!(
-                            "{} {length} step {step} {action}: {error:?}",
-                            case.font
-                        ));
+                        failures.push(format!("{} {length} step {step} {action}: {error:?}", name));
                         break;
                     }
                 }
@@ -814,34 +1064,37 @@ fn edits_equal_a_cold_layout(with_spans: bool) {
                     let mut set = FlatParagraph::new(&mut context, config).unwrap();
                     set_whole(&mut set, &mut context, &text, given).map(|()| set)
                 };
-                let compared = compare(&flat, &cold).and_then(|()| {
-                    let set = set
-                        .as_ref()
-                        .map_err(|error| format!("set at once: {error:?}"))?;
-                    let (edited, set) = (Drawn::of(&flat)?, Drawn::of(set)?);
-                    let differs = |row: &usize| {
-                        edited.rows.get(*row) != set.rows.get(*row)
-                            || edited.placements.get(*row) != set.placements.get(*row)
-                    };
-                    if let Some(row) = (0..edited.rows.len().max(set.rows.len())).find(differs) {
-                        let of = |drawn: &Drawn| {
-                            let floats = drawn.rows.get(row).map(|row| row.map(f32::from_bits));
-                            format!("{floats:?} at {:?}", drawn.placements.get(row))
+                let compared = compare(&flat, &cold)
+                    .and_then(|()| compare_draws(&flat, &own.flat_context().unwrap(), &cold))
+                    .and_then(|()| {
+                        let set = set
+                            .as_ref()
+                            .map_err(|error| format!("set at once: {error:?}"))?;
+                        let (edited, set) = (Drawn::of(&flat)?, Drawn::of(set)?);
+                        let differs = |row: &usize| {
+                            edited.rows.get(*row) != set.rows.get(*row)
+                                || edited.placements.get(*row) != set.placements.get(*row)
                         };
-                        return Err(format!(
-                            "record {row} is not the bits of a cold set: {}, set {}",
-                            of(&edited),
-                            of(&set)
-                        ));
-                    }
-                    Ok(())
-                });
+                        if let Some(row) = (0..edited.rows.len().max(set.rows.len())).find(differs)
+                        {
+                            let of = |drawn: &Drawn| {
+                                let floats = drawn.rows.get(row).map(|row| row.map(f32::from_bits));
+                                format!("{floats:?} at {:?}", drawn.placements.get(row))
+                            };
+                            return Err(format!(
+                                "record {row} is not the bits of a cold set: {}, set {}",
+                                of(&edited),
+                                of(&set)
+                            ));
+                        }
+                        Ok(())
+                    });
                 if compared.is_err()
                     && direction == 2
                     && let Ok(set) = &set
                     && Drawn::of(&flat).is_ok_and(|drawn| Drawn::of(set).as_ref() == Ok(&drawn))
                 {
-                    let mut fresh = Session::new(&library, &stacks).expect("session");
+                    let mut fresh = session();
                     let output = fresh
                         .step(
                             &styled(model(&text, width, spacing, 1), &spans),
@@ -852,6 +1105,7 @@ fn edits_equal_a_cold_layout(with_spans: bool) {
                     let forward = capture(&fresh, &output).expect("capture");
                     let styles = fresh.flat_styles().unwrap();
                     let config = FlatConfig {
+                        font_stack: FIRST_STACK_HANDLE,
                         width,
                         direction: 1,
                         ..config
@@ -889,10 +1143,7 @@ fn edits_equal_a_cold_layout(with_spans: bool) {
                         "{error}; set at once: {whole:?}; text ends {tail:?}; units {around:?} {:?}, spans {near:?}",
                         String::from_utf16_lossy(&text[around.clone()])
                     );
-                    failures.push(format!(
-                        "{} {length} step {step} {action}: {error}",
-                        case.font
-                    ));
+                    failures.push(format!("{} {length} step {step} {action}: {error}", name));
                     break;
                 }
                 *counts
@@ -905,7 +1156,7 @@ fn edits_equal_a_cold_layout(with_spans: bool) {
             }
             println!(
                 "{:<15} {length:>5} units{}: {counts:?}, slowest step {} took {:?}",
-                case.font,
+                name,
                 if with_spans { ", styled" } else { "" },
                 slowest.1,
                 slowest.0
@@ -925,12 +1176,13 @@ fn a_substitution_redraws_the_segment_around_it() {
         ("inter", "extraordinarily".repeat(3), "o"),
         ("fredoka", "extraordinarily".repeat(3), "o"),
     ] {
-        let library = library(font);
+        let library = library(&[font]);
         let stack = [font];
         let stacks: [&[&str]; 1] = [&stack];
         let mut own = Session::new(&library, &stacks).expect("session");
         let mut context = own.flat_context().unwrap();
         let config = FlatConfig {
+            font_stack: FIRST_STACK_HANDLE,
             font_size: FONT_SIZE,
             line_height: 1.2,
             letter_spacing: 0.0,
@@ -964,13 +1216,14 @@ fn a_substitution_redraws_the_segment_around_it() {
 /// letter ends at the column's right edge.
 #[test]
 fn left_to_right_words_end_at_the_right_edge() {
-    let library = library("fredoka");
+    let library = library(&["fredoka"]);
     let stacks: [&[&str]; 1] = [&["fredoka"]];
     let mut own = Session::new(&library, &stacks).expect("session");
     let mut context = own.flat_context().unwrap();
     // Each drawn letter's origin, and its baseline.
     let mut set = |text: &str, font_size: f32, width: f32| -> Vec<[f32; 2]> {
         let config = FlatConfig {
+            font_stack: FIRST_STACK_HANDLE,
             font_size,
             line_height: 1.0,
             letter_spacing: 0.0,
@@ -1026,11 +1279,12 @@ fn left_to_right_words_end_at_the_right_edge() {
 /// a newline, which alone has an odd level, does not change what its lines draw.
 #[test]
 fn corrected_edges_in_a_right_to_left_paragraph() {
-    let library = library("fredoka");
+    let library = library(&["fredoka"]);
     let stacks: [&[&str]; 1] = [&["fredoka"]];
     let mut own = Session::new(&library, &stacks).expect("session");
     let mut context = own.flat_context().unwrap();
     let config = FlatConfig {
+        font_stack: FIRST_STACK_HANDLE,
         font_size: FONT_SIZE,
         line_height: 1.2,
         letter_spacing: 0.0,

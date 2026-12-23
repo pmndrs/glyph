@@ -48,6 +48,8 @@ between them so that an edit can write in place. A **segment** is a word, or par
    therefore not a glyph count, and a row's index is not the glyph's index.
 4. **Order.** Of two drawn records, the one with the lower row is drawn first. An edit may move a record to another
    row; its stable id stays.
+   A paragraph whose fonts need several Codec programs has one set of lanes per program. All sets have the same
+   rows, and a row another program draws is empty.
 5. **Changes.** A publication names written row ranges per lane. Rows outside them are unchanged, including rows an edit
    emptied: those are written as zeros and named. There are no `copy` patches for records.
 6. **Topology.** An edit that keeps every span's start and count keeps the display list. Growth inside the slack at the
@@ -55,6 +57,11 @@ between them so that an edit can write in place. A **segment** is a word, or par
 
 The slack is bounded. Pages of 128 rows start with 112 used, and the engine lays everything out again when the rows
 exceed twice the live records plus 1,024.
+
+### What starts a span
+
+A span reads one resource through one program, so it ends where the font, the bitmap strike or the program changes. An
+atlas page does not end it: pages are layers of one array texture and the record names its layer.
 
 ### Colour glyphs and font instances
 

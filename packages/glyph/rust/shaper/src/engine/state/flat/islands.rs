@@ -14,7 +14,7 @@ const CORRECTED: u8 = CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION;
 #[derive(Clone, Copy)]
 pub(super) struct Lanes<'a> {
     pub text: &'a [u16],
-    pub runs: &'a [ShapingRun],
+    pub runs: &'a [Run],
     pub bounds: &'a [u32],
     pub flags: &'a [u8],
     pub advances: &'a [f64],
@@ -23,7 +23,7 @@ pub(super) struct Lanes<'a> {
     pub glyph_counts: &'a [u32],
     pub glyph_ids: &'a [u16],
     pub styles: &'a Styles,
-    pub units_per_em: f64,
+    pub fonts: &'a Fonts,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -93,7 +93,24 @@ impl Lanes<'_> {
 
     /// From font units to the size of run `run`.
     fn scale(&self, run: usize) -> f64 {
-        f64::from(self.runs[run].style.font_size) / self.units_per_em
+        let run = &self.runs[run];
+        f64::from(run.style.font_size) / self.fonts.get(run.font).units_per_em
+    }
+
+    /// As much of `text`, which run `run` holds a part of, as belongs to the run's stretch. An
+    /// island is shaped with the text around it, whichever font draws that.
+    fn in_stretch(&self, run: usize, text: Range<u32>) -> Range<u32> {
+        let (mut first, mut last) = (run, run);
+        while self.runs[first].continues && self.runs[first].text_start > text.start {
+            first -= 1;
+        }
+        while let Some(next) = self.runs.get(last + 1)
+            && next.continues
+            && next.text_start < text.end
+        {
+            last += 1;
+        }
+        text.start.max(self.runs[first].text_start)..text.end.min(self.runs[last].text_end)
     }
 
     pub fn same_run(&self, a: usize, b: usize) -> bool {
@@ -193,10 +210,17 @@ impl Islands {
         let count = lanes.count();
         let run = lanes.run_of(start).ok_or(EngineError::InvalidRequest)?;
         let scale = lanes.scale(run);
-        let run = lanes.runs[run];
         let (item_start, item_end) = (lanes.bounds[start], lanes.bounds[end]);
-        let before = lanes.bounds[start.saturating_sub(SHAPING_CONTEXT)].max(run.text_start);
-        let after = lanes.bounds[(end + SHAPING_CONTEXT).min(count)].min(run.text_end);
+        let Range {
+            start: before,
+            end: after,
+        } = lanes.in_stretch(
+            run,
+            lanes.bounds[start.saturating_sub(SHAPING_CONTEXT)]
+                ..lanes.bounds[(end + SHAPING_CONTEXT).min(count)],
+        );
+        let run = lanes.runs[run];
+        let font = lanes.fonts.get(run.font).shaping;
         let (lead, trail) = (edges & LEAD != 0, edges & TRAIL != 0);
         *shaped_units += item_end - item_start;
         let shape = &mut self.shape;
@@ -204,7 +228,7 @@ impl Islands {
         context
             .shaper
             .with_shaped_range(
-                context.font,
+                font,
                 lanes.text,
                 ShapeRunRef {
                     text_start: run.text_start,
@@ -225,7 +249,7 @@ impl Islands {
                         | u32::from(lead || start == 0)
                         | (u32::from(trail || end == count) << 1),
                 },
-                |shaped| shape.append(0, context.font, 0, item_start, item_end, shaped),
+                |shaped| shape.append(0, font, 0, item_start, item_end, shaped),
             )
             .map_err(shaper_error)?;
 
@@ -352,9 +376,6 @@ impl Islands {
             while glyph < island.glyph_end as usize
                 && self.shape.clusters[glyph].wrapping_add(moved) < lanes.bounds[cluster + 1]
             {
-                if self.shape.glyph_ids[glyph] == 0 {
-                    return Err(FlatError::Unsupported(Unsupported::Fallback));
-                }
                 self.pens[glyph] = pen;
                 pen += f64::from(self.shape.x_advances[glyph]).abs() * scale;
                 glyph += 1;

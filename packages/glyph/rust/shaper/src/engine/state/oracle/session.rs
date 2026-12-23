@@ -189,16 +189,26 @@ impl Plan<'_> {
 impl Session {
     /// `stacks` lists font keys per font stack; a style names a stack by index.
     pub fn new(library: &FontLibrary, stacks: &[&[&str]]) -> Result<Self, String> {
+        Self::with_pages(library, stacks, 0)
+    }
+
+    /// Every font has `pages` resources of its own, which its glyphs take turns to read, and the
+    /// fonts take turns at two programs. With none, all glyphs read one resource.
+    pub fn with_pages(
+        library: &FontLibrary,
+        stacks: &[&[&str]],
+        pages: u32,
+    ) -> Result<Self, String> {
         let mut registry = ShaperRegistry::default();
         registry.initialize().map_err(status)?;
         let mut engine = TextEngine::default();
         engine.initialize().map_err(debug)?;
         engine
-            .register_codec(CODEC_HANDLE, every_field_codec()?)
+            .register_codec(CODEC_HANDLE, codec(every_field_descriptor(), pages)?)
             .map_err(debug)?;
         #[cfg(feature = "flat")]
         engine
-            .register_codec(FLAT_CODEC_HANDLE, stored_field_codec()?)
+            .register_codec(FLAT_CODEC_HANDLE, codec(stored_field_descriptor(), pages)?)
             .map_err(debug)?;
         let mut keys: Vec<&str> = Vec::new();
         for (stack_index, stack) in stacks.iter().enumerate() {
@@ -210,7 +220,7 @@ impl Session {
                         let font = library
                             .get(key)
                             .ok_or_else(|| format!("font {key} is not loaded"))?;
-                        register_font(&mut registry, &mut engine, keys.len() as u32, &font)?;
+                        register_font(&mut registry, &mut engine, keys.len() as u32, &font, pages)?;
                         keys.push(key);
                         keys.len() - 1
                     }
@@ -249,15 +259,11 @@ impl Session {
         self.engine.flat_styles(PARAGRAPH_ID)
     }
 
-    /// The session's first font and codec, for a flat paragraph beside its own layout.
+    /// The session's fonts and codec, for a flat paragraph beside its own layout.
     #[cfg(feature = "flat")]
     pub fn flat_context(&mut self) -> Option<crate::engine::flat::FlatContext<'_>> {
-        self.engine.flat_context(
-            &mut self.registry,
-            FIRST_BINDING_HANDLE,
-            FLAT_CODEC_HANDLE,
-            1,
-        )
+        self.engine
+            .flat_context(&mut self.registry, FLAT_CODEC_HANDLE, 1)
     }
 
     pub fn document(&self) -> Option<&Document> {
@@ -759,6 +765,7 @@ fn register_font(
     engine: &mut TextEngine,
     index: u32,
     font: &Rc<PreparedFont>,
+    pages: u32,
 ) -> Result<(), String> {
     let handle = FIRST_FONT_HANDLE + index;
     let registered =
@@ -771,32 +778,34 @@ fn register_font(
             FIRST_BINDING_HANDLE + index,
             handle,
             font.glyph_count,
-            render_binding(font.glyph_count)?,
+            render_binding(font.glyph_count, index, pages)?,
         )
         .map_err(debug)
 }
 
-fn render_binding(glyph_count: u32) -> Result<FontRenderBinding, String> {
+fn render_binding(glyph_count: u32, font: u32, pages: u32) -> Result<FontRenderBinding, String> {
     fn empty<T>(rows: u32) -> Result<FieldTable<T>, String> {
         FieldTable::new(rows, 0, vec![]).map_err(debug)
     }
     FontRenderBinding::new(
         TechniqueId(1),
-        0,
+        if pages == 0 { 0 } else { (font % 2) as u16 },
         glyph_count,
         vec![FontStrike { ppem: 0 }],
-        vec![FontResource {
-            id: 1,
-            generation: 1,
-            kind: 1,
-            reference: 0,
-        }],
+        (0..pages.max(1))
+            .map(|page| FontResource {
+                id: 1 + font * pages + page,
+                generation: 1,
+                kind: 1,
+                reference: 0,
+            })
+            .collect(),
         (0..glyph_count)
             .map(|glyph| {
                 if glyph == 0 {
                     MISSING_RESOURCE_INDEX
                 } else {
-                    0
+                    glyph / 4 % pages.max(1)
                 }
             })
             .collect(),
@@ -804,18 +813,23 @@ fn render_binding(glyph_count: u32) -> Result<FontRenderBinding, String> {
         empty(glyph_count)?,
         empty(glyph_count)?,
         empty(glyph_count)?,
-        empty(1)?,
-        empty(1)?,
+        empty(pages.max(1))?,
+        empty(pages.max(1))?,
     )
     .map_err(debug)
 }
 
-/// A codec whose one program declares every semantic field as an input, so the gather
-/// materializes every column the engine can project and the oracle can capture all of them.
-fn every_field_codec() -> Result<ValidatedCodec, String> {
-    ValidatedCodec::new(every_field_descriptor()).map_err(debug)
+fn codec(mut descriptor: CodecDescriptor, pages: u32) -> Result<ValidatedCodec, String> {
+    if pages != 0 {
+        let mut second = descriptor.programs[0].clone();
+        (second.variant, second.id) = (1, ProgramId(2));
+        descriptor.programs.push(second);
+    }
+    ValidatedCodec::new(descriptor).map_err(debug)
 }
 
+/// A codec whose one program declares every semantic field as an input, so the gather
+/// materializes every column the engine can project and the oracle can capture all of them.
 fn every_field_descriptor() -> CodecDescriptor {
     let capability_set = |id| CapabilitySet {
         id: CapabilitySetId(id),
@@ -878,7 +892,7 @@ const FLAT_CODEC_HANDLE: u32 = CODEC_HANDLE + 1;
 /// A codec that stores what the flat paragraph is compared by: the first sixteen float fields,
 /// four to a buffer, then the placement slot.
 #[cfg(feature = "flat")]
-fn stored_field_codec() -> Result<ValidatedCodec, String> {
+fn stored_field_descriptor() -> CodecDescriptor {
     let mut descriptor = every_field_descriptor();
     let program = &mut descriptor.programs[0];
     let slot = crate::engine::frame::SEMANTIC_U32_PLACEMENT_SLOT;
@@ -924,7 +938,7 @@ fn stored_field_codec() -> Result<ValidatedCodec, String> {
     for set in &mut descriptor.capability_sets {
         set.max_buffers_per_draw = 5;
     }
-    ValidatedCodec::new(descriptor).map_err(debug)
+    descriptor
 }
 
 fn status(code: u32) -> String {

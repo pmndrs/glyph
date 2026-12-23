@@ -21,30 +21,83 @@ What the flat engine must do before the retained engine is deleted. A feature is
 paragraph edited step by step and a paragraph set at once both equal the retained engine laid out
 cold, in Latin, Arabic, Devanagari, CJK and mixed text.
 
-| Feature                                                                                  | Test                                                                                           | Status                                                                                      |
-| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Text edits, wrapping, letter and word spacing, resizing                                  | `flat_equals_cold.rs`: `seeded_edits_equal_a_cold_layout`                                      | done                                                                                        |
-| Line edges that shaping reaches across                                                   | same, and `corrected_edges_in_a_right_to_left_paragraph`                                       | done                                                                                        |
-| Bidi: levels, runs, reordering, base direction                                           | same; Arabic (Amiri), Latin with controls and mixed cases, each base direction                 | done, except Hebrew and isolates (below)                                                    |
-| Styles: size, line height, spacing, baseline shift, direction, language, features, paint | `seeded_styled_edits_equal_a_cold_layout`: nested spans that come, go and change between edits | done for one font stack; a second one throws `Unsupported::FontStacks` until fallback fonts |
-| Fallback fonts                                                                           |                                                                                                | not started; throws `Unsupported::Fallback`                                                 |
-| Multi-page atlases                                                                       |                                                                                                | not started; throws `Unsupported::Resources`                                                |
-| Decorations                                                                              |                                                                                                | not started                                                                                 |
-| Alignment and justification                                                              |                                                                                                | not started; start aligned only                                                             |
-| Ellipsis and line limits                                                                 |                                                                                                | not started                                                                                 |
-| Columns and regions                                                                      |                                                                                                | not started; one column only                                                                |
-| Drop caps and first-line indent                                                          |                                                                                                | not started                                                                                 |
-| Exclusions                                                                               |                                                                                                | not started                                                                                 |
-| Inline objects                                                                           |                                                                                                | not started                                                                                 |
-| Caret, hit test, selection                                                               |                                                                                                | not started                                                                                 |
-| Measurement                                                                              |                                                                                                | not started                                                                                 |
-| Stable glyph ids and publication                                                         |                                                                                                | not started                                                                                 |
+| Feature                                                                                              | Test                                                                                                                                               | Status                                          |
+| ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| Text edits, wrapping, letter and word spacing, resizing                                              | `flat_equals_cold.rs`: `seeded_edits_equal_a_cold_layout`                                                                                          | done                                            |
+| Line edges that shaping reaches across                                                               | same, and `corrected_edges_in_a_right_to_left_paragraph`                                                                                           | done                                            |
+| Bidi: levels, runs, reordering, base direction                                                       | same, and `seeded_fallback_edits_equal_a_cold_layout`; Arabic (Amiri), Hebrew, Latin with controls, isolates and mixed cases, each base direction  | done                                            |
+| Styles: size, line height, spacing, baseline shift, direction, language, features, paint, font stack | `seeded_styled_edits_equal_a_cold_layout`, `seeded_styled_fallback_edits_equal_a_cold_layout`: nested spans that come, go and change between edits | done                                            |
+| Fallback fonts, several stacks, glyphs no font has                                                   | `seeded_fallback_edits_equal_a_cold_layout`: seven stacks over Latin, Arabic, Hebrew, Devanagari, Bengali, Thai, Hangul, Nastaliq, CJK and emoji   | done                                            |
+| Multi-page atlases, several resources and codec programs                                             | same: each font has three resources its glyphs take turns to read, and the fonts take turns at two programs; draws are compared glyph by glyph     | done in the engine; not drawn by a renderer yet |
+| Decorations                                                                                          |                                                                                                                                                    | not started                                     |
+| Alignment and justification                                                                          |                                                                                                                                                    | not started; start aligned only                 |
+| Ellipsis and line limits                                                                             |                                                                                                                                                    | not started                                     |
+| Columns and regions                                                                                  |                                                                                                                                                    | not started; one column only                    |
+| Drop caps and first-line indent                                                                      |                                                                                                                                                    | not started                                     |
+| Exclusions                                                                                           |                                                                                                                                                    | not started                                     |
+| Inline objects                                                                                       |                                                                                                                                                    | not started                                     |
+| Caret, hit test, selection                                                                           |                                                                                                                                                    | not started                                     |
+| Measurement                                                                                          |                                                                                                                                                    | not started                                     |
+| Stable glyph ids and publication                                                                     |                                                                                                                                                    | not started                                     |
+
+Three of the fallback cases use fonts from the fetched adversarial set. They run when
+`GLYPH_ADVERSARIAL_FONTS` names it, and otherwise print that they were skipped.
 
 ## Not yet exercised
 
-- Hebrew: the font is in the fetched adversarial set, which `flat_equals_cold.rs` does not load.
-- Isolates (U+2066 to U+2069): neither Amiri nor Inter maps them, so they need fallback fonts.
 - Glyphs that come out of cluster order throw `Unsupported::ClusterOrder`. No case has met one.
+
+## How fallback works
+
+- A stretch of one script, level and layout style is shaped in the first font of its stack. The
+  graphemes that font lacks go to the next, and every piece is shaped again without the text around
+  it, until nothing moves. Each piece is a run.
+- An edit inside a piece reshapes a window of it when the window's glyphs are all there and every
+  font tried before the piece's own lacks all of them.
+- An edit that reaches an edge between two pieces shapes the whole stretch again. The first font saw
+  across that edge and can have merged the clusters beside it: in `"a\u{200d}😀"` the joiner goes to
+  the emoji font with the emoji. Typing next to an emoji in a long paragraph therefore costs the
+  stretch, up to the nearest hard break or change of script or style.
+- A segment has one font. A record keeps no resource; consecutive segments that read one resource
+  through one program are one draw.
+- Each codec program has its own buffers. All have a row for every record of the paragraph, zero
+  where another program draws, so a record's row is its place in the drawing order whatever draws it.
+- The pages of a baked atlas are the layers of one array texture, and the record names the layer. A
+  CJK paragraph whose glyphs lie on many pages is therefore one draw.
+
+- A line edge inside a stretch is shaped with the text of the whole stretch around it, whichever font
+  draws that text. No test proves this: limiting it to the piece breaks none. Line edges are only
+  reshaped left to right, and HarfRust reads the text around an item only for scripts whose letters
+  join. Only Mongolian and Phags-pa are both, and no fixture font has them.
+
+## The edit window beside HarfBuzz's overlap mode
+
+[harfbuzz/harfbuzz#7012](https://github.com/harfbuzz/harfbuzz/pull/7012) (open, read on 2026-12-23)
+proposes a second meaning for unsafe-to-concat: when `[A | M | B]` and `[A' | M]` are both clear at
+the boundaries shown and `M` is the same non-empty text, `[A' M B] = [A' | M] + [B]`. Flat splices at
+one boundary that is clear in the old shape and in the fresh one. The fresh shape reaches four
+clusters past it, and at least one unchanged cluster lies between it and the edit. This comparison
+comes from reading both; it was not run.
+
+| Case                                                                 | Flat, compared with the proposal                                                                                                                                                            |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Boundaries needed                                                    | Looser: one, not two. This is sound only because our flag keeps HarfBuzz's default meaning, which allows any text on the other side.                                                        |
+| A pair that is kerned, `GPOS` with an empty second value, or `kern`  | Looser: a boundary inside it will do when the clusters on both sides stand alone and are the same glyphs in both shapes. The proposal flags kerned pairs, and stays conservative on `kern`. |
+| A pair lookup that fails or adjusts by zero, between adjacent glyphs | Same boundary allowed, but flat also asks that the next boundary on each side is free of anything but pairs.                                                                                |
+| A ligature or context that starts to match and fails                 | Stricter: flat takes the default marking, which includes the glyph that did not match. The proposal leaves that glyph out.                                                                  |
+| Joining scripts, marks, cursive attachment, `kerx`, `morx`           | Same: both keep the default marking.                                                                                                                                                        |
+
+- The two cannot be mixed. With the proposal's flag, flat's single boundary would not be enough; it
+  would have to check both sides of an overlap.
+- The fourth row is where the proposal could help: it reports clear cluster starts in Noto Sans
+  Devanagari rising from 5.9% to 85.2%, and in Amiri only from 0.1% to 2.1%. A shorter window for
+  Devanagari is a speed matter, so it waits.
+- Neither rule covers what depends on more than one shaping call or on a whole run: the edges between
+  fallback pieces, and the serial numbers behind stray Devanagari marks. Flat handles both apart.
+
+The shipped fork can lose unsafe-to-break flags after a lookup grows the text (reported by the
+coordinating session, not checked here). If flat and the retained engine differ at a line edge near a
+decomposed glyph, suspect that first.
 
 ## Where flat differs from the retained engine on purpose
 
@@ -90,7 +143,6 @@ cold, in Latin, Arabic, Devanagari, CJK and mixed text.
 
 - The Amiri width sweep takes 0.43 ms at 22,000 glyphs, and the retained engine reports 0.20. Find
   out whether that arm did the work (it reported no glyphs), then explain the difference.
-- Hebrew and isolates, with fallback fonts.
 - The TypeScript suite on this branch.
 
 ## Beyond today's engine

@@ -141,7 +141,7 @@ export async function createRawEngineSession({
     requireStatus(
       flat(
         'create',
-        fontHandle,
+        fontStackHandle,
         codecHandle,
         1,
         baseStyle.fontSize,

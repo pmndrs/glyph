@@ -9,7 +9,6 @@ const UNSUPPORTED: u32 = 0xffff;
 #[derive(Default)]
 pub(super) struct FlatHost {
     paragraph: Option<FlatParagraph>,
-    binding: u32,
     codec: u32,
     capability_set: u32,
     report: [u32; 12],
@@ -51,12 +50,9 @@ fn update(
         let host = &mut state.flat;
         let (Some(paragraph), Some(mut context)) = (
             host.paragraph.as_mut(),
-            state.engine.flat_context(
-                &mut state.registry,
-                host.binding,
-                host.codec,
-                host.capability_set,
-            ),
+            state
+                .engine
+                .flat_context(&mut state.registry, host.codec, host.capability_set),
         ) else {
             return STATUS_INVALID_HANDLE;
         };
@@ -66,7 +62,7 @@ fn update(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pmndrs_glyph_flat_create(
-    binding: u32,
+    font_stack: u32,
     codec: u32,
     capability_set: u32,
     font_size: f32,
@@ -78,11 +74,12 @@ pub extern "C" fn pmndrs_glyph_flat_create(
         let Some(mut context) =
             state
                 .engine
-                .flat_context(&mut state.registry, binding, codec, capability_set)
+                .flat_context(&mut state.registry, codec, capability_set)
         else {
             return STATUS_INVALID_HANDLE;
         };
         let config = FlatConfig {
+            font_stack,
             font_size,
             line_height,
             letter_spacing: 0.0,
@@ -97,7 +94,6 @@ pub extern "C" fn pmndrs_glyph_flat_create(
             Ok(paragraph) => {
                 state.flat = FlatHost {
                     paragraph: Some(paragraph),
-                    binding,
                     codec,
                     capability_set,
                     ..FlatHost::default()
@@ -153,7 +149,12 @@ pub extern "C" fn pmndrs_glyph_flat_report() -> u32 {
         let (records, record_spans) = total(&dirty.records, capacity);
         let (placements, placement_spans) =
             total(&dirty.placements, paragraph.placements().len() as u32);
-        let bytes: usize = paragraph.buffers().iter().map(Vec::len).sum();
+        // The fixtures have one font, so one program.
+        let buffers = paragraph
+            .tables()
+            .first()
+            .map_or(&[][..], |table| &table.buffers);
+        let bytes: usize = buffers.iter().map(Vec::len).sum();
         state.flat.report = [
             records,
             record_spans,
@@ -165,8 +166,7 @@ pub extern "C" fn pmndrs_glyph_flat_report() -> u32 {
             work.fitted_lines,
             work.placed_clusters,
             work.gathered_records,
-            paragraph
-                .buffers()
+            buffers
                 .first()
                 .map_or(0, |buffer| buffer.as_ptr() as usize as u32),
             (bytes / capacity.max(1) as usize) as u32,
