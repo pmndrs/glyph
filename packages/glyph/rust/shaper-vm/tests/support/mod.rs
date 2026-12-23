@@ -973,6 +973,15 @@ pub fn load_with(font: &FontRef, every_script: bool) -> Result<vm::program::Prog
     vm::program::Program::new(&bytes).map_err(|e| e.to_string())
 }
 
+/// The bytes of a program, with or without what the font does away from its default position.
+pub fn lower_program(font: &FontRef, variations: bool) -> Result<Vec<u8>, String> {
+    let options = vm::compiler::Options {
+        variations,
+        ..PROGRAM_OPTIONS
+    };
+    vm::compiler::program::compile(font, options).map_err(|e| e.to_string())
+}
+
 pub fn program_plan(font: &vm::program::Program, r: &Request) -> Option<vm::program::Plan> {
     use vm::program::Direction::*;
     let features: Vec<_> = r
@@ -1074,18 +1083,6 @@ pub fn program_shaped(run: &vm::program::Run) -> Shaped {
             })
             .collect(),
     }
-}
-
-/// Whether HarfBuzz moves a font off its default place: the axis map says twice what the default
-/// maps to, and it takes the first. Then distances differ, and nothing else may.
-pub fn moves_default(font: &FontRef) -> bool {
-    font.avar().is_ok_and(|avar| {
-        avar.axis_segment_maps().iter().flatten().any(|axis| {
-            let mut places = axis.axis_value_maps().iter();
-            let zero = places.find(|p| p.from_coordinate().to_f32() == 0.0);
-            zero.is_some_and(|p| p.to_coordinate().to_f32() != 0.0)
-        })
-    })
 }
 
 /// A font with some tables replaced, or removed when there is nothing to put in their place.

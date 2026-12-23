@@ -1,7 +1,12 @@
 //! Lowers a compiled font to a shaping program: see `crate::program`.
 
+mod area;
+pub(super) mod cases;
+mod cells;
 mod colors;
 mod cover;
+mod curves;
+mod design;
 mod drawn;
 mod evaluate;
 mod facts;
@@ -10,6 +15,7 @@ mod ir;
 mod kern;
 mod library;
 mod metrics;
+mod outline;
 pub mod own;
 mod passes;
 mod pictures;
@@ -21,10 +27,14 @@ use super::{aat, refuse, Result};
 use crate::format::*;
 use crate::program::record::{CHARACTER_MARK, IGNORABLE};
 use crate::program::wire::*;
+use crate::program::Program;
+use cases::Case;
+use design::Design;
 use evaluate::Bits;
 use ir::*;
 use own::Own;
 use passes::Passes;
+use read_fonts::types::Tag;
 use read_fonts::FontRef;
 use scripts::{Script, Style};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -57,6 +67,17 @@ impl Out {
         for v in values {
             self.num(v - last);
             last = v;
+        }
+    }
+    /// Fractions: a mark, and then whole numbers, or the bits of those that are not all whole.
+    pub fn fractions(&mut self, values: impl Iterator<Item = f32> + Clone) {
+        let is_whole = |v: f32| v == v as i32 as f32;
+        if values.clone().all(is_whole) {
+            self.num(1);
+            values.for_each(|v| self.signed(v as i32));
+        } else {
+            self.num(0);
+            values.for_each(|v| self.0.extend(v.to_bits().to_le_bytes()));
         }
     }
     /// Any values as signed differences.
@@ -277,9 +298,26 @@ pub fn lower(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
     lower_with(font, Passes::default(), options)
 }
 
+/// A few fonts vary at their default already, most of them because they bend an axis there. They are
+/// baked able to move even if that is not asked for, since a program starts at the default.
 fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Result<Vec<u8>> {
+    if !options.variations && font.table_data(Tag::new(b"fvar")).is_some() {
+        let moving = super::Options {
+            variations: true,
+            ..options
+        };
+        let moving = lower_as_asked(font, &mut passes, moving)?;
+        let still = lower_as_asked(font, &mut passes, options)?;
+        let [a, b] = [&moving, &still].map(|bytes| Program::new(bytes));
+        let is_alike = a.is_ok_and(|a| b.is_ok_and(|b| a.rests_like(&b)));
+        return Ok(if is_alike { still } else { moving });
+    }
+    lower_as_asked(font, &mut passes, options)
+}
+
+fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) -> Result<Vec<u8>> {
     // Some conditions on features hold at the default position.
-    let (words, _) = super::front(font, options, true)?;
+    let (words, _) = super::front(font, options, false)?;
     let words = &words[..];
     // Fonts may write glyphs they do not have. Rules go on with these as with others.
     let real = Ir(words).glyphs();
@@ -299,6 +337,7 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
         widened = Some(words);
     }
     let ir = Ir(widened.as_deref().unwrap_or(words));
+    let varies = options.variations && design::varies(font);
     passes.glyphs = ir.glyphs();
     let props = ir.props();
     let glyphs = ir.glyphs();
@@ -329,7 +368,11 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
             (tag(name), index)
         });
     let made_up: Vec<_> = made_up.collect();
-    let mut systems = systems(ir, &tables, &passes, &own, &made_up)?;
+    let cases = [
+        cases::read(font, ir, S_GSUB)?,
+        cases::read(font, ir, S_GPOS)?,
+    ];
+    let mut systems = systems(ir, &tables, passes, &own, varies, &cases, &made_up)?;
     let has_circle = |run: &&[u32; 3]| (run[0]..run[0] + run[1]).contains(&0x25CC);
     let run = characters.0.iter().find(has_circle);
     let circle = run.map(|run| (run[2] + 0x25CC - run[0]) as u16);
@@ -387,6 +430,7 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
     }
 
     let mut kerning = kern::Kerning::new(glyphs);
+    let mut points = Points::default();
     let mut ops = Out::default();
     let mut triggers: Vec<Vec<Trigger>> = Vec::new();
     let kerns = ir.kerns();
@@ -455,7 +499,7 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
                 let tables: Vec<Marks> = tables.iter().map(joined).collect();
                 wanted = any(Set::of(tables.iter().flat_map(|t| t.marks.keys().copied())));
                 // Whether the line is anchored at the last glyph.
-                attach(&mut ops, &tables, [TO_LAST, lookup.props & 1])?;
+                attach(&mut ops, &mut points, &tables, [TO_LAST, lookup.props & 1])?;
             }
             Work::MarkBase(tables) | Work::MarkMark(tables) | Work::MarkLigature(tables) => {
                 wanted = any(Set::of(tables.iter().flat_map(|t| t.marks.keys().copied())));
@@ -468,7 +512,7 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
                         [TO_MARK, low.sets.add(filtered) as u32]
                     }
                 };
-                attach(&mut ops, tables, to)?;
+                attach(&mut ops, &mut points, tables, to)?;
             }
             Work::Match(rules) => {
                 wanted = rule_triggers(rules, glyphs);
@@ -580,9 +624,6 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
     ]);
     out.all(classes.iter().map(|c| *c as u32));
     out.num(put_in as u32);
-    facts::write(font, &mut out)?;
-    advances(ir, real as usize, &mut out);
-    let shapes = metrics::Shapes::new(font);
     // Text whose marks are placed by boxes needs those of the glyphs it can come to.
     let kerns_across = ir.w(H_FLAGS) & F_KERN != 0 && ir.w(H_FLAGS) & F_KERN_CROSS != 0;
     let mut boxed = None;
@@ -594,18 +635,17 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
         }
     }
     // A program for some scripts alone leaves the marks of a font without any where they come.
-    boxed = boxed.filter(|boxed| own.is_all() || boxed.has_marks);
-    if ir.section(S_VERTICAL) != 0 {
-        let count = [real as u32, ir.glyphs() as u32 + 1];
-        let em = ir.w(H_UPEM) as i32;
-        metrics::vertical(font, &shapes, em, count, boxed.as_mut(), &mut out);
-    } else {
-        out.num(0);
-    }
-    match &boxed {
-        Some(boxed) => metrics::write_boxes(&shapes, ir.glyphs() as u32, boxed, &mut out),
-        None => out.num(0),
-    }
+    let boxed = boxed.filter(|boxed| own.is_all() || boxed.has_marks);
+    let asks = design::Asks {
+        vertical: options.vertical,
+        varies,
+        cases: &cases,
+        boxed,
+    };
+    let mut design = Design::new(font, ir, real as u32, asks)?;
+    design.place(&kerning.values.items, &points.varying);
+    facts::write(font, design.facts, &mut out)?;
+    design.write_metrics(&mut out);
     charmap(&characters, &mut out)?;
     out.num(low.sets.items.len() as u32);
     for set in &low.sets.items {
@@ -683,6 +723,8 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
         ]
     });
     out.section(TRIGGERS, vec![Column::Tables(triggers.collect())]);
+    systems.write_others(&mut out);
+    design.write(&mut out);
     // What the reader refuses is a font that says something this does not foresee.
     if crate::program::Program::new(&out.0).is_err() {
         return refuse("a program that does not load");
@@ -754,7 +796,7 @@ fn joined(table: &BTreeMap<u16, [Option<Point>; 2]>) -> Marks {
     }
 }
 
-fn attach(ops: &mut Out, tables: &[Marks], to: [u32; 2]) -> Result<()> {
+fn attach(ops: &mut Out, points: &mut Points, tables: &[Marks], to: [u32; 2]) -> Result<()> {
     ops.all(to);
     ops.num(tables.len() as u32);
     for table in tables {
@@ -763,8 +805,7 @@ fn attach(ops: &mut Out, tables: &[Marks], to: [u32; 2]) -> Result<()> {
         ops.ascending(table.marks.keys().map(|g| *g as u32));
         // The class count stands for a mark that never attaches.
         ops.all(table.marks.values().map(|m| (m.0 as u32).min(classes)));
-        ops.deltas(table.marks.values().map(|m| m.1 .0 as i32));
-        ops.deltas(table.marks.values().map(|m| m.1 .1 as i32));
+        points.keep(ops, table.marks.values().map(|m| m.1));
         ops.ascending(table.bases.keys().map(|g| *g as u32));
         // One more than the parts there are, zero for a base that attaches nothing.
         let parts = |b: &Option<(u16, _)>| b.as_ref().map_or(0, |b| b.0 as u32 + 1);
@@ -776,21 +817,38 @@ fn attach(ops: &mut Out, tables: &[Marks], to: [u32; 2]) -> Result<()> {
         if all.clone().count() >= 1 << 24 {
             return refuse("more than 16 million attachment points");
         }
-        points(ops, all.copied())?;
+        points.write(ops, all.copied());
     }
     Ok(())
 }
 
-/// Which points there are, and then where.
-fn points(ops: &mut Out, points: impl Iterator<Item = Option<Point>> + Clone) -> Result<()> {
-    let some = || points.clone().flatten();
-    if some().any(|p| p == (i16::MIN, i16::MIN)) {
-        return refuse("an attachment point at the corner that stands for none");
+/// Attachment points, numbered from one in the order they are written.
+#[derive(Default)]
+struct Points {
+    count: u32,
+    /// Those that vary, with the front end's rows of what is added.
+    varying: Vec<(u32, [u16; 2])>,
+}
+
+impl Points {
+    /// Writes where points are.
+    fn keep(&mut self, ops: &mut Out, points: impl Iterator<Item = Point> + Clone) {
+        for side in 0..2 {
+            ops.deltas(points.clone().map(|p| p.at[side] as i32));
+        }
+        for point in points {
+            self.count += 1;
+            if point.rows != [0; 2] {
+                self.varying.push((self.count, point.rows));
+            }
+        }
     }
-    ops.all(points.clone().map(|p| p.is_some() as u32));
-    ops.deltas(some().map(|p| p.0 as i32));
-    ops.deltas(some().map(|p| p.1 as i32));
-    Ok(())
+
+    /// Writes which points there are, and then where.
+    fn write(&mut self, ops: &mut Out, points: impl Iterator<Item = Option<Point>> + Clone) {
+        ops.all(points.clone().map(|p| p.is_some() as u32));
+        self.keep(ops, points.flatten());
+    }
 }
 
 /// The last glyph characters or substitutions lead to.
@@ -825,7 +883,7 @@ fn last_glyph(ir: Ir) -> Result<u16> {
 }
 
 /// `real` glyphs are the font's own; others have no advance. The last is for deleted ones.
-fn advances(ir: Ir, real: usize, out: &mut Out) {
+fn advances(ir: Ir, real: usize) -> Vec<i32> {
     let glyphs = ir.glyphs() as usize;
     let last = |at: usize, g: usize| ir.w(at + 1 + g.min(ir.w(at) as usize - 1)) as i32;
     let at = ir.section(S_ADVANCES);
@@ -835,7 +893,7 @@ fn advances(ir: Ir, real: usize, out: &mut Out) {
         0 => half,
         _ => last(at, g),
     };
-    out.deltas((0..=glyphs).map(advance));
+    (0..=glyphs).map(advance).collect()
 }
 
 /// The scripts a font is for, from the front end's words.
@@ -1002,6 +1060,8 @@ struct System {
     features: Vec<u16>,
     doing: Vec<Doing>,
     tests: Vec<Test>,
+    /// The systems that stand in for it in each case of the font's design, if any do.
+    others: Vec<usize>,
 }
 
 /// How a script is shaped one way.
@@ -1033,8 +1093,10 @@ struct Lists<'a> {
     tables: &'a [BTreeMap<u16, Lookup>; 2],
     /// Offsets of scripts and of features by name.
     lists: [(Vec<(u32, usize)>, Vec<(u32, usize)>); 2],
-    /// Lists of lookups that stand in for those of features at the default position.
-    others: [BTreeMap<u16, usize>; 2],
+    /// For either table, lookups that stand in for those of features.
+    cases: &'a [Vec<Case>; 2],
+    /// For a font that stays at its default position, the case that holds there, if any.
+    only: Option<[Option<usize>; 2]>,
     names: Vec<u32>,
     /// Lookups that stand in for forms the font has no feature for, with their features.
     made_up: &'a [(u32, u16)],
@@ -1061,14 +1123,44 @@ impl For<'_> {
 }
 
 impl Lists<'_> {
-    /// What a language system does. One the font does not have only takes the script's steps.
+    /// What a language system does, in every case of the font's design.
     fn system(&mut self, table: usize, at: usize, whom: &For) -> Result<usize> {
+        if let Some(only) = self.only {
+            let system = self.system_in(only[table], table, at, whom)?;
+            return Ok(self.systems.add(system));
+        }
+        let mut system = self.system_in(None, table, at, whom)?;
+        let mut others = Vec::new();
+        for case in 0..self.cases[table].len() {
+            others.push(self.system_in(Some(case), table, at, whom)?);
+        }
+        if others.iter().any(|other| *other != system) {
+            system.others = others
+                .into_iter()
+                .map(|other| self.systems.add(other))
+                .collect();
+        }
+        Ok(self.systems.add(system))
+    }
+
+    /// What it does in one case. A system the font does not have only takes the script's steps.
+    fn system_in(
+        &mut self,
+        case: Option<usize>,
+        table: usize,
+        at: usize,
+        whom: &For,
+    ) -> Result<System> {
         let ir = self.ir;
+        let case = case.map(|case| &self.cases[table][case].lists);
         let list_of = |feature: usize| {
-            let (name, list) = self.lists[table].1.get(feature).copied()?;
-            let other = self.others[table].get(&(feature as u16));
-            Some((name, other.copied().unwrap_or(list)))
+            let found = self.lists[table].1.get(feature);
+            let (name, list) = found.copied()?;
+            let other = case.and_then(|case| case.get(&(feature as u16)));
+            let own = || ir.words(list + 1, ir.w(list) as usize).to_vec();
+            Some((name, other.cloned().unwrap_or_else(own)))
         };
+        let features = &self.lists[table].1;
         let mut found = BTreeMap::new();
         let mut required = None;
         if at != 0 {
@@ -1086,8 +1178,7 @@ impl Lists<'_> {
         }
         if whom.vertical {
             // Vertical forms are used even where the language does not list them.
-            let mut features = self.lists[table].1.iter();
-            let at = features.position(|f| f.0 == tag(b"vert"));
+            let at = features.iter().position(|f| f.0 == tag(b"vert"));
             if let Some((name, list)) = at.and_then(list_of) {
                 found.entry(name).or_insert(list);
             }
@@ -1101,7 +1192,7 @@ impl Lists<'_> {
             } else {
                 0
             };
-            let lookups: BTreeSet<_> = ir.words(list + 1, ir.w(*list) as usize).iter().collect();
+            let lookups: BTreeSet<_> = list.iter().collect();
             for lookup in lookups {
                 // Features take part in plans even where passes stand in for their lookups.
                 let work = self.tables[table].get(lookup);
@@ -1133,7 +1224,7 @@ impl Lists<'_> {
                 0 => vec![(0, count * 3)],
                 late => vec![(late, count + slot(&name)), (0, count * 2 + slot(&name))],
             };
-            let lookups: BTreeSet<_> = ir.words(list + 1, ir.w(list) as usize).iter().collect();
+            let lookups: BTreeSet<_> = list.iter().collect();
             for lookup in lookups {
                 if self.tables[table].contains_key(lookup) {
                     for (stage, when) in &whens {
@@ -1162,7 +1253,7 @@ impl Lists<'_> {
             let Some(list) = found.get(&tag(name)) else {
                 continue;
             };
-            for lookup in ir.words(list + 1, ir.w(*list) as usize) {
+            for lookup in list {
                 let Some(Work::Match(rules)) = self.tables[0].get(lookup).map(|l| &l.work) else {
                     continue;
                 };
@@ -1177,12 +1268,13 @@ impl Lists<'_> {
             }
         }
         let features = found.keys().map(slot).collect();
-        Ok(self.systems.add(System {
+        Ok(System {
             table,
             features,
             doing,
             tests,
-        }))
+            others: Vec::new(),
+        })
     }
 
     /// The tag a table lists a script under, and where.
@@ -1261,34 +1353,13 @@ impl Lists<'_> {
     }
 }
 
-/// What the first conditions that hold at the default position put in place of features.
-fn others_at_rest(ir: Ir, section: usize) -> BTreeMap<u16, usize> {
-    let at = match section {
-        0 => 0,
-        section => ir.d(section + 6),
-    };
-    let count = if at == 0 { 0 } else { ir.w(at) as usize };
-    let mut records = (0..count).map(|i| (ir.d(at + 1 + i * 4), ir.d(at + 3 + i * 4)));
-    let holds = |conditions: usize| match conditions {
-        0 => true,
-        at if ir.w(at) == crate::format::NEVER => false,
-        at => (0..ir.w(at) as usize).all(|i| {
-            let [least, most] = [2, 3].map(|side| ir.w(at + i * 3 + side) as i16);
-            (least..=most).contains(&0)
-        }),
-    };
-    let Some((_, at)) = records.find(|record| holds(record.0)) else {
-        return BTreeMap::new();
-    };
-    let other = |i: usize| (ir.w(at + 1 + i * 3), ir.d(at + 2 + i * 3));
-    (0..ir.w(at) as usize).map(other).collect()
-}
-
 fn systems(
     ir: Ir,
     tables: &[BTreeMap<u16, Lookup>; 2],
     passes: &Passes,
     own: &Own,
+    varies: bool,
+    cases: &[Vec<Case>; 2],
     made_up: &[(u32, u16)],
 ) -> Result<Systems> {
     let sections = [S_GSUB, S_GPOS].map(|s| ir.section(s));
@@ -1311,7 +1382,11 @@ fn systems(
         ir,
         tables,
         lists,
-        others: sections.map(|section| others_at_rest(ir, section)),
+        cases,
+        only: (!varies).then(|| {
+            let at_rest = |all: &Vec<Case>| all.iter().position(|c| c.condition.holds_at_rest());
+            cases.each_ref().map(at_rest)
+        }),
         names: names.into_iter().collect(),
         made_up,
         systems: Pool::new(),
@@ -1392,7 +1467,11 @@ impl Systems {
         let Ok(slot) = self.features.binary_search(&name) else {
             return false;
         };
-        let lists = |system: usize| self.systems[system].features.contains(&(slot as u16));
+        let has = |system: usize| self.systems[system].features.contains(&(slot as u16));
+        let lists = |system: usize| {
+            let mut others = self.systems[system].others.iter();
+            has(system) || others.any(|other| has(*other))
+        };
         let setups = self.setups.iter().filter(|setup| setup.style == style);
         let mut tables = setups.flat_map(|setup| &setup.tables);
         self.styles[style].known().any(|known| known == name)
@@ -1419,14 +1498,39 @@ impl Systems {
             .collect()
     }
 
+    /// The place of each system among those of its table.
+    fn places(&self) -> Vec<u32> {
+        let mut counts = [0; 2];
+        let place = |system: &System| {
+            counts[system.table] += 1;
+            counts[system.table] - 1
+        };
+        self.systems.iter().map(place).collect()
+    }
+
+    /// What stands in for each system in each case of the design.
+    fn write_others(&self, out: &mut Out) {
+        let places = self.places();
+        for table in [0, 1] {
+            let own = self.systems.iter().filter(|system| system.table == table);
+            let mut rows: Vec<_> = own.map(|system| &system.others).collect();
+            while rows.last().is_some_and(|others| others.is_empty()) {
+                rows.pop();
+            }
+            let rows = rows
+                .into_iter()
+                .map(|others| vec![others.iter().map(|other| places[*other]).into()]);
+            out.section(STANDING_IN + table, vec![Column::Tables(rows.collect())]);
+        }
+    }
+
     fn write(&self, out: &mut Out, numbers: &[HashMap<u16, u32>; 2], own: &Own) {
         let linked = library::Linked::new(&self.styles, &self.told(), &|style, name| {
             self.does(style, name)
         });
         out.section(FEATURE_NAMES, vec![self.features.iter().copied().into()]);
         linked.write(out, &self.styles, own, &self.features);
-        // Those of either table are counted apart.
-        let mut places = Vec::new();
+        let places = self.places();
         for table in [0, 1] {
             let own: Vec<_> = self.systems.iter().zip(&self.sets).collect();
             let own: Vec<_> = own.into_iter().filter(|s| s.0.table == table).collect();
@@ -1460,10 +1564,6 @@ impl Systems {
                 columns.push(Column::Tables(tests.collect()));
             }
             out.section(SUBSTITUTING + table, columns);
-        }
-        for (at, system) in self.systems.iter().enumerate() {
-            let before = self.systems[..at].iter();
-            places.push(before.filter(|s| s.table == system.table).count() as u32);
         }
         let all = || self.setups.iter();
         let mut columns = vec![

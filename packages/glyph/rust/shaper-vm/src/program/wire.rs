@@ -1,7 +1,7 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 22;
+pub const VERSION: u32 = 24;
 /// How many classes of glyphs there can be that characters are mapped to. They are the first.
 pub const MAPPED_CLASSES: usize = 1 << 15;
 
@@ -27,6 +27,16 @@ pub const KERN: u8 = 12;
 /// follows it.
 pub const MACHINE: u8 = 13;
 
+// Lanes of numbers that can move with the axes of a font: see `Numbers`.
+pub const ADVANCES: usize = 0;
+pub const HEIGHTS: usize = 1;
+pub const ORIGINS: usize = 2;
+pub const FACTS: usize = 3;
+pub const CARETS: usize = 4;
+pub const VALUES: usize = 5;
+pub const POINTS: usize = 6;
+pub const BOXES: usize = 7;
+pub const LANES: usize = 8;
 // What a glyph is attached to, the first word of `ATTACH`.
 /// The nearest glyph that is no mark.
 pub const TO_BASE: u32 = 0;
@@ -71,7 +81,7 @@ pub const LAYOUTS: [&[u8]; 14] = [
 
 /// Sections in the order they are written, as tables of the same kind: a count and columns as long.
 /// With each comes the letter of a limit it sets, to how many rows it has and a number more.
-pub const SECTIONS: [(&[u8], u8, u32); 9] = [
+pub const SECTIONS: [(&[u8], u8, u32); 11] = [
     (b"N+", b'n', 0),
     (b"N(N+=)", b'l', 1),
     (b"N===z=z=z=z=l=l(N+=)", b'y', 0),
@@ -81,6 +91,8 @@ pub const SECTIONS: [(&[u8], u8, u32); 9] = [
     (b"N======u=u=u", b'n', 0),
     (b"N=", b'n', 0),
     (b"N(Nt(N+k)(N+k))", b'n', 0),
+    (b"N(N=c)", b'n', 0),
+    (b"N(N=d)", b'n', 0),
 ];
 /// Names of features.
 pub const FEATURE_NAMES: usize = 0;
@@ -107,6 +119,9 @@ pub const SCRIPTS: usize = 6;
 pub const KERNS: usize = 7;
 /// For each operation where it can start: classes, and those that may follow or none for any.
 pub const TRIGGERS: usize = 8;
+/// For each of `SUBSTITUTING`, and then of `PLACING`, what stands in for it in each case of the
+/// design. Those after the last row have none.
+pub const STANDING_IN: usize = 9;
 /// Set in a rule's action when it forms a ligature rather than running other operations.
 pub const LIGATE: u32 = 1 << 31;
 
@@ -159,6 +174,37 @@ pub const KNOWN: u32 = 32;
 pub const PER_SYLLABLE: u32 = 256;
 /// A step keeps it from some of the glyphs.
 pub const KEPT_FROM_SOME: u32 = 512;
+
+/// Set with the count of a block's rows where they are summed in double precision.
+pub const FINE: u32 = 1;
+
+/// How a column of a block is added: with those right before it first, and not with those after.
+pub const JOINS: u32 = 1;
+pub const STANDS_ALONE: u32 = 2;
+
+/// What a step makes of cells before it. `CELL_UNDER` is the third of them where the first is less than
+/// the second, and else the fourth.
+pub const CELL_ADD: u32 = 0;
+pub const CELL_MULTIPLY: u32 = 1;
+pub const CELL_LEAST: u32 = 2;
+pub const CELL_BELOW: u32 = 3;
+pub const CELL_NEAREST: u32 = 4;
+pub const CELL_SINE: u32 = 5;
+pub const CELL_COSINE: u32 = 6;
+pub const CELL_TANGENT: u32 = 7;
+pub const CELL_UNDER: u32 = 8;
+
+/// What becomes of a number that a cell moves: only the cell is rounded, both are rounded together,
+/// or they are added as fractions; or the cell is all of it, rounded, or down or up, or the least or
+/// the most of all that say so.
+pub const ADDED: u32 = 0;
+pub const ROUNDED_TOGETHER: u32 = 1;
+pub const FRACTION: u32 = 2;
+pub const ANEW: u32 = 3;
+pub const ANEW_BELOW: u32 = 4;
+pub const ANEW_ABOVE: u32 = 5;
+pub const ANEW_LEAST: u32 = 6;
+pub const ANEW_MOST: u32 = 7;
 
 /// Operations the font did not come with are done only while this is on.
 pub const NEEDED: u32 = 1024;

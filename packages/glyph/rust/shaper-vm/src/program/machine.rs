@@ -1,7 +1,8 @@
 //! Runs a plan's operations over a run.
 
 use super::automaton;
-use super::load::{split, Entry, Op, Program, ABSENT};
+use super::design::round;
+use super::load::{Entry, Op, Program, ABSENT};
 use super::marks;
 use super::passes::{self, Pass};
 use super::plan::{Direction, Plan, Round, Step, BY_CHANCE};
@@ -154,9 +155,9 @@ fn spaces(program: &Program, run: &mut Run, horizontal: bool) {
     let advance = |c: char| {
         let glyph = program.glyph_of(c as u32)? as usize & 0xFFFF;
         Some(if horizontal {
-            program.advances[glyph] as i32
+            program.advances[glyph]
         } else {
-            -(program.vertical[glyph].0 as i32)
+            program.numbers.heights[glyph].wrapping_neg()
         })
     };
     for (glyph, position) in run.glyphs.iter().zip(&mut run.positions) {
@@ -1149,16 +1150,17 @@ impl<'a> Machine<'a> {
         if value == 0 {
             return false;
         }
-        let [x, y, x_advance, y_advance] = self.program.values[value];
+        let [x, y, x_advance, y_advance, says_across, says_down] =
+            self.program.numbers.values[value];
         let position = &mut self.run.positions[at];
         position.x_offset += x;
         position.y_offset += y;
         if self.horizontal {
             position.x_advance += x_advance;
-            x | y | x_advance != 0
+            says_across != 0
         } else {
             position.y_advance -= y_advance;
-            x | y | y_advance != 0
+            says_down != 0
         }
     }
 
@@ -1266,8 +1268,10 @@ impl<'a> Machine<'a> {
     /// Moves the current glyph and the one before it along the line so that their points meet, and
     /// one of the two across it.
     #[inline(never)]
-    fn meet(&mut self, [last, at]: [usize; 2], entry: (i32, i32), exit: (i32, i32), ends: bool) {
-        let ((entry_x, entry_y), (exit_x, exit_y)) = (entry, exit);
+    fn meet(&mut self, [last, at]: [usize; 2], entry: [f32; 2], exit: [f32; 2], ends: bool) {
+        let across = self.horizontal as usize;
+        let across = round(entry[across] - exit[across]);
+        let ([entry_x, entry_y], [exit_x, exit_y]) = (entry.map(round), exit.map(round));
         let backward = self.run.backward;
         let positions = &mut self.run.positions;
         let [mut a, mut b] = [last, at].map(|i| positions[i]);
@@ -1291,11 +1295,6 @@ impl<'a> Machine<'a> {
         // One of the two moves across the line to meet the other.
         let (child, parent, sign) = if ends { (last, at, 1) } else { (at, last, -1) };
         self.turn(child, parent);
-        let across = if self.horizontal {
-            entry_y - exit_y
-        } else {
-            entry_x - exit_x
-        };
         let link = (parent as i32 - child as i32) * 2 + 1;
         self.run.positions[child].link = link;
         *self.across(child) = sign * across;
@@ -1459,10 +1458,11 @@ impl<'a> Machine<'a> {
                 self.run.unsafe_to_concat(base, at + 1);
                 continue;
             }
-            let [point, anchor] = [points[mark], anchors[row + class]].map(split);
+            let [point, anchor] =
+                [points[mark], anchors[row + class]].map(|p| self.program.point(p));
             self.run.unsafe_to_break(base, at + 1);
             if to < TO_LAST {
-                let offset = (anchor.0 - point.0, anchor.1 - point.1);
+                let offset = (round(anchor[0] - point[0]), round(anchor[1] - point[1]));
                 let ahead = base as i32 - at as i32;
                 let horizontal = self.horizontal;
                 self.run.hang([at, base], ahead, offset, false, horizontal);
@@ -1514,7 +1514,7 @@ impl<'a> Machine<'a> {
             let entry = (!is_gone).then(|| self.entry(op, glyph.id & 0xFFFF));
             let entry = entry.flatten();
             let value = entry.and_then(|entry| self.pair_value(entry, other));
-            let kern = value.map_or(0, |value| self.program.values[value as usize][0]);
+            let kern = value.map_or(0, |value| self.program.numbers.values[value as usize][0]);
             if kern != 0 {
                 if crosses {
                     self.cross(second, kern);

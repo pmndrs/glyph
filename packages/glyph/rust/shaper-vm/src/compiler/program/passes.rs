@@ -213,13 +213,20 @@ impl Passes {
         };
         let mut cells = Vec::new();
         for row in &pairs.cells {
-            let value = |value: &i32| Some(([i16::try_from(*value).ok()?, 0, 0, 0], [0; 4]));
+            let value = |value: &i32| {
+                let sides = [i16::try_from(*value).ok()?, 0, 0, 0];
+                let first = Value {
+                    sides,
+                    rows: [0; 4],
+                };
+                Some((first, Value::default()))
+            };
             let Some(row) = row.iter().map(value).collect::<Option<Vec<_>>>() else {
                 return refuse("a kerning distance of more than 16 bits");
             };
             cells.push(row);
         }
-        let none = ([0; 4], [0; 4]);
+        let none = (Value::default(), Value::default());
         let gone = |map: &Map| map.get(&DELETED).map(|number| *number as usize);
         let kerns_gone = gone(&pairs.rows).is_some_and(|row| cells[row].iter().any(|v| *v != none))
             || gone(&pairs.columns).is_some_and(|c| cells.iter().any(|row| row[c] != none));

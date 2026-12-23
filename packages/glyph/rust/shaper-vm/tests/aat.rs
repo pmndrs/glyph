@@ -741,7 +741,6 @@ fn fonts_match() {
     let cases = number("GLYPH_VM_CASES", 1000);
     let notes = Notes::default();
     let (mut total, mut wrong, mut refused) = (Tally::default(), 0, BTreeMap::new());
-    let mut moved = Vec::new();
     let fonts = each_font(
         |font| {
             [b"mort", b"morx", b"kerx", b"trak"]
@@ -754,13 +753,7 @@ fn fonts_match() {
             }
             match compare(data, index, font, [seed, cases], &notes) {
                 Ok(tally) => {
-                    let is_place = |class: &&str| ["advances", "offsets"].contains(class);
-                    if tally.first.is_some()
-                        && moves_default(font)
-                        && tally.classes.keys().all(|c| is_place(&&**c))
-                    {
-                        moved.push(name.to_string());
-                    } else if let Some(first) = &tally.first {
+                    if let Some(first) = &tally.first {
                         wrong += 1;
                         println!(
                             "{name}: {} of {}, {:?}",
@@ -781,7 +774,6 @@ fn fonts_match() {
             }
         },
     );
-    println!("placed otherwise at their default: {moved:?}");
     for (reason, names) in &refused {
         println!(
             "REFUSED {reason}: {} fonts, {:?}",

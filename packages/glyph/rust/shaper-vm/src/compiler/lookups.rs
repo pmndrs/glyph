@@ -804,11 +804,15 @@ impl Compiler<'_, '_> {
 
     fn device_delta(&mut self, data: &FontData, at: usize) -> Result<u16> {
         let read = |i: usize| data.read_at::<u16>(at + i).ok();
-        match (read(0), read(2), read(4)) {
-            (Some(outer), Some(inner), Some(0x8000)) => self.deltas.add(outer, inner),
-            (_, _, None) if self.deltas.enabled() => refuse("an unreadable device table"),
-            _ => Ok(0),
+        let row = match (read(0), read(2), read(4)) {
+            (Some(outer), Some(inner), Some(0x8000)) => self.deltas.add(outer, inner)?,
+            _ => 0,
+        };
+        // A device counts as an adjustment whatever it says.
+        if row == 0 && self.deltas.enabled() {
+            return self.deltas.nothing();
         }
+        Ok(row)
     }
 
     fn single_position(&mut self, t: &SinglePos, covered: Map) -> Result<Subtable> {

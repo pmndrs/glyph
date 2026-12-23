@@ -108,8 +108,8 @@ impl Position {
     /// Takes no room any more. `back` keeps the glyph where it was, over the one before.
     pub(super) fn flatten(&mut self, back: bool) {
         if back {
-            self.x_offset -= self.x_advance;
-            self.y_offset -= self.y_advance;
+            self.x_offset = self.x_offset.saturating_sub(self.x_advance);
+            self.y_offset = self.y_offset.saturating_sub(self.y_advance);
         }
         (self.x_advance, self.y_advance) = (0, 0);
     }
@@ -678,19 +678,17 @@ impl Run {
         self.positions.clear();
         self.positions.extend(self.glyphs.iter().map(|glyph| {
             let glyph = (glyph.glyph() as usize).min(program.advances.len() - 1);
-            let advance = program.advances[glyph] as i32;
+            let advance = program.advances[glyph];
             if horizontal {
                 return Position {
                     x_advance: advance,
                     ..Position::default()
                 };
             }
-            let (height, origin) = program.vertical[glyph];
-            let (height, origin) = (height as i32, origin as i32);
             Position {
-                y_advance: -height,
+                y_advance: program.numbers.heights[glyph].wrapping_neg(),
                 x_offset: -(advance / 2),
-                y_offset: -origin,
+                y_offset: program.numbers.origins[glyph].wrapping_neg(),
                 ..Position::default()
             }
         }));

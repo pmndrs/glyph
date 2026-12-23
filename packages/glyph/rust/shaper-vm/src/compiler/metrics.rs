@@ -66,14 +66,14 @@ impl<'a> Basics<'a> {
         out.blob(words)
     }
 
-    /// `n heights[n], n origins[n]`, each last value covering later glyphs.
-    pub fn vertical(&self, out: &mut Out) -> Result<u32> {
+    /// Vertical advances and origins of a number of glyphs.
+    pub fn vertical_metrics(&self, count: u32) -> (Vec<i32>, Vec<i32>) {
         let vmtx: Option<Vmtx> = self.font.vmtx().ok();
         let vorg = self.font.vorg().ok();
         let line = self.ascent as i32 - self.descent as i32;
         let mut heights = Vec::new();
         let mut origins = Vec::new();
-        for glyph in 0..=self.num_glyphs {
+        for glyph in 0..count {
             let id = GlyphId::new(glyph);
             let height = vmtx.as_ref().and_then(|v| v.advance(id));
             heights.push(height.map_or(line, |h| h as i32));
@@ -86,6 +86,12 @@ impl<'a> Basics<'a> {
                 (None, None) => self.ascent as i32,
             });
         }
+        (heights, origins)
+    }
+
+    /// `n heights[n], n origins[n]`, each last value covering later glyphs.
+    pub fn vertical(&self, out: &mut Out) -> Result<u32> {
+        let (heights, origins) = self.vertical_metrics(self.num_glyphs + 1);
         let mut words = Vec::new();
         for column in [heights, origins] {
             let mut values = Vec::new();

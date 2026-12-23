@@ -118,7 +118,13 @@ pub struct Rule {
     pub action: Action,
 }
 
-pub type Value = [i16; 4];
+/// What a value says of each side, and the front end's rows of what is added away from the
+/// default position. Row zero adds nothing.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
+pub struct Value {
+    pub sides: [i16; 4],
+    pub rows: [u16; 4],
+}
 
 pub enum PairTable {
     Glyphs(BTreeMap<u16, BTreeMap<u16, (Value, Value)>>),
@@ -130,7 +136,12 @@ pub enum PairTable {
     },
 }
 
-pub type Point = (i16, i16);
+/// An attachment point, with rows as a value has them.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Point {
+    pub at: [i16; 2],
+    pub rows: [u16; 2],
+}
 
 pub struct Marks {
     pub classes: usize,
@@ -278,7 +289,13 @@ impl<'a> Ir<'a> {
         let head = self.w(at);
         let firsts = self.map(self.d(at + 2));
         let first = Set::of(firsts.keys().copied());
-        let value = |v: u16| ([v as i16, 0, 0, 0], [0; 4]);
+        let value = |v: u16| {
+            let first = Value {
+                sides: [v as i16, 0, 0, 0],
+                ..Value::default()
+            };
+            (first, Value::default())
+        };
         let work = match self.w(at + 1) {
             KERN_PAIRS => {
                 let seconds = |i: u16| {
@@ -417,31 +434,31 @@ impl<'a> Ir<'a> {
         })
     }
 
-    fn value(self, at: usize, format: u16) -> Result<Value> {
-        let mut value = [0; 4];
+    fn value(self, at: usize, format: u16) -> Value {
+        let mut value = Value::default();
         let mut at = at;
-        for bit in 0..8 {
-            if format >> bit & 1 != 0 {
-                if bit >= 4 {
-                    return refuse("a positioning value that varies");
-                }
-                value[bit] = self.w(at) as i16;
-                at += 1;
+        for bit in (0..8).filter(|bit| format >> bit & 1 != 0) {
+            match bit {
+                0..4 => value.sides[bit] = self.w(at) as i16,
+                _ => value.rows[bit - 4] = self.w(at),
             }
+            at += 1;
         }
-        Ok(value)
+        value
     }
 
-    fn anchor(self, index: u16) -> Result<Option<Point>> {
+    fn anchor(self, index: u16) -> Option<Point> {
         if index == 0 {
-            return Ok(None);
+            return None;
         }
         let pool = self.section(S_ANCHORS);
-        if self.w(pool) != 2 {
-            return refuse("an attachment point that varies");
-        }
-        let at = pool + 1 + (index as usize - 1) * 2;
-        Ok(Some((self.w(at) as i16, self.w(at + 1) as i16)))
+        let size = self.w(pool) as usize;
+        let at = pool + 1 + (index as usize - 1) * size;
+        let varies = size == 4;
+        Some(Point {
+            at: [at, at + 1].map(|at| self.w(at) as i16),
+            rows: [at + 2, at + 3].map(|at| if varies { self.w(at) } else { 0 }),
+        })
     }
 
     fn subtable(self, at: usize, cover: &Set, work: &mut Option<Work>) -> Result<()> {
@@ -502,7 +519,7 @@ impl<'a> Ir<'a> {
                 let mut table = BTreeMap::new();
                 for (g, i) in self.map(self.d(at + 1)) {
                     let point = |side| self.anchor(self.w(at + 3 + i as usize * 2 + side));
-                    table.insert(g, [point(0)?, point(1)?]);
+                    table.insert(g, [point(0), point(1)]);
                 }
                 tables.push(table);
             }
@@ -549,7 +566,7 @@ impl<'a> Ir<'a> {
                 let format = self.w(at + 1);
                 for (g, i) in self.map(self.d(at + 2)) {
                     let at = at + 4 + i as usize * format.count_ones() as usize;
-                    let value = self.value(at, format)?;
+                    let value = self.value(at, format);
                     map.entry(g).or_insert(value);
                 }
             }
@@ -559,7 +576,7 @@ impl<'a> Ir<'a> {
                 let has2 = self.w(at + 3) != 0;
                 let size1 = f1.count_ones() as usize;
                 let size = size1 + f2.count_ones() as usize;
-                let cell = |at| Ok((self.value(at, f1)?, self.value(at + size1, f2)?));
+                let cell = |at| (self.value(at, f1), self.value(at + size1, f2));
                 let table = if op == OP_PAIR_GLYPH {
                     let mut firsts = BTreeMap::new();
                     for (g, i) in self.map(self.d(at + 4)) {
@@ -567,7 +584,7 @@ impl<'a> Ir<'a> {
                         let n = self.w(set) as usize;
                         let mut seconds = BTreeMap::new();
                         for (i, g) in self.words(set + 1, n).iter().enumerate() {
-                            seconds.insert(*g, cell(set + 1 + n + i * size)?);
+                            seconds.insert(*g, cell(set + 1 + n + i * size));
                         }
                         firsts.insert(g, seconds);
                     }
@@ -583,7 +600,7 @@ impl<'a> Ir<'a> {
                     let count = rows.values().max().map_or(0, |r| *r as usize + 1);
                     let cells = (0..count)
                         .map(|r| (0..n).map(|c| cell(at + 9 + (r * n + c) * size)).collect())
-                        .collect::<Result<_>>()?;
+                        .collect();
                     PairTable::Classes {
                         rows,
                         columns,
@@ -607,13 +624,13 @@ impl<'a> Ir<'a> {
             let record = self.d(at + 6) + i as usize * 2;
             let class = self.w(record);
             // Neither a class past the table nor an absent anchor attaches or marks anything.
-            if let Some(anchor) = self.anchor(self.w(record + 1))? {
+            if let Some(anchor) = self.anchor(self.w(record + 1)) {
                 if (class as usize) < classes {
                     marks.insert(g, (class, anchor));
                     continue;
                 }
             }
-            marks.insert(g, (u16::MAX, (0, 0)));
+            marks.insert(g, (u16::MAX, Point::default()));
         }
         let mut bases = BTreeMap::new();
         for (g, i) in self.map(self.d(at + 3)) {
@@ -632,7 +649,7 @@ impl<'a> Ir<'a> {
             }
             let anchors = 0..parts as usize * classes;
             let anchors = anchors.map(|c| self.anchor(self.w(row + c)));
-            bases.insert(g, Some((parts, anchors.collect::<Result<_>>()?)));
+            bases.insert(g, Some((parts, anchors.collect())));
         }
         Ok(Marks {
             classes,

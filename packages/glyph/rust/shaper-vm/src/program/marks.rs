@@ -80,7 +80,7 @@ fn around(
     let marks = marks.zip(&mut run.positions[base + 1..end]);
     // Without any boxes marks stay at the pen. Those a font says some glyphs lack are left where
     // the glyph puts them.
-    let unknown = program.extents.is_empty().then_some([0; 4]);
+    let unknown = program.numbers.boxes.is_empty().then_some([0; 4]);
     let Some([_, top, _, height]) = program.extents(on.glyph()).or(unknown) else {
         for (_, position) in marks.filter(|(g, _)| g.props & NONSPACING != 0) {
             position.flatten(plan.keeps_places && !run.backward);
@@ -88,7 +88,7 @@ fn around(
         return;
     };
     // The advance centers marks better than the outline does, and serves empty glyphs too.
-    let advance = program.advances[on.glyph() as usize] as i32;
+    let advance = program.advances[on.glyph() as usize];
     let whole = [
         at.x_offset,
         top.saturating_add(at.y_offset),
@@ -101,7 +101,7 @@ fn around(
     let mut pen = if run.backward {
         (0, 0)
     } else {
-        (-at.x_advance, -at.y_advance)
+        (at.x_advance.saturating_neg(), at.y_advance.saturating_neg())
     };
     let (mut last_part, mut last_class) = (-1, 255);
     let (mut part, mut stack) = (whole, whole);
@@ -114,8 +114,12 @@ fn around(
     for (mark, position) in marks {
         let class = class(mark);
         if class == 0 {
-            pen.0 += sign * position.x_advance;
-            pen.1 += sign * position.y_advance;
+            pen.0 = pen
+                .0
+                .saturating_add(position.x_advance.saturating_mul(sign));
+            pen.1 = pen
+                .1
+                .saturating_add(position.y_advance.saturating_mul(sign));
             continue;
         }
         if count > 1 {
@@ -130,7 +134,8 @@ fn around(
                 (last_part, last_class) = (this, 255);
                 let place = if leftward { count - 1 - this } else { this };
                 part = whole;
-                part[0] += place * advance / count;
+                part[0] =
+                    part[0].saturating_add((place as i64 * advance as i64 / count as i64) as i32);
                 part[2] = advance / count;
             }
         }
