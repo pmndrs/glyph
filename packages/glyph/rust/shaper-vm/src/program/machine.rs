@@ -188,12 +188,7 @@ fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) -> Re
     if tracking != 0 {
         for i in 0..run.glyphs.len() {
             if i == 0 || run.glyphs[i].props & CONTINUES == 0 {
-                let position = &mut run.positions[i];
-                *(if horizontal {
-                    &mut position.x_advance
-                } else {
-                    &mut position.y_advance
-                }) += tracking;
+                run.positions[i].space(horizontal, tracking, 0);
             } else {
                 // Where text starts with a sign that moved before its letter, the sign has it too.
                 run.unsafe_to_break(i - 1, i + 1);

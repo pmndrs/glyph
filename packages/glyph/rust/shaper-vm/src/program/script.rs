@@ -228,7 +228,7 @@ impl Steps<'_> {
 
     fn find(&mut self, word: Word, is_last: bool) -> i32 {
         let (from, to) = (self.value(word, 2).max(0), self.value(word, 3));
-        let to = to.min(self.run.len() as i32);
+        let to = to.clamp(0, self.run.len() as i32);
         let (field, test) = (word.plain(4), word.plain(5));
         let (low, high) = (self.value(word, 6), self.value(word, 7));
         let passes = |at: &i32| {
