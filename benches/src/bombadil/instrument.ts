@@ -42,6 +42,20 @@ function uploaded(bytes: number): void {
   activity.uploadBytes += bytes;
 }
 
+let isHostUpload: ((buffer: GPUBuffer) => boolean) | undefined;
+
+/**
+ * Leaves out uploads the host renderer makes by itself in every frame, text or none: writes to the buffers `test`
+ * names, and on WebGL2 to uniform buffers.
+ */
+export function exemptHostUploads(test: (buffer: GPUBuffer) => boolean): void {
+  isHostUpload = test;
+}
+
+function uploadedTo(buffer: GPUBuffer, bytes: number): void {
+  if (isHostUpload?.(buffer) !== true) uploaded(bytes);
+}
+
 function watchWasm(): void {
   const NativeInstance = WebAssembly.Instance;
   const wrapped = (instance: WebAssembly.Instance): WebAssembly.Instance => {
@@ -119,8 +133,8 @@ function watchWebGpu(): void {
     live.textures -= 1;
     live.textureBytes -= sizes.get(texture) ?? 0;
   });
-  wrap(GPUQueue.prototype, 'writeBuffer', (_queue, [, , data, , size]) =>
-    uploaded((size as number | undefined) ?? (data as ArrayBufferView).byteLength),
+  wrap(GPUQueue.prototype, 'writeBuffer', (_queue, [buffer, , data, , size]) =>
+    uploadedTo(buffer as GPUBuffer, (size as number | undefined) ?? (data as ArrayBufferView).byteLength),
   );
   for (const name of ['writeTexture', 'copyExternalImageToTexture']) wrap(GPUQueue.prototype, name, () => uploaded(0));
 }
@@ -143,6 +157,13 @@ function watchWebGl(): void {
   count('createTexture', 'deleteTexture', 'textures');
   for (const name of ['bufferData', 'bufferSubData', 'texImage2D', 'texSubImage2D', 'texSubImage3D', 'texImage3D'])
     wrap(prototype, name, (_context, values) => {
+      if (
+        name.startsWith('buffer') &&
+        values[0] === WebGL2RenderingContext.UNIFORM_BUFFER &&
+        isHostUpload !== undefined
+      ) {
+        return;
+      }
       const data = values.find((value) => ArrayBuffer.isView(value));
       uploaded(data === undefined ? 0 : (data as ArrayBufferView).byteLength);
     });

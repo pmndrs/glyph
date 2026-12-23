@@ -51,6 +51,7 @@ function runs(): Run[] {
   return [
     ...all,
     { ...three, name: 'pixi3d-webgl2', renderer: 'pixi3d', backend: 'webgl2', seconds: each },
+    { ...three, name: 'three-render-loop', loop: 'render', seconds: each },
     { ...three, name: 'three-webgpu-msdf', formats: 'msdf,slug,bitmap', seconds: each },
   ];
 }
@@ -107,7 +108,7 @@ async function test(run: Run, page: ServedPage): Promise<Outcome> {
       seed: String(seed),
       loop: run.loop ?? 'shape',
       fault: run.fault ?? '',
-      known: strict ? '' : knownFaultsOf(run.renderer).join(','),
+      known: strict ? '' : knownFaultsOf(run.renderer, run.backend, run.loop ?? 'shape').join(','),
       log: '1',
     });
     const child = spawn(
