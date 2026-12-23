@@ -88,3 +88,20 @@ Layers of single colors, drawn from their outlines and from a tile. 2000 glyphs 
 
 A tile wins from two layers on. Two stacked quads of ordinary text would cost twice the first row, which is also more
 than a tile. So only a single color is drawn from its outline: it stays sharp, and needs no tile when a theme changes.
+
+## An axis that moves
+
+`benchmark:color-cost -- --page=axis` moves one axis through 60 steps under 100 different glyphs of one or two layers, all
+of whose outlines change by four pixels or more, in Three.js on WebGPU and WebGL2, and the move in place in TypeGPU. It
+checks the height of every glyph at every step.
+
+| What is measured                       | A font for each step  | One font moved in place |
+| -------------------------------------- | --------------------- | ----------------------- |
+| Glyphs wrong, blank or a step behind   | 0, after compilation  | 0, in the next frame    |
+| Textures held at step 4 and at step 59 | 8 (WebGL2: 15), equal | 8 (WebGL2: 15), equal   |
+| Atlas bytes in use, for each glyph     | not measured          | 337                     |
+| Atlas bytes allocated, for each glyph  | not measured          | 532                     |
+
+An atlas is cleared at each step, so it holds only the glyphs of the current one. These glyphs are simple; a glyph's bytes
+grow with its curves and layers. Before, each step as another font left six textures and some 90 kB behind. The time
+of a step is not measured.

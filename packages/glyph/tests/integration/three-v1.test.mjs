@@ -2698,7 +2698,8 @@ test('moving Text keeps indexed-transform upload ranges bounded while no host up
   );
 
   // The WebGL2 fallback samples the table through this texture and never reads or clears update ranges.
-  const texture = { needsUpdate: false };
+  let textureDisposals = 0;
+  const texture = { needsUpdate: false, dispose: () => void (textureDisposals += 1) };
   transforms.pbo = texture;
   for (let frame = 0; frame < 4 * rows; frame += 1) moveEveryLabel();
   assert.equal(texture.needsUpdate, true, 'moved transforms dirty the WebGL2 texture');
@@ -2708,6 +2709,7 @@ test('moving Text keeps indexed-transform upload ranges bounded while no host up
   assert.equal(texture.needsUpdate, false, 'an unchanged frame leaves the WebGL2 texture clean');
 
   root.dispose();
+  assert.equal(textureDisposals, 1, 'the table takes its WebGL2 texture with it');
   for (const label of labels) label.dispose();
   group.dispose();
   font.dispose();

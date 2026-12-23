@@ -293,7 +293,14 @@ Axis coordinates are the normalized `F2Dot14` values, after `avar`.
 - **Another palette or text color:** the text color is an input of the shader and changes no record. A palette is
   another instance: its commands are read again and its curves are found in the cache.
 - **Axes that move:** each step is another instance. Its records and curves are read again, for the glyphs drawn. The
-  previous step's are unused and their space is reclaimed.
+  previous step's are unused and their space is reclaimed. A renderer can be told of a step in two ways:
+  - As another font. The last text that leaves a font gives back its textures. A new font needs a new material, so text
+    is blank until its shader has compiled, which suits a change and not a movement.
+  - `ColorGlyphTable.move(source)`, internal until the producer has instances. Glyphs keep their rows and those drawn are
+    encoded again for the next frame. In that frame they run their commands and have no tile, so no tile is drawn for one
+    frame; tiles return in the first frame without a move. Pictures keep theirs. Every curve is read again, also when
+    only the palette changed. Three.js and TypeGPU can do this. PixiJS 3D copies a glyph's record into its
+    meshes and can only change fonts.
 - **One layer changed:** records are immutable. The producer returns another record under another instance, and never
   edits one that a renderer has read.
 
