@@ -251,13 +251,20 @@ struct Runs {
 }
 
 impl Runs {
-    /// Of the characters a font's scripts are written with. Those the font does not have go with
-    /// the ones around them.
+    /// Of the characters a font's scripts are written with, whether the font has them or not: one
+    /// it lacks still decides where a syllable ends and what moves in it. Those of other scripts
+    /// that it does not have go with the ones around them.
     fn new(own: &Own, unicode: &Unicode, other: u32, of: impl Fn(u32) -> u32) -> Self {
         let mut runs: Vec<[u32; 3]> = Vec::new();
         let mut is_open = false;
-        for c in (0..0x110000).filter(|c| own.shows(unicode, *c)) {
-            let value = if own.writes(c) { of(c) } else { other };
+        for c in 0..0x110000 {
+            let value = if own.writes(c) {
+                of(c)
+            } else if own.shows(unicode, c) {
+                other
+            } else {
+                continue;
+            };
             let last = runs.last_mut().filter(|run| is_open && run[2] == value);
             is_open = value != other;
             match last {
@@ -556,8 +563,13 @@ impl Linked {
         let of = |name: &str| match name {
             "SYLLABIC_LETTERS" => Runs::new(own, &unicode, NO_POSITION << 8, syllabic_category),
             "UNIVERSAL_LETTERS" => Runs::new(own, &unicode, 0, universal_category),
-            "IN_WORDS" => Runs::new(own, &unicode, 0, |c| is_in_word(c) as u32),
-            _ => Runs::new(own, &unicode, 1, |c| is_stretched_over(c) as u32),
+            // Without a feature for what starts a word this only says where lines can be cut.
+            "IN_WORDS" if named.binary_search(&super::tag(b"init")).is_err() => {
+                Runs::new(own, &unicode, 0, |c| is_in_word(c) as u32)
+            }
+            // Any character at all can be beside these letters.
+            "IN_WORDS" => Runs::new(&Own::all(), &unicode, 0, |c| is_in_word(c) as u32),
+            _ => Runs::new(&Own::all(), &unicode, 1, |c| is_stretched_over(c) as u32),
         };
         let kinds = CLASSES.map(|name| {
             let is_used = classes
@@ -575,7 +587,7 @@ impl Linked {
         let keys = tables.1.iter().map(|number| {
             let name = TABLES[*number as usize];
             let mut table = table(name);
-            let shows = |c: u32| own.shows(&unicode, c);
+            let shows = |c: u32| own.writes(c) || own.shows(&unicode, c);
             table.retain(|(key, value)| match name {
                 "LOOKALIKES" => {
                     own.has(&value.to_be_bytes())
@@ -673,6 +685,20 @@ fn references(code: &mut [u32], kind: u8, mut visit: impl FnMut(&mut u32)) {
 mod tests {
     use super::*;
     use crate::compiler::program::scripts;
+
+    /// A character the font lacks still counts in the syllables of its scripts.
+    #[test]
+    fn lacking_characters_keep_their_category() {
+        let deva = Own::of([0x915].into_iter(), &Default::default());
+        let runs = Runs::new(&deva, &Unicode::new(), 0, syllabic_category).runs;
+        let of = |c: u32| {
+            runs.iter()
+                .find(|r| (r[0]..=r[1]).contains(&c))
+                .map(|r| r[2])
+        };
+        assert_eq!(of(0x94D), Some(syllabic_category(0x94D)));
+        assert_ne!(of(0x9CD), Some(syllabic_category(0x9CD)));
+    }
 
     /// Steps no font at hand uses are compiled here all the same.
     #[test]

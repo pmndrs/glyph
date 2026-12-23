@@ -13,7 +13,7 @@ use super::metrics::{self, Boxed, Shapes, Upright};
 use super::outline::{least, tents_of, Alike, Outlines, Place, Sum, Terms};
 use super::{advances, Out};
 use crate::compiler::variations::trimmed;
-use crate::compiler::Result;
+use crate::compiler::{definitions, Result};
 use crate::format::*;
 use crate::program::round;
 use crate::program::wire::*;
@@ -212,7 +212,7 @@ impl Design {
 
     fn decide(&mut self, font: &FontRef, all: &[Vec<Case>; 2]) {
         let axes = self.axes.len();
-        let store = font.gdef().ok().and_then(|gdef| gdef.item_var_store());
+        let store = definitions(font).and_then(|gdef| gdef.item_var_store());
         let store = store.and_then(|store| store.ok());
         let mut row = |cells: &mut Cells, number: i16, at: DeltaSetIndex| {
             let at = Some(at).filter(|at| *at != DeltaSetIndex::NO_VARIATION_INDEX);
@@ -630,7 +630,7 @@ impl Design {
     }
 
     fn carets(&mut self, font: &FontRef) {
-        let Some(store) = font.gdef().ok().and_then(|gdef| gdef.item_var_store()) else {
+        let Some(store) = definitions(font).and_then(|gdef| gdef.item_var_store()) else {
             return;
         };
         let source = Source { store };

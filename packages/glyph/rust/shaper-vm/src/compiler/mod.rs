@@ -15,7 +15,7 @@ mod macroman;
 mod metrics;
 mod out;
 pub mod program;
-pub(crate) mod sound;
+pub mod sound;
 mod variations;
 
 use crate::format::*;
@@ -85,6 +85,17 @@ pub fn compile_with_sizes(font: &FontRef, options: Options) -> Result<(Vec<u16>,
     front(font, options, true)
 }
 
+/// What a font says of its glyphs, unless the table is broken or known to be wrong.
+fn definitions<'a>(font: &FontRef<'a>) -> Option<Gdef<'a>> {
+    sound::table(font, b"GDEF", sound::has_gdef)?;
+    let len = |tag: &[u8; 4]| {
+        font.table_data(Tag::new(tag))
+            .map_or(0, |data| data.len() as u32)
+    };
+    let is_wrong = blocklist::is_gdef_blocklisted(len(b"GDEF"), len(b"GSUB"), len(b"GPOS"));
+    font.gdef().ok().filter(|_| !is_wrong)
+}
+
 /// Reads a font. `program` reads metrics that vary, and vertical ones, on its own.
 fn front(font: &FontRef, options: Options, with_metrics: bool) -> Result<(Vec<u16>, Sizes)> {
     let mut out = Out::new();
@@ -96,16 +107,11 @@ fn front(font: &FontRef, options: Options, with_metrics: bool) -> Result<(Vec<u1
         at = out.words.len();
     };
 
-    let gsub = font.gsub().ok();
-    let gpos = font.gpos().ok();
-    let len = |tag: &[u8; 4]| {
-        font.table_data(Tag::new(tag))
-            .map_or(0, |data| data.len() as u32)
-    };
-    let gdef = font
-        .gdef()
-        .ok()
-        .filter(|_| !blocklist::is_gdef_blocklisted(len(b"GDEF"), len(b"GSUB"), len(b"GPOS")));
+    let has_gsub = sound::table(font, b"GSUB", sound::has_gsub).is_some();
+    let gsub = font.gsub().ok().filter(|_| has_gsub);
+    let has_gpos = sound::table(font, b"GPOS", sound::has_gpos).is_some();
+    let gpos = font.gpos().ok().filter(|_| has_gpos);
+    let gdef = definitions(font);
 
     let store = gdef.as_ref().and_then(|gdef| gdef.item_var_store()?.ok());
     let mut deltas = variations::Deltas::new(store, options.variations);
