@@ -37,6 +37,9 @@ pub enum Error {
     Malformed,
     /// The text takes more work than any that ends would.
     Endless,
+    /// The text becomes more glyphs than a run may have: 64 for each unit, but at least 65,536 and
+    /// at most 1,048,576.
+    TooLong,
 }
 
 impl core::fmt::Display for Error {
@@ -45,6 +48,7 @@ impl core::fmt::Display for Error {
             Self::Version => "the font program is of another version",
             Self::Malformed => "the font program is malformed",
             Self::Endless => "the font program does not finish with this text",
+            Self::TooLong => "the font program makes too many glyphs of this text",
         })
     }
 }
@@ -91,5 +95,9 @@ pub fn shape(program: &Program, plan: &Plan, text: &Text, run: &mut Run) -> Resu
     if plan.rewrites {
         run.switched.switch(program, plan, text.ranges);
     }
-    machine::execute(program, plan, run)
+    let done = machine::execute(program, plan, run);
+    if run.most == 0 {
+        return Err(Error::TooLong);
+    }
+    done
 }

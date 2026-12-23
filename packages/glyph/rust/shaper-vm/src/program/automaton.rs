@@ -346,6 +346,10 @@ struct Acting<'a> {
     places: [usize; PLACES],
 }
 
+/// How often a machine may read the same glyph before it is taken to do so for ever. Some put in
+/// thousands of glyphs that way.
+const LONGEST_STAY: usize = 1 << 16;
+
 /// Runs a transducer over a run whose glyphs are in the order it reads them.
 pub(super) fn act(
     program: &Program,
@@ -365,6 +369,7 @@ pub(super) fn act(
         places: [0; PLACES],
     };
     let mut state = START;
+    let mut stayed = 0;
     loop {
         let run = &mut *acting.run;
         let glyph = run.glyphs.get(run.read);
@@ -388,9 +393,10 @@ pub(super) fn act(
             }
         }
         let run = &mut *acting.run;
-        if stays {
-            // A machine that never goes on uses up what may be done.
-            run.spend(1);
+        stayed = if stays { stayed + 1 } else { 0 };
+        if stayed == LONGEST_STAY {
+            // It never goes on.
+            run.work = 0;
         }
         if run.read >= run.glyphs.len() || run.work == 0 {
             break;

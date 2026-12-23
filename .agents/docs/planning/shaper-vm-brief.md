@@ -37,7 +37,7 @@ It ships in 0.3.0 if it works out. Not wanted: CRDT, multiplayer, edit history.
    over that program.
 3. Script logic (joining, syllables, reordering, normalization) is data run by a generic interpreter, not one Rust file
    per script.
-4. No runtime code is copied or translated from HarfRust. HarfRust is the oracle, and part of the baker.
+4. No runtime code is copied or translated from HarfRust or HarfBuzz. HarfBuzz 15.2.0 is the oracle.
 
 5. A baked font is a complete shaping program. The compiler links the font's rules and the script's behaviour into one
    instruction stream. The runtime is a general machine over sequences of symbols: it knows no script, no OpenType
@@ -88,6 +88,11 @@ As of the commit that added this section. Constants are in `src/program/wire.rs`
   text and not only for those the font covers. Their sources are `compiler/program/library.rs` and
   `compiler/program/steps/*.step`. A program depends on the version of the instruction set and on nothing else. All
   loading and shaping errors are `program::Error`; nothing falls back.
+
+By default a program carries behaviour and character data only for the scripts the font has letters for, and for common
+and inherited characters. A font of all scripts is an option of the compiler. Text of a script a font does not carry is
+shaped as common characters, and what no font in the stack can show is drawn with one missing glyph for the whole
+engine.
 
 It is a stream of LEB128 numbers. `Out` writes them (`num`, `signed`, `all`, `ascending`, `deltas`) and `Reader`
 reads them back in the same order (`num`, `count`, `all`, `ascending`, `deltas`, `runs`). `count` refuses a length
@@ -152,7 +157,20 @@ Flags common to all: `STAY` reads the same symbol again, `CUTS` makes the place 
 `ACCEPTS`, `LINKS`, `WAITS` and `REACHES`, and its operand is two labels. A font's machine takes the operand as the place
 of an action list.
 
-Where HarfRust itself is wrong the VM copies it for now: see [copied reference defects](shaper-vm-reference-defects.md).
+Where the VM, HarfBuzz and HarfRust differ is in [a record of its own](shaper-vm-reference-defects.md).
+
+### Work and memory
+
+A run has two limits, and each has an error of its own.
+
+- **Work:** 4,096 records looked at for each UTF-16 unit, at least 65,536. Steps, passes and rules draw on it.
+  `Error::Endless`. What a real text costs grows with its length alone: `Run` is one array with a gap, and steps insert
+  and remove records at the gap.
+- **Glyphs:** 64 for each unit, at least 65,536 and at most 1,048,576. `Error::TooLong`. HarfBuzz allows 512 for each unit.
+  A record takes 44 bytes and arrays can have twice the room they need, so a run takes at most 92 MB, and 5.8 MB where
+  the text has up to 1,024 units. The most measured is 54 MB, in `TestGSUBThree.ttf`. Of the fonts at hand, only
+  `kerx-attachment-overflow.ttf`, made to test HarfBuzz, needs more in some texts.
+- **A state machine that stays:** one that reads the same glyph 65,536 times ends in `Error::Endless` at once.
 
 ### Decisions on requests so far
 
@@ -266,14 +284,16 @@ Remove the port only once the VM is exact on everything the port covers. Until t
 All of these on one commit:
 
 - Every script HarfRust shapes, every form of GSUB, GPOS, GDEF and `kern`, variations, vertical text and AAT, with
-  nothing refused that HarfRust shapes, or a short list the owner accepted.
-- No unexplained difference in glyphs, clusters, advances, offsets and flags against the vendored HarfRust over the
-  committed fixtures, at least a million generated cases on the fixture fonts, all 411 local fonts and the system
-  sweep, and real text for each script.
-- Also compared with the current HarfRust release and HarfBuzz, each difference classed as our bug, theirs, or a change
-  of version. A confirmed HarfRust bug is matched, listed, and left for the owner to decide.
+  nothing refused that HarfBuzz shapes, or a short list the owner accepted.
+- No unexplained difference in glyphs, clusters, advances, offsets and flags against HarfBuzz 15.2.0 over the committed
+  fixtures, at least a million generated cases on the fixture fonts, all 5,690 faces on this machine, and real text for
+  each script. A missing unsafe-to-concat flag counts when builds of HarfBuzz with and without its accelerators both
+  set it, or when text then joins wrongly.
+- In a program with only the font's scripts, clusters with a missing glyph may differ, and nothing else.
+- No join is wrong: two pieces cut where no flag forbids it give what the whole text gives.
+- Each difference is classed as our bug, theirs, or a decision, in the record of differences.
 - The public shaping suites run through the VM where licences allow, with results by category.
-- Splicing: an edited run equals a whole reshape in every script, with HarfRust's whole-buffer state listed.
+- Splicing: an edited run equals a whole reshape in every script.
 - Hostile fonts are refused or handled, hostile programs are rejected with clear errors, and fuzzing finds no panic,
   read out of bounds or endless loop.
 - A bug planted in each instruction is caught.
@@ -293,7 +313,11 @@ All of these on one commit:
     code fonts.
   - **Variable fonts:** any position without baking again, `avar` 1 and 2 as far as HarfRust has them, `HVAR`, `VVAR`,
     `MVAR`, and variations in GSUB and GPOS.
-- Places where HarfRust's limits on work and nesting change its output are matched or listed.
+- Places where HarfBuzz's limits on work and nesting change its output are matched or listed. Every real font shapes any
+  text of 65,536 units within the VM's own limits.
+- **Size:** the runtime alone is at most 60 kB in Brotli, all features in; 78 kB is the ceiling, not room to spend. A font's
+  program is no larger than the tables it replaces, both in Brotli. A new script adds no runtime code.
+- Operations are named by what they do, not after font tables.
 - The check for names passes, and scripts added after the freeze add no runtime bytes.
 - A table here of features by test, case count and commit.
 
