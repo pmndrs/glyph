@@ -159,7 +159,7 @@ pub const REMOVE: u32 = 31;
 /// Where there is no table of that number, the category is how the character joins.
 pub const CLASSIFY: u32 = 32;
 /// Runs an automaton over the categories: its number, and the categories before and after the
-/// run or less than zero. See `ACCEPTS`.
+/// run or less than zero.
 pub const SCAN: u32 = 33;
 /// A number of features by name: a record at position `n` gets the `n`th, counted from one.
 pub const SELECT: u32 = 34;
@@ -221,22 +221,27 @@ pub const REGISTERS: usize = 64;
 pub const PARAMETERS: usize = 4;
 pub const FIRST_FREE: u32 = 3 + PARAMETERS as u32;
 
-/// An automaton reads the category of one record after another. Its entries are words: the next
-/// state, zero where the text cannot go on; labels for this record and for the last one, zero for
-/// none; and these bits.
-///
-/// Labels go to the records' positions. Where an entry accepts, a syllable of the type its label
-/// says may end instead; the longest is taken when the text cannot go on, and the automaton starts
-/// over after it.
-pub const ACCEPTS: u32 = 1 << 24;
-/// This record changed the last one, so the two belong together.
-pub const LINKS: u32 = 1 << 25;
-/// The last record could still have been changed.
-pub const WAITS: u32 = 1 << 26;
-/// This record could have been changed by one before.
-pub const REACHES: u32 = 1 << 27;
-/// The column of categories that are looked past.
+// Automata: see `automaton`. State zero is where nothing goes on.
+pub const START: u32 = 1;
+/// The class of symbols that are looked past.
 pub const PAST: u32 = 255;
+
+// Flags of edges. An edge `SCAN` takes has two labels for its operand: in the low byte that of
+// this record, and above it that of the last one, zero for none. Labels go to the records'
+// positions.
+/// Reads the same symbol again.
+pub const STAY: u32 = 1;
+/// The line cannot be broken before this record without changing the outcome.
+pub const CUTS: u32 = 2;
+/// A syllable may end with this record, and its type is the operand. The longest is taken when the
+/// text cannot go on, and the automaton starts over after it.
+pub const ACCEPTS: u32 = 4;
+/// This record changed the last one, so the two belong together.
+pub const LINKS: u32 = 8;
+/// The last record could still have been changed.
+pub const WAITS: u32 = 16;
+/// This record could have been changed by one before.
+pub const REACHES: u32 = 32;
 
 // Bits of what a style asks for.
 /// Characters with glyphs are split all the same: those without marks, and those with.

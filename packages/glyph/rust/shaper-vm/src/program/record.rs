@@ -144,6 +144,8 @@ pub struct Run {
     /// Whether the kern table has hung every glyph on its neighbour.
     pub(super) crossed: bool,
     pub(super) kern_table: Option<bool>,
+    /// How much more may be done, in records looked at or made: see `spend`.
+    pub(super) work: usize,
     /// Whether some glyph may be a mark, ignorable or a space the font lacks.
     pub(super) has_marks: bool,
     pub(super) has_ignorables: bool,
@@ -163,7 +165,16 @@ impl Run {
         (self.mixed, self.backward) = (false, false);
         (self.attached, self.crossed) = (false, false);
         self.kern_table = None;
+        let length = text.units[0].len() + text.units[1].len();
+        self.work = length.saturating_mul(4096).max(65536);
         (self.has_marks, self.has_ignorables, self.has_spaces) = (false, false, false);
+    }
+
+    /// Takes note of work that is not bounded by the text and the program's size. A run that has
+    /// none left fails with `Error::Endless`, once what it is in the middle of is over.
+    #[inline]
+    pub(super) fn spend(&mut self, work: usize) {
+        self.work = self.work.saturating_sub(work);
     }
 
     pub fn glyphs(&self) -> &[Glyph] {

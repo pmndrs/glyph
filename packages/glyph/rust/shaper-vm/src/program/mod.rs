@@ -12,6 +12,7 @@
 
 use core::ops::Range;
 
+mod automaton;
 mod load;
 mod machine;
 mod marks;
@@ -39,7 +40,7 @@ pub enum Error {
     Library,
     /// The bytes are not a program.
     Malformed,
-    /// A step went on for longer than any that ends.
+    /// The text takes more work than any that ends would.
     Endless,
 }
 
@@ -49,7 +50,7 @@ impl core::fmt::Display for Error {
             Self::Version => "the font program is of another version",
             Self::Library => "the font program was compiled for another library",
             Self::Malformed => "the font program is malformed",
-            Self::Endless => "a step of the font program does not end",
+            Self::Endless => "the font program does not finish with this text",
         })
     }
 }

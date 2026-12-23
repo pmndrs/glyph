@@ -1,6 +1,7 @@
 //! Unpacks a program into the tables the machine indexes.
 
-use super::script::{self, Automaton};
+use super::automaton::Automaton;
+use super::script;
 use super::unicode::Unicode;
 use super::wire::*;
 use super::Error;
@@ -782,14 +783,7 @@ impl Program {
             self.categories.push((r.runs(), other));
         }
         for _ in 0..r.count() {
-            let n = r.count();
-            let classes = r.all(n).into_iter().map(|c| c as u8).collect();
-            let [columns, n] = [0; 2].map(|_| r.count());
-            self.automata.push(Automaton {
-                classes,
-                columns,
-                entries: r.all(n),
-            });
+            self.automata.push(Automaton::read(r)?);
         }
         for _ in 0..r.count() {
             let n = r.count();
