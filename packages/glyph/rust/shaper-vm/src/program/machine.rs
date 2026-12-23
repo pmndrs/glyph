@@ -592,7 +592,7 @@ impl Machine<'_> {
     #[inline]
     fn look(&mut self, end: usize) {
         let start = self.run.read;
-        if end - start <= 255 {
+        if (start..=start + 255).contains(&end) {
             self.look_within(start, end);
         }
     }
