@@ -2,6 +2,8 @@
 //! column after another.
 
 pub const VERSION: u32 = 9;
+/// How many classes of glyphs there can be that characters are mapped to. They are the first.
+pub const MAPPED_CLASSES: usize = 1 << 15;
 
 /// Glyphs a rule can match, the first included.
 pub const LONGEST: usize = 64;
@@ -79,6 +81,8 @@ pub const RANDOM: u32 = 128;
 pub const KNOWN: u32 = 32;
 /// Its operations look no further than the syllable they start in.
 pub const PER_SYLLABLE: u32 = 256;
+/// A step keeps it from some of the glyphs.
+pub const KEPT_FROM_SOME: u32 = 512;
 
 /// Mask bits of glyphs that carry no other feature.
 pub const WHOLE: u32 = 1 << 31;

@@ -1,8 +1,10 @@
 //! Lowers a compiled font to a shaping program: see `crate::program`.
 
+mod colors;
 mod cover;
 mod curves;
 mod design;
+mod drawn;
 mod facts;
 mod grammar;
 mod ir;
@@ -102,10 +104,11 @@ impl<T: Clone + Eq + std::hash::Hash> Pool<T> {
 }
 
 /// The coarsest numbering in which glyphs told apart by any key differ. Glyph zero is class zero.
-pub fn partition(glyphs: u16, keys: impl Fn(u16) -> Vec<u64>) -> (Vec<u16>, Vec<u16>) {
+pub fn partition(glyphs: u32, keys: impl Fn(u16) -> Vec<u64>) -> (Vec<u16>, Vec<u16>) {
     let mut classes = Pool::new();
     let mut members = Vec::new();
     let of = (0..glyphs).map(|g| {
+        let g = g as u16;
         let class = classes.add(keys(g));
         if class == members.len() {
             members.push(g);
@@ -113,6 +116,26 @@ pub fn partition(glyphs: u16, keys: impl Fn(u16) -> Vec<u64>) -> (Vec<u16>, Vec<
         class as u16
     });
     (of.collect(), members)
+}
+
+/// Gives the lowest numbers to the classes of some glyphs. Returns how many those are.
+fn number_first(
+    glyphs: impl Iterator<Item = u32>,
+    classes: &mut [u16],
+    members: &mut Vec<u16>,
+) -> usize {
+    let mut order: Pool<usize> = Pool::new();
+    for glyph in glyphs {
+        order.add(classes[glyph as usize] as usize);
+    }
+    let first = order.items.len();
+    let mut new = vec![0; members.len()];
+    for class in 0..members.len() {
+        new[class] = order.add(class) as u16;
+    }
+    classes.iter_mut().for_each(|c| *c = new[*c as usize]);
+    *members = order.items.iter().map(|class| members[*class]).collect();
+    first
 }
 
 /// Glyphs in a set, or where the font does not class its glyphs, those in it as each kind of
@@ -130,6 +153,9 @@ struct Trigger {
 struct Lowering {
     /// One, or three where glyphs are what their characters make them.
     kinds: usize,
+    /// The dotted circle, and a glyph past the last that stands for one put in while rules run.
+    /// It is what the circle is to rules, except that none passes over it.
+    circle: Option<[u16; 2]>,
     sets: Pool<Group>,
     /// Operation numbers of GSUB and GPOS lookups.
     numbers: [HashMap<u16, u32>; 2],
@@ -155,7 +181,17 @@ fn minus(a: &Set, b: &Set) -> Set {
 impl Lowering {
     /// A set that does not depend on the kind of glyph.
     fn group(&self, set: &Set) -> Group {
-        Group(vec![set.clone(); self.kinds])
+        Group(vec![self.with_circle(set); self.kinds])
+    }
+
+    fn with_circle(&self, set: &Set) -> Set {
+        let mut set = set.clone();
+        if let Some([circle, put_in]) = self.circle {
+            if set.has(circle) {
+                set.insert(put_in);
+            }
+        }
+        set
     }
 
     fn add(&mut self, set: &Set) -> u32 {
@@ -244,12 +280,16 @@ fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
         own(ir, &characters)
     };
     let mut systems = systems(ir, &tables, &own, varies)?;
+    let has_circle = |run: &&[u32; 3]| (run[0]..run[0] + run[1]).contains(&0x25CC);
+    let run = characters.0.iter().find(has_circle);
+    let circle = run.map(|run| (run[2] + 0x25CC - run[0]) as u16);
     let mut low = Lowering {
         kinds: if ir.w(H_FLAGS) & F_GLYPH_CLASSES != 0 {
             1
         } else {
             3
         },
+        circle: circle.map(|circle| [circle, glyphs]),
         sets: Pool::new(),
         numbers: Default::default(),
     };
@@ -399,7 +439,9 @@ fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
                 rules_out(&mut ops, rules, &mut low, *table)?;
             }
         }
-        let wanted = wanted.into_iter().map(|(start, next)| {
+        let wanted = wanted.into_iter().map(|(start, next): (Set, Option<Set>)| {
+            let start = low.with_circle(&start);
+            let next = next.map(|next| low.with_circle(&next));
             // A glyph the lookup passes over leaves the next one unknown.
             let next = next.map(|next| Group(skip.0.iter().map(|s| union([&next, s])).collect()));
             Trigger {
@@ -455,25 +497,35 @@ fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
         keys.extend(&trigger.start.0);
         keys.extend(trigger.next.iter().flat_map(|g| &g.0));
     }
-    let mut starts: Vec<&Set> = Vec::new();
+    let mut starts: Vec<Set> = Vec::new();
     for lookup in order.iter().map(|(table, index)| &tables[*table][index]) {
         if let Work::Match(rules) = &lookup.work {
-            starts.extend(rules.iter().map(|r| &r.start));
+            starts.extend(rules.iter().map(|r| low.with_circle(&r.start)));
         }
     }
-    keys.extend(starts);
+    keys.extend(&starts);
     keys.sort_by_key(|s| s.0.clone());
     keys.dedup();
-    let (classes, members) = partition(glyphs, |g| {
+    let all = glyphs as u32 + circle.is_some() as u32;
+    let (mut classes, mut members) = partition(all, |g| {
         let mut bits = vec![0; keys.len().div_ceil(64)];
         for (i, key) in keys.iter().enumerate() {
             bits[i / 64] |= (key.has(g) as u64) << (i % 64);
         }
         bits
     });
-    if members.len() * low.kinds > 1 << 15 {
-        return refuse("more glyph classes than 15 bits number");
+    if members.len() * low.kinds > 1 << 16 {
+        return refuse("more glyph classes than 16 bits number");
     }
+    if members.len() > MAPPED_CLASSES {
+        let glyphs = characters.0.iter().flat_map(|[_, n, g]| *g..g + n);
+        // Glyph zero stays in class zero.
+        if number_first([0].into_iter().chain(glyphs), &mut classes, &mut members) > MAPPED_CLASSES
+        {
+            return refuse("more classes of glyphs with characters than 15 bits number");
+        }
+    }
+    let put_in = circle.and_then(|_| classes.pop()).unwrap_or(0);
     let members_len = members.len();
     let listed = |group: &Group| -> Vec<u32> {
         let of = |(kind, set): (usize, &Set)| {
@@ -493,6 +545,7 @@ fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
         low.kinds as u32,
     ]);
     out.all(classes.iter().map(|c| *c as u32));
+    out.num(put_in as u32);
     facts::write(font, &mut out)?;
     // Text whose marks are placed by boxes needs those of the glyphs it can come to.
     let kerns_across = ir.w(H_FLAGS) & F_KERN != 0 && ir.w(H_FLAGS) & F_KERN_CROSS != 0;
@@ -523,8 +576,9 @@ fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
         if let Work::Match(rules) = &tables[*table][index].work {
             let mut sets: Vec<Vec<u32>> = vec![Vec::new(); members.len()];
             for rule in rules {
+                let start = low.with_circle(&rule.start);
                 for (class, g) in members.iter().enumerate() {
-                    if rule.start.has(*g) && sets[class].last() != Some(&(rule.set as u32)) {
+                    if start.has(*g) && sets[class].last() != Some(&(rule.set as u32)) {
                         sets[class].push(rule.set as u32);
                     }
                 }
@@ -813,7 +867,9 @@ fn boxed_glyphs(
         let props = unicode.props(c);
         props & CHARACTER_MARK != 0 && props & IGNORABLE == 0
     };
-    (!mapped.is_empty()).then(|| metrics::Boxed {
+    // Even without characters, all of which are then missing.
+    let is_any = text.is_all() || !mapped.is_empty();
+    is_any.then(|| metrics::Boxed {
         glyphs: of(&|_| true),
         marks: of(&|c| unicode.props(c) & CHARACTER_MARK != 0),
         has_marks: mapped.iter().any(|m| is_mark(m.0)),
@@ -1125,7 +1181,7 @@ impl Lists<'_> {
         let whom = For {
             script,
             style,
-            stages: style.stages(is_replaced),
+            stages: style.stages(is_replaced, vertical),
             vertical,
             version,
         };
@@ -1330,5 +1386,23 @@ impl Systems {
             out.all(setups.map(|setup| setup.map_or(0, |at| at as u32 + 1)));
         }
         linked.write(out, &self.styles, own);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A class that glyphs of characters and others share is one of the first, and members still
+    /// belong to their class.
+    #[test]
+    fn classes_of_mapped_glyphs_come_first() {
+        let kind = |g: u16| [0, 1, 2, 3, 1, 4][usize::from(g)];
+        let (mut classes, mut members) = partition(6, |g| vec![kind(g)]);
+        let first = number_first([0, 5, 4].into_iter(), &mut classes, &mut members);
+        assert_eq!((first, &classes[..]), (3, &[0, 2, 3, 4, 2, 1][..]));
+        for (class, member) in members.iter().enumerate() {
+            assert_eq!(classes[usize::from(*member)] as usize, class);
+        }
     }
 }

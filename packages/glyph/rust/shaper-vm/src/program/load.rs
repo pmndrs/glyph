@@ -242,8 +242,8 @@ pub(super) struct System {
 
 /// How many characters there are.
 const CHARACTERS: u32 = 0x110000;
-/// How many classes a packed glyph has room for, below `SPECIAL`.
-const CLASSES: usize = 1 << 15;
+/// How many classes a packed glyph has room for.
+const CLASSES: usize = 1 << 16;
 /// Characters a page holds.
 const PAGE: usize = 256;
 /// A character the plain path does not handle.
@@ -308,6 +308,8 @@ pub struct Shared {
     pub(super) upem: i32,
     /// Classes of glyphs that are what their character makes them, or all there are.
     pub(super) classes: usize,
+    /// The class of a glyph put in while rules run, which none passes over.
+    pub(super) put_in: u32,
     /// How often the classes repeat: see `AS_BASE`.
     pub(super) kinds: usize,
     /// The packed glyph (see `Glyph::id`) of each glyph number.
@@ -468,6 +470,8 @@ impl Shared {
         }
         let of = r.all(count);
         r.check(of.iter().all(|class| (*class as usize) < classes));
+        let put_in = r.num();
+        r.check((put_in as usize) < classes);
         let numbered = (0u32..).zip(of);
         let glyphs = numbered.map(|(g, class)| g | class << 16).collect();
         let [units_per_em, height_fallbacks] = [0; 2].map(|_| r.num());
@@ -504,6 +508,7 @@ impl Shared {
             classes,
             kinds,
             glyphs,
+            put_in: put_in << 16,
             pages: vec![0; CHARACTERS as usize / PAGE],
             chars: vec![MISSING; PAGE],
             props: Vec::new(),
@@ -550,7 +555,9 @@ impl Shared {
                 return None;
             }
             for _ in 0..n {
-                program.map(end, *program.glyphs.get(glyph as usize)?);
+                let glyph_of = *program.glyphs.get(glyph as usize)?;
+                r.check(((glyph_of >> 16) as usize) < MAPPED_CLASSES);
+                program.map(end, glyph_of);
                 end += 1;
                 glyph += 1;
             }

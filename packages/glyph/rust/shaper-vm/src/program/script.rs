@@ -294,7 +294,7 @@ impl Steps<'_> {
                 let c = self.value(word[2]) as u32;
                 self.burn(self.run.glyphs.len() - at);
                 if let Some(glyph) = self.run.glyphs.get(from).copied() {
-                    let id = self.program.glyph_of(c).unwrap_or(self.program.glyphs[0]);
+                    let id = self.program.glyph_of(c).unwrap_or(0) & 0xFFFF | self.program.put_in;
                     self.run.glyphs.insert(at, Glyph { id, ..glyph });
                     self.run.lane.insert(at, c);
                     if let Some(side) = self.run.side.get(from).copied() {

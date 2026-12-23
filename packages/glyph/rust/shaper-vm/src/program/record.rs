@@ -269,12 +269,17 @@ impl Run {
     /// Deletes the current record, giving its cluster to a neighbour.
     pub(super) fn delete(&mut self) {
         let glyph = self.glyphs[self.read];
-        let next = self.glyphs.get(self.read + 1);
-        if next.is_none_or(|next| next.cluster != glyph.cluster) {
-            let has_next = next.is_some();
+        let next = self.glyphs.get_mut(self.read + 1);
+        if let Some(next) = next.filter(|next| next.cluster == glyph.cluster) {
+            // It starts the cluster now, and what could change that still can.
+            next.mask |= glyph.mask & (CONCAT | BEYOND);
+        } else {
+            let has_next = self.read + 1 < self.glyphs.len();
             if let Some(last) = self.write.checked_sub(1) {
                 let old = self.glyphs[last].cluster;
-                if glyph.cluster < old {
+                if glyph.cluster == old {
+                    self.glyphs[last].mask |= glyph.mask & (CONCAT | BEYOND);
+                } else if glyph.cluster < old {
                     let before = self.glyphs[..self.write].iter_mut().rev();
                     before
                         .take_while(|g| g.cluster == old)

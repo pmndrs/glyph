@@ -128,7 +128,7 @@ impl Kerning {
     pub fn write(&self, out: &mut Out) {
         // Glyphs that share a column everywhere are one class.
         let maps = &self.columns.items;
-        let (classes, members) = partition(self.glyphs, |g| {
+        let (classes, members) = partition(self.glyphs as u32, |g| {
             maps.iter().map(|m| m[g as usize] as u64).collect()
         });
         out.num(members.len() as u32);

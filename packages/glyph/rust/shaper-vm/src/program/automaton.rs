@@ -124,7 +124,9 @@ pub(super) fn scan(automaton: &Automaton, [before, after]: [Option<u32>; 2], run
                     }
                 }
                 None if flags & REACHES != 0 => {
-                    let from = if accepts { start.saturating_sub(1) } else { 0 };
+                    // From the last syllable's end, with what is looked past between the two.
+                    let read = |at: &usize| accepts && class(run, *at) != PAST;
+                    let from = (0..start).rev().find(read).unwrap_or(0);
                     run.unsafe_to_concat(from, at + 1);
                 }
                 None => {}

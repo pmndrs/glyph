@@ -29,9 +29,9 @@ the one difference below.
 A broken syllable gets a dotted circle, but HarfBuzz leaves it out when the broken syllable before it is exactly 15
 syllables back: the number that tells syllables apart wraps. The shortest text is U+093E, 14 full stops and U+093E, in the
 script Deva, inside a paragraph (`fonts/circle.ttf`, made for this). Text would change when it is cut and joined again, so
-the program does not do this. `unwrapped` accepts exactly that: each stretch between places safe to break is what HarfBuzz
-gives in the whole, or the whole has there what HarfBuzz gives with circles turned off, and the program what it gives with
-them. A frozen result has the circles, and HarfBuzz's own beside it, so `compare` is enough there.
+the program does not do this. `unwrapped` accepts exactly that. Each stretch between places safe to break has to be what
+HarfBuzz gives in the whole; or else what it gives for that stretch alone, where the whole has fewer dotted circles, or is
+what HarfBuzz gives with circles turned off, and the run is at least 16 characters long up to there. Flags are HarfBuzz's own in both cases, so all of them can be compared. A frozen result has the circles, and HarfBuzz's own beside it, so `compare` is enough there.
 
 ## The library
 
