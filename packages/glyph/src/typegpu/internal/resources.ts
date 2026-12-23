@@ -28,6 +28,7 @@ import {
   TYPEGPU_TRANSFORM_INDEX_BUFFER_ID,
 } from './codec.js';
 import { msdfResource } from './msdf.js';
+import { rasterRegistry } from './raster-registry.js';
 import {
   colorTransform,
   corner,
@@ -115,6 +116,8 @@ function texture(root: TgpuRoot, payload: PortableLeafResource) {
 }
 export function createResource(options: PipelineOptions, format: string, payload: PortableResource): TypeGpuResource {
   if (format === 'pmndrs.bitmap') return bitmapResource(options, payload);
+  const registered = rasterRegistry.get(format);
+  if (registered !== undefined) return registered.createResource(options, payload);
   if (payload.kind !== 'group') throw new Error('Expected grouped raster resources');
   if (format === 'pmndrs.msdf') return msdfResource(options, payload.members);
   if (format === 'pmndrs.slug') return slugResource(options, payload.members);

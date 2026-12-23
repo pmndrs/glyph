@@ -12,7 +12,7 @@ import { Renderer, TypeGpuTransform } from './internal/renderer.js';
 import { RenderFailures } from '../render-failures.js';
 import {
   createText,
-  type TypeGpuFontSelection,
+  type TypeGpuColorFontSelection,
   type TypeGpuText,
   type TypeGpuTextOptions,
   type TypeGpuTextPublication,
@@ -117,7 +117,9 @@ export interface TypeGpuDraw {
   ): void;
 }
 export interface TypeGpuRoot extends GlyphRoot, TypeGpuDraw {
-  createText<Selection extends TypeGpuFontSelection>(options: TypeGpuTextOptions<Selection>): TypeGpuText<Selection>;
+  createText<Selection extends TypeGpuColorFontSelection>(
+    options: TypeGpuTextOptions<Selection>,
+  ): TypeGpuText<Selection>;
 }
 export type TypeGpuHandle = GlyphHandle<TypeGpuRoot>;
 export type TypeGpuGlyphConfig = GlyphConfigFor<typeof schema, TypeGpuRoot, void, Codec, TypeGpuFontFormats>;
@@ -171,7 +173,7 @@ export function defineTypeGpuConfig(options: TypeGpuConfigOptions): TypeGpuGlyph
     root: {
       create(context) {
         const renderer = new Renderer(options);
-        const texts = new Map<TypeGpuText, TypeGpuTextPublication>();
+        const texts = new Map<{ dispose(): void }, Omit<TypeGpuTextPublication, 'text'>>();
         const failures = new RenderFailures();
         let disposed = false;
         const dispose = (): void => {
@@ -185,7 +187,7 @@ export function defineTypeGpuConfig(options: TypeGpuConfigOptions): TypeGpuGlyph
         try {
           return context.create(
             {
-              createText<Selection extends TypeGpuFontSelection>(
+              createText<Selection extends TypeGpuColorFontSelection>(
                 textOptions: TypeGpuTextOptions<Selection>,
               ): TypeGpuText<Selection> {
                 if (disposed) throw new Error('TypeGPU root is disposed');

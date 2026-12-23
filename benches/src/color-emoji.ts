@@ -3,16 +3,14 @@
  * given with `--font`, whose characters start at U+E000, is drawn beside the synthetic ones.
  */
 import { glyph } from '@pmndrs/glyph';
-import { color, colorGlyphsReady } from '@pmndrs/glyph/three/color';
-import { defineThreeConfig } from '@pmndrs/glyph/three';
-import { defineThreeConfig as defineTypeGpuConfig } from '@pmndrs/glyph/three/typegpu';
+import { color } from '@pmndrs/glyph/three/color';
 
 import { bitmapTables, png, sbix, type BitmapImage } from './color-bitmaps.ts';
 import { averaged, difference } from './color-compare.ts';
 import { OUTLINES } from './color-fixtures.ts';
 import { canvasPixels } from './color-draw.ts';
 import { colorFont } from './color-font.ts';
-import { Stage } from './color-stage.ts';
+import { createColorHost } from './color-host.ts';
 import { createFontDeliveryMetrics, loadSourceFont, measuredRuntimeFontBake } from './workloads/font-assets/runtime.ts';
 
 const search = new URLSearchParams(location.search);
@@ -56,12 +54,7 @@ async function picture(size: number, wide: number, index: number, type?: string)
 
 try {
   await glyph.init();
-  const stage = new Stage(search.get('backend') === 'webgl');
-  await stage.init();
-  const root = glyph.handle(
-    'color-emoji',
-    (search.get('shaders') === 'typegpu' ? defineTypeGpuConfig : defineThreeConfig)({}),
-  )('color-emoji');
+  const host = await createColorHost(search);
   const strike = async (pixelsPerEm: number) => ({
     pixelsPerEm,
     images: await Promise.all([
@@ -140,20 +133,18 @@ try {
       const lines = Array.from({ length: Math.ceil(shown.length / COLUMNS) }, (_, line) =>
         shown.slice(line * COLUMNS, (line + 1) * COLUMNS),
       );
-      const text = root.createText({
+      const text = host.createText({
         font: loaded,
         text: lines.map((line) => line.map((index) => String.fromCodePoint(0xe000 + index)).join('')).join('\n'),
         style: { fontSize: SIZE, lineHeight: 1, color: '#336699' },
       });
-      stage.scene.add(text);
-      await stage.pixels(SPAN, SPAN);
-      await colorGlyphsReady(stage.renderer);
+      await host.pixels(SPAN, SPAN);
+      await host.ready();
       // Shaders, then pictures, then their tiles.
-      await stage.pixels(SPAN, SPAN);
-      await colorGlyphsReady(stage.renderer);
-      const pixels = await stage.pixels(SPAN, SPAN);
+      await host.pixels(SPAN, SPAN);
+      await host.ready();
+      const pixels = await host.pixels(SPAN, SPAN);
       const { x, y } = text.glyphs();
-      text.removeFromParent();
       text.dispose();
       return shown.filter((index, place) => {
         const at = (Math.round(y[place]! - SIZE / 2) * SPAN + Math.round(x[place]! + SIZE / 2)) * 4;
@@ -195,19 +186,18 @@ try {
       const lines = Array.from({ length: Math.ceil(count / across) }, (_, line) =>
         characters.slice(line * across, (line + 1) * across).join(''),
       ).slice(0, Math.floor(PAGE / (size * 1.5)));
-      const text = root.createText({
+      const text = host.createText({
         font: loaded,
         text: lines.join('\n'),
         style: { fontSize: size, lineHeight: 1.5, letterSpacing: size * 0.5, color: '#336699' },
       });
-      stage.scene.add(text);
       const { x, y } = text.glyphs();
       // Baselines on whole pixels, to which the browser rounds the places of its bitmaps.
       const down = 8 - (y[0]! % 1);
-      text.position.set(LEFT, -down, 0);
-      await stage.pixels(PAGE, PAGE);
-      await colorGlyphsReady(stage.renderer);
-      const ours = await stage.pixels(PAGE, PAGE);
+      text.place(LEFT, down);
+      await host.pixels(PAGE, PAGE);
+      await host.ready();
+      const ours = await host.pixels(PAGE, PAGE);
       const canvas = new OffscreenCanvas(PAGE, PAGE);
       const context = canvas.getContext('2d')!;
       context.font = `${size}px Emoji${name}`;
@@ -259,7 +249,6 @@ try {
         sheet.drawImage(canvas, 0, 0, PAGE, height, 0, top + height, PAGE, height);
         top += height * 2;
       }
-      text.removeFromParent();
       text.dispose();
     }
   }

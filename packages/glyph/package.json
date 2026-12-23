@@ -291,6 +291,14 @@
       "source": "./src/three/typegpu/shape.ts",
       "import": "./dist/three/typegpu/shape.js"
     },
+    "./typegpu/color": {
+      "types": {
+        "source": "./src/typegpu/color.ts",
+        "default": "./dist/typegpu/color.d.ts"
+      },
+      "source": "./src/typegpu/color.ts",
+      "import": "./dist/typegpu/color.js"
+    },
     "./typegpu/shape": {
       "types": {
         "source": "./src/typegpu/shape.ts",

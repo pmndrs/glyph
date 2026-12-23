@@ -2,7 +2,7 @@
  * Color glyphs in TypeGPU: the maths of `shaders/tsl/color.ts`, without a host. A host fills
  * {@link colorTableTexelSlot} with the font's table, and the slots of `slug-texture` with its headers and curves.
  */
-import tgpu, { d, std, type TgpuFn } from 'typegpu';
+import tgpu, { d, std, type TgpuFn, type TgpuSlot } from 'typegpu';
 
 import {
   COVER_ALL,
@@ -10,8 +10,11 @@ import {
   MAX_DEPTH,
   OPERATION_TEXELS,
   PROGRAM_CLIP_BOX,
+  PROGRAM_IMAGE,
   PROGRAM_LAYERED,
+  PROGRAM_SINGLE,
 } from '../../color/atlas.js';
+import { TILE_SIZE, TILE_TOP_LEVEL } from '../../color/glyph-table.js';
 import { COMMAND_FILL, COMMAND_POP } from '../../color/record.js';
 import { BAND_OFFSET_BITS } from '../../shape/encode.js';
 import { PAINT_SOLID, PAINT_SOLID_HEAD } from '../../shape/paint.js';
@@ -55,24 +58,48 @@ const unpackHalves = /* @__PURE__ */ tgpu.fn([d.u32], d.vec2f)((word) => std.unp
 const referenceOffset = /* @__PURE__ */ tgpu.fn([d.u32], d.u32)((header) => header & d.u32(REFERENCE_MASK));
 const curveCount = /* @__PURE__ */ tgpu.fn([d.u32], d.u32)((header) => header >>> d.u32(BAND_OFFSET_BITS));
 
-/** How much of a pixel the outline of the operation at `at` covers. */
-function outlineCoverage(at: /* i32 */ number, point: d.v2f, dx: d.v2f, dy: d.v2f, evenOdd: boolean): number {
+/** The matrix and offset of an operation from the glyph's plane to its outline's em square, then where that outline is. */
+export const TypeGpuColorOutline: d.WgslStruct<{
+  matrix: d.Vec4f;
+  placed: d.Vec4f;
+  bandTransform: d.Vec4f;
+  last: d.Vec4f;
+}> = /* @__PURE__ */ d.struct({ matrix: d.vec4f, placed: d.vec4f, bandTransform: d.vec4f, last: d.vec4f });
+export type TypeGpuColorOutline = d.InferGPU<typeof TypeGpuColorOutline>;
+
+function outlineAt(operation: /* i32 */ number): TypeGpuColorOutline {
   'use gpu';
-  const matrix = texelAt(at + 2);
-  const placed = texelAt(at + 3);
-  const bandTransform = texelAt(at + 4);
-  const last = texelAt(at + 5);
+  return TypeGpuColorOutline({
+    matrix: texelAt(operation + 2),
+    placed: texelAt(operation + 3),
+    bandTransform: texelAt(operation + 4),
+    last: texelAt(operation + 5),
+  });
+}
+
+/** Where a point of the glyph's plane lies in the outline's em square. */
+function outlinePoint(outline: TypeGpuColorOutline, point: d.v2f): d.v2f {
+  'use gpu';
+  return turned(outline.matrix, point).add(outline.placed.xy);
+}
+
+/** How much of a pixel an outline covers. */
+function outlineCoverage(
+  outline: TypeGpuColorOutline,
+  coordinate: d.v2f,
+  emsPerPixel: d.v2f,
+  evenOdd: boolean,
+): number {
+  'use gpu';
   const glyph = SlugShaderGlyph({
     curveBaseTexel: d.u32(0),
-    horizontalHeaderBase: d.u32(placed.z),
-    verticalHeaderBase: d.u32(placed.w),
-    referenceBase: d.u32(last.x),
-    horizontalBandCount: d.u32(last.y),
-    verticalBandCount: d.u32(last.z),
-    bandTransform: d.vec4f(bandTransform),
+    horizontalHeaderBase: d.u32(outline.placed.z),
+    verticalHeaderBase: d.u32(outline.placed.w),
+    referenceBase: d.u32(outline.last.x),
+    horizontalBandCount: d.u32(outline.last.y),
+    verticalBandCount: d.u32(outline.last.z),
+    bandTransform: outline.bandTransform,
   });
-  const coordinate = turned(matrix, point).add(placed.xy);
-  const emsPerPixel = std.abs(turned(matrix, dx)).add(std.abs(turned(matrix, dy)));
   return slugRenderAtFootprint(glyph, coordinate, emsPerPixel, evenOdd);
 }
 
@@ -121,7 +148,9 @@ function colorProgram(glyph: TypeGpuColorGlyph, point: d.v2f, dx: d.v2f, dy: d.v
     }
     let covered = d.f32(1);
     if (head.w !== COVER_ALL) {
-      covered = outlineCoverage(at, point, dx, dy, head.w === COVER_EVEN_ODD);
+      const outline = outlineAt(at);
+      const emsPerPixel = std.abs(turned(outline.matrix, dx)).add(std.abs(turned(outline.matrix, dy)));
+      covered = outlineCoverage(outline, outlinePoint(outline, point), emsPerPixel, head.w === COVER_EVEN_ODD);
     }
     if (covered <= 0) {
       next = std.max(next, d.i32(head.z));
@@ -160,6 +189,18 @@ export const colorGlyph: TgpuFn<
     [TypeGpuColorGlyph, d.vec2f, d.vec2f, d.vec2f],
     d.vec4f,
   )(colorProgram)
+  .with(slugUnpackHalvesSlot, unpackHalves)
+  .with(slugReferenceOffsetSlot, referenceOffset)
+  .with(slugCurveCountSlot, curveCount);
+
+/** The coverage of a glyph of one outline, at a point of that outline's em square. */
+export const colorOutlineCoverage: TgpuFn<
+  (outline: typeof TypeGpuColorOutline, coordinate: d.Vec2f, emsPerPixel: d.Vec2f, evenOdd: d.Bool) => d.F32
+> = /* @__PURE__ */ tgpu
+  .fn(
+    [TypeGpuColorOutline, d.vec2f, d.vec2f, d.bool],
+    d.f32,
+  )(outlineCoverage)
   .with(slugUnpackHalvesSlot, unpackHalves)
   .with(slugReferenceOffsetSlot, referenceOffset)
   .with(slugCurveCountSlot, curveCount);
@@ -294,4 +335,120 @@ function blend(s: d.v3f, b: d.v3f, mode: /* i32 */ number): d.v3f {
   if (mode === 26) return withLuminosity(s, luminosity(b));
   if (mode === 27) return withLuminosity(b, luminosity(s));
   return d.vec3f(b);
+}
+
+/** What a vertex stage reads of one glyph: its row of the font's table of glyphs, and where its tile is. */
+export const TypeGpuColorRow: d.WgslStruct<{ bounds: d.Vec4f; program: d.Vec4f; place: d.Vec4f }> =
+  /* @__PURE__ */ d.struct({
+    bounds: d.vec4f,
+    /** `[address, count, flags, unitsPerEm]` */
+    program: d.vec4f,
+    /** The tile's content corner in texels, texels per font unit, and its page plus 1 once it is drawn. */
+    place: d.vec4f,
+  });
+
+/** The outline and the color of a glyph that has one of each, for {@link colorOutlineCoverage}. */
+export const TypeGpuColorSingle: d.WgslStruct<{
+  outline: typeof TypeGpuColorOutline;
+  /** Straight and linear. */
+  ink: d.Vec4f;
+  /** 1 when the outline fills by the even-odd rule. */
+  evenOdd: d.F32;
+}> = /* @__PURE__ */ d.struct({ outline: TypeGpuColorOutline, ink: d.vec4f, evenOdd: d.f32 });
+
+/** Reads what {@link TypeGpuColorSingle} holds; `text` is the text's own linear color, with its opacity. */
+export function colorSingle(address: /* i32 */ number, text: d.v4f): d.InferGPU<typeof TypeGpuColorSingle> {
+  'use gpu';
+  const head = texelAt(address + 1);
+  const color = paintColor(d.i32(head.y), d.vec2f(0), encodeSrgb(text.xyz));
+  return TypeGpuColorSingle({
+    outline: outlineAt(address),
+    ink: d.vec4f(decodeSrgb(straight(color)), color.w * text.w),
+    evenOdd: std.select(d.f32(0), d.f32(1), head.w === COVER_EVEN_ODD),
+  });
+}
+
+export function colorOutlinePoint(outline: TypeGpuColorOutline, point: d.v2f): d.v2f {
+  'use gpu';
+  return outlinePoint(outline, point);
+}
+
+export function isColorSingle(program: d.v4f): boolean {
+  'use gpu';
+  return (d.i32(program.z) & PROGRAM_SINGLE) !== 0;
+}
+
+/** Samples a page of tiles with explicit derivatives. */
+export const colorTileSlot: TgpuSlot<(uv: d.v2f, page: number, dx: d.v2f, dy: d.v2f) => d.v4f> =
+  /* @__PURE__ */ tgpu.slot<(uv: d.v2f, page: number, dx: d.v2f, dy: d.v2f) => d.v4f>();
+
+/**
+ * The straight linear color of any glyph inside text: its tile, or its layers themselves where a pixel is smaller than a
+ * texel of the tile, blending from one to the other over half a mipmap level.
+ */
+export function colorTextFragment(
+  row: d.InferGPU<typeof TypeGpuColorRow>,
+  text: d.v4f,
+  point: d.v2f,
+  dx: d.v2f,
+  dy: d.v2f,
+  tilesSize: /* f32 */ number,
+): d.v4f {
+  'use gpu';
+  const place = row.place;
+  const flags = d.i32(row.program.z);
+  let direct = d.f32(1);
+  let layer = d.vec4f(0);
+  if ((flags & PROGRAM_SINGLE) === 0) {
+    const across = dx.mul(place.z);
+    const down = dy.mul(place.z);
+    const reach = std.max(std.length(across), std.length(down));
+    const finer = std.max(std.min(std.length(across), std.length(down)), 1e-6);
+    if ((flags & PROGRAM_IMAGE) !== 0) {
+      // A picture has no layers to run.
+      direct = 0;
+    } else if (place.w > 0) {
+      direct = std.saturate(std.log2(finer) * -2);
+    }
+    if (place.w > 0 && direct < 1) {
+      // Levels past the last whose cells stay apart would mix neighbours, so a pixel never spans more than its texel.
+      const shrink = std.min(1, 2 ** TILE_TOP_LEVEL / std.max(reach, 1e-6));
+      const margin = std.max(reach * shrink * 0.5, 0.5);
+      const cell = std.floor(place.xy.div(TILE_SIZE)).mul(TILE_SIZE);
+      const texel = place.xy.add(d.vec2f(point.x - row.bounds.x, row.bounds.w - point.y).mul(place.z));
+      const uv = std.clamp(texel, cell.add(margin), cell.add(TILE_SIZE - margin)).div(tilesSize);
+      const step = d.vec2f(shrink, -shrink).div(tilesSize);
+      layer = colorTileSlot.$(uv, d.i32(place.w - 0.5), across.mul(step), down.mul(step));
+    }
+  }
+  if (direct > 0) {
+    const glyph = TypeGpuColorGlyph({
+      address: d.i32(row.program.x),
+      count: d.i32(row.program.y),
+      flags,
+      bounds: row.bounds,
+      text: encodeSrgb(text.xyz),
+    });
+    layer = std.mix(layer, colorGlyph(glyph, point, dx, dy), direct);
+  }
+  return d.vec4f(decodeSrgb(straight(layer)), layer.w * text.w);
+}
+
+function encodeSrgb(linear: d.v3f): d.v3f {
+  'use gpu';
+  const value = std.max(linear, d.vec3f(0));
+  return past(
+    0.0031308,
+    value,
+    value.mul(12.92),
+    std
+      .pow(value, d.vec3f(1 / 2.4))
+      .mul(1.055)
+      .sub(0.055),
+  );
+}
+
+function decodeSrgb(encoded: d.v3f): d.v3f {
+  'use gpu';
+  return past(0.04045, encoded, encoded.div(12.92), std.pow(encoded.add(0.055).div(1.055), d.vec3f(2.4)));
 }

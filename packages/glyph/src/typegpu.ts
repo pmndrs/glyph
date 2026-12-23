@@ -11,6 +11,7 @@ export type {
   TypeGpuRoot,
 } from './typegpu/config.js';
 export type {
+  TypeGpuColorFontSelection,
   TypeGpuFontSelection,
   TypeGpuLayoutCallback,
   TypeGpuText,

@@ -6,6 +6,7 @@ import { createHostRasterCodecProgram } from '../../config/raster-host.js';
 import { bitmapCodec } from '../../raster/bitmap.js';
 import { msdfCodec } from '../../raster/msdf.js';
 import { slugCodec } from '../../raster/slug.js';
+import { rasterRegistry } from './raster-registry.js';
 
 const system = defineCodecBuffers({
   stableGlyphId: { id: id.buffer('glyph-typegpu/stable-glyph'), scalar: 'u32', lanes: ['stableGlyphId'] },
@@ -63,6 +64,7 @@ export function codecDescriptor(ids: CodecIdFactory, glyphInfoLanes = false): Co
       createHostRasterCodecProgram(bitmapCodec, options),
       createHostRasterCodecProgram(msdfCodec, options),
       createHostRasterCodecProgram(slugCodec, options),
+      ...Array.from(rasterRegistry.values(), ({ compile }) => compile(options)),
       createDecorationCodecProgram({
         techniqueId: ids.technique(decorationSchema.technique),
         programId: ids.program(decorationSchema.technique, 'typegpu'),

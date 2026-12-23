@@ -2,19 +2,17 @@
  * Draws color glyphs as text does, through the public API, and holds them against the browser's drawing of the same
  * font at sizes on both sides of a tile's resolution.
  */
-import { glyph, slug, txt } from '@pmndrs/glyph';
+import { glyph, slug, span, txt } from '@pmndrs/glyph';
 import { colorGlyphRecord } from '@pmndrs/glyph/color';
 import { path } from '@pmndrs/glyph/shape';
-import { color, colorGlyphsReady, registerColorFontReader } from '@pmndrs/glyph/three/color';
-import { defineThreeConfig, span } from '@pmndrs/glyph/three';
-import { defineThreeConfig as defineTypeGpuConfig } from '@pmndrs/glyph/three/typegpu';
+import { color, registerColorFontReader } from '@pmndrs/glyph/three/color';
 
 import { BROWSER_IS_WRONG, CASES } from './color-cases.ts';
 import { averaged, difference } from './color-compare.ts';
 import { canvasPixels } from './color-draw.ts';
 import { colorFont, drawWithFont } from './color-font.ts';
 import { OUTLINES } from './color-fixtures.ts';
-import { Stage } from './color-stage.ts';
+import { createColorHost } from './color-host.ts';
 import {
   createFontDeliveryMetrics,
   loadSourceFont,
@@ -45,12 +43,7 @@ registerColorFontReader(({ glyphCount }) =>
 
 try {
   await glyph.init();
-  const stage = new Stage(search.get('backend') === 'webgl');
-  await stage.init();
-  const root = glyph.handle(
-    'color-text',
-    (search.get('shaders') === 'typegpu' ? defineTypeGpuConfig : defineThreeConfig)({}),
-  )('color-text');
+  const host = await createColorHost(search);
   const file = colorFont(glyphs, OUTLINES);
   const browserFace = new FontFace('Proof', file);
   await browserFace.load();
@@ -79,37 +72,33 @@ try {
     show.drawImage(own, x, y);
   };
 
-  const mixed = root.createText<typeof color | typeof slug>({
+  const mixed = host.createText({
     font: inter,
     text: txt`Colour ${span(emoji)`${[0, 1, 2].map(character).join('')}`} in a line ${span(emoji)`${[30, 12, 25, 40].map(character).join('')}`} of text`,
     style: { fontSize: 44, color: '#224466' },
   });
-  mixed.position.set(20, -20, 0);
-  stage.scene.add(mixed);
+  mixed.place(20, 20);
   const started = performance.now();
-  const before = await stage.pixels(1100, 90);
+  const before = await host.pixels(1100, 90);
   report.firstFrame = { passes: true, ms: performance.now() - started };
-  await colorGlyphsReady(stage.renderer);
+  await host.ready();
   report.ready = { passes: true, ms: performance.now() - started };
-  const after = await stage.pixels(1100, 90);
+  const after = await host.pixels(1100, 90);
   paste(before, 1100, 90, 0, 0);
   paste(after, 1100, 90, 0, 90);
-  mixed.removeFromParent();
   mixed.dispose();
 
   // Letters and glyphs that overlap: the later one is on top, whichever kind it is.
   const over = async (text: ReturnType<typeof txt<typeof color | typeof slug>>, alpha = '') => {
-    const made = root.createText<typeof color | typeof slug>({
+    const made = host.createText({
       font: inter,
       text,
       style: { fontSize: 80, letterSpacing: -60, color: `#ff00ff${alpha}` },
     });
-    made.position.set(10, -10, 0);
-    stage.scene.add(made);
-    await stage.pixels(200, 120);
-    await colorGlyphsReady(stage.renderer);
-    const pixels = await stage.pixels(200, 120);
-    made.removeFromParent();
+    made.place(10, 10);
+    await host.pixels(200, 120);
+    await host.ready();
+    const pixels = await host.pixels(200, 120);
     made.dispose();
     return pixels;
   };
@@ -151,7 +140,7 @@ try {
 
   let top = 190;
   for (const size of SIZES) {
-    const text = root.createText({
+    const text = host.createText({
       font: emoji,
       text: Array.from({ length: lines }, (_line, line) =>
         names
@@ -162,12 +151,11 @@ try {
       style: { fontSize: size, lineHeight: 1, color: '#336699' },
     });
     // The font's line puts the baseline an em below its top, and the reference 0.85 em.
-    text.position.y = size * 0.15;
-    stage.scene.add(text);
+    text.place(0, -size * 0.15);
     const [width, height] = [size * PER_LINE, size * lines];
-    await stage.pixels(width, height);
-    await colorGlyphsReady(stage.renderer);
-    const all = await stage.pixels(width, height);
+    await host.pixels(width, height);
+    await host.ready();
+    const all = await host.pixels(width, height);
     if (size <= 40) {
       paste(all, width, height, 0, top);
       top += height + 10;
@@ -193,7 +181,6 @@ try {
       worst: cells.sort((a, b) => b.mean - a.mean).slice(0, 6),
       inside: cells.sort((a, b) => b.inside - a.inside).slice(0, 4),
     };
-    text.removeFromParent();
     text.dispose();
   }
   Object.assign(window, { colorCost: report });

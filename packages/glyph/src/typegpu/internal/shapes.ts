@@ -8,7 +8,7 @@ import tgpu, {
   type TgpuUniform,
 } from 'typegpu';
 
-import { ShapeAtlas, SHAPE_ATLAS_WIDTH, type AtlasGrid } from '../../shape/atlas.js';
+import { ShapeAtlas, SHAPE_ATLAS_WIDTH } from '../../shape/atlas.js';
 import { encodedColor, linearColor, type ShapeColorInput } from '../../shape/color.js';
 import { STROKE_RECORD_TEXELS } from '../../shape/encode.js';
 import { encodeGradient, isGradient, PaintTable, ShapeGradients, type ShapeInk } from '../../shape/gradient.js';
@@ -33,6 +33,7 @@ import {
   slugHeaderWidthAccessor,
 } from '../../shaders/typegpu/slug/slug-texture.js';
 import type { TypeGpuShapeOptions, TypeGpuShapesOptions } from '../shape.js';
+import { GridTexture, GrowingBuffer } from './growing.js';
 import { colorTransform, corner, positionTransform, recordDraw, shaderRoot, target } from './pipeline.js';
 
 const STATE_WORDS = SHAPE_STATE_TEXELS * 4;
@@ -149,33 +150,6 @@ const resources = /* @__PURE__ */ tgpu.bindGroupLayout({
   curves: { texture: d.texture2d(d.u32), visibility: ['fragment'] },
 });
 
-/** A buffer replaced by one twice as large when it is outgrown. */
-class GrowingBuffer {
-  gpu: GPUBuffer;
-  readonly #root: TgpuRoot;
-
-  constructor(root: TgpuRoot, bytes: number) {
-    this.#root = root;
-    this.gpu = this.#create(bytes);
-  }
-
-  /** Makes room for `bytes`; true when that took a new, empty buffer. */
-  reserve(bytes: number): boolean {
-    if (bytes <= this.gpu.size) return false;
-    // Left to the garbage collector: a draw recorded before this one may still read it when its commands are submitted.
-    this.gpu = this.#create(Math.max(bytes, this.gpu.size * 2));
-    return true;
-  }
-
-  write(data: Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>, start: number, end: number): void {
-    if (end > start) this.#root.device.queue.writeBuffer(this.gpu, start * 4, data, start, end - start);
-  }
-
-  #create(size: number): GPUBuffer {
-    return this.#root.device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-  }
-}
-
 /** Draws shapes in the order they were added: one instance per fill and per stroke segment, all in one call. */
 export class ShapeRenderer {
   readonly #root: TgpuRoot;
@@ -195,8 +169,8 @@ export class ShapeRenderer {
   readonly #slots = new Map<TypeGpuShape, number>();
   #stateData = new Float32Array(0);
   #instanceCount = 0;
-  #headers: GPUTexture | undefined;
-  #curves: GPUTexture | undefined;
+  readonly #headers: GridTexture;
+  readonly #curves: GridTexture;
   #uploaded = -1;
   #layout = -1;
   #listed = false;
@@ -209,6 +183,8 @@ export class ShapeRenderer {
     this.#options = options;
     this.#pipeline = createPipeline(options, false);
     this.#viewport = root.createUniform(d.vec2f, [1, 1]);
+    this.#headers = new GridTexture(root, 'r32uint');
+    this.#curves = new GridTexture(root, 'rgba32uint');
     this.#records = new GrowingBuffer(root, 1024);
     this.#instances = new GrowingBuffer(root, 256);
     this.#states = new GrowingBuffer(root, STATE_WORDS * 16);
@@ -270,8 +246,8 @@ export class ShapeRenderer {
     this.#slots.clear();
     for (const { gpu } of [this.#records, this.#instances, this.#states]) gpu.destroy();
     this.#paints?.gpu.destroy();
-    this.#headers?.destroy();
-    this.#curves?.destroy();
+    this.#headers.destroy();
+    this.#curves.destroy();
     this.#viewport.buffer.destroy();
   }
 
@@ -344,33 +320,9 @@ export class ShapeRenderer {
     const { table, headers, curves } = this.#atlas;
     if (this.#records.reserve(table.used * 16)) this.#bound = undefined;
     this.#records.write(table.data, 0, table.used * 4);
-    this.#headers = this.#uploadGrid(this.#headers, headers, 'r32uint', 1);
-    this.#curves = this.#uploadGrid(this.#curves, curves, 'rgba32uint', 4);
-  }
-
-  #uploadGrid(
-    texture: GPUTexture | undefined,
-    grid: AtlasGrid<Uint32Array<ArrayBuffer>>,
-    format: GPUTextureFormat,
-    words: number,
-  ): GPUTexture {
-    const { device } = this.#root;
-    let current = texture;
-    if (current === undefined || current.height !== grid.lines) {
-      // The old one is let go, not destroyed, as an outgrown buffer is.
-      current = device.createTexture({
-        size: [SHAPE_ATLAS_WIDTH, grid.lines],
-        format,
-        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-      });
-      this.#bound = undefined;
-    }
-    const lines = Math.ceil(grid.used / SHAPE_ATLAS_WIDTH);
-    if (lines > 0) {
-      const bytesPerRow = SHAPE_ATLAS_WIDTH * words * 4;
-      device.queue.writeTexture({ texture: current }, grid.data, { bytesPerRow }, [SHAPE_ATLAS_WIDTH, lines]);
-    }
-    return current;
+    this.#headers.write(headers);
+    this.#curves.write(curves);
+    if (this.#headers.replaced || this.#curves.replaced) this.#bound = undefined;
   }
 
   #bind(): TgpuRenderPipeline {
@@ -380,8 +332,8 @@ export class ShapeRenderer {
         instances: this.#instances.gpu,
         records: this.#records.gpu,
         states: this.#states.gpu,
-        headers: this.#headers!.createView(),
-        curves: this.#curves!.createView(),
+        headers: this.#headers.view,
+        curves: this.#curves.view,
       }),
     );
     if (this.#paints === undefined) return bound;
