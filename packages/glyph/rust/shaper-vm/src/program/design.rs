@@ -51,7 +51,7 @@ impl Tent {
 }
 
 struct Region {
-    /// Whether how far it reaches is found in double precision.
+    /// Whether it is one of outlines, of which how far it reaches is found in double precision.
     is_fine: bool,
     tents: Vec<Tent>,
 }
@@ -506,7 +506,27 @@ impl Program {
         places.into_iter().map(to_short).collect()
     }
 
-    /// Where the font is, 2.14 along each axis; empty at the default position. Whatever else
+    /// Whether the font has the numbers of its tables where it is now.
+    #[cfg(feature = "compiler")]
+    pub(crate) fn is_at_rest(&self) -> bool {
+        let base = &self.shared.numbers;
+        self.position.is_empty()
+            && self.cases == self.shared.design.cases_at(&[])
+            && self.values == base.values
+            && self.points == base.points
+            && [
+                &self.advances,
+                &self.heights,
+                &self.origins,
+                &self.facts,
+                &self.carets,
+            ]
+            .into_iter()
+            .eq(&base.lanes)
+    }
+
+    /// Where the font is, 2.14 along each axis; empty where nothing varies, which is where most
+    /// fonts have their default. Whatever else
     /// varies with the font, such as its outlines, is to be read at the same place.
     pub fn coordinates(&self) -> &[i16] {
         &self.position
@@ -519,17 +539,23 @@ impl Program {
         let (design, base) = (&shared.design, &shared.numbers);
         let axes = design.axes.len();
         let position = &position[..position.len().min(axes)];
-        let is_default = position.iter().all(|at| *at == 0);
+        let is_origin = position.iter().all(|at| *at == 0);
         self.position.clear();
         self.cases = design.cases_at(position);
-        if !is_default {
+        if !is_origin {
             self.position.extend(position);
             self.position.resize(axes, 0);
         }
         let sums = design.sums(&self.position);
+        // Where nothing varies glyphs do not either, not even by a region that holds everywhere, but
+        // the font's own numbers do.
         let sums = Sums {
             all: &sums,
-            is_default,
+            is_origin,
+        };
+        let everywhere = Sums {
+            is_origin: false,
+            ..sums
         };
         let lanes = [
             &mut self.advances,
@@ -541,6 +567,7 @@ impl Program {
         for ((lane, moves), base) in lanes.into_iter().zip(&design.lanes).zip(&base.lanes) {
             moves.apply(&sums, base, lane);
         }
+        design.lanes[FACTS].apply(&everywhere, &base.lanes[FACTS], &mut self.facts);
         // Nothing advances backwards, and fonts that would have it so stand still.
         for lane in [&mut self.advances, &mut self.heights] {
             lane.iter_mut()
@@ -557,12 +584,13 @@ impl Program {
             let by = rows.map(|row| sums.of(row));
             self.points[point] = [x + by[0], y + by[1]];
         }
-        if is_default {
+        // Boxes are given for this place, and are not always what the outlines come to.
+        if is_origin {
             self.boxes.copy_from_slice(&base.boxes);
         } else {
             design.reaches.apply(sums.all, &mut self.boxes);
         }
-        self.center(design, &sums);
+        self.center(design, &everywhere);
     }
 
     /// Puts glyphs of a font without vertical metrics on the line.
@@ -590,12 +618,12 @@ impl Program {
 /// What rows come to at a position.
 struct Sums<'a> {
     all: &'a [f32],
-    is_default: bool,
+    is_origin: bool,
 }
 
 impl Sums<'_> {
     fn of(&self, row: u32) -> f32 {
-        if self.is_default {
+        if self.is_origin {
             0.0
         } else {
             self.all[row as usize]
@@ -604,7 +632,7 @@ impl Sums<'_> {
 
     /// Of one more than a row, or zero for none.
     fn named(&self, row: u32) -> Option<f32> {
-        let row = row.checked_sub(1).filter(|_| !self.is_default)?;
+        let row = row.checked_sub(1).filter(|_| !self.is_origin)?;
         Some(self.all[row as usize])
     }
 }

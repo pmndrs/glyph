@@ -24,8 +24,6 @@ pub(super) struct Table<'a> {
     lookup_offsets: Vec<usize>,
 }
 
-/// Offsets of a conditions blob that never holds.
-
 impl<'a> Table<'a> {
     pub fn gsub(t: &Gsub<'a>, variations: bool) -> Self {
         let lookups = t.lookup_list().ok();
@@ -149,10 +147,11 @@ impl<'a> Table<'a> {
             let conditions = if record.condition_set_offset().is_null() {
                 0
             } else if let Some(Ok(set)) = record.condition_set(data) {
-                let conditions: Vec<_> = set.conditions().iter().filter_map(|c| c.ok()).collect();
+                let conditions: Vec<_> = set.conditions().iter().collect();
                 let mut blob = vec![conditions.len() as u16];
                 for condition in conditions {
-                    let Condition::Format1AxisRange(c) = condition else {
+                    // Nor does one of a kind that is not known.
+                    let Ok(Condition::Format1AxisRange(c)) = condition else {
                         blob = vec![NEVER];
                         break;
                     };

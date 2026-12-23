@@ -8,7 +8,8 @@ mod support;
 use pmndrs_glyph_harfbuzz_oracle as hb;
 use pmndrs_glyph_shaper_vm::program::{self, Program, LIBRARY};
 use read_fonts::tables::layout::Condition;
-use read_fonts::types::{F2Dot14, Fixed, Tag};
+use read_fonts::tables::os2::SelectionFlags;
+use read_fonts::types::{Fixed, Tag};
 use read_fonts::{FontRef, TableProvider};
 use std::cell::RefCell;
 use std::{env, fs};
@@ -144,19 +145,17 @@ fn assert_numbers(font: &FontRef, program: &Program, judge: &hb::Font) {
         assert_eq!(actual, expected, "carets of glyph {glyph} at {at:?}");
     }
     let facts = program.facts();
-    let mvar = font.mvar().ok();
-    let place: Vec<_> = at.iter().map(|c| F2Dot14::from_bits(*c)).collect();
-    let moved = |name: &[u8; 4], base: i32| {
-        let by = mvar.as_ref();
-        let by = by.and_then(|t| t.metric_delta(Tag::new(name), &place).ok());
-        base + by.map_or(0, |by| by.to_i32())
-    };
-    let hhea = font.hhea().unwrap();
-    let of = |tag, base: read_fonts::types::FWord| moved(tag, base.to_i16() as i32);
-    assert_eq!(facts.ascender as i32, of(b"hasc", hhea.ascender()));
-    assert_eq!(facts.descender as i32, of(b"hdsc", hhea.descender()));
-    assert_eq!(facts.line_gap as i32, of(b"hlgp", hhea.line_gap()));
     let os2 = font.os2().ok();
+    let typographic = os2.as_ref().is_some_and(|os2| {
+        let asks = SelectionFlags::USE_TYPO_METRICS;
+        os2.fs_selection().contains(asks)
+    });
+    // HarfBuzz gives the typographic ones instead where a font asks for them.
+    if !typographic {
+        assert_eq!(Some(facts.ascender as i32), judge.metric(*b"hasc"));
+        assert_eq!(Some(facts.descender as i32), judge.metric(*b"hdsc"));
+        assert_eq!(Some(facts.line_gap as i32), judge.metric(*b"hlgp"));
+    }
     let given = |of: fn(&read_fonts::tables::os2::Os2) -> Option<i16>| {
         let height = os2.as_ref().and_then(of);
         height.is_some_and(|height| height > 0)
@@ -250,8 +249,11 @@ fn sweep(data: &[u8], index: u32, seed: u64, cases: usize) -> Result<Outcome, St
     }
     let [refused, lacking, more] = counts.into_inner().unwrap();
     // Coming back leaves nothing behind.
-    program.set_position(&[]);
+    program.set_position(&program.normalize(&[]));
     let fresh = Program::new(LIBRARY, &bytes).unwrap();
+    let mut at = fresh.coordinates().to_vec();
+    at.resize(axes.len(), 0);
+    assert_eq!(at, hb::Font::new(data, index)?.at(&[]).coordinates());
     for glyph in 0..fresh.glyph_count() as u16 {
         assert_eq!(program.metrics(glyph), fresh.metrics(glyph));
         assert_eq!(program.bounds(glyph), fresh.bounds(glyph));
@@ -445,6 +447,7 @@ fn damaged_programs() {
 fn fixed_programs_are_at_rest() {
     let path = "benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf";
     let data = fs::read(repository(path)).unwrap();
+    let (mut elsewhere, mut at_rest) = (0, 0);
     for seed in 1..=number("GLYPH_VM_MADE", 9) {
         let varied = made::varied(&FontRef::new(&data).unwrap(), seed);
         let font = FontRef::new(&varied).unwrap();
@@ -452,7 +455,10 @@ fn fixed_programs_are_at_rest() {
             let bytes = lower_program(&font, varies).unwrap();
             Program::new(LIBRARY, &bytes).unwrap()
         });
-        assert!(fixed.axes().is_empty() && !moving.axes().is_empty());
+        assert!(!moving.axes().is_empty());
+        elsewhere += !fixed.axes().is_empty() as usize;
+        at_rest += fixed.axes().is_empty() as usize;
+        assert_numbers(&font, &fixed, &hb::Font::new(&varied, 0).unwrap());
         let inventory = Inventory::new(&font);
         let mut rng = Rng(seed);
         for _ in 0..200 {
@@ -476,6 +482,7 @@ fn fixed_programs_are_at_rest() {
             }
         }
     }
+    assert!(elsewhere > 0 && at_rest > 0, "{elsewhere} and {at_rest}");
 }
 
 /// A plan made where other features apply is an error, not a wrong result.

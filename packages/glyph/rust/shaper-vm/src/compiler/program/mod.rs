@@ -14,6 +14,7 @@ mod steps;
 use super::{refuse, OrRefuse, Result};
 use crate::format::*;
 use crate::program::wire::*;
+use crate::program::{Program, LIBRARY};
 use design::Design;
 use ir::*;
 use read_fonts::types::Tag;
@@ -197,7 +198,25 @@ pub fn compile(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
 }
 
 /// The same for any font, as if Apple's tables were not there.
+///
+/// A few fonts vary at their default already, most of them because they bend an axis there. They are
+/// baked able to move even if that is not asked for, since a program starts at the default.
 pub fn lower(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
+    if !options.variations && font.table_data(Tag::new(b"fvar")).is_some() {
+        let options = super::Options {
+            variations: true,
+            ..options
+        };
+        let moving = lower_as_asked(font, options)?;
+        let program = Program::new(LIBRARY, &moving);
+        if program.is_ok_and(|program| !program.is_at_rest()) {
+            return Ok(moving);
+        }
+    }
+    lower_as_asked(font, options)
+}
+
+fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
     // Boxes are written only where marks are placed by them.
     let options = super::Options {
         extents: true,

@@ -8,7 +8,7 @@ use super::cover::{cover, Cover};
 use super::ir::Ir;
 use super::outline::{least, negated, Form, Outlines, Place, Tents};
 use super::{Out, Pool};
-use crate::compiler::variations::trimmed;
+use crate::compiler::variations::{tent, trimmed};
 use crate::compiler::{refuse, Result};
 use crate::format::*;
 use crate::program::spanned;
@@ -237,7 +237,7 @@ impl Design {
             let tents = axes.filter_map(|(axis, along)| {
                 let along = [along.start_coord(), along.peak_coord(), along.end_coord()]
                     .map(|c| c.to_bits());
-                tent(axis, along, false)
+                tent(axis, along)
             });
             let region = self.regions.add(Region {
                 is_fine: false,
@@ -868,20 +868,6 @@ fn boxes(font: &FontRef, ir: Ir, covers: &BTreeMap<u32, Cover>) -> Result<Vec<Op
         .clone()
         .map(|g| covers.get(&g).map_or_else(|| of(g), around));
     Ok(all.collect())
-}
-
-/// How a region narrows along an axis, `None` for one that does not. A shape that makes no sense
-/// does not either, but in outlines, for `is_fine`, it leaves out the middle. That is written as a
-/// peak there.
-pub fn tent(axis: usize, [start, peak, end]: [i16; 3], is_fine: bool) -> Option<Tent> {
-    let axis = axis as i16;
-    if peak == 0 {
-        None
-    } else if start > peak || peak > end || start < 0 && end > 0 {
-        is_fine.then_some([axis, 0, 0, 0])
-    } else {
-        Some([axis, start, peak, end])
-    }
 }
 
 /// Where a font keeps how one of its metrics varies. The way records are halved shows in a font

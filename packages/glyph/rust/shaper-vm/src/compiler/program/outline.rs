@@ -318,7 +318,7 @@ fn tents(tuple: &TupleVariation<GlyphDelta>, axes: usize) -> Option<Tents> {
             Some((start, end)) => (start.get(axis)?.to_bits(), end.get(axis)?.to_bits()),
             None => (peak.min(0), peak.max(0)),
         };
-        super::design::tent(axis, [start, peak, end], true)
+        crate::compiler::variations::tent(axis, [start, peak, end])
     });
     Some(along.collect())
 }

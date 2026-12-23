@@ -345,7 +345,7 @@ impl Program {
             points,
             boxes,
         } = numbers;
-        Ok(Self {
+        let mut program = Self {
             position: Vec::new(),
             cases: shared.design.cases_at(&[]),
             shared: Arc::new(shared),
@@ -357,7 +357,13 @@ impl Program {
             values,
             points,
             boxes,
-        })
+        };
+        // The default of some fonts is not where nothing varies, and a few have regions that hold
+        // everywhere.
+        if !program.shared.design.is_fixed() {
+            program.set_position(&program.normalize(&[]));
+        }
+        Ok(program)
     }
 
     pub fn facts(&self) -> Facts {

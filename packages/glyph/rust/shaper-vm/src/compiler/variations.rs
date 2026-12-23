@@ -102,12 +102,10 @@ impl<'a> Deltas<'a> {
                     coordinates.end_coord(),
                 ]
                 .map(|c| c.to_bits());
-                // An axis of these shapes does not restrict the region.
-                if peak == 0 || start > peak || peak > end || start < 0 && end > 0 {
-                    continue;
+                if let Some(tent) = tent(axis, [start, peak, end]) {
+                    words[0] += 1;
+                    words.extend(tent.map(|side| side as u16));
                 }
-                words[0] += 1;
-                words.extend([axis as u16, start as u16, peak as u16, end as u16]);
             }
             terms.push((self.regions.add(words)?, delta));
         }
@@ -237,4 +235,17 @@ pub(super) fn trimmed(mut pairs: &[[i16; 2]]) -> &[[i16; 2]] {
         }
     }
     pairs
+}
+
+/// How a region narrows along an axis, by the axis, start, peak and end, `None` for one that does
+/// not. A shape that makes no sense leaves out the middle, which is written as a peak there.
+pub fn tent(axis: usize, [start, peak, end]: [i16; 3]) -> Option<[i16; 4]> {
+    let axis = axis as i16;
+    if peak == 0 {
+        None
+    } else if start > peak || peak > end || start < 0 && end > 0 {
+        Some([axis, 0, 0, 0])
+    } else {
+        Some([axis, start, peak, end])
+    }
 }
