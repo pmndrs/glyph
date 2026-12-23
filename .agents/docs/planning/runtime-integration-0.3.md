@@ -75,17 +75,21 @@ dev-dependency for one test of language tags.
 | TypeGPU, PixiJS 3D                                                                | retained; flat's records need the changes in the record contract |
 | Fonts baked ahead of time                                                         | the baker, step 2                                      |
 | Fonts baked in a worker at run time                                               | the same baker in Wasm, step 2                         |
-| Fonts baked by earlier versions                                                   | nobody: an error that names the migration, step 2      |
+| Fonts baked by earlier versions                                                   | nobody: an error that asks for a new bake              |
 | Variable fonts, Apple tables                                                      | refused by the baker today; the VM shapes both         |
 
 ## Steps
 
 1. **First text.** Done. Inter, Amiri and Noto Sans Devanagari, drawn by Three on WebGPU from the flat engine with the VM.
    Proof: 0 pixels differ from `origin/main`, before and after an edit; the module links neither HarfRust nor read-fonts.
-2. **The baker writes programs.** The shaping view of `PMNDRS_font` holds the program, format `glyph-program`. The
-   shaping fingerprint goes on naming the source tables, so an atlas does not depend on the compiler's version. Old
-   files give an error that names the migration, which replaces the one view. Then all fixtures.
-   Proof: Node suites; the migrated file and a fresh bake shape alike.
+2. **The baker writes programs.** The shaping view of `PMNDRS_font` holds the program, format `glyph-program`, and the
+   provenance names the program's version, which is the only one a runtime reads. The shaping fingerprint goes on naming
+   the source tables, so an atlas does not depend on the compiler's version. An old file is refused with the advice to
+   bake its source again: its tables lack the outlines that boxes for marks are measured from.
+   Left to do: a 0.3 guide and a `rebake-fonts` rule for it in `src/node/migrate.ts`, which knows only 0.1 to 0.2; and the
+   documents of the old format, `extensions/PMNDRS_font/` (whose copy of the schema goes, the package has the real one),
+   `shaping-data-contract.md`, `version-contract.md`.
+   Proof: raster bytes unchanged in every fixture; Node suites.
 3. **Difficult fonts.** A variable font at its default position, a font with Apple tables, Noto Sans CJK, a colour font's
    outlines, a stack of fallback fonts. Proof: drawn, and each line against HarfBuzz 15.2.0.
 4. **Flat answers alone.** The engine's update hands text, styles and constraints to the flat paragraph, and the retained
@@ -95,8 +99,18 @@ dev-dependency for one test of language tags.
 6. **`measure()` and the width modes**, then glyph reads, caret, hit test and ranges; with the flat agent, who builds the
    layout features. React, Vue and bounding boxes wait for `measure()`.
 7. **TypeGPU and PixiJS 3D** read flat's records, as the record contract lists.
-8. **Delete.** HarfRust's vendored copy once the language test has recorded answers; `harfrust-parity`; the old port in the
-   VM crate (`src/vm`, `src/shape.rs`); then the retained engine, part by part as the table above empties.
+8. **Delete**, each part once its last users have something else:
+   - The adapter's lanes (`shaping::Lanes`, `join_graphemes`): when the core takes the starts of graphemes and
+     `ShapeArena` can read `Run`. `Font.bytes`: when registration compares fingerprints.
+   - `vendor/harfrust` (37,890 lines) and `vendor/harfrust-parity`. Users: the shaper's tests of language tags and
+     `resized_window_tests.rs`; `scripts/generate-language-tag-data.mjs`, which reads its tag table; font-baker's
+     `oracle` feature with `generate-shaping-oracle.rs`, for the end-to-end tests of the baker; the VM crate's
+     `tests/{program,splice,differential,aat}.rs` and `bench/`; `scripts/{check,test,test-harfrust-fork}.mts` and CI;
+     the paragraph contracts in `benches/scripts`. Tests that ask it for glyphs can ask HarfBuzz 15.2.0.
+   - The old port in the VM crate (`src/vm`, `src/shape.rs`, about 17,600 lines). Users: the compiler, for Unicode
+     properties, categories, vowel constraints and glyph digests; a test in `program/unicode.rs`; the crate's
+     differential tests. The tables the compiler needs move first.
+   - The retained engine, part by part as the table above empties.
    Proof: the suites, the size of the module, net lines.
 
 ## Rules while both engines are here
