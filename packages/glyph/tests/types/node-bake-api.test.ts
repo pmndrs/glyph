@@ -70,6 +70,7 @@ void bakeFont({
   compression: 'none',
 });
 void bakeProject({ compression: 'deflate' });
+void bakeProject({ compression: 'zstd' });
 // @ts-expect-error `ktx2` names how data is arranged, not a compression.
 void bakeProject({ compression: 'ktx2' });
 // @ts-expect-error Compression is named, not switched.

@@ -64,6 +64,7 @@ describe('independent package-size report', () => {
     expect(summary.map(({ label }) => label)).toEqual([
       'Core JS',
       'Shaper Wasm',
+      'Zstandard decoder Wasm',
       'Three.js adapter JS',
       'React adapter JS',
       'Vue adapter JS',
@@ -124,7 +125,7 @@ describe('independent package-size report', () => {
     const base = current.map((row) => ({ ...row, size: row.size - 1 }));
     const markdown = formatCompactSizeLimitMarkdown(base, current);
     expect(markdown.split('\n')[0]).toBe('| Surface | gzip | Surface | gzip |');
-    expect(markdown.split('\n')).toHaveLength(15);
+    expect(markdown.split('\n')).toHaveLength(16);
     for (const { label } of summarizePackageSizes(report)) {
       expect(markdown.split(label)).toHaveLength(2);
     }

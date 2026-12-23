@@ -62,29 +62,29 @@ const storageSchemas = [
 ];
 
 for (const { name, validator, specimen, encoding, variant } of storageSchemas) {
-  test(`the ${name} schema requires both storage fields and admits only the two written pairs`, () => {
+  test(`the ${name} schema requires both storage fields and admits only the three written pairs`, () => {
     const validate = validator();
     const plain = specimen();
-    const compressed = { ...specimen(), payloadEncoding: encoding, compression: 'deflate' };
-    delete variant(compressed).container;
-    assertValid(validate, plain);
-    assertValid(validate, compressed);
-    for (const written of [plain, compressed]) {
+    const [deflate, zstd] = ['deflate', 'zstd'].map((compression) => {
+      const compressed = { ...specimen(), payloadEncoding: encoding, compression };
+      delete variant(compressed).container;
+      return compressed;
+    });
+    for (const written of [plain, deflate, zstd]) {
+      assertValid(validate, written);
       assertRequiredFields(validate, written, ['payloadEncoding', 'compression']);
       assertInvalid(validate, { ...written, payloadEncoding: 'rle' });
-      assertInvalid(validate, { ...written, compression: 'zstd' });
-    }
-    assertInvalid(validate, { ...plain, compression: 'deflate' });
-    assertInvalid(validate, { ...plain, payloadEncoding: encoding });
-    assertInvalid(validate, { ...compressed, compression: 'none' });
-    assertInvalid(validate, { ...compressed, payloadEncoding: 'ktx2' });
-    for (const [written, edit] of [
-      [plain, (changed) => delete variant(changed).container],
-      [compressed, (changed) => (variant(changed).container = 'ktx2')],
-    ]) {
+      assertInvalid(validate, { ...written, compression: 'brotli' });
       const changed = structuredClone(written);
-      edit(changed);
+      if (written === plain) delete variant(changed).container;
+      else variant(changed).container = 'ktx2';
       assertInvalid(validate, changed);
+    }
+    assertInvalid(validate, { ...plain, payloadEncoding: encoding });
+    for (const compressed of [deflate, zstd]) {
+      assertInvalid(validate, { ...plain, compression: compressed.compression });
+      assertInvalid(validate, { ...compressed, compression: 'none' });
+      assertInvalid(validate, { ...compressed, payloadEncoding: 'ktx2' });
     }
   });
 }

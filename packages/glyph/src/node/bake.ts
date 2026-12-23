@@ -49,7 +49,7 @@ import { fontBakeDescriptor } from '../internal/core-bake-policy.js';
 import { bakeFontPipeline } from '../internal/font-bake-pipeline.js';
 import { prepareBakeSource } from '../internal/bake-source.js';
 import { NodeBakeError } from '../internal/node-bake-error.js';
-import { compressRasterPlans, normalizeCompression, payloadsInflate, type Compression } from './raster-deflate.js';
+import { compressRasterPlans, normalizeCompression, payloadsDecompress, type Compression } from './raster-compress.js';
 import { assertDistinctInputOutputs, publishFilesWithRollback } from '../internal/node-file-publication.js';
 import { resolveRasterBakePlan, type ResolvedRasterBakePlan } from '../internal/raster-bake-plan.js';
 import { cacheSuccessfulPromise } from '../internal/successful-promise-cache.js';
@@ -76,7 +76,8 @@ export interface NodeBakeOptions<Rasters extends readonly object[] = readonly []
   readonly rasters?: Rasters;
   /**
    * Lossless compression of the built-in rasters. `'deflate'`, the default, writes a smaller file that loads as the
-   * same data; `'none'` writes them uncompressed. A third-party raster is unchanged.
+   * same data. `'zstd'` writes a smaller one still: loading it fetches a small decoder, and baking it needs Node 22.15.
+   * `'none'` writes them uncompressed. A third-party raster is unchanged.
    */
   readonly compression?: Compression;
   readonly signal?: AbortSignal;
@@ -612,6 +613,9 @@ export async function fontIsUpToDate(request: {
       return { fresh: false, reason: `${raster.kind} is not stored with compression "${raster.storage.compression}"` };
     }
   }
-  if (!artifacts.every(payloadsInflate)) return { fresh: false, reason: 'a compressed raster cannot be decompressed' };
+  for (const artifact of artifacts) {
+    if (!(await payloadsDecompress(artifact)))
+      return { fresh: false, reason: 'a compressed raster cannot be decompressed' };
+  }
   return { fresh: true, reason: 'every requested raster is already baked from this exact source' };
 }

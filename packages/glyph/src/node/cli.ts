@@ -23,7 +23,7 @@ import {
   type ProjectBakeOptions,
 } from './bake.js';
 import { formatMigrationReport, migrateProject } from './migrate.js';
-import { compressionNamed, equalInflatedArtifacts, plannedStorage, type Compression } from './raster-deflate.js';
+import { compressionNamed, equalDecompressedArtifacts, plannedStorage, type Compression } from './raster-compress.js';
 
 export interface CliIo {
   readonly stdout: { write(value: string): unknown };
@@ -408,7 +408,7 @@ function parseBakeArguments(argv: readonly string[]): ParsedBakeArguments {
     } else if (argument === '--compression') {
       const name = cursor.optionalValue();
       if (compression !== undefined || (compression = compressionNamed(name)) === undefined) {
-        throw new TypeError('--compression takes "deflate" (the default) or "none" (uncompressed), once');
+        throw new TypeError('--compression takes "deflate" (the default), "zstd" or "none" (uncompressed), once');
       }
     } else {
       throw new TypeError(`Unknown argument: ${argument}`);
@@ -568,8 +568,11 @@ async function bakeDirect(
         const published = publishedFile(file);
         await assertCheckedFile(published, 'STALE_OUTPUT', 'no font exists at the requested output');
         const [expected, actual] = await Promise.all([readFile(published), readFile(file)]);
-        // Deflate output may differ between Node builds, so compressed payloads are compared by what they inflate to.
-        if (!expected.equals(actual) && !(compression === 'deflate' && equalInflatedArtifacts(expected, actual))) {
+        // Compressors differ between Node builds, so compressed payloads are compared by what they decompress to.
+        if (
+          !expected.equals(actual) &&
+          !(compression !== 'none' && (await equalDecompressedArtifacts(expected, actual)))
+        ) {
           throw new NodeBakeError(
             'STALE_OUTPUT',
             'baked font is not byte-identical to the requested output',
@@ -1037,8 +1040,9 @@ Packaging options:
   --force                Always bake, skipping the up-to-date check
 
 Compression (direct and discovery):
-  --compression=<deflate|none>
+  --compression=<deflate|zstd|none>
                         Lossless compression of the built-in rasters (default: deflate)
+                        zstd is smaller; loading it fetches a small decoder, and baking it needs Node 22.15
                         none writes uncompressed KTX2 data
                         Example: --compression=none or --compression none
                         Glyph versions before 0.2 cannot read a compressed font
