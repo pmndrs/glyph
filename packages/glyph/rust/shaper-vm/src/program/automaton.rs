@@ -10,7 +10,7 @@ use super::passes::Gate;
 use super::record::*;
 use super::script::{CATEGORY_SHIFT, POSITION_SHIFT};
 use super::wire::*;
-use alloc::vec::Vec;
+use alloc::{vec, vec::Vec};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Edge {
