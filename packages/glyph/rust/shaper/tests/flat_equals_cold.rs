@@ -170,6 +170,11 @@ const BIDI: &[&str] = &[
     "\u{200c}",
     "\u{202b}",
     "\u{202e}abc\u{202c}",
+    // Signs that go before a letter and are one grapheme with it, at a level of their own.
+    "\u{600}",
+    "\u{6dd}\u{627}",
+    "\u{600}7",
+    "\u{301}",
 ];
 
 const ARABIC: &[&str] = &[

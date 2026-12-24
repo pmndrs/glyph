@@ -100,8 +100,7 @@ dev-dependency for one test of language tags.
    layout features. React, Vue and bounding boxes wait for `measure()`.
 7. **TypeGPU and PixiJS 3D** read flat's records, as the record contract lists.
 8. **Delete**, each part once its last users have something else:
-   - The adapter's lanes (`shaping::Lanes`, `join_graphemes`): when the core takes the starts of graphemes and
-     `ShapeArena` can read `Run`.
+   - The adapter's lanes (`shaping::Lanes`): when `ShapeArena` can read `Run`.
    - `vendor/harfrust` (37,890 lines) and `vendor/harfrust-parity`. Users: the shaper's tests of language tags and
      `resized_window_tests.rs`; `scripts/generate-language-tag-data.mjs`, which reads its tag table; font-baker's
      `oracle` feature with `generate-shaping-oracle.rs`, for the end-to-end tests of the baker; the VM crate's

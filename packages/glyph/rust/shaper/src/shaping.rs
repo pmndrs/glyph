@@ -197,6 +197,10 @@ impl Core {
     ) -> Result<(), u32> {
         let start = window.first_cluster;
         let end = start + window.units.len() as u32;
+        debug_assert!(
+            window.graphemes.binary_search(&start).is_ok(),
+            "a window starts inside a grapheme"
+        );
         self.features.clear();
         self.ranges.clear();
         for feature in plan.features {

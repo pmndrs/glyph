@@ -365,8 +365,7 @@ impl Islands {
     }
 
     /// Runs the pen through an island's glyphs. Tells `each` cluster, how many glyphs are its own
-    /// and the pen before and after it, from the island's start. HarfRust can start a cluster
-    /// inside a grapheme; its glyphs are the grapheme's.
+    /// and the pen before and after it, from the island's start.
     pub fn walk(
         &mut self,
         lanes: Lanes<'_>,

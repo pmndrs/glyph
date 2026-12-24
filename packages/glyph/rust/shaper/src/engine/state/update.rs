@@ -280,9 +280,7 @@ fn prepare_root_update(
         planner.plan.prepare_reuse().map_err(plan_error)?;
         return Ok(false);
     }
-    if reorder_only(planner, pass)
-        && try_prepare_reorder_only(planner, target, pass, *next_glyph_id)?
-    {
+    if reorder_only(planner, pass) && try_prepare_reorder_only(planner, target, pass)? {
         return Ok(false);
     }
     let positioned_changed = prepare_update_placement(planner, pass)?;
@@ -323,7 +321,6 @@ fn try_prepare_reorder_only(
     planner: &mut PlannerState,
     target: &mut GatherTarget<'_>,
     pass: UpdatePass<'_>,
-    next_glyph_id: u32,
 ) -> Result<bool, EngineError> {
     let mut stable_ids = core::mem::take(&mut planner.reorder_stable_ids);
     stable_ids.clear();
@@ -345,9 +342,6 @@ fn try_prepare_reorder_only(
         return Ok(false);
     }
     reuse_placement(planner, pass)?;
-    planner.pending_next_glyph_id = next_glyph_id;
-    planner.pending_next_content_revision = pass.next_content_revision;
-    planner.pending_compositing_independent = pass.request.compositing_independent;
     *target.cache = None;
     *target.prepared_cache = None;
     Ok(true)

@@ -1114,7 +1114,6 @@ impl FlatParagraph {
         shift(&mut shape.clusters[glyph_end..], text_shift);
 
         // Rebuild every cluster the text window or the shaped window covers.
-        // A shaped window can start inside a grapheme, whose earlier glyphs it leaves alone.
         let start = first.min(
             self.bounds
                 .partition_point(|bound| *bound <= new_text.start)

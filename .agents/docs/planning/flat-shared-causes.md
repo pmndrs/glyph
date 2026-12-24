@@ -52,8 +52,7 @@ Level 1 gave the same glyphs as level 0 in the 14 texts tried. Clusters that reo
 
 ## A and B: one conversion (built)
 
-The core shapes every text at cluster level 1. `Lanes::join_graphemes` then turns its clusters into graphemes, once, before
-any reader sees a glyph. A published glyph keeps the start of its grapheme as text position, and every glyph of a grapheme has
+The core takes the starts of the graphemes and makes each one a cluster, before any reader sees a glyph. A published glyph keeps the start of its grapheme as text position, and every glyph of a grapheme has
 the flags of the glyphs at its start. A grapheme that starts inside a cluster has all flags, so no line ends there and no text
 is joined there. The readers that fold flags (`cluster_state/build.rs`, `inline_leaf.rs`, `flat.rs` and its search for a safe
 cut) needed no change, and it holds for the VM's core too, because it stands after either.

@@ -704,6 +704,9 @@ impl<'a> RunClusters<'a> {
 /// clusters outside the edit that stand alone (`RunClusters::stands_alone`): then only a pair
 /// adjustment of the two glyphs beside the boundary reaches across it, the two glyphs alone
 /// decide it, and both are the same glyphs in the old text and the new.
+///
+/// A window starts where a grapheme does, in the new text too: a run starts at one, and what
+/// starts a grapheme before the edit is decided by the text up to there.
 /// `widen` skips that many boundaries on each side, for an end a fresh shape refused.
 #[inline(never)]
 pub(super) fn build_edit_shape_window(
