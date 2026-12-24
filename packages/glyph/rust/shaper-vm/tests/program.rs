@@ -1065,6 +1065,44 @@ MrooNbatNarbPermHmngPalmPaucPhlpSiddTirhWaraAhomHluwHatrMultHungSgnwAdlmBhksMarc
 GonmNshuSoyoZanbDogrGongRohgMakaMedfSogoSogdElymNandHmnpWchoChrsDiakKitsYeziCpmnOugrTnsaToto\
 VithZmthKawiNagmGaraGukhKraiOnaoSunuTodrTutgBerfSidtTayoTolsJurcPcunSeal";
 
+/// A program for a font's own scripts knows all the font maps: characters of no script, and marks
+/// whether or not the font has any.
+#[test]
+fn own_programs_know_what_the_font_maps() {
+    let (fonts, _) = listed_fonts();
+    let mut texts = 0;
+    for path in &fonts {
+        let data = fs::read(path).unwrap();
+        let font = FontRef::from_index(&data, 0).unwrap();
+        let Ok(program) = load_with(&font, false) else {
+            continue;
+        };
+        let reference = oracle::Font::new(&data, 0).unwrap();
+        // Unassigned, for private use, and no characters.
+        let of_none = |c: &char| matches!(*c as u32, 0xE000..=0xF8FF | 0xFFF0..=0xFFFF | 0xF0000..);
+        let mapped = read_fonts_charmap(&font);
+        let some = mapped.iter().copied().filter(of_none).take(20);
+        for text in some
+            .map(|c| format!("a{c}"))
+            .chain(["a\u{34F}", "\u{34F} "].map(String::from))
+        {
+            for direction in 0..4 {
+                for script in [b"Latn", b"Zyyy"] {
+                    let r = Request::new(&text, direction, script);
+                    let plan = program_plan(&program, &r).unwrap();
+                    let mut run = program::Run::default();
+                    program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+                    let actual = program_shaped(&run);
+                    let expected = harfbuzz(&reference, &r, &actual);
+                    assert_eq!(shortfall(&expected, &actual), None, "{r:?} {path:?}");
+                    texts += 1;
+                }
+            }
+        }
+    }
+    println!("{texts} texts");
+}
+
 /// Text beside words of a script the font lacks counts as that script, and runs its way.
 #[test]
 fn scripts_a_font_lacks_run_their_way() {

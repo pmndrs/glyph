@@ -78,10 +78,8 @@ fn around(
     let (on, at) = (run.glyphs[base], run.positions[base]);
     let marks = run.glyphs[base + 1..end].iter();
     let marks = marks.zip(&mut run.positions[base + 1..end]);
-    // Without any boxes marks stay at the pen. Those a font says some glyphs lack are left where
-    // the glyph puts them.
-    let unknown = program.numbers.boxes.is_empty().then_some([0; 4]);
-    let Some([_, top, _, height]) = program.extents(on.glyph()).or(unknown) else {
+    // Without a box to place them by they are left where the glyph puts them.
+    let Some([_, top, _, height]) = program.extents(on.glyph()) else {
         for (_, position) in marks.filter(|(g, _)| g.props & NONSPACING != 0) {
             position.flatten(plan.keeps_places && !run.backward);
         }

@@ -1032,7 +1032,8 @@ fn boxed_glyphs(
     is_any.then(|| metrics::Boxed {
         glyphs: of(&|_| true),
         marks: of(&|c| unicode.props(c) & CHARACTER_MARK != 0),
-        has_marks: runs.is_empty() || mapped.iter().any(|m| is_mark(m.0)),
+        // Substitutions can make one of the glyph for missing characters too.
+        has_marks: runs.is_empty() || of(&is_mark) != Set::of([0]),
         is_whole: false,
     })
 }

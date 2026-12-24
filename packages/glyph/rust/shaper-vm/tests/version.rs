@@ -16,10 +16,11 @@ const FONTS: [&str; 7] = [
 
 /// Each version with the hash of the programs of `FONTS`. Only add to it: changing a line lets font
 /// files with other programs pass for current ones.
-const WRITTEN: [(u32, u64); 3] = [
+const WRITTEN: [(u32, u64); 4] = [
     (29, 9001509413925109248),
     (30, 8861191359172848106),
     (31, 17982865057540321129),
+    (32, 15770516588645337774),
 ];
 
 /// FNV-1a.
