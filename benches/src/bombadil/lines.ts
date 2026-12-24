@@ -45,7 +45,6 @@ export type Avoids = (
   name:
     | 'rtl-space-break'
     | 'marked-space-hangs'
-    | 'last-line-too-wide'
     | 'ellipsis-ignores-indent'
     | 'empty-line-left-out'
     | 'flow-without-width'
@@ -278,11 +277,6 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
     // Closer letters and words move the last edge, once more for each letter without a glyph of its own.
     const closer = (closerBy(model) + narrowerBy(model)) * (1 + line.end - line.start - seen.length);
     if (outside <= ROUNDING + closer) continue;
-    // Known fault `last-line-too-wide`: the last line of a paragraph is filled as if its spaces could shrink.
-    const next = lines.lines[line.index + 1];
-    const last = next === undefined || HARD_BREAK.test(text.slice(line.start, next.start));
-    const shrinks = model.layout.align === 'justify' && (model.layout.justify?.minWordSpaceRatio ?? 1) < 1;
-    if (last && shrinks && avoids('last-line-too-wide')) continue;
     // Known fault `marked-space-hangs`: a space with a mark on it, which draws, hangs like one without.
     // The line cannot end before what hangs either.
     if (/\s\p{M}/u.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs')) continue;

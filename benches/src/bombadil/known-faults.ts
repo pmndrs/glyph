@@ -50,11 +50,6 @@ export const KNOWN_FAULTS = {
     test: 'word-over-box',
     avoids: 'a word wider than every place beside a box ran over the box, and did not go below it',
   },
-  'last-line-too-wide': {
-    renderers: EVERY,
-    test: 'last-line-too-wide',
-    avoids: 'the last line of a justified paragraph left its column, because its spaces were not made narrower',
-  },
   'exact-gap': {
     renderers: EVERY,
     test: 'exact-gap',
