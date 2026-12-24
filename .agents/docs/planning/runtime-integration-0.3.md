@@ -405,6 +405,38 @@ retained engine's own path took 26,320. Largest by raw bytes: preparing a paragr
 resetting a root 7,900, reading and checking the wire about 6,900, and 5,500 of a sort that `validate_root_mutations` uses
 to put styles in order. The sort is the one part that may still shrink, once the retained engine no longer shares it.
 
+### Several texts in a root: the design
+
+Not built. What the retained engine does today, measured with Bitmap in Three: 200 labels, and 1,000, are **one draw** over 9
+buffers; 200 labels that each mix two fonts are 2 draws over 18. One publisher per text would make that hundreds of draws and
+thousands of buffers, so the texts of a root share their buffers.
+
+1. **Buffers belong to the root.** A text keeps its lanes and its own rows from 0, as now. The root gives it a block of rows
+   and a block of placement slots, and the publisher writes its dirty rows at `block + row`. Ids are counted by the root, one
+   buffer per column of a table, and a block keeps its place while its text fits, so no other text is touched by an edit.
+2. **Placement: one buffer per root.** A record names `slot base + slot`. The base is part of `FlatOwner`, whose change already
+   rewrites a text's records. Slot blocks get double room, so that is rare.
+3. **A table per font resource, not only per program.** Rows that another table draws are zero, as they are between programs
+   today. Then one draw can run over all texts whatever fonts lie between. The price is memory and empty instances: each
+   further font repeats the rows. If a long text in two fonts shows it, tables get rows of their own.
+4. **One draw covers several texts** when layer, table, material and clip are the same, and the transform too if the program
+   draws transforms apart (PixiJS 3D's codecs; records for Three and TypeGPU name their transform). Only a stretch of
+   another material between them ends it.
+5. **Order across texts is not promised, as today:** the host always sends `compositingIndependent`, and the scene adapter puts
+   texts that must be ordered into different roots. Draws go under-decorations, glyphs, over-decorations. The order the host
+   states decides only which block a text gets when the root is laid out anew. Inside a text, glyphs of one font are drawn
+   together, also as today.
+6. **Room.** A block that is too small moves to the end and its old rows are written as zeros. When the rows exceed twice the
+   live records plus 1,024, all blocks are laid out again: the rule a text already follows for its own rows.
+7. **Counts of 32 bits.** `PrimitiveRecord.record_count` becomes `u32`; the parts of draws beyond 32,768 rows go with it.
+8. **Errors.** A text that fails draws nothing and is named; the others take their change. The host restates the one that is
+   named and asks again.
+9. **The wire** stays: records of one text follow each other, sorted by text. The reader takes one stretch per text.
+
+To measure: 1, 200 and 1,000 labels in one font and in two; first layout, one text, all texts, one removed; native and Wasm;
+draws, buffers, bytes sent, buffer memory; the size by removal. Each publication is compared with a fresh root's, per text.
+Limits: draws as today, one changed text no slower than today, 3,000–5,000 B.
+
 ### What goes away when flat takes text and styles itself
 
 By reading the list of functions: little, because the core was built without today's update path.
