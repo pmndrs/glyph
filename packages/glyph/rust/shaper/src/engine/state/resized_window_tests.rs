@@ -636,4 +636,10 @@ fn an_update_for_the_flat_engine_only_takes_its_inputs() {
         }
     );
     assert_eq!(engine.root_text(4).unwrap(), text);
+    let refused = Some(EngineError::Unsupported("glyph and caret queries"));
+    let (codec, set) = (request.codec_handle, request.capability_set);
+    let copied = engine.copy_decorations(4, codec, set, 4);
+    assert_eq!(copied.err(), refused, "its lines are not here");
+    let copied = engine.copy_glyphs(4, 4, codec, set, &[1]);
+    assert_eq!(copied.err(), refused, "its glyphs are not here");
 }

@@ -258,11 +258,6 @@ fn prepare_root_update(
     if let Some(shaper) = shaper.as_deref() {
         planner.settle_owed_positioning(shaper)?;
     }
-    if reorder_only(planner, pass)
-        && try_prepare_reorder_only(planner, target, pass, *next_glyph_id)?
-    {
-        return Ok(false);
-    }
     planner.prepare_semantic_work_order()?;
     for order_index in 0..planner.order_sort_scratch.len() {
         let paragraph_id = planner.order_sort_scratch[order_index].1;
@@ -283,6 +278,11 @@ fn prepare_root_update(
         planner.semantic_input_spans.clear();
         reuse_placement(planner, pass)?;
         planner.plan.prepare_reuse().map_err(plan_error)?;
+        return Ok(false);
+    }
+    if reorder_only(planner, pass)
+        && try_prepare_reorder_only(planner, target, pass, *next_glyph_id)?
+    {
         return Ok(false);
     }
     let positioned_changed = prepare_update_placement(planner, pass)?;
@@ -307,8 +307,7 @@ fn prepare_root_update(
 /// Whether the update only reorders unchanged paragraphs of a published root.
 #[inline(always)]
 fn reorder_only(planner: &PlannerState, pass: UpdatePass<'_>) -> bool {
-    !planner.inputs_only
-        && !pass.checkpoint
+    !pass.checkpoint
         && !pass.preparation_changed
         && planner.lifecycle_changed
         && !pass.request.publish_bindings
