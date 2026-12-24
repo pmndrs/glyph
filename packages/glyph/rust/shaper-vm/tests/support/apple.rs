@@ -40,6 +40,9 @@ pub struct Maker<'a> {
     /// The glyphs of the texts, ascending.
     pub glyphs: &'a [u16],
     pub count: u16,
+    /// Lists glyphs without a class with the one they have anyway. HarfBuzz goes by what is listed
+    /// to leave out machines, though such glyphs can start them.
+    pub lists_all: bool,
     /// Whether some subtable made so far puts glyphs in.
     pub inserts: bool,
 }
@@ -48,7 +51,25 @@ pub type Tables = Vec<([u8; 4], Vec<u8>)>;
 
 const END: u16 = 0xFFFF;
 
+fn class_of(classes: &[(u16, u32)], glyph: u16) -> u16 {
+    let class = classes.iter().find(|class| class.0 == glyph);
+    class.map_or(1, |class| class.1 as u16)
+}
+
 impl Maker<'_> {
+    /// The first and the last glyph that state tables of the older kind have a class for.
+    fn listed(&self) -> (u16, u16) {
+        let (first, last) = (self.glyphs[0], *self.glyphs.last().unwrap());
+        if self.lists_all {
+            // As much more as leaves the padding of what follows as it is.
+            return (
+                0,
+                self.count - 1 + (last - first + 1).wrapping_sub(self.count) % 4,
+            );
+        }
+        (first, last)
+    }
+
     fn glyph(&mut self) -> u16 {
         *self.rng.pick(self.glyphs)
     }
@@ -185,16 +206,36 @@ impl Maker<'_> {
         words: &[u32],
     ) -> Bytes {
         let (classes, states, of, cells, count) = self.machine();
-        let class_table = self.lookup(&of, false);
+        let mut class_table = self.lookup(&of, false);
+        if self.lists_all {
+            // Arrays have a class for glyphs between, too: that of the end of the text. HarfBuzz
+            // has no classes at all from the last format.
+            let format = if of.is_empty() { 6 } else { class_table.0[1] };
+            class_table = Bytes::default();
+            let class = |g: u16| match of.binary_search_by_key(&g, |class| class.0) {
+                _ if format == 10 => 1,
+                Ok(at) => of[at].1 as u16,
+                Err(at) => (format != 0 && (format != 8 || at % of.len() == 0)) as u16,
+            };
+            let classes = (0..self.count).map(class);
+            let all = [8, 0, self.count].into_iter().chain(classes);
+            all.for_each(|word| class_table.u16(word));
+        }
         let mut array = Bytes::default();
-        cells.iter().for_each(|cell| array.u16(*cell));
+        // The end of the text does nothing in the first state: a machine nothing starts may run
+        // or not.
+        array.u16(count as u16);
+        cells[1..].iter().for_each(|cell| array.u16(*cell));
         let mut entries = Bytes::default();
+        let mut size = 0;
         for _ in 0..count {
             let state = self.rng.below(states as usize) as u16;
-            entry(self, state)
-                .iter()
-                .for_each(|word| entries.u16(*word));
+            let words = entry(self, state);
+            size = words.len();
+            words.iter().for_each(|word| entries.u16(*word));
         }
+        let nothing = [0, 0, END, END];
+        nothing[..size].iter().for_each(|word| entries.u16(*word));
         let mut out = Bytes::default();
         out.u32(classes);
         (0..3 + parts.len()).for_each(|_| out.u32(0));
@@ -327,7 +368,7 @@ impl Maker<'_> {
         entry: &mut dyn FnMut(&mut Self, &[u32]) -> Vec<u16>,
     ) -> Bytes {
         let (classes, states, of, cells, count) = self.machine();
-        let (first, last) = (self.glyphs[0], *self.glyphs.last().unwrap());
+        let (first, last) = self.listed();
         let mut place = 8 + 2 * parts.len() as u32;
         // Lists come first, since the flags have no room for places far on.
         let places = parts.iter().map(|part| {
@@ -340,7 +381,8 @@ impl Maker<'_> {
         let array_at = class_at + 4 + (last - first + 1) as u32;
         let entries_at = (array_at + classes * states).next_multiple_of(2);
         // It can start in a state that is not the first.
-        let start = array_at + self.rng.below(2) as u32 * classes;
+        let first_state = self.rng.below(2) as u32 * classes;
+        let start = array_at + first_state;
         let mut out = Bytes::default();
         let head = [classes, class_at, start, entries_at];
         head.iter().chain(&places).for_each(|v| out.u16(*v as u16));
@@ -351,10 +393,11 @@ impl Maker<'_> {
         out.u16(first);
         out.u16(last - first + 1);
         for glyph in first..=last {
-            let class = of.iter().find(|v| v.0 == glyph);
-            out.u8(class.map_or(1, |v| v.1 as u8));
+            out.u8(class_of(&of, glyph) as u8);
         }
-        cells.iter().for_each(|cell| out.u8(*cell as u8));
+        let mut cells: Vec<u8> = cells.iter().map(|cell| *cell as u8).collect();
+        cells[first_state as usize] = count as u8;
+        out.0.extend(&cells);
         out.0.resize(entries_at as usize, 0);
         for _ in 0..count {
             let state = self.rng.below(states as usize) as u32;
@@ -363,6 +406,7 @@ impl Maker<'_> {
             assert_eq!(words.len() as u32 * 2 + 2, size);
             words.iter().for_each(|word| out.u16(*word));
         }
+        out.u16(start as u16);
         // Cells may lead past the last state when it starts in the second.
         (0..classes * 4).for_each(|_| out.u16(0));
         out
@@ -781,21 +825,22 @@ impl Maker<'_> {
                 }
             }
             1 => {
+                let (first, last) = self.listed();
                 let (classes, states, of, cells, count) = self.machine();
                 let class_at = 10;
-                let array_at = class_at + 4 + span as u32;
+                let array_at = class_at + 4 + (last - first + 1) as u32;
                 let entries_at = (array_at + classes * states).next_multiple_of(2);
-                let values_at = entries_at + count as u32 * 4;
+                let values_at = entries_at + (count as u32 + 1) * 4;
                 for word in [classes, class_at, array_at, entries_at, values_at] {
                     out.u16(word as u16);
                 }
                 out.u16(first);
-                out.u16(span);
+                out.u16(last - first + 1);
                 for glyph in first..=last {
-                    let class = of.iter().find(|v| v.0 == glyph);
-                    out.u8(class.map_or(1, |v| v.1 as u8));
+                    out.u8(class_of(&of, glyph) as u8);
                 }
-                cells.iter().for_each(|cell| out.u8(*cell as u8));
+                out.u8(count as u8);
+                cells[1..].iter().for_each(|cell| out.u8(*cell as u8));
                 out.0.resize(entries_at as usize, 0);
                 let values = 12;
                 for _ in 0..count {
@@ -807,13 +852,16 @@ impl Maker<'_> {
                     }
                     out.u16(flags);
                 }
-                for _ in 0..values {
+                let _ = [array_at as u16, 0].map(|word| out.u16(word));
+                for i in 0..values {
                     let value = if crosses && self.rng.chance(20) {
                         -0x8000
                     } else {
                         self.distance() & !1
                     };
-                    out.i16(value | self.rng.chance(40) as i16);
+                    // The last one ends its list, so that none goes on in the next subtable.
+                    let ends = self.rng.chance(40) || i == values - 1;
+                    out.i16(value | ends as i16);
                 }
             }
             2 => {

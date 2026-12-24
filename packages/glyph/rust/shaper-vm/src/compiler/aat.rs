@@ -19,6 +19,7 @@ use read_fonts::types::{BigEndian, FixedSize, GlyphId, Tag};
 use read_fonts::{FontData, FontRead, FontReadWithArgs, FontRef, TableProvider};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
+use std::ops::RangeInclusive;
 
 mod mort;
 mod remembered;
@@ -123,8 +124,7 @@ pub struct Machine {
     /// Columns of the glyphs that have one, and the column of the rest.
     pub class_of: Map,
     pub outside: u16,
-    /// By column: whether the machine is worth running for a glyph in it. Glyphs without a column
-    /// never are.
+    /// By column: whether the machine is worth running for a glyph in it.
     pub starts: Vec<bool>,
     /// Edges by state, then column.
     pub table: Vec<Vec<usize>>,
@@ -146,9 +146,7 @@ impl Machine {
         self.class_of.get(&glyph).copied().unwrap_or(self.outside) as usize
     }
     pub fn starts_at(&self, glyph: u16) -> bool {
-        self.class_of
-            .get(&glyph)
-            .is_some_and(|class| self.starts[*class as usize])
+        self.starts[self.column(glyph)]
     }
     pub fn edge(&self, state: usize, column: usize) -> &Edge {
         &self.edges[self.table[state][column]]
@@ -211,6 +209,9 @@ pub struct Placement {
 // How entries of any extended state table say that they mark a place and that they stay.
 const MARKS: u16 = 0x8000;
 const STAYS: u16 = 0x4000;
+/// Those two, and the end of a marked range or that places are forgotten: what is left of an entry
+/// once the machine is back in its first state.
+const REMEMBERS: u16 = 0xE000;
 
 /// What one kind of subtable makes of its entries.
 trait Lower<T> {
@@ -226,9 +227,6 @@ trait States<T> {
     /// How many classes there are.
     fn count(&self) -> usize;
     fn classes(&self, glyphs: u32) -> Map;
-    /// Glyphs listed with a class that is wanted.
-    fn listed(&self, glyphs: u32, is_wanted: &dyn Fn(u16) -> bool) -> BTreeSet<u16>;
-    fn all_listed(&self, glyphs: u32) -> BTreeSet<u16>;
     /// States are numbered from the one it starts in.
     fn entry(&self, state: u16, class: u16) -> Option<StateEntry<T>>;
 }
@@ -242,110 +240,36 @@ impl<T: FixedSize + bytemuck::AnyBitPattern> States<T> for ExtendedStateTable<'_
     fn classes(&self, glyphs: u32) -> Map {
         values(&self.class_table, glyphs)
     }
-    fn listed(&self, glyphs: u32, is_wanted: &dyn Fn(u16) -> bool) -> BTreeSet<u16> {
-        listed::<u16>(&self.class_table.lookup, glyphs, is_wanted)
-    }
-    fn all_listed(&self, glyphs: u32) -> BTreeSet<u16> {
-        all_listed::<u16>(&self.class_table.lookup, glyphs)
-    }
     fn entry(&self, state: u16, class: u16) -> Option<StateEntry<T>> {
         ExtendedStateTable::entry(self, state, class).ok()
     }
 }
 
-/// The reference looks at what the classes of larger tables do no closer.
-const MOST_SORTED: usize = 512;
-
 /// Glyphs a lookup lists, as the reference collects them: by going through the segments, which in
 /// a malformed table need not be what a search would find.
-fn listed<T: LookupValue>(
-    lookup: &Lookup,
-    glyphs: u32,
-    mut is_wanted: impl FnMut(T) -> bool,
-) -> BTreeSet<u16> {
-    let mut set = BTreeSet::new();
-    match lookup {
-        Lookup::Format0(l) => {
-            for (i, value) in l.values::<T>().unwrap_or(&[]).iter().enumerate() {
-                if i < glyphs.min(0x10000) as usize && is_wanted(value.get()) {
-                    set.insert(i as u16);
-                }
-            }
-        }
+fn all_listed<T: LookupValue>(lookup: &Lookup, glyphs: u32) -> BTreeSet<u16> {
+    let range =
+        |first: u16, count: usize| first..=(first as usize + count.max(1) - 1).min(0xFFFF) as u16;
+    let ranges: Vec<_> = match lookup {
+        Lookup::Format0(_) => vec![range(0, glyphs as usize)],
         Lookup::Format2(l) => {
-            for segment in l.segments::<T>().unwrap_or(&[]) {
-                let (first, value) = (segment.first_glyph.get(), segment.value);
-                if first != DELETED && is_wanted(value.get()) {
-                    set.extend(first..=segment.last_glyph.get());
-                }
-            }
+            let all = l.segments::<T>().unwrap_or(&[]).iter();
+            all.map(|s| s.first_glyph.get()..=s.last_glyph.get())
+                .collect()
         }
         Lookup::Format4(l) => {
-            for (at, segment) in l.segments().iter().enumerate() {
-                let first = segment.first_glyph();
-                if first == DELETED {
-                    continue;
-                }
-                for (i, value) in l.segment_values::<T>(at).unwrap_or(&[]).iter().enumerate() {
-                    if is_wanted(value.get()) {
-                        set.extend(u16::try_from(first as usize + i));
-                    }
-                }
-            }
+            let all = l.segments().iter();
+            all.map(|s| s.first_glyph()..=s.last_glyph()).collect()
         }
         Lookup::Format6(l) => {
-            for entry in l.entries::<T>().unwrap_or(&[]) {
-                let (glyph, value) = (entry.glyph.get(), entry.value);
-                if is_wanted(value.get()) && glyph != DELETED {
-                    set.insert(glyph);
-                }
-            }
+            let all = l.entries::<T>().unwrap_or(&[]).iter();
+            all.map(|entry| range(entry.glyph.get(), 1)).collect()
         }
-        Lookup::Format8(l) => {
-            let first = l.first_glyph();
-            for (i, value) in l.value_array().iter().enumerate() {
-                if first != DELETED && is_wanted(T::from_u16(value.get())) {
-                    set.extend(u16::try_from(first as usize + i));
-                }
-            }
-        }
-        Lookup::Format10(l) => {
-            let first = l.first_glyph();
-            for i in 0..l.glyph_count() {
-                // The reference wraps the index too.
-                let value = l.value::<T>(first.wrapping_add(i));
-                if first != DELETED && value.is_ok_and(&mut is_wanted) {
-                    set.extend(first.checked_add(i));
-                }
-            }
-        }
-    }
-    set
-}
-
-/// The same without a filter, for which the reference takes shorter ways.
-fn all_listed<T: LookupValue>(lookup: &Lookup, glyphs: u32) -> BTreeSet<u16> {
-    let range = |first: u16, count: usize| -> BTreeSet<u16> {
-        let last = first as usize + count.max(1) - 1;
-        (first..=last.min(0xFFFF) as u16).collect()
+        Lookup::Format8(l) => vec![range(l.first_glyph(), l.value_array().len())],
+        Lookup::Format10(l) => vec![range(l.first_glyph(), l.glyph_count() as usize)],
     };
-    match lookup {
-        Lookup::Format0(_) => range(0, glyphs as usize),
-        Lookup::Format4(l) => l
-            .segments()
-            .iter()
-            .filter(|s| s.first_glyph() != DELETED)
-            .flat_map(|s| s.first_glyph()..=s.last_glyph())
-            .collect(),
-        Lookup::Format8(l) if l.first_glyph() != DELETED => {
-            range(l.first_glyph(), l.value_array().len())
-        }
-        Lookup::Format10(l) if l.first_glyph() != DELETED => {
-            range(l.first_glyph(), l.glyph_count() as usize)
-        }
-        Lookup::Format8(_) | Lookup::Format10(_) => BTreeSet::new(),
-        _ => listed::<T>(lookup, glyphs, |_| true),
-    }
+    let is_known = |range: &RangeInclusive<u16>| *range.start() != DELETED;
+    ranges.into_iter().filter(is_known).flatten().collect()
 }
 
 /// What a lookup says of a glyph where its values can have any width, and zero where it does not.
@@ -431,45 +355,23 @@ fn machine<T, L: Lower<T>>(table: &impl States<T>, glyphs: u32, lower: &mut L) -
     let mut class_of = table.classes(glyphs);
     class_of.insert(DELETED, GONE);
     // Classes in use, by column. The end of the text and glyphs without a class come first; a
-    // glyph can be given their classes too, and then differs in whether it can start.
+    // glyph can be given the class of the end too, whose actions then differ.
     let entry = |state: usize, class: u16| table.entry(u16::try_from(state).ok()?, class);
     let begins = |class: u16| {
-        (class as usize) < table.count()
-            && entry(0, class).is_some_and(|entry| {
-                entry.new_state != 0 || entry.flags & MARKS != 0 || L::acts(&entry)
-            })
+        entry(0, class).is_some_and(|entry| {
+            entry.new_state != 0 || entry.flags & MARKS != 0 || L::acts(&entry)
+        })
     };
-    let is_sorted = table.count() <= MOST_SORTED;
-    let mut starts = if is_sorted {
-        table.listed(glyphs, &begins)
-    } else {
-        table.all_listed(glyphs)
-    };
-    if is_sorted && begins(GONE) {
-        starts.insert(DELETED);
-    }
-    if begins(OUTSIDE) {
-        starts.extend((0..glyphs).map(|glyph| glyph as u16));
-    }
-    for glyph in &starts {
-        class_of.entry(*glyph).or_insert(OUTSIDE);
-    }
-    // A glyph can have the class of the end, whose actions then differ.
-    let kinds = class_of
-        .iter()
-        .map(|(glyph, class)| (*class, starts.contains(glyph), false));
-    let first = [(0, false, true), (OUTSIDE, false, false)];
+    let does = acting::<T, L, _>(table).map(|acting| {
+        let does = class_of.iter().filter(|(_, class)| acting.contains(class));
+        does.map(|(glyph, _)| *glyph).collect()
+    });
+    let kinds = class_of.values().map(|class| (*class, false));
+    let first = [(0, true), (OUTSIDE, false)];
     let (columns, classes) = numbers(first.into_iter().chain(kinds));
     for (class, column) in class_of.values_mut().zip(&columns[2..]) {
         *class = *column as u16;
     }
-    let does = acting::<T, L, _>(table).map(|acting| {
-        let mut does = table.listed(glyphs, &|class| acting.contains(&class));
-        if acting.contains(&GONE) {
-            does.insert(DELETED);
-        }
-        does
-    });
     let mut numbered: HashMap<u16, usize> = HashMap::from([(0, 0)]);
     let mut states = vec![0u16];
     let mut cells: Vec<Vec<Edge>> = Vec::new();
@@ -483,7 +385,7 @@ fn machine<T, L: Lower<T>>(table: &impl States<T>, glyphs: u32, lower: &mut L) -
         let end_is_safe = entry(state_at, 0).map_or(state < 64, |end| !L::acts(&end));
         let mut row = Vec::with_capacity(classes.len());
         for column in 0..classes.len() {
-            let (class, _, at_end) = classes[column];
+            let (class, at_end) = classes[column];
             let Some(found) = entry(state_at, class) else {
                 row.push(Edge {
                     halts: true,
@@ -496,11 +398,13 @@ fn machine<T, L: Lower<T>>(table: &impl States<T>, glyphs: u32, lower: &mut L) -
                 entry(0, class).is_some_and(|start| {
                     !L::acts(&start)
                         && start.new_state == found.new_state
-                        && (start.flags & STAYS != 0) == stays
+                        && (start.flags ^ found.flags) & REMEMBERS == 0
                 })
             };
             let is_safe = !L::acts(&found)
-                && (state == 0 || stays && found.new_state == 0 || as_from_start())
+                && (state == 0
+                    || found.new_state == 0 && found.flags & REMEMBERS == STAYS
+                    || as_from_start())
                 && end_is_safe;
             let actions = lower.actions(&found, at_end)?;
             // At the end there is nothing left to go on with, unless something was put there.
@@ -523,7 +427,7 @@ fn machine<T, L: Lower<T>>(table: &impl States<T>, glyphs: u32, lower: &mut L) -
         }
         cells.push(row);
     }
-    let starts: Vec<bool> = classes.iter().map(|class| class.1).collect();
+    let starts: Vec<bool> = classes.iter().map(|class| begins(class.0)).collect();
     Ok(Machine {
         does,
         ..merge(class_of, &starts, cells)
@@ -533,7 +437,7 @@ fn machine<T, L: Lower<T>>(table: &impl States<T>, glyphs: u32, lower: &mut L) -
 /// The classes at which a machine does something in some state. Nothing where it can at the end of
 /// the text or at glyphs without a class, which are not listed, and for tables of very many classes.
 fn acting<T, L: Lower<T>, S: States<T>>(table: &S) -> Option<BTreeSet<u16>> {
-    if !S::CAN_IDLE || !(4..=MOST_SORTED).contains(&table.count()) {
+    if !S::CAN_IDLE || !(4..=512).contains(&table.count()) {
         return None;
     }
     let mut acting = BTreeSet::new();
@@ -901,8 +805,8 @@ impl Lower<BigEndian<u16>> for Anchors<'_> {
     }
 }
 
-fn starts_of(machine: &Machine) -> BTreeSet<u16> {
-    let all = machine.class_of.keys().copied();
+pub fn starts_of(machine: &Machine) -> BTreeSet<u16> {
+    let all = 0..=DELETED;
     all.filter(|glyph| machine.starts_at(*glyph)).collect()
 }
 

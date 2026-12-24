@@ -58,13 +58,6 @@ impl<T: FixedSize + bytemuck::AnyBitPattern> super::States<T> for States<'_> {
     fn classes(&self, _: u32) -> Map {
         self.all_classes().collect()
     }
-    fn listed(&self, _: u32, is_wanted: &dyn Fn(u16) -> bool) -> BTreeSet<u16> {
-        let all = self.all_classes().filter(|(_, class)| is_wanted(*class));
-        all.map(|(glyph, _)| glyph).collect()
-    }
-    fn all_listed(&self, _: u32) -> BTreeSet<u16> {
-        super::States::<T>::listed(self, 0, &|class| class != OUTSIDE)
-    }
     fn entry(&self, state: u16, class: u16) -> Option<StateEntry<T>> {
         let [classes, _, states_at, entries_at] = [0, 1, 2, 3].map(|i| self.bytes.field(i) as i32);
         let class = if (class as i32) < classes {

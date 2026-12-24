@@ -451,6 +451,9 @@ pub fn legacy(
 ) -> Machine {
     use crate::format::*;
     const OUTSIDE: u16 = 1;
+    let begins = |(next, flags, values): &(u16, u16, Option<Vec<i16>>)| {
+        *next != 0 || flags & KERN_ENTRY_PUSH != 0 || values.is_some()
+    };
     let mut edges = Pool::new();
     let cells: Vec<usize> = entries
         .iter()
@@ -478,7 +481,7 @@ pub fn legacy(
     Machine {
         class_of: glyphs.clone(),
         outside: OUTSIDE,
-        starts: vec![true; classes as usize],
+        starts: entries[..classes as usize].iter().map(begins).collect(),
         table: cells.chunks(classes as usize).map(<[_]>::to_vec).collect(),
         edges: edges.items,
         cells: cells.len(),
