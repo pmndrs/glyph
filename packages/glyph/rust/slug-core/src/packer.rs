@@ -900,8 +900,12 @@ mod tests {
         let mut texel_index = 0;
         let mut expected = Vec::new();
         for length in lengths {
-            for _ in 0..*length {
+            for curve_in_contour in 0..*length {
                 if texel_index % width == width - 1 {
+                    // No curve before it in this contour ends there, so nothing is written.
+                    if curve_in_contour == 0 {
+                        assert_eq!(texel(&packed, texel_index), [0.0; 4]);
+                    }
                     texel_index += 1;
                 }
                 expected.push(texel_index as u16);
@@ -1165,5 +1169,8 @@ mod tests {
             );
         }
         assert_eq!(quantize_f16(1.0), Ok(1.0));
+        // Quantizing keeps the sign of zero, and a value between two halves moves onto one.
+        assert_eq!(quantize_f16(-0.0).unwrap().to_bits(), (-0.0_f32).to_bits());
+        assert_eq!(quantize_f16(0.1), Ok(f16_bits_to_f32(0x2e66)));
     }
 }
