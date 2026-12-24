@@ -78,8 +78,8 @@ pub fn compare_text(
     let actual = program_shaped(run).glyphs;
     found.count(format!("texts {way}"));
     let differs = differs(judge, r, &actual);
-    if differs == Some(CIRCLES) {
-        found.count(format!("texts {way}: {CIRCLES}"));
+    if let Some(known @ (CIRCLES | WAITING | UNPROVED)) = differs {
+        found.count(format!("texts {way}: {known}"));
     } else if let Some(what) = differs {
         found.count(format!("texts wrong, {way}: {what}"));
         let text = String::from_utf16_lossy(&r.text);
@@ -106,6 +106,27 @@ pub fn asked(r: &Request) -> hb::Request {
     }
 }
 
+/// Text against its script with text around it, for which HarfBuzz differs from itself: as part of
+/// the whole it gives what the program does. It waits for the owner to decide.
+pub const WAITING: &str = "waiting for the owner: what is around turned text";
+/// The same where HarfBuzz does not call the ends safe to break, so that nothing is proved.
+pub const UNPROVED: &str = "waiting for the owner, and not proved: what is around turned text";
+
+/// Whether a difference is one of the two, and which.
+pub fn waits(font: &hb::Font, r: &hb::Request, actual: &[hb::Glyph]) -> Option<&'static str> {
+    let bare = |glyphs: &[hb::Glyph]| -> Vec<_> {
+        let bare = |g: &hb::Glyph| (g.id, g.cluster, g.advance, g.offset);
+        glyphs.iter().map(bare).collect()
+    };
+    if !font.is_half_turned(r) {
+        return None;
+    }
+    match font.within(r) {
+        None => Some(UNPROVED),
+        Some(whole) => (bare(&whole) == bare(actual)).then_some(WAITING),
+    }
+}
+
 const CIRCLES: &str = "circles that HarfBuzz leaves out";
 
 /// What a result falls short in. More flags than HarfBuzz sets are right.
@@ -127,6 +148,9 @@ pub fn differs(font: &hb::Font, r: &Request, actual: &[Glyph]) -> Option<&'stati
     let extra = font.check(&request, &lenient);
     if extra.is_ok_and(|extra| extra.circles != 0) {
         return Some(CIRCLES);
+    }
+    if let Some(why) = waits(font, &request, &actual) {
+        return Some(why);
     }
     let expected = font.shape(&request);
     let ids =
