@@ -251,9 +251,8 @@ impl ShapedBreakCorrections<'_, '_> {
         let scale = f64::from(style.font_size) / c.units_per_em[start];
         let paragraph = &c.glyph_ids[c.glyph_starts[start] as usize
             ..(c.glyph_starts[end - 1] + c.glyph_counts[end - 1]) as usize];
-        // Spacing first, then glyphs in order, as the arena sums: unchanged shapes correct by zero.
-        let mut advances: Vec<f64> = (start..end).map(|i| style.spacing(c.flags[i])).collect();
-        let mut same = true;
+        let mut advances = alloc::vec![0.0; end - start];
+        let (mut same, mut last) = (true, None);
         self.with_island((start, end), edges, slot, &mut |shaped, run| {
             let run = shaped.runs[run];
             let glyphs = run.glyph_start as usize..(run.glyph_start + run.glyph_count) as usize;
@@ -264,6 +263,12 @@ impl ShapedBreakCorrections<'_, '_> {
                 .zip(&shaped.x_advances[glyphs])
             {
                 let owner = c.index_at[*cluster as usize] as usize;
+                // Spacing first, then glyphs in order, as the arena sums: unchanged shapes correct by zero. A
+                // character whose glyph another one draws takes no spacing, as positioning lays the edge.
+                if last != Some(owner) {
+                    advances[owner - start] = style.spacing(c.flags[owner]);
+                    last = Some(owner);
+                }
                 advances[owner - start] += f64::from(advance.unsigned_abs()) * scale;
             }
             Ok(())
