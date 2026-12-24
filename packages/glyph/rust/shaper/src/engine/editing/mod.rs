@@ -14,16 +14,17 @@
 //!
 //! # Caret stops
 //!
-//! A caret may rest at every grapheme boundary (the engine's, Unicode 17) except the ones interior
-//! to a shaping cluster that is not a typographic ligature: a conjunct of an Indic or South-East
-//! Asian script moves as one unit. Inside a ligature of a script that writes them (Latin, Greek,
-//! Cyrillic, Armenian, Hebrew, Arabic, and the punctuation and digits they share) each grapheme
-//! boundary is a stop. Its x is the font's `GDEF` ligature caret when the font supplies exactly
-//! one per interior boundary; else the boundary between two glyphs when the cluster draws each
-//! grapheme with its own glyph; else an even division of the cluster's advance.
+//! A caret may rest at every grapheme boundary (the engine's, Unicode 17) and nowhere else: neither
+//! the font nor the shaping clusters decide. In every script but two these are the boundaries of
+//! UAX #29. Our grapheme table also joins the conjuncts of Kannada and Gurmukhi, as Chrome, WebKit
+//! and TextKit do.
 //!
-//! A boundary inside a conjunct is still a valid offset: a caret or a range may name it and is
-//! drawn by the same division, but no movement rests there and no hit lands there.
+//! The x of a stop inside a shaping cluster (a ligature, or a conjunct of several graphemes) is the
+//! font's `GDEF` ligature caret when the font supplies exactly one per interior boundary; else an
+//! even division of the cluster's advance.
+//!
+//! An invisible character, such as a direction mark or a joiner, has the same x whether or not the
+//! font has a glyph for it: it takes no width.
 //!
 //! An invisible character, such as a direction mark or a joiner, has the same stops whether or not
 //! the font has a glyph for it: it takes no width, and both its sides are stops where it is a
@@ -37,8 +38,6 @@
 //! x on one line); everywhere else they are one place and [`Editing::normalize`] names it
 //! `Downstream`, or `Upstream` where no grapheme starts at the offset (the end of the text, the
 //! end of a line that ends in a hard break).
-
-use crate::cold_growth::ColdGrowth as _;
 
 mod boundary;
 mod caret;
@@ -55,11 +54,9 @@ pub mod wire;
 
 pub use boundary::Location;
 pub use lig_caret::{MAX_LIGATURE_CARETS, ligature_carets};
-pub use line::is_hard_break_unit;
+pub use line::{is_hard_break_unit, is_invisible};
 pub use offset::{OffsetArgument, OffsetError, OffsetReason};
 pub use rebase::rebase_span;
-
-use alloc::vec::Vec;
 
 /// Which grapheme a caret at an offset attaches to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -303,21 +300,5 @@ impl<S: LayoutSource> Editing<S> {
     /// Length of the source text in UTF-16 code units.
     pub fn text_length(&self) -> u32 {
         self.source.text().len() as u32
-    }
-
-    /// Every caret stop in ascending order: the offsets a caret can rest at.
-    pub fn caret_stops(&self) -> Result<Vec<u32>, EditingError> {
-        let mut stops = Vec::new();
-        let boundaries = self.boundaries();
-        stops
-            .try_reserve_exact_cold(boundaries.len())
-            .map_err(|_| EditingError::ResultTooLarge)?;
-        let mut cache = line::LineCache::default();
-        for &offset in boundaries {
-            if self.is_stop(&mut cache, offset)? {
-                stops.push(offset);
-            }
-        }
-        Ok(stops)
     }
 }

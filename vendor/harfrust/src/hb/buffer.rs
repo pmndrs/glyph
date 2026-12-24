@@ -764,7 +764,7 @@ impl hb_buffer_t {
         }
     }
 
-    pub fn reverse_groups<F>(&mut self, group: F, merge_clusters: bool)
+    pub fn reverse_groups<F>(&mut self, group: F)
     where
         F: Fn(&GlyphInfo, &GlyphInfo) -> bool,
     {
@@ -777,19 +777,11 @@ impl hb_buffer_t {
 
         while i < self.len {
             if !group(&self.info[i - 1], &self.info[i]) {
-                if merge_clusters {
-                    self.merge_clusters(start, i);
-                }
-
                 self.reverse_range(start, i);
                 start = i;
             }
 
             i += 1;
-        }
-
-        if merge_clusters {
-            self.merge_clusters(start, i);
         }
 
         self.reverse_range(start, i);

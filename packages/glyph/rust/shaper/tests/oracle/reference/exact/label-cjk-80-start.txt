@@ -19,7 +19,7 @@ stage boundary value 28 a77a9692b69fe19f
 stage boundary identity 1 ca6c224afe1378bc
 stage positioned identity 4 da1afd07209d6680
 stage positioned value 20 335861bc787fd57d
-stage positioned repr 37 f583b5dedea91eec
+stage positioned repr 36 7132cec642ca0d4e
 stage public value 13 ca1a090957820367
 stage public identity 1 085172bed093babd
 stage view identity 4 3a08f8b2e891226b
@@ -32,18 +32,18 @@ stage gpu value 3 0b2ee790a983abab
 step 01 replace 5 at 18
 class value 230 5665de89e7f62e43
 class identity 22 7a89005cc4cf5c1f
-class repr 41 16a1fab8ec07e69e
+class repr 40 a1b81e28056fb6c0
 class cache 3 a870d664d9fe6ae5
 class wire 1 18b32af903094183
 step 02 insert Word (1 units) at 60
 class value 230 c1548c5131dcb234
 class identity 22 b62b3261f05c44f5
-class repr 41 1a3456fe12263727
+class repr 40 f39fc8604fe9bcb2
 class cache 3 bdf7fca7cfcce68b
 class wire 1 2dead36ab4b99121
 step 03 replace 2 at 17 + flip case at 38 + metrics size 16 spacing 2 line 1.2 word 0
 class value 230 65230d411d2e682b
 class identity 22 7f357cc818e16ebc
-class repr 41 f5e4058990bfbc23
+class repr 40 2eaf6dac08f15ceb
 class cache 3 bdf7fca7cfcce68b
 class wire 1 bfd8eba383a11be4

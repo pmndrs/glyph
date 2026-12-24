@@ -16,23 +16,23 @@ stage run_local repr 16 a8d84ce41ad4b6a6
 stage flow value 35 05faa6c78b7c58c8
 stage positioned identity 3 beb40c8f7c4c8900
 stage positioned value 13 909c45c7a0a50ead
-stage positioned repr 17 d924fdc394f39589
+stage positioned repr 16 5f9bcbffacd19c66
 stage public value 13 bc2dff8797e65d66
 stage public identity 1 2202abde84a7060c
 stage view identity 4 bb6cf02c8d71b93c
 stage view value 40 0bb5938377edd391
-stage wire wire 1 91af79fafdc863a2
-stage gather identity 7 726ad281086be88f
+stage wire wire 1 52833ccae3b12ea1
+stage gather identity 7 5d575331932139b0
 stage gather value 36 78042b85b1ad24a0
-stage gpu identity 2 61b1dc89435ebcd2
+stage gpu identity 2 97f238db227eb8c1
 stage gpu value 3 982a5e0106c4814b
 step 01 insert in paragraph one
 class value 230 a7235d42a2e3f7fe
-class identity 22 5964e9537bc0c060
-class repr 41 cfe2e81facac3fc5
-class wire 1 cb09b9237ed2eb74
+class identity 22 d141179ed1ce7c5c
+class repr 40 2c122f3ce2fdd945
+class wire 1 a7f76211c9c1b63d
 step 02 restore
 class value 230 4cba79f04faceaa0
-class identity 22 5ee7ebb5c45750fa
-class repr 41 c15e7bde83a589c8
-class wire 1 82b3d31801fe971a
+class identity 22 13e9d1f87454a2eb
+class repr 40 deb5aadae8c7bd56
+class wire 1 30167923f948c08f

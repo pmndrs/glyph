@@ -228,31 +228,4 @@ impl<S: LayoutSource> Editing<S> {
             affinity,
         })
     }
-
-    /// Whether a caret may rest at a grapheme boundary: false only inside a shaping cluster
-    /// that is not a ligature.
-    pub(super) fn is_stop(&self, cache: &mut LineCache, offset: u32) -> Result<bool, EditingError> {
-        if offset == 0 || offset >= self.text_length() {
-            return Ok(true);
-        }
-        let Some(line) = self.line_owning(offset)? else {
-            return Ok(true);
-        };
-        let boxes = self.line_boxes(cache, line)?;
-        Ok(boxes
-            .iter()
-            .find(|line_box| line_box.text_start < offset && offset < line_box.content_end)
-            .and_then(|line_box| {
-                line_box
-                    .cell_starting_at(offset)
-                    .map(|index| line_box.cells[index].stop_at_start)
-            })
-            .unwrap_or(true))
-    }
-
-    /// Whether a caret may rest at `offset`.
-    pub fn is_caret_stop(&self, offset: u32) -> Result<bool, EditingError> {
-        let offset = self.check_offset(super::OffsetArgument::Offset, offset)?;
-        self.is_stop(&mut LineCache::default(), offset)
-    }
 }

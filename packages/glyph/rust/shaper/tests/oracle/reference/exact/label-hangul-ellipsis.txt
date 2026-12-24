@@ -8,38 +8,42 @@ stage unicode value 6 4b1bb1c0a83d679d
 stage bidi value 8 24716ddafa3c3be4
 stage style value 26 a84e4b395a3ff57b
 stage shaping_run value 5 a4033380ea7c66ff
-stage shape value 14 20af14f1b4a16525
-stage cluster value 29 86382240a62bdfef
+stage shape value 14 d2ac1316beb6b7e7
+stage cluster value 29 b7929f4221e7ceaa
 stage cluster identity 4 32d508d75cf38582
-stage cluster repr 8 639572f68f24ef20
-stage run_local repr 16 7c4daac405e0eca7
-stage flow value 36 c61bc286c4754558
-stage boundary value 28 8da3827d149e20c1
+stage cluster repr 8 e8d630c53b4e245a
+stage cluster cache 3 a47ce244b9a19880
+stage run_local repr 16 cfc6c25c71b792eb
+stage flow value 36 ecc79ee28a848bf3
+stage boundary value 28 58713f6174c052b8
 stage boundary identity 1 a8044844decb6fa3
 stage positioned identity 4 394ea84bf5c841b6
-stage positioned value 20 ff9eed45af9de890
-stage positioned repr 37 10bc9998ca9d9629
-stage public value 13 f432fde1585da713
+stage positioned value 20 8e03739cbfb6096e
+stage positioned repr 36 ec95753e38c96a56
+stage public value 13 2dd55e4d25829fff
 stage public identity 1 909cc3c10169b307
 stage view identity 4 126a9d7b8f842dfd
-stage view value 40 408315e47772647b
-stage wire wire 1 8cd766de159406b1
+stage view value 40 652d7bb14c3a9548
+stage wire wire 1 b17d50e01fc254e2
 stage gather identity 7 5116e3c02daccd8b
-stage gather value 36 de9f8ce1302cb196
-stage gpu identity 2 124dd695a48cc886
-stage gpu value 3 5f3539ee5452d316
+stage gather value 36 4c27656a309c686f
+stage gpu identity 2 f61e31e49b36ae3e
+stage gpu value 3 70c2fa686f97d16c
 step 01 width 87
-class value 266 275b1363566e0c99
-class identity 24 13fb689afad8e2d9
-class repr 61 5c811d4dfbcf2790
-class wire 1 918dc6a47f01ca15
+class value 266 891ff40881c08a11
+class identity 24 5c79185aa73cc9f9
+class repr 60 7ff372382085e17d
+class cache 3 a47ce244b9a19880
+class wire 1 ccb5eacaf6b2a4fd
 step 02 align 3
-class value 266 1cd9e28fdd5eef0c
-class identity 24 4eff9b71ede69fb5
-class repr 61 e745db3935933733
-class wire 1 1f9dffa86b85608a
+class value 266 4af0e1545f53eee4
+class identity 24 2ee1d79c6ef232ce
+class repr 60 c0b7efe9dddfb46f
+class cache 3 a47ce244b9a19880
+class wire 1 acedf5defbbc3433
 step 03 insert SpacedWord (3 units) at 59
-class value 266 5ff240e73df086c5
-class identity 24 c1fc60e1cf9177a2
-class repr 61 c45248912ebd2201
-class wire 1 7fa405c11d3cef25
+class value 266 d77da0d2e743113b
+class identity 24 2a3dd7cec55a72c1
+class repr 60 b6511d9f1c6b8273
+class cache 3 4488d22f682a8363
+class wire 1 57da3b6962098de6

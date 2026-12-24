@@ -12,6 +12,9 @@
 //! One difference in shaping is deliberate: the fork keeps the dotted circle of a mark a multiple of 15
 //! syllables after another one, and the release, like HarfBuzz, drops it. A request may differ only if the
 //! fork has more glyphs, and must not differ when neither engine inserts circles.
+//!
+//! The fork also applies `calt` to Hangul as HarfBuzz does. A request with Hangul may differ, and must not when
+//! both have `calt` off.
 
 use harfrust_fork_parity::{Glyph, Request, Segment, fork_engine, upstream_engine};
 use read_fonts::{FontRef, TableProvider, types::Tag};
@@ -296,6 +299,13 @@ fn assert_same(
             ..request.clone()
         };
         assert_same(label, upstream, fork, &request, upstream_disables_rand);
+    } else if expected != actual
+        && request.text.contains(is_hangul)
+        && !request.features.iter().any(|feature| feature == "calt=0")
+    {
+        // The release switches `calt` off for Hangul, and the fork off the jamo only.
+        let request = with_feature(request, "calt=0");
+        assert_same(label, upstream, fork, &request, upstream_disables_rand);
     } else if expected != actual {
         let index = expected
             .iter()
@@ -350,6 +360,10 @@ fn requests_for(font: &FontRef<'_>, exhaustive_pairs: bool, corpus: Option<&str>
         );
     }
     requests
+}
+
+fn is_hangul(character: char) -> bool {
+    matches!(character, '\u{1100}'..='\u{11ff}' | '\u{ac00}'..='\u{d7ff}')
 }
 
 fn with_feature(request: &Request, feature: &str) -> Request {

@@ -5,8 +5,8 @@ use alloc::vec::Vec;
 use crate::{FontGlyphExtents, FontMetrics, bidi::BidiAnalysis};
 
 use super::placement_state::{
-    GlyphSource, LayoutRunOwner, PlacementIdentity, PlacementState, RetainedLinePlacement,
-    RetainedRunCorrespondence, RetainedSegmentRemap, SegmentTranslation,
+    GlyphSource, LayoutRunOwner, PlacementState, RetainedLinePlacement, RetainedRunCorrespondence,
+    RetainedSegmentRemap, SegmentTranslation,
 };
 
 use super::{
@@ -17,7 +17,8 @@ use super::{
     },
     codec_gather::{LayoutGlyph, PAINT_LAYER_GLYPH},
     flow_composition::{FlowDropCap, FlowFragment, FlowLayoutArena, FlowLine},
-    frame::{ALIGN_CENTER, ALIGN_END, ALIGN_JUSTIFY, ALIGN_START},
+    frame::{ALIGN_CENTER, ALIGN_END, ALIGN_JUSTIFY},
+    line_composition::{hanging_run, hanging_start},
     placement_slot_arena::PlacementHandle,
     reserve_vec as reserve,
     retained_rope::{RopeCursor, RopeCursorRange},
@@ -45,8 +46,8 @@ mod pen;
 mod retained_proof;
 mod segments;
 use boundary_runs::*;
+pub(super) use levels::paragraph_level_at;
 use levels::*;
-pub(super) use levels::{is_trivially_ltr, paragraph_level_at};
 pub(crate) use line_match::flow_positioning_equivalent;
 #[cfg(test)]
 use line_match::*;
@@ -466,7 +467,6 @@ struct CutRecord<'a> {
     line: FlowLine,
     index: u32,
     boundary: BoundaryShape,
-    text: &'a [u16],
     clusters: &'a ClusterArena,
     runs: &'a [ShapingRun],
     styles: &'a [StyleSegment],
@@ -753,7 +753,6 @@ struct PositioningSource<'a> {
     flow: &'a FlowLayoutArena,
     retained_flow: Option<&'a FlowLayoutArena>,
     recomposed_lines: Option<&'a [core::ops::Range<usize>]>,
-    text: &'a [u16],
     clusters: &'a ClusterArena,
     previous_clusters: &'a ClusterArena,
     runs: &'a [ShapingRun],
@@ -879,6 +878,7 @@ struct JustifiableSpan {
 mod tests {
     use super::super::{
         cluster_state::{ClusterBuildInput, RunCanonicalInput},
+        frame::ALIGN_START,
         line_composition::Correction,
         placement_slot_arena::PlacementSlotArena,
         shaping_state::{ShapeArena, ShapedRun},
@@ -1402,6 +1402,7 @@ mod tests {
             .copied()
             .sum();
         let mut line = FlowLine {
+            read_end: 0,
             typography: Default::default(),
             flow_thread_id: 1,
             region_id: 2,
@@ -1442,7 +1443,6 @@ mod tests {
                 line,
                 fragment,
                 true,
-                &text,
                 &clusters,
                 &runs,
                 &BoundaryShapeArena::default(),
@@ -1460,9 +1460,10 @@ mod tests {
 
     #[test]
     fn bidi_fallback_records_an_unowned_hard_break() {
-        let (text, clusters, runs, styles) = layout_run_positioning_fixture_with_run1_direction(1);
+        let (_, clusters, runs, styles) = layout_run_positioning_fixture_with_run1_direction(1);
         let cluster_end = clusters.starts.len();
         let line = FlowLine {
+            read_end: 0,
             typography: Default::default(),
             flow_thread_id: 1,
             region_id: 2,
@@ -1493,6 +1494,11 @@ mod tests {
             lead_index: NO_BOUNDARY,
             tail_index: NO_BOUNDARY,
         };
+        let bidi = BidiAnalysis {
+            levels: vec![0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0],
+            classes: vec![0; 12],
+            ..BidiAnalysis::default()
+        };
         let mut positioned = PositionedGlyphArena::default();
         positioned.placement.clear();
         positioned
@@ -1500,12 +1506,11 @@ mod tests {
                 line,
                 fragment,
                 true,
-                &text,
                 &clusters,
                 &runs,
                 &BoundaryShapeArena::default(),
                 &styles,
-                &BidiAnalysis::default(),
+                &bidi,
                 false,
                 0.0,
                 JustifyControls::default(),
@@ -1570,8 +1575,10 @@ mod tests {
     }
 
     use crate::engine::{
-        cluster_state::CLUSTER_SAFE_BEFORE, flow_composition::NO_BOUNDARY,
-        line_composition::ComposedLine, style_state::ResolvedStyle,
+        cluster_state::{CLUSTER_HANGS, CLUSTER_SAFE_BEFORE},
+        flow_composition::NO_BOUNDARY,
+        line_composition::ComposedLine,
+        style_state::ResolvedStyle,
     };
     use alloc::vec;
 
@@ -1903,7 +1910,7 @@ mod tests {
                         cluster + 1,
                         &clusters,
                         placement_cluster,
-                        (false, 0),
+                        0,
                         cursor,
                         line.baseline,
                     )
@@ -1956,7 +1963,6 @@ mod tests {
                 line,
                 fragment,
                 false,
-                &text,
                 &clusters,
                 &runs,
                 &BoundaryShapeArena::default(),
@@ -1980,7 +1986,6 @@ mod tests {
                     ..fragment
                 },
                 false,
-                &text,
                 &clusters,
                 &runs,
                 &BoundaryShapeArena::default(),
@@ -2001,8 +2006,8 @@ mod tests {
         // "ab cd f" — seven 1.0-advance clusters with spaces at 2 and 5.
         let text: Vec<u16> = "ab cd f".encode_utf16().collect();
         let mut flags = vec![0_u8; 7];
-        flags[2] = CLUSTER_SPACE;
-        flags[5] = CLUSTER_SPACE;
+        flags[2] = CLUSTER_SPACE | CLUSTER_HANGS;
+        flags[5] = CLUSTER_SPACE | CLUSTER_HANGS;
         let clusters = ClusterArena {
             starts: (0..7).collect(),
             ends: (1..=7).collect(),
@@ -2017,6 +2022,7 @@ mod tests {
             ..ClusterArena::default()
         };
         let line = FlowLine {
+            read_end: 0,
             typography: Default::default(),
             flow_thread_id: 1,
             region_id: 1,
@@ -2191,6 +2197,7 @@ mod tests {
         };
         let flow = FlowLayoutArena {
             lines: vec![FlowLine {
+                read_end: 0,
                 typography: Default::default(),
                 flow_thread_id: 7,
                 region_id: 9,
@@ -2259,7 +2266,6 @@ mod tests {
                 &flow,
                 None,
                 flow.recomposed_line_ranges(),
-                &text,
                 &clusters,
                 &clusters,
                 &runs,
@@ -2335,7 +2341,6 @@ mod tests {
                 &flow,
                 Some(&flow),
                 flow.recomposed_line_ranges(),
-                &text,
                 &clusters,
                 &clusters,
                 &runs,
@@ -2370,7 +2375,6 @@ mod tests {
                 &flow,
                 None,
                 flow.recomposed_line_ranges(),
-                &text,
                 &clusters,
                 &clusters,
                 &runs,
@@ -2496,6 +2500,7 @@ mod tests {
         };
         let flow = FlowLayoutArena {
             lines: vec![FlowLine {
+                read_end: 0,
                 typography: Default::default(),
                 flow_thread_id: 7,
                 region_id: 9,
@@ -2564,7 +2569,6 @@ mod tests {
                 &flow,
                 None,
                 flow.recomposed_line_ranges(),
-                &text,
                 &clusters,
                 &clusters,
                 &runs,
@@ -2795,6 +2799,7 @@ mod tests {
         };
         let flow = FlowLayoutArena {
             lines: vec![FlowLine {
+                read_end: 0,
                 typography: Default::default(),
                 flow_thread_id: 7,
                 region_id: 9,
@@ -2839,7 +2844,6 @@ mod tests {
                 &flow,
                 None,
                 flow.recomposed_line_ranges(),
-                &text,
                 &clusters,
                 &clusters,
                 &runs,
@@ -3053,6 +3057,7 @@ mod tests {
         };
         let lines = [
             FlowLine {
+                read_end: 0,
                 typography: Default::default(),
                 flow_thread_id: 7,
                 region_id: 9,
@@ -3065,6 +3070,7 @@ mod tests {
                 height: 10.0,
             },
             FlowLine {
+                read_end: 0,
                 typography: Default::default(),
                 flow_thread_id: 7,
                 region_id: 9,
@@ -3156,7 +3162,6 @@ mod tests {
                 &flow,
                 None,
                 flow.recomposed_line_ranges(),
-                &text,
                 &clusters,
                 &clusters,
                 &runs,
@@ -3229,6 +3234,7 @@ mod tests {
 
         let ellipsis_only_flow = FlowLayoutArena {
             lines: vec![FlowLine {
+                read_end: 0,
                 fragment_count: 1,
                 ..lines[0]
             }]
@@ -3265,7 +3271,6 @@ mod tests {
                 &ellipsis_only_flow,
                 None,
                 ellipsis_only_flow.recomposed_line_ranges(),
-                &text,
                 &clusters,
                 &clusters,
                 &runs,
@@ -3305,7 +3310,6 @@ mod tests {
             &retained,
             Some(&flow),
             retained.recomposed_line_ranges(),
-            &text,
             &clusters,
             &clusters,
             &runs,
@@ -3362,7 +3366,6 @@ mod tests {
                 &first_line_edit,
                 Some(&retained),
                 first_line_edit.recomposed_line_ranges(),
-                &text,
                 &clusters,
                 &clusters,
                 &runs,
@@ -3447,6 +3450,7 @@ mod tests {
         };
         let mut flow = FlowLayoutArena {
             lines: vec![FlowLine {
+                read_end: 0,
                 typography: Default::default(),
                 flow_thread_id: 7,
                 region_id: 9,
@@ -3516,7 +3520,6 @@ mod tests {
                 &flow,
                 None,
                 flow.recomposed_line_ranges(),
-                &text,
                 &clusters,
                 &clusters,
                 &runs,
@@ -3583,7 +3586,6 @@ mod tests {
                 &flow,
                 None,
                 flow.recomposed_line_ranges(),
-                &text,
                 &clusters,
                 &clusters,
                 &runs,
@@ -3633,7 +3635,6 @@ mod tests {
                 &flow,
                 Some(&retained_flow),
                 flow.recomposed_line_ranges(),
-                &text,
                 &clusters,
                 &clusters,
                 &runs,
@@ -3691,7 +3692,6 @@ mod tests {
                 &metadata_flow,
                 Some(&retained_flow),
                 metadata_flow.recomposed_line_ranges(),
-                &text,
                 &clusters,
                 &clusters,
                 &runs,
@@ -3739,7 +3739,13 @@ mod tests {
 
     #[test]
     fn placement_binding_rejects_bad_segment_cardinality_atomically() {
-        let mut positioned = fixture_position_results(0, 11, |_, _, _| {});
+        // Without most of the breaks between the ideographs, their run is placed by word.
+        let mut positioned = fixture_position_results(0, 11, |clusters, _, _| {
+            for flags in &mut clusters.flags[8..] {
+                *flags &= !crate::engine::cluster_state::CLUSTER_ALLOWED_BREAK;
+            }
+            clusters.placement_segment_anchors.clear();
+        });
         let count = positioned.placement_segments().len();
         assert!(count >= 3);
         let mut keys = (1..=u32::try_from(count).unwrap()).collect::<Vec<_>>();

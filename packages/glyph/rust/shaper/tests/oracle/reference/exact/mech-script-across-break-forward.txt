@@ -9,14 +9,14 @@ stage bidi value 8 87ec1926025919df
 stage style value 26 6c9abd877eabd485
 stage shaping_run value 5 52b388e095189f15
 stage shape value 14 dad45b056deec967
-stage cluster value 29 1ca609db3076f85f
+stage cluster value 29 65535386031b6a3c
 stage cluster identity 4 580b3e5878b3499c
-stage cluster repr 8 11e3aea5b2415d25
+stage cluster repr 8 ed3d6e150275e8d4
 stage run_local repr 16 d00162c926a61170
 stage flow value 35 f7f5a6ee391dee82
 stage positioned identity 3 5d4060b0ccaafa26
 stage positioned value 13 db6950703ea219aa
-stage positioned repr 17 66adbcc74d57f7f4
+stage positioned repr 16 fa221337676ce8e3
 stage public value 13 f439455f1254edcf
 stage public identity 1 e4c904a53c6f08f5
 stage view identity 4 751dd6842107984e
@@ -27,27 +27,27 @@ stage gather value 36 f23f41624e7fdbcc
 stage gpu identity 2 35f861df241fa41c
 stage gpu value 3 54999cde49b46156
 step 01 Cyrillic to Latin
-class value 230 9cd8e0c27fce2201
+class value 230 12b7c4003f4454f4
 class identity 22 dc5f929b8fc7d66d
-class repr 41 54cc9634d3e2b03f
+class repr 40 498e6def8d53f8b6
 class wire 1 eb2d1fbda1444636
 step 02 restore
-class value 230 ca094738c2908597
+class value 230 52a84436b94ce507
 class identity 22 04a422a787c524f0
-class repr 41 d1f2aacc5f4e88b1
+class repr 40 6e5e2c5552a3e674
 class wire 1 0010ad2a4d899bed
 step 03 replace 1 at 0
-class value 230 6a951e6983363354
+class value 230 c1e8ed2d1309b3f4
 class identity 22 60541a09ff934a89
-class repr 41 932959242241fef7
+class repr 40 da4ef301ed55e1c9
 class wire 1 356cb2a4e6b3111e
 step 04 width 247.75
-class value 230 ba30c23b06a1fc0f
+class value 230 9a4646d4adf3744a
 class identity 22 60541a09ff934a89
-class repr 41 932959242241fef7
+class repr 40 da4ef301ed55e1c9
 class wire 1 4c7073a829085822
 step 05 insert HardBreak (1 units) at 6 + delete 5 at 3 + insert SpacedWord (8 units) at 3
-class value 230 6ab81360a6a1ea43
+class value 230 d6c4f51b4e34b3dd
 class identity 22 ea60037e4dc851f2
-class repr 41 0e142ce4420b809d
+class repr 40 d91b2585fca850ce
 class wire 1 5339db2e7fea4f29

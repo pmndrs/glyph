@@ -9,9 +9,9 @@ stage bidi value 8 7062e55c691117db
 stage style value 26 57dd8e5a7d04299d
 stage shaping_run value 5 548cbad69f4d75d4
 stage shape value 14 7f659a2bfdf64c25
-stage cluster value 29 232a54e79cdff753
+stage cluster value 29 6a88d570ac0c021b
 stage cluster identity 4 79e79f4aee9ee823
-stage cluster repr 11 37d046625ceef610
+stage cluster repr 11 1c1d9253f6ebf2cf
 stage cluster cache 5 d7722ecb860e4481
 stage run_local repr 16 77338b2b7d6df25b
 stage flow value 71 7091435f397403cd
@@ -19,7 +19,7 @@ stage boundary value 28 0b28180a08bfc879
 stage boundary identity 1 cd5a1e47a8e39b47
 stage positioned identity 4 015b04e4848b117d
 stage positioned value 20 1879de383d763177
-stage positioned repr 37 2fec8d7f3ac89ba8
+stage positioned repr 36 960392c808841273
 stage public value 13 7f9e135bb14b770a
 stage public identity 1 599f0e91694fc00b
 stage view identity 4 1960941026c33065
@@ -30,20 +30,20 @@ stage gather value 36 e160dae9dabd699c
 stage gpu identity 2 a4f5fd50157d2e2f
 stage gpu value 3 f5ffc6a2f2cac854
 step 01 insert Word (3 units) at 665
-class value 301 c7b746b582eaaeee
+class value 301 74eb687628fed45c
 class identity 24 98e49e764530ce08
-class repr 64 3c4f90cbb766fa9d
+class repr 63 17cfa491dad8f88c
 class cache 5 c94629db999d2614
 class wire 1 fd636c9adde62ff6
 step 02 delete 7 at 2129 + insert Foreign (4 units) at 335 + add span 1382..1420
-class value 313 1150a8ba2126369c
+class value 313 edf7d1ea3fc610a4
 class identity 24 051f0101a836d6cb
-class repr 64 7e3a9b50ed99d22d
+class repr 63 286ff45c3aa6c80f
 class cache 5 0529f8665443ef13
 class wire 1 f3ab88728676979b
 step 03 delete 2013 at 451
-class value 266 0a716cac6b071d94
+class value 266 7c97ed1f1373ab12
 class identity 22 314c904d9162523c
-class repr 44 60710459d96cb9c4
+class repr 43 620bac7800cd6c50
 class cache 5 3b6c9c0ec39c3d52
 class wire 1 19133f194539172b

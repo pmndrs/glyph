@@ -16,7 +16,7 @@ stage run_local repr 16 37b78a9f1ba6fb16
 stage flow value 35 e8dfc7190197bf1a
 stage positioned identity 3 dfd7cfe8819156fb
 stage positioned value 13 30ba03fdafe5a9dc
-stage positioned repr 17 fe97152649bc9629
+stage positioned repr 16 a632c8e06ed40000
 stage public value 13 69a6440d5814b0f8
 stage public identity 1 99169b7d132d8907
 stage view identity 4 4ff30c42c08ee1eb
@@ -29,15 +29,15 @@ stage gpu value 3 105436de31d6a906
 step 01 
 class value 210 7e3c808eaa49c88c
 class identity 20 f77d219befd33b16
-class repr 41 823402e0cb66dfea
+class repr 40 e1c184070fe96a8a
 class wire 1 e6719149d6032289
 step 02 delete 4 at 1 + width 0 + width 1 + width 0
 class value 230 c7cf0f147a7957cb
 class identity 22 c170b61a3806ed1d
-class repr 41 98d273b2a2a711ee
+class repr 40 26689b8e540c89fa
 class wire 1 b6eb8bfd88b14fc6
 step 03 direction 0 + insert Foreign (2 units) at 1 + direction 0
 class value 230 121cde251072c459
 class identity 22 5dd4e399190884b2
-class repr 41 c6475d7d28e793e8
+class repr 40 7531b836e98b182a
 class wire 1 1d37b88b2dc95ff9

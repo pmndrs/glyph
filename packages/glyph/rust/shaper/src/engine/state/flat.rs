@@ -22,7 +22,9 @@ use core::ops::Range;
 use super::*;
 use crate::{
     engine::{
-        cluster_state::{CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, ISLAND_CAP},
+        cluster_state::{
+            CLUSTER_BREAK_OFFERED, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, ISLAND_CAP, text_flags,
+        },
         codec::{
             InputScope, InputSource, PhysicalBufferMut, ProgramDescriptor, SemanticInputBatch,
         },
@@ -30,8 +32,10 @@ use crate::{
         flow_composition::{inline_line_extents, styled_line_extents},
         font_binding::{FontResource, MISSING_RESOURCE_INDEX},
         frame::*,
-        layout_units::layout_units_from_scaled,
-        line_composition::{ClusterLineFacts, LineCursor, layout_next_line_integer_facts},
+        layout_units::{layout_units_from_scaled, scaled_from_layout_units},
+        line_composition::{
+            ClusterLineFacts, LineCursor, hanging_run, layout_next_line_integer_facts,
+        },
         positioning::apply_opacity,
         shaping_state::{GLYPH_FLAG_UNSAFE_TO_BREAK, forced_level},
         style_state::ResolvedStyle,
@@ -78,9 +82,6 @@ pub(crate) use stand_in::StandIn;
 pub use styles::{FlatStyle, FlatStyles};
 use styles::{Restyle, Styles, join};
 
-/// UAX #14 offers an optional break after this cluster. Kept so that a change to the next
-/// cluster's shaping can re-derive this one's break without the break lane.
-const OPPORTUNITY: u8 = 1 << 7;
 const DERIVED: u8 = CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION;
 /// Fitted lines held before they replace the lines they supersede.
 const LINE_BATCH: usize = 128;
@@ -174,7 +175,6 @@ pub struct FlatLine {
     pub cluster_end: u32,
     pub hard_break: bool,
     pub advance: f64,
-    pub hung_advance: f64,
     /// Where it starts along the block axis, its baseline from there, and its extent.
     pub top: f64,
     pub above: f64,
@@ -475,16 +475,33 @@ fn shift(lane: &mut [u32], by: u32) {
     }
 }
 
-/// Turns glyphs from `from` on from drawing order to text order.
-fn reverse_glyphs(shape: &mut ShapeArena, from: usize) {
-    shape.glyph_ids[from..].reverse();
-    shape.clusters[from..].reverse();
-    shape.x_advances[from..].reverse();
-    shape.y_advances[from..].reverse();
-    shape.x_offsets[from..].reverse();
-    shape.y_offsets[from..].reverse();
-    shape.glyph_flags[from..].reverse();
-    shape.beyond_pairs[from..].reverse();
+/// Puts the glyphs of a run, from `from` on, from drawing order into text order.
+fn order_by_text(shape: &mut ShapeArena, from: usize, direction: u8) {
+    macro_rules! each_lane {
+        ($change:ident($($at:expr),*)) => {
+            shape.glyph_ids[from..].$change($($at),*);
+            shape.clusters[from..].$change($($at),*);
+            shape.x_advances[from..].$change($($at),*);
+            shape.y_advances[from..].$change($($at),*);
+            shape.x_offsets[from..].$change($($at),*);
+            shape.y_offsets[from..].$change($($at),*);
+            shape.glyph_flags[from..].$change($($at),*);
+            shape.beyond_pairs[from..].$change($($at),*);
+        };
+    }
+    if direction != 0 {
+        each_lane!(reverse());
+    }
+    // Text laid out against its script's direction is turned around by the shaper's own graphemes.
+    // Those can hold several of the text's, a tab and a mark for one, which then stand reversed.
+    for glyph in 1..shape.clusters.len() - from {
+        for at in (1..=glyph).rev() {
+            if shape.clusters[from + at - 1] <= shape.clusters[from + at] {
+                break;
+            }
+            each_lane!(swap(at - 1, at));
+        }
+    }
 }
 
 fn is_hard_unit(unit: u16) -> bool {
@@ -539,7 +556,9 @@ impl FlatParagraph {
     }
     /// Cluster flags without the bit only this layout keeps.
     pub fn cluster_flags(&self) -> impl Iterator<Item = u8> + '_ {
-        self.flags.iter().map(|flags| flags & !OPPORTUNITY)
+        self.flags
+            .iter()
+            .map(|flags| flags & !CLUSTER_BREAK_OFFERED)
     }
 
     /// Drops the text and everything derived from it.
@@ -1414,9 +1433,7 @@ impl FlatParagraph {
                 },
             )
             .map_err(shaper_error)?;
-        if run.direction != 0 {
-            reverse_glyphs(probe, first);
-        }
+        order_by_text(probe, first, run.direction);
         Ok(flagged)
     }
 
@@ -1624,9 +1641,8 @@ impl FlatParagraph {
     /// Flags the graphemes of `clusters` from the window's line breaks and first units.
     fn break_opportunities(&mut self, window: crate::unicode::EditWindow, clusters: Range<usize>) {
         for cluster in clusters.clone() {
-            let unit = self.text[self.bounds[cluster] as usize];
-            self.flags[cluster] = (u8::from(is_hard_unit(unit)) * CLUSTER_HARD_BREAK)
-                | (u8::from(unit == 0x20) * CLUSTER_SPACE);
+            let text = self.bounds[cluster] as usize..self.bounds[cluster + 1] as usize;
+            self.flags[cluster] = text_flags(&self.text[text]);
         }
         let mut cluster = clusters.start;
         for line_break in self.unicode.line_breaks() {
@@ -1642,7 +1658,7 @@ impl FlatParagraph {
             }
             if self.bounds[cluster + 1] == position && self.flags[cluster] & CLUSTER_HARD_BREAK == 0
             {
-                self.flags[cluster] |= OPPORTUNITY;
+                self.flags[cluster] |= CLUSTER_BREAK_OFFERED;
             }
             if position == window.to {
                 break;
@@ -1655,9 +1671,9 @@ impl FlatParagraph {
         let mut run = self
             .runs
             .partition_point(|run| run.text_end <= self.bounds[clusters.start]);
-        // Of the run at hand: its ends, its scale, its spacings and whether it is right to left.
+        // Of the run at hand: its ends, its scale, its style and whether it is right to left.
         let (mut run_start, mut run_end) = (u32::MAX, 0);
-        let (mut scale, mut plain, mut spaced, mut rtl) = (0.0, 0.0, 0.0, false);
+        let (mut scale, mut style, mut rtl) = (0.0, ResolvedStyle::default(), false);
         let mut glyph = glyph_base;
         let total = self.shape.glyph_ids.len();
         for cluster in clusters {
@@ -1671,22 +1687,14 @@ impl FlatParagraph {
                 }
                 // A hard break before the next run has no glyphs and no advance.
                 if let Some(at) = self.runs.get(run) {
-                    let style = &at.style;
+                    style = at.style;
                     (run_start, run_end) = (at.text_start, at.text_end);
                     scale = f64::from(style.font_size) / self.fonts.get(at.font).units_per_em;
-                    plain = f64::from(style.letter_spacing + 0.0);
-                    spaced = f64::from(style.letter_spacing + style.word_spacing);
                     rtl = at.direction != 0;
                 }
             }
             let flags = self.flags[cluster] & !CLUSTER_SAFE_BEFORE;
-            let mut advance = if flags & CLUSTER_HARD_BREAK != 0 {
-                0.0
-            } else if flags & CLUSTER_SPACE != 0 {
-                spaced
-            } else {
-                plain
-            };
+            let mut advance = style.spacing(flags);
             let mut unsafe_before = 0;
             while glyph < total && self.shape.clusters[glyph] < end {
                 unsafe_before |= self.shape.glyph_flags[glyph] & GLYPH_FLAG_UNSAFE_TO_BREAK;
@@ -1712,16 +1720,18 @@ impl FlatParagraph {
     }
 
     /// Whether a line can end after `cluster`, which is all that a wrap mode decides, and whether
-    /// its two sides are then shaped again.
+    /// its two sides are then shaped again. No line starts with what hangs.
     fn derive_break(&mut self, cluster: usize) {
         let flags = self.flags[cluster] & !DERIVED;
         let next = self.flags.get(cluster + 1).copied();
-        let anywhere = self.settings.wrap == WRAP_CHARACTER
-            && next.is_some_and(|next| (flags | next) & CLUSTER_HARD_BREAK == 0);
+        let next = next.unwrap_or(CLUSTER_HANGS);
+        let anywhere =
+            self.settings.wrap == WRAP_CHARACTER && (flags | next) & CLUSTER_HARD_BREAK == 0;
+        let is_break = anywhere || flags & CLUSTER_BREAK_OFFERED != 0;
         self.flags[cluster] = flags
-            | if flags & OPPORTUNITY == 0 && !anywhere {
+            | if !is_break || next & CLUSTER_HANGS != 0 {
                 0
-            } else if next.is_none_or(|next| next & CLUSTER_SAFE_BEFORE != 0) {
+            } else if next & CLUSTER_SAFE_BEFORE != 0 {
                 CLUSTER_ALLOWED_BREAK
             } else {
                 DERIVED
@@ -1784,7 +1794,6 @@ impl FlatParagraph {
                 cluster_end: fitted.cluster_end,
                 hard_break: fitted.hard_break,
                 advance: fitted.advance,
-                hung_advance: fitted.hung_advance,
                 ..FlatLine::default()
             });
             let at = cursor.cluster();
@@ -1832,7 +1841,7 @@ impl FlatParagraph {
             return flags & CLUSTER_SPACE == 0;
         }
         // Text without spaces offers a break almost everywhere; one in eight is a cut.
-        before & OPPORTUNITY != 0
+        before & CLUSTER_BREAK_OFFERED != 0
             && self.text[self.bounds[cluster - 1] as usize].wrapping_mul(0x9e37) >> 13 == 0
     }
 
@@ -1873,15 +1882,23 @@ impl FlatParagraph {
             } else {
                 0.0
             };
-            if order.hung_leads {
-                pen -= fitted.hung_advance;
-            }
             let parts = self.islands.parts(
                 context,
                 lanes!(self),
                 (start, end),
                 &mut self.work.shaped_units,
             )?;
+            if order.hung_leads {
+                let (hung, _) = hanging_run(|cluster| (self.flags[cluster], 0), start, end);
+                for (part, lane) in &parts {
+                    let advances = lane.map_or(&self.advances, |_| &self.islands.advances);
+                    for cluster in hung.max(part.start)..part.end {
+                        let advance = advances[cluster.wrapping_add(lane.unwrap_or(0))];
+                        // As the width without them is rounded.
+                        pen -= scaled_from_layout_units(layout_units_from_scaled(advance));
+                    }
+                }
+            }
             for index in 0..self.visual.len().max(1) {
                 let (run, level) = self
                     .visual

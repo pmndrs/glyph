@@ -879,15 +879,6 @@ fn compare(flat: &FlatParagraph, cold: &Capture) -> Result<(), String> {
             &advances,
             &f64_rows(cold, "flow.fragment.advance"),
         )?;
-        let hung: Vec<u64> = lines
-            .iter()
-            .map(|line| line.hung_advance.to_bits())
-            .collect();
-        same(
-            "line hang",
-            &hung,
-            &f64_rows(cold, "flow.fragment.hung_advance"),
-        )?;
     }
     let drawn = Drawn::of(flat)?;
     let indices: Vec<u32> = drawn.others.iter().map(|row| row[1]).collect();
@@ -947,6 +938,20 @@ fn compare(flat: &FlatParagraph, cold: &Capture) -> Result<(), String> {
 /// The flags of a cluster that a line can end after, though shaping reaches across.
 const CORRECTED: u8 = 1 << 3 | 1 << 6;
 
+/// Whether a line begins or ends at a corrected break and holds a character that another one's
+/// glyph draws. The retained engine gives that character letter spacing in the paragraph and none
+/// in an edge that is shaped again; here both have it.
+fn has_a_ligature_at_an_edge(flat: &FlatParagraph, cold: &Capture) -> bool {
+    let flags: Vec<u8> = flat.cluster_flags().collect();
+    let corrected = |end: u32| end > 0 && flags[end as usize - 1] & CORRECTED == CORRECTED;
+    let glyphs = cold.u32_rows("cluster.glyph_count");
+    let joined = |cluster: u32| glyphs[cluster as usize] == 0;
+    flat.lines().iter().any(|line| {
+        (corrected(line.cluster_start) || corrected(line.cluster_end))
+            && (line.cluster_start..line.cluster_end).any(joined)
+    })
+}
+
 /// Whether `text` holds letters or controls that can turn some of it right to left.
 fn holds_right_to_left(text: &[u16]) -> bool {
     text.iter().any(|unit| {
@@ -955,27 +960,25 @@ fn holds_right_to_left(text: &[u16]) -> bool {
     })
 }
 
-/// Whether the retained engine places a line of a right-to-left paragraph otherwise.
+/// Whether the retained engine places the space that ends a line otherwise.
 ///
-/// UAX 9 gives the space that ends a line of left-to-right text the paragraph's level, so it stands
-/// left of the text, as in Chromium and WebKit (table in the decision `flat-line-edges`). The
-/// retained engine draws it right of the text. It also begins a line that is too wide at the left
-/// edge, where browsers begin it at the right one.
-fn is_placed_its_own_way(flat: &FlatParagraph, text: &[u16], width: f32, direction: u8) -> bool {
+/// UAX 9 gives the space that ends a line of left-to-right text the paragraph's level, so in a
+/// right-to-left paragraph it stands left of the text, as in Chromium and WebKit (table in the
+/// decision `flat-line-edges`). The retained engine puts it right of the text.
+fn has_spaces_of_its_own(flat: &FlatParagraph, text: &[u16], direction: u8) -> bool {
     let starts = flat.cluster_starts();
-    let hangs = |line: &FlatLine| {
-        let at = |cluster: u32| {
-            starts
-                .get(cluster as usize)
-                .map_or(text.len(), |at| *at as usize)
-        };
-        let line = &text[at(line.cluster_start)..at(line.cluster_end)];
-        let control = |unit: &&u16| matches!(**unit, 0x200e | 0x202a..=0x202e | 0x2066..=0x2069);
-        line.iter().rev().find(|unit| !control(unit)) == Some(&0x20)
+    let at = |cluster: u32| {
+        starts
+            .get(cluster as usize)
+            .map_or(text.len(), |at| *at as usize)
     };
-    let leaves = |line: &FlatLine| line.advance > f64::from(width);
+    let control = |unit: &&u16| matches!(**unit, 0x200e | 0x202a..=0x202e | 0x2066..=0x2069);
+    let hangs = |line: &FlatLine| {
+        let line = &text[at(line.cluster_start)..at(line.cluster_end)];
+        let last = line.iter().rev().find(|unit| !control(unit));
+        matches!(last, Some(0x09 | 0x20 | 0x3000))
+    };
     direction == 2 && !holds_right_to_left(text) && flat.lines().iter().any(hangs)
-        || direction != 1 && flat.lines().iter().any(leaves)
 }
 
 /// Whether a line ends where the retained engine draws its edges otherwise: it corrects them only
@@ -999,48 +1002,6 @@ fn has_edges_of_its_own(flat: &FlatParagraph, cold: &Capture) -> bool {
         }
     }
     false
-}
-
-/// Whether `rtl` draws the lines of `ltr`, the same text in a left-to-right paragraph, each moved
-/// to the right edge.
-///
-/// That is what a right-to-left paragraph of left-to-right runs looks like, and the retained
-/// engine gets it wrong when the text also holds a newline, whose level is odd: it draws a line
-/// start that shaping reaches across twice, which pushes the line out of its column, and puts the
-/// space that ends a line on its other side.
-///
-/// The two paragraphs can cut their runs differently, and then a font can choose another glyph. Such
-/// a glyph has to be the one the retained engine draws there.
-fn moved_to_the_end(ltr: &FlatParagraph, rtl: &FlatParagraph, cold: &Capture, width: f32) -> bool {
-    let (Ok(from), Ok(to)) = (Drawn::of(ltr), Drawn::of(rtl)) else {
-        return false;
-    };
-    let sizes = [2, 3].map(|field| cold.u32_rows(&format!("gather.f32.{field:02}")));
-    let same_glyph = |row: usize| {
-        let (from, to) = (&from.rows[row], &to.rows[row]);
-        from == to
-            || sizes[0].len() == rtl.drawn_records().count()
-                && [to[2], to[3]] == [sizes[0][row], sizes[1][row]]
-                && from[4..6] == to[4..6]
-                && from[8..] == to[8..]
-    };
-    // Lines without glyphs have no baseline here; the ones with some are met in order.
-    let free = |line: &FlatLine| (f64::from(width) - line.advance).max(0.0);
-    let mut lines = ltr.lines().iter();
-    let mut at = None;
-    from.rows.len() == to.rows.len()
-        && ltr.lines().len() == rtl.lines().len()
-        && (0..from.rows.len()).all(|row| {
-            let ([x, y], [to_x, to_y]) = (from.placements[row], to.placements[row]);
-            let moved = f64::from(to_x) - f64::from(x);
-            let near = |line: &FlatLine| {
-                (moved - free(line)).abs() <= f64::from(width) * f64::from(f32::EPSILON) * 2.0
-            };
-            if at.is_none_or(|(baseline, _)| baseline != y) {
-                at = lines.find(|line| near(line)).map(|line| (y, *line));
-            }
-            same_glyph(row) && y == to_y && at.is_some_and(|(_, line)| near(&line))
-        })
 }
 
 /// Fields the flat test codec stores, four to a buffer, before the placement slot.
@@ -1110,7 +1071,7 @@ impl Identities {
         let output = self.session.step(model, &self.edits, Route::FULL)?;
         self.edits.clear();
         let live = capture(&self.session, &output)?;
-        // The width of its ink stands for the glyph. The retained engine still gets one edit in
+        // The width of its ink stands for the glyph. The retained engine still gets a few edits in
         // Amiri wrong, and there is nothing to follow until the next text it is given anew.
         let differs = ["gather.glyph.semantic_id", "gather.f32.02"]
             .iter()
@@ -1753,7 +1714,8 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
                     set_whole(&mut set, &mut context, &text, whole.clone()).map(|()| set)
                 };
                 let own_edges = has_edges_of_its_own(&flat, &cold)
-                    || is_placed_its_own_way(&flat, &text, width, direction);
+                    || has_spaces_of_its_own(&flat, &text, direction)
+                    || spacing.0 != 0.0 && has_a_ligature_at_an_edge(&flat, &cold);
                 let compared = if own_edges {
                     Ok(())
                 } else {
@@ -1784,41 +1746,6 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
                     }
                     Ok(())
                 });
-                if compared.is_err()
-                    && direction == 2
-                    && let Ok(set) = &set
-                    && Drawn::of(&flat).is_ok_and(|drawn| Drawn::of(set).as_ref() == Ok(&drawn))
-                {
-                    let mut fresh = session();
-                    let output = fresh
-                        .step(
-                            &styled(model(&text, width, spacing, 1), &spans),
-                            &[],
-                            Route::FULL,
-                        )
-                        .expect("cold");
-                    let forward = capture(&fresh, &output).expect("capture");
-                    let styles = fresh.flat_styles().unwrap();
-                    let config = FlatConfig {
-                        font_stack: FIRST_STACK_HANDLE,
-                        width,
-                        direction: 1,
-                        ..config
-                    };
-                    let mut context = own.flat_context().unwrap();
-                    let mut plain = FlatParagraph::new(&mut context, config).unwrap();
-                    let whole = with_spans.then_some(styles);
-                    let whole = whole.unwrap_or(config.styles(text.len()));
-                    set_whole(&mut plain, &mut context, &text, whole).unwrap();
-                    if compare(&plain, &forward).is_ok()
-                        && moved_to_the_end(&plain, set, &cold, width)
-                    {
-                        *counts
-                            .entry("retained engine misplaces left-to-right lines".into())
-                            .or_default() += 1;
-                        continue;
-                    }
-                }
                 if let Err(error) = compared {
                     // Whether a flat paragraph set at once has the same difference.
                     let config = FlatConfig { width, ..config };

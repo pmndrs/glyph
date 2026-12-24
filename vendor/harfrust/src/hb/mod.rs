@@ -82,7 +82,7 @@ mod ucd_table;
 #[cfg(test)]
 #[rustfmt::skip]
 mod ucd_table_upstream;
-mod unicode;
+pub mod unicode;
 
 use read_fonts::types::Tag as hb_tag_t;
 

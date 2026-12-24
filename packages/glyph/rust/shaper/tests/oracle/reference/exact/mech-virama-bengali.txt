@@ -9,14 +9,14 @@ stage bidi value 8 e90190e773a7f4b2
 stage style value 26 1b65b189943b5279
 stage shaping_run value 5 9c6cff4b06fc2e72
 stage shape value 14 7b59671b64540c7a
-stage cluster value 29 851ae9054aa05308
+stage cluster value 29 942ddfd406556b45
 stage cluster identity 4 00fc2af545aa2799
-stage cluster repr 11 78b3e6f22eb1a9a1
+stage cluster repr 11 e0ff66de4a77888b
 stage run_local repr 16 a8d5efc1fa4ab5ae
 stage flow value 35 3511965b48dc1c32
 stage positioned identity 3 04bc1acdd0eb204a
 stage positioned value 13 59450ae8cb3ed91d
-stage positioned repr 17 8776a682bcab62fb
+stage positioned repr 16 c32c03381fd28e42
 stage public value 13 c28c3486bbcd9c59
 stage public identity 1 8db892aa8a87db79
 stage view identity 4 f809f631f9577d9f
@@ -27,27 +27,27 @@ stage gather value 36 abca80f7136ee8df
 stage gpu identity 2 7b494db94c3f87d3
 stage gpu value 3 d3cfd5b45ec516e5
 step 01 join a conjunct
-class value 230 a44da35098fa566f
+class value 230 6cf5d4db4b278e66
 class identity 22 6be5954c1345ccbb
-class repr 44 28c752afdd036406
+class repr 43 ff556c5a4461bc3c
 class wire 1 31ad277b459dc7b1
 step 02 restore
-class value 230 91f7ac99ec8ec32a
+class value 230 4d2a1a3df6c7aa0c
 class identity 22 c28c4fdc7468f404
-class repr 44 613d493ab8fe0f41
+class repr 43 cfe8c0efb716fac3
 class wire 1 bbda73ae60a09cd0
 step 03 insert SpacedWord (4 units) at 194
-class value 230 49d21b5dfc3bebb4
+class value 230 bb29df169ef9e3d0
 class identity 22 0de2e3f95bf3d56c
-class repr 44 ae52ec9b8f52db82
+class repr 43 75844de74ff19d26
 class wire 1 23f629e9a35834d1
 step 04 width 300.01563
-class value 230 2e46db987a3cc3bf
+class value 230 5f9fb8c8fea4b981
 class identity 22 0de2e3f95bf3d56c
-class repr 44 ae52ec9b8f52db82
+class repr 43 75844de74ff19d26
 class wire 1 afd8481fc3fee4b6
 step 05 metrics size 16 spacing 0 line 1.2 word 0
-class value 210 4ff308306a0c367e
+class value 210 a9c8fa38a180af64
 class identity 20 54d9f9241afa453c
-class repr 44 ae52ec9b8f52db82
+class repr 43 75844de74ff19d26
 class wire 1 7c302c2aabd1c4ac

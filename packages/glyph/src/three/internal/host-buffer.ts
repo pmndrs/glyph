@@ -194,6 +194,12 @@ export function storageTexture(attribute: THREE.StorageInstancedBufferAttribute)
   return (attribute as THREE.StorageInstancedBufferAttribute & { pbo?: THREE.DataTexture }).pbo;
 }
 
+/** @internal Disposes the attribute with the texture that a WebGL2 host reads it through, which Three never releases. */
+export function disposeStorageAttribute(attribute: THREE.StorageInstancedBufferAttribute): void {
+  storageTexture(attribute)?.dispose();
+  attribute.dispose();
+}
+
 /**
  * @internal Dirties the texture behind a texture-backed storage attribute and drops the update ranges that path never
  * reads. Returns whether the attribute is texture-backed.

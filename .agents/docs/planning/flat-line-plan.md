@@ -70,13 +70,7 @@ corrected edge of a line, so it has a segment, records and a style and needs no 
 lines, fragments, the glyphs of a line, ligature carets. No query is written again. `glyphs()`, `split()` and the callbacks
 read the same walk over a line's glyphs.
 
-One rule for where `move()` rests, in place of today's exceptions: every grapheme boundary inside a
-cluster is a stop, unless a conjunct crosses it. A conjunct crosses it when the grapheme before it has
-a letter and ends in a virama or a stacking sign, with or without a joiner, and the one after it starts
-with a letter. That gives the stops of an Arabic ligature, an invisible character, `"a\t\u0301"`,
-`"\u094d\u200dकि"` (a virama without a letter) and `"点\u200d👍"` (a joiner without a virama), and keeps
-a Sinhala conjunct whole. It is not tested. Check it against today's stops for every script the oracle
-has, and against Khmer, Myanmar and Sinhala, before it replaces them.
+`move()` rests at every grapheme boundary in every script (`f93ef392b`), and nowhere else.
 
 ### What Bombadil judges
 
@@ -123,3 +117,10 @@ A step that needs a condition on a setting outside the part named here is a sign
   tests.
 - **Caret.** A stop at every grapheme boundary, with its x from the font's ligature caret or an even split (`f93ef392b`). The
   edge between glyphs is wrong for Tamil.
+- **Room of a line.** Each line's room is recorded once, indent included. The start is computed after justification. Only a
+  region made from the text's own width shrinks to the widest line; a region the caller gave keeps its size.
+- **Spaces.** What hangs at a line's end and what takes word spacing are two flags, and no line starts with what hangs.
+  Taken over with `6ac4afdf0`.
+- **Ellipsis.** Whether a cut line fits is asked with the width the line was fitted with, narrowed spaces included
+  (`minWordSpaceRatio`). Main compares the natural width and cuts a justified last line that fits. Test in step 6: justify,
+  `minWordSpaceRatio` and `overflow: 'ellipsis'` together.

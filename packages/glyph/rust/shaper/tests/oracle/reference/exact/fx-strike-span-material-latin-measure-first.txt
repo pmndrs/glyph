@@ -9,9 +9,9 @@ stage bidi value 8 c12d7b90e0cb00d6
 stage style value 26 05f667b27b4bc486
 stage shaping_run value 5 c04b2c99301561f8
 stage shape value 14 da305f304ef2f60f
-stage cluster value 29 d15365cd1a8c3009
+stage cluster value 29 d9bb7e60c1d7bb49
 stage cluster identity 4 7709950db8e94e35
-stage cluster repr 11 9df7cd678c989ce5
+stage cluster repr 11 2109efcaa09696a2
 stage cluster cache 5 ab968f21cb7a4012
 stage run_local repr 16 400061383a76cd67
 stage flow value 35 63c3af90ba3d6a98
@@ -19,7 +19,7 @@ stage boundary value 28 d3dcb213712895b8
 stage boundary identity 1 edf58fbc86f25acf
 stage positioned identity 4 efd4e28be099e202
 stage positioned value 32 a90b7d034a06f45f
-stage positioned repr 37 b61c5e19f5d9e847
+stage positioned repr 36 87e63b809d0658b6
 stage public value 13 c67d02748c564e5f
 stage public identity 1 2ad2ff017860f003
 stage view identity 4 2582fcb2bb4e9f98
@@ -32,32 +32,32 @@ stage gpu value 3 371bf5d8fb1e8fa6
 stage plan value 23 6e085fdd90adc5b0
 stage plan identity 7 b65a14036160df65
 step 01 material swapped
-class value 280 e253e4d32805a11c
+class value 280 3e42bbe20df7cae8
 class identity 29 5bfc190c8978a681
-class repr 64 424fa008b2a818ab
+class repr 63 73714a579c9345a0
 class cache 5 ab968f21cb7a4012
 class wire 1 94644a64afc43f2a
 step 02 recolour
-class value 280 a3575f2b674351f2
+class value 280 7c83c773cd4f40d2
 class identity 29 aa6331ebafb4b03c
-class repr 64 424fa008b2a818ab
+class repr 63 73714a579c9345a0
 class cache 5 ab968f21cb7a4012
 class wire 1 6889dcc9c8c868ab
 step 03 material and edit
-class value 280 aa3034c5e2bbf7de
+class value 280 ea9e8a7e575e6fb1
 class identity 29 bed756dd68299be5
-class repr 64 185e852a24a433e6
+class repr 63 c34cf31c43e9af38
 class cache 5 6c222f41092c1a77
 class wire 1 c143b1c24a3b96ee
 step 04 material and same-length edit
-class value 280 74c793b39e7d59ad
+class value 280 275413ce6265ec7a
 class identity 29 5005881e8fb5f6e3
-class repr 64 ad4b0530c02335ed
+class repr 63 b28496e8935d4e1c
 class cache 5 6c222f41092c1a77
 class wire 1 6ee52c4e6e318044
 step 05 material and width
-class value 280 7ee36df58031f17c
+class value 280 0f960da0b19c7b4f
 class identity 29 236d1287d2ab6407
-class repr 64 81a1ea3969e43849
+class repr 63 511076ce19025937
 class cache 5 03014a65336f4bae
 class wire 1 7f6c164bbdfecb0a

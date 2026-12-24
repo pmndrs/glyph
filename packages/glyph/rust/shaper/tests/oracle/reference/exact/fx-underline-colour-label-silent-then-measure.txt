@@ -9,14 +9,14 @@ stage bidi value 8 a7e9f1055db59fb7
 stage style value 26 ca6079df275c3fa3
 stage shaping_run value 5 31477ea3d3df3570
 stage shape value 14 f0eb794aad841f69
-stage cluster value 29 2bfeeba5f8f70198
+stage cluster value 29 f82e869d830f19f5
 stage cluster identity 4 f59f266359f8fdd5
-stage cluster repr 8 dd766069494e2f6f
+stage cluster repr 8 e7b54e0d26a23871
 stage run_local repr 16 49dfa0de8634ec3b
 stage flow value 35 089cf87053fd061c
 stage positioned identity 3 4534caadac20b9e0
 stage positioned value 25 d51b89c61a5cb64e
-stage positioned repr 17 3ddec720486957dd
+stage positioned repr 16 37a9df2f5b970abd
 stage public value 13 0073e209450629ad
 stage public identity 1 a7565d089b77c68d
 stage view identity 4 1214032c5184c4a2
@@ -29,37 +29,37 @@ stage gpu value 3 078907d31cb5d992
 stage plan value 23 84d23bc5caf17d6e
 stage plan identity 7 b65a14036160df65
 step 01 recolour
-class value 245 d81a43d204261bdb
+class value 245 e8a4bdd832788045
 class identity 27 27cd374ec3673502
-class repr 41 001fd5e207ca91a8
+class repr 40 57ff61d7f928762f
 class wire 1 94644a64afc43f2a
 step 02 recolour and width
-class value 245 4dc05c367b317621
+class value 245 e9020246e8079965
 class identity 27 d1668af1234eea4a
-class repr 41 001fd5e207ca91a8
+class repr 40 57ff61d7f928762f
 class wire 1 6889dcc9c8c868ab
 step 03 thicker
-class value 245 903efefa570ad933
+class value 245 38e9b15792847fa1
 class identity 27 5c8f6000ff45e178
-class repr 41 001fd5e207ca91a8
+class repr 40 57ff61d7f928762f
 class wire 1 d1584aacf6bcb96c
 step 04 double
-class value 245 ba7053a3e37a3172
+class value 245 005aeed44f2c0f76
 class identity 27 1e6eafeaced8ca73
-class repr 41 001fd5e207ca91a8
+class repr 40 57ff61d7f928762f
 class wire 1 52d8fd3e7cbf69ca
 step 05 add strikethrough
-class value 245 f34a33995e75613c
+class value 245 126d9bd0d6380872
 class identity 27 30e2636bafdb5747
-class repr 41 001fd5e207ca91a8
+class repr 40 57ff61d7f928762f
 class wire 1 1485eb364e4cb1c5
 step 06 decoration off
-class value 233 4b050f989b4e786b
+class value 233 769bb4f5a21f57c6
 class identity 27 30e2636bafdb5747
-class repr 41 001fd5e207ca91a8
+class repr 40 57ff61d7f928762f
 class wire 1 092cd7f4e719d47e
 step 07 decoration on with an edit
-class value 245 23b0feb8c64d0a74
+class value 245 7b70e2cf4808aeb8
 class identity 27 798fc61035c701eb
-class repr 41 7eb6055dccc21aca
+class repr 40 688c9e99944c4cdb
 class wire 1 3e3dbf6322cd3e9f

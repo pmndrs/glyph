@@ -10,8 +10,8 @@
 use alloc::vec::Vec;
 
 use harfrust::{
-    BufferFlags, Direction, Feature, FontRef, GlyphExtents, Language, ShapeOptions, ShapePlan,
-    ShaperData, SimpleTextPlan, Tag, UnicodeBuffer,
+    BufferClusterLevel, BufferFlags, Direction, Feature, FontRef, GlyphExtents, Language,
+    ShapeOptions, ShapePlan, ShaperData, SimpleTextPlan, Tag, UnicodeBuffer,
     font::{BuiltinFontFuncs, FontFuncs},
 };
 use read_fonts::TableProvider;
@@ -361,6 +361,8 @@ impl Core {
         while at < window.units.len() {
             let (character, consumed) = decode_scalar(window.units, at);
             next += usize::from(starts.get(next) == Some(&(window.start + at as u32)));
+            // A tab is a space: fonts have no glyph for it, or one that is not a gap.
+            let character = if character == '\t' { ' ' } else { character };
             buffer.add(character, starts[next - 1]);
             at += consumed;
         }
@@ -379,6 +381,8 @@ impl Core {
             buffer.set_language(language);
         }
         buffer.set_flags(BufferFlags::from_bits(window.flags).ok_or(STATUS_INVALID_REQUEST)?);
+        // The clusters are the graphemes of the text already; the shaper must not join them further.
+        buffer.set_cluster_level(BufferClusterLevel::MonotoneCharacters);
         Ok(())
     }
 }

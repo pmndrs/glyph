@@ -124,7 +124,7 @@ fn text_arena(text: &[u16]) -> ClusterArena {
         c.stable_ids.push(i as u32 + 1);
         // Words break after a space, and only there.
         if *unit == 0x20 {
-            c.flags[i] |= CLUSTER_SPACE;
+            c.flags[i] |= CLUSTER_SPACE | CLUSTER_HANGS;
         } else {
             c.flags[i] &= !(CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION);
         }

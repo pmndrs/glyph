@@ -255,17 +255,19 @@ pub(super) fn cap_over_alignment_for_cluster(
     Ok(f64::from(style.baseline_shift) + f64::from(metrics.cap_height) * scale)
 }
 
-pub(super) fn positive_extents(
-    extents: LineExtents,
-    styles: &[StyleSegment],
+/// The height a line starting at `cluster` is composed with before its content is known.
+#[inline(never)]
+pub(super) fn estimated_line_extents(
     clusters: &ClusterArena,
-    index: usize,
+    styles: &[StyleSegment],
+    cluster: usize,
+    metrics_for: impl Fn(u32) -> Option<FontMetrics>,
+    first_font_for_stack: impl Fn(u32) -> Option<u32>,
 ) -> Result<LineExtents, EngineError> {
-    if extents.height().is_finite() && extents.height() > 0.0 {
-        return Ok(extents);
-    }
-    let index = index.min(clusters.starts.len().saturating_sub(1));
-    positive_extents_for_style(extents, line_style(clusters, styles, index)?)
+    let index = cluster.min(clusters.starts.len().saturating_sub(1));
+    let style = line_style(clusters, styles, index)?;
+    let natural = line_metrics_for_style(style, metrics_for, first_font_for_stack)?.extents;
+    positive_extents_for_style(natural, style)
 }
 
 pub(super) fn positive_extents_for_style(

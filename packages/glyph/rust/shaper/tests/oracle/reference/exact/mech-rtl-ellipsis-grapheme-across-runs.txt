@@ -9,16 +9,16 @@ stage bidi value 8 e711e7008cd49588
 stage style value 26 72298a91f29928c9
 stage shaping_run value 5 eaeb5ad9ed3702a7
 stage shape value 14 1e8af595bbb0f88d
-stage cluster value 29 197465f2e723f81f
+stage cluster value 29 4c6bc6b094e90365
 stage cluster identity 4 dd4a4e604e8c4609
-stage cluster repr 8 95eac997fdd0738e
+stage cluster repr 8 767d6913f11178e0
 stage run_local repr 16 743b7d4a8bbf5908
 stage flow value 36 b9c143d259cd67a8
 stage boundary value 28 4c7475121f7f6864
 stage boundary identity 1 b04c35dab28453f8
 stage positioned identity 4 ad876535757e4e3a
 stage positioned value 20 6f15c92c815bffb5
-stage positioned repr 37 4e687f378c7bde2f
+stage positioned repr 36 adb07c5d704acd3e
 stage public value 13 c60132ecebde8f13
 stage public identity 1 ee9c0d18fa86420a
 stage view identity 4 fc194e4c6e16b8b4
@@ -29,27 +29,27 @@ stage gather value 36 c3f9f810cbc46887
 stage gpu identity 2 e7862a7a5885f78d
 stage gpu value 3 9390be1f3666383c
 step 01 quote to Hebrew letter
-class value 266 7acccba245d7add9
+class value 266 b0e7058f1a592aa2
 class identity 24 98c41d62dd1b4b6c
-class repr 61 5e7e880485e95fc9
+class repr 60 1cf06e1f010bb1ef
 class wire 1 e40c525739d112bf
 step 02 restore
-class value 266 1047934ceff8a031
+class value 266 8e112b2f5184ae6d
 class identity 24 2954a8226b9c9fd0
-class repr 61 703ac42720c84108
+class repr 60 7e7c047bc355bf3b
 class wire 1 c40f933be23c6854
 step 03 insert Word (4 units) at 3 + width 0 + metrics size 16 spacing 0 line 1.2 word 3
-class value 230 6e2a79dfdfc17dd4
+class value 230 9c97c16dc7cc0eed
 class identity 22 58534f2f8c23f53c
-class repr 41 0fe83fd547a00759
+class repr 40 f33f48557df6f45b
 class wire 1 1888d581ed093106
 step 04 delete 1 at 3
-class value 230 dee6d92b659dbb1c
+class value 230 6e5e2727b21fd54b
 class identity 22 de154aacce4352f8
-class repr 41 5bcf6cf377ed4d7d
+class repr 40 8df213ed408c8535
 class wire 1 98797ed46c9e17c5
 step 05 
-class value 210 567a369841b81678
+class value 210 4de6f6b88e0ac019
 class identity 20 25fad19936b4a83a
-class repr 41 5bcf6cf377ed4d7d
+class repr 40 8df213ed408c8535
 class wire 1 7c302c2aabd1c4ac
