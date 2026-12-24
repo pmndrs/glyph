@@ -1012,6 +1012,30 @@ fn word_and_sentence_movement_stop_at_words_and_sentences() {
 }
 
 #[test]
+fn word_movement_stops_at_pictographs_and_flags_but_not_at_ornaments() {
+    // A watch outside the blocks of emoji, a flag, and a bracket among the dingbats.
+    for (sign, is_word) in [
+        ("\u{231a}", true),
+        ("\u{1f1e9}\u{1f1ea}", true),
+        ("\u{2768}", false),
+    ] {
+        let session = lay_out(&["inter"], &model(&format!("a {sign} b")));
+        let after = 2 + sign.encode_utf16().count() as u32;
+        let next = step(
+            &editing(&session),
+            down(1),
+            TextDirection::Forward,
+            TextUnit::Word,
+        );
+        assert_eq!(
+            next.offset,
+            if is_word { after } else { after + 2 },
+            "{sign:?}"
+        );
+    }
+}
+
+#[test]
 fn vertical_movement_keeps_its_goal_column() {
     let text = "aaaaaaaaaa\na\naaaaaaaaaa";
     let session = lay_out(&["inter"], &model(text));

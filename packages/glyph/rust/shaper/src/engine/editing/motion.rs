@@ -174,14 +174,12 @@ impl<S: LayoutSource> Editing<S> {
     }
 
     /// Whether a segment of the word lane is a word rather than the space or punctuation
-    /// between words: it holds a letter, a digit or an emoji.
+    /// between words: it holds a letter, a digit, an emoji or a flag.
     fn is_word(&self, start: u32, end: u32) -> bool {
         let units = &self.source.text()[start as usize..end as usize];
         char::decode_utf16(units.iter().copied())
             .filter_map(Result::ok)
-            .any(|character| {
-                crate::line_break::is_alphanumeric(character) || is_pictograph(character as u32)
-            })
+            .any(crate::line_break::is_of_word)
     }
 
     /// One visual step from `place`.
@@ -345,13 +343,4 @@ fn outer_position(line_box: &LineBox, edge: usize) -> TextPosition {
     right
         .or(left)
         .unwrap_or(TextPosition::new(line_box.text_start, Affinity::Downstream))
-}
-
-/// Emoji and pictographs: the blocks whose characters are words to a reader though they are
-/// neither letters nor digits.
-fn is_pictograph(code_point: u32) -> bool {
-    matches!(
-        code_point,
-        0x2600..=0x27bf | 0x1f000..=0x1faff
-    )
 }
