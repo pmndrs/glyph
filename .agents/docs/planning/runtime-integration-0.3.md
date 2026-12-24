@@ -594,8 +594,8 @@ Layer by layer, and in a layer in the order of the first text of each draw, as i
 order the buffers were first made, which was wrong where texts of two fonts or two techniques overlap. The scene page `overlap` holds the
 cases. Texts of one font, material and clip are one draw, so all of them paint with the first; 0.2.0 does that too.
 
-**New buffers begin as zeros by the contract with the renderer, not by the device's.** Each host makes a zeroed array and
-uploads the whole of it: Three on WebGL2 and WebGPU, TypeGPU and PixiJS 3D. `BufferUpdate` says so for renderers written elsewhere.
+**New buffers begin as zeros by the contract with the renderer, not by the device's.** Each host makes a zeroed array. Three, on WebGL2
+and WebGPU, and TypeGPU upload the whole of it; PixiJS 3D builds its meshes from it. `BufferUpdate` says so for renderers written elsewhere.
 
 ### Moving by word: what is open
 
