@@ -1919,3 +1919,40 @@ fn ligatures_keep_the_flags_of_their_parts() {
         }
     }
 }
+
+/// Marks at the start of a text go to the letter that text before it ends with, past signs that are
+/// never seen, also where only their boxes place them.
+#[test]
+fn marks_that_start_a_text_wait_for_a_letter() {
+    let data = inter_file();
+    let data = with_tables(&FontRef::new(&data).unwrap(), &[(*b"GPOS", &[])]);
+    let program = load_program(&FontRef::new(&data).unwrap()).unwrap();
+    let of = |text: &str| {
+        let mut r = Request::new(text, 0, b"Latn");
+        r.flags = 0x40;
+        let plan = program_plan(&program, &r).unwrap();
+        let mut run = program::Run::default();
+        program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+        program_shaped(&run).glyphs
+    };
+    let mut joined = 0;
+    for text in [
+        "\u{323}",
+        "\u{200B}\u{323}",
+        "\u{200B}\u{200B}\u{323}",
+        "\u{323}\u{200B}\u{323}",
+    ] {
+        let (alone, whole) = (of(text), of(&format!("l{text}")));
+        let places = |glyphs: &[_]| -> Vec<_> {
+            glyphs
+                .iter()
+                .map(|g: &Glyph| (g.id, g.advance, g.offset))
+                .collect()
+        };
+        if places(&alone) != places(&whole[1..]) {
+            joined += 1;
+            assert!(alone[0].flags & 2 != 0, "{text:?} {alone:?} {whole:?}");
+        }
+    }
+    assert!(joined > 0);
+}
