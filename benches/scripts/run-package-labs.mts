@@ -408,6 +408,7 @@ async function runLabs(
         GLYPH_LABS_PACKAGE_ROOT: artifact.packageRoot,
         GLYPH_LABS_FIBER_V9_PACKAGE_ROOT: artifact.fiberV9?.packageRoot,
         GLYPH_LABS_ARTIFACT_ROLE: role,
+        GLYPH_LABS_FIXTURE_CACHE: resolve(temporaryRoot, 'fixtures'),
         GLYPH_LABS_CPU_PROFILE_OUTPUT: cpuProfileOutput,
       },
     );

@@ -1080,6 +1080,10 @@ on a release and with `benchmark:full`. A pull request's budget is 20 minutes, s
 which `benchmark:workflow-check` checks against the table. The job summary and the pull-request comment list each bench
 file as run, deferred or skipped, with what selected it.
 
+Labs runs every case in a fresh process. The runner gives each run a fixture directory inside its temporary directory:
+the first process to need a font bakes it with its own installed package, and later ones read that file. Running `labs`
+directly bakes in every process, so a rebuilt workspace package is never served an older font.
+
 This relies on a build being byte-identical for the same source: CI builds and published canaries differ only in the
 manifest version. A macOS build differs from them in the Wasm, so a local plan over-selects. The graph cannot see a
 module loaded through a computed specifier; the one shipped loads a caller's raster module. Parts of `full` skip its
