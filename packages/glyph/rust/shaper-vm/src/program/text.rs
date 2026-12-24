@@ -402,7 +402,7 @@ impl Rewrite<'_> {
                 continue;
             };
             if let Some(id) = self.program.variant(c, selector) {
-                // Its flags are those of the base by now: they are one grapheme.
+                // The base has its mark by now if it waited at an end of the text.
                 self.merge_ahead();
                 self.keep(id);
                 self.at += 1;
@@ -473,9 +473,8 @@ fn normalize(program: &Program, plan: &Plan, order: u32, run: &mut Run) -> Resul
             .find(|i| !is_mark(text.run, *i))
             .unwrap_or(count);
         // Marks can belong to another cluster, in text turned around, and what they do to a base
-        // depends on it. The first cluster is marked too: signs can wait for what follows.
+        // depends on it.
         text.run.unsafe_to_break(text.at, end);
-        text.run.unsafe_to_concat(text.at, end);
         if text.run.lane[text.at..end].iter().any(|c| is_selector(*c)) {
             text.selected(end);
         } else {
@@ -569,7 +568,7 @@ fn compose(program: &Program, own: Option<Table>, marks_apart: bool, run: &mut R
                 if run.level < 2 {
                     run.merge(starter, run.write);
                 }
-                // Its flags are those of the base by now: they are one grapheme.
+                // The base has its mark by now if it waited at an end of the text.
                 run.write -= 1;
                 run.lane[starter] = c;
                 run.glyphs[starter].id = id;

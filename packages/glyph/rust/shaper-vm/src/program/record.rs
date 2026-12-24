@@ -407,10 +407,14 @@ impl Run {
             }
         }
         let beside = [start.saturating_sub(1), end].map(|i| self.place(i));
+        // What waits at an end of the text for what comes there still does.
+        let ends = [(start == 0, start), (end == self.len(), end - 1)];
+        let ends = ends.map(|(is_end, i)| self.glyphs[self.place(i)].mask * is_end as u32);
         for i in start..end {
             let place = self.place(i);
             self.leave(place, beside);
             self.glyphs[place].join(cluster);
+            self.glyphs[place].mask |= (ends[0] | ends[1]) & CONCAT;
         }
     }
 
