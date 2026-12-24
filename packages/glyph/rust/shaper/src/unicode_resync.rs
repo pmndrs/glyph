@@ -5,7 +5,7 @@
 //! described by a `Joint`. A local edit recomputes a lane from the last restart at or before the
 //! edit to the first restart at or after it (`resync_window`) and keeps everything outside.
 //!
-//! The predicates read generated properties only (`scripts/generate-unicode-kernel-data.mjs`):
+//! The predicates read properties of the shared table only:
 //!
 //! - **Resync point**, shared by line breaks, graphemes, words and sentences: letter, U+0020,
 //!   letter, where a letter has line-break class AL or HL, an explicit single script, a letter

@@ -272,8 +272,9 @@ told apart. 900,000 random descriptors gave the same answer in the engine and in
 operation does not read, which the compiler now refuses too.
 
 **Languages.** The compiler writes the rules of HarfBuzz 15.2.0 that lead to the systems a font has, and the VM reads them. The
-programs of ten test fonts grow by 1 byte to 2.5 kB: 232 for Fredoka, 268 for Inter, 348 for Source Serif, 405 for Dancing Script,
-1,051 for Amiri, 2,541 for Noto Sans CJK, which has the rules for all Chinese languages.
+programs of ten test fonts change by −11 bytes to 2.5 kB: −11 for Fredoka, 250 for Inter, 312 for Source Serif, 357 for Dancing
+Script, 955 for Amiri, 2,519 for Noto Sans CJK, which has the rules for all Chinese languages. Systems whose lookups equal the
+default ones after the subset are left out. The CJK showcase font keeps 2,531: its five systems have different `locl` lookups.
 Names of languages are read in small and capital letters. Two differences from HarfBuzz are on purpose: retired names such as
 `zh-min` and `no-bok` are known with a region or script behind them too, where HarfBuzz takes `zh-min-nan-tw` for
 Minangkabau; and for a language of three letters with another behind it (`hak-yue-tw`), which does not exist, not every rule is
@@ -309,7 +310,9 @@ Instructions are not time. D-242 had measured 22 to 98 % for the old shaper at s
   Loading fonts (17,002 by itself), reading codecs and transport run once, but would have to move into crates first. By the
   figures for the whole VM crate, that would save about 2,000 for loading: a guess.
 
-**Proposed:** nothing now. With the Unicode crate, its unpacking is a crate of its own and gets `s`. Once the missing parts are in,
+- `rust/unicode` at `s` makes the core 816 larger, so it stays at 3.
+
+**Proposed:** nothing now. Once the missing parts are in,
 choose between `s` for the VM and `s` for all by time in Node and Chromium, if the module is over 200 kB without it.
 
 ### What the core consists of
@@ -332,6 +335,8 @@ function that was inlined counts where it went.
 
 ### The tables, one by one
 
+As they were before `rust/unicode`. Of these seven only the file of that crate is left, 27,103 raw, and sRGB. See below.
+
 | Table                                    |    Raw | Brotli | Who reads it                                    | Who else knows it                                           |
 | ---------------------------------------- | -----: | -----: | ----------------------------------------------- | ----------------------------------------------------------- |
 | Scripts and script extensions            | 37,370 |  4,299 | flat, to cut runs                               | nobody                                                      |
@@ -351,8 +356,14 @@ take 23,081 today.
 | Each property as run lengths, the VM's file as it is with `b8735ada0`                                                                           | 38,339 | 12,120 |
 | One file for all: a column for scripts and their extensions, one for the ten other properties together, with 347 different rows; mirrors, pairs | 28,319 |  9,878 |
 
-So one file saves about 13,000, of which 1,900 move into the fonts that have doubled ideographs. It is unpacked into memory at load,
-and that time is still to be measured in Node and Chromium. The VM follows Unicode 18, as HarfBuzz 15.2.0 does, and layout
+**Built** as `rust/unicode`: layout, segmentation, the VM and its compiler read one table, which is unpacked when something first
+asks. The core lost 10,278 of Brotli and 109,268 raw. One generator (`scripts/generate-unicode-data.mjs`) replaces six files. Time to unpack
+is still to be measured in Node and Chromium. The bakers now carry the columns of layout too.
+
+Against the old tables every character has the same answers in layout and segmentation. The dense path decides the script of 38
+more characters by itself. In shaping two answers changed, both to those of HarfBuzz 15.2.0: U+10ED9 to U+10EEE join, and U+1F1AE,
+U+1F7DA, U+1F7DB and U+1F7F1 to U+1F7FF are no pictographs.
+The VM follows Unicode 18, as HarfBuzz 15.2.0 does, and layout
 follows 17, so they keep columns of their own. Words and sentences are about 1,500 of it.
 
 **Only the scripts of the loaded fonts.** For Latin, Greek, Cyrillic, Arabic and Hebrew alone, line breaks, bidi and
@@ -414,22 +425,23 @@ application would name them when it starts.
 | Flat core                                                                                        |  Brotli | Difference |
 | ------------------------------------------------------------------------------------------------ | ------: | ---------: |
 | Before the cuts                                                                                  | 175,411 |            |
-| Now: codec check, doubled ideographs and languages are out                                       | 166,602 |     −8,809 |
+| Codec check, doubled ideographs and languages are out                                            | 166,602 |     −8,809 |
+| The same with VERSION 35 and equal language systems merged                                       | 166,801 |       +199 |
+| Now: one packed Unicode table                                                                    | 156,523 |    −10,278 |
 | All Unicode tables blank, their code kept: the most a new form saves                             | 145,409 |    −21,193 |
 | Their data packed in one file, without the code that unpacks it                                  | 156,652 |     −9,950 |
 | No resolver for direction (`unicode-bidi`), its table kept: the most a resolver of our own saves | 159,347 |     −7,255 |
 
 The rows with tables are corrected by 499, what the same tool adds when it changes nothing.
 
-| Still to cut                                      |             Saves | Known how                                                                                                               |
-| ------------------------------------------------- | ----------------: | ----------------------------------------------------------------------------------------------------------------------- |
-| One packed Unicode table                          |      9,000–11,000 | the data is measured; the code to unpack, 500 to 1,000, and 1,700 from one joint column for more properties are guesses |
-| A resolver for direction of our own, last         |       3,000–4,000 | the 7,255 are measured; that ours needs 3,000 to 4,000 is a guess                                                       |
-| State of the retained engine, its calls and drops |       2,000–2,500 | a guess, from the list of functions                                                                                     |
-| **Sum**                                           | **14,000–17,500** |                                                                                                                         |
+| Still to cut                                      |           Saves | Known how                                                         |
+| ------------------------------------------------- | --------------: | ----------------------------------------------------------------- |
+| A resolver for direction of our own, last         |     3,000–4,000 | the 7,255 are measured; that ours needs 3,000 to 4,000 is a guess |
+| State of the retained engine, its calls and drops |     2,000–2,500 | a guess, from the list of functions                               |
+| **Sum**                                           | **5,000–6,500** |                                                                   |
 
-With the cuts the core is 149 to 153 kB. The missing parts are 41 to 70 kB, a guess from the retained engine's code for the same jobs, so the
-module comes to **190 to 223 kB**. Nearly all of that range is the missing parts; the first one built says more than another
+With the cuts the core is 150 to 152 kB. The missing parts are 41 to 70 kB, a guess from the retained engine's code for the same jobs, so the
+module comes to **191 to 222 kB**. Nearly all of that range is the missing parts; the first one built says more than another
 estimate. A second module would bring that to
 about 180 to 206 kB, so it does not guarantee 200 either. **Decided**: no second module now; that is decided when the first missing
 parts are built and measured. `Intl.Segmenter` is not used. The VM's support for variable fonts (4,421) and Apple's tables (4,145) is not on

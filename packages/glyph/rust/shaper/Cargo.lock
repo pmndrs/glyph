@@ -132,6 +132,7 @@ version = "0.0.0"
 dependencies = [
  "flate2",
  "pmndrs-glyph-shaper-vm",
+ "pmndrs-glyph-unicode",
  "read-fonts",
  "serde_json",
  "talc",
@@ -145,9 +146,14 @@ version = "0.0.0"
 dependencies = [
  "bitflags",
  "bytemuck",
+ "pmndrs-glyph-unicode",
  "read-fonts",
  "smallvec",
 ]
+
+[[package]]
+name = "pmndrs-glyph-unicode"
+version = "0.0.0"
 
 [[package]]
 name = "proc-macro2"
@@ -286,6 +292,9 @@ checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
 [[package]]
 name = "unicode-segmentation"
 version = "1.13.3"
+dependencies = [
+ "pmndrs-glyph-unicode",
+]
 
 [[package]]
 name = "zmij"

@@ -5,11 +5,7 @@ use alloc::vec::Vec;
 use core::ops::ControlFlow::{self, Break, Continue};
 
 use crate::unicode::UnicodeError;
-
-#[allow(dead_code)]
-mod generated {
-    include!("generated/line_break_data.rs");
-}
+use pmndrs_glyph_unicode::{line_break as classes, unicode};
 
 const SOT: i16 = -1;
 const EOT: i16 = -2;
@@ -77,7 +73,7 @@ impl LineBreakAnalysis {
             let start = offset;
             let (code_point, consumed) = decode_scalar(text, offset)?;
             offset += consumed;
-            let properties = properties(code_point).ok_or(UnicodeError::InvalidUtf16)?;
+            let properties = unicode().row(code_point).line;
             self.characters.push(BreakChar {
                 code_point,
                 class: (properties & 0xff) as i16,
@@ -169,7 +165,7 @@ impl<'a> BreakState<'a> {
 
     /// LB2-LB6: text boundaries and hard line breaks.
     fn mandatory_breaks(&mut self) -> ControlFlow<Option<LineBreak>> {
-        use generated::*;
+        use classes::*;
         let cur = self.current.class;
         let next = self.next.class;
         if cur == SOT && next != EOT {
@@ -201,7 +197,7 @@ impl<'a> BreakState<'a> {
     /// Shared `SP*` state, then LB7-LB10: spaces, ZW, ZWJ, and combining marks.
     /// Ends by folding combining marks into the class they attach to (LB10).
     fn space_and_joiner_rules(&mut self) -> ControlFlow<Option<LineBreak>> {
-        use generated::*;
+        use classes::*;
         let cur = self.current.class;
         let next = self.next.class;
         if cur != i16::from(RI) {
@@ -254,7 +250,7 @@ impl<'a> BreakState<'a> {
 
     /// LB11-LB15d: glue, closing punctuation, openers, and quotation marks.
     fn opening_and_closing_rules(&mut self) -> ControlFlow<Option<LineBreak>> {
-        use generated::*;
+        use classes::*;
         let cur = self.current.class;
         let next = self.next.class;
         if cur == i16::from(WJ) || next == i16::from(WJ) || cur == i16::from(GL) {
@@ -307,7 +303,7 @@ impl<'a> BreakState<'a> {
 
     /// LB16-LB17: closers and B2 across spaces.
     fn space_run_rules(&mut self) -> ControlFlow<Option<LineBreak>> {
-        use generated::*;
+        use classes::*;
         let cur = self.current.class;
         let next = self.next.class;
         if is_one_of(cur, &[CL, CP]) {
@@ -333,7 +329,7 @@ impl<'a> BreakState<'a> {
 
     /// LB18-LB19a: break after spaces, and quotation marks.
     fn quotation_rules(&mut self) -> ControlFlow<Option<LineBreak>> {
-        use generated::*;
+        use classes::*;
         let cur = self.current.class;
         let next = self.next.class;
         if cur == i16::from(SP) {
@@ -366,7 +362,7 @@ impl<'a> BreakState<'a> {
 
     /// LB20-LB20a: contingent breaks and word-initial hyphens.
     fn contingent_and_hyphen_rules(&mut self) -> ControlFlow<Option<LineBreak>> {
-        use generated::*;
+        use classes::*;
         let cur = self.current.class;
         let next = self.next.class;
         if cur == i16::from(CB) || next == i16::from(CB) {
@@ -384,7 +380,7 @@ impl<'a> BreakState<'a> {
 
     /// LB21-LB24: BA/BB/HY/NS, Hebrew, inseparables, and letters with numbers or affixes.
     fn break_before_after_rules(&mut self) -> ControlFlow<Option<LineBreak>> {
-        use generated::*;
+        use classes::*;
         let cur = self.current.class;
         let next = self.next.class;
         if cur == i16::from(BB) || is_one_of(next, &[BA, HH, HY, NS]) {
@@ -422,7 +418,7 @@ impl<'a> BreakState<'a> {
 
     /// LB25: numeric expressions.
     fn numeric_rules(&mut self) -> ControlFlow<Option<LineBreak>> {
-        use generated::*;
+        use classes::*;
         let cur = self.current.class;
         let next = self.next.class;
         if is_one_of(next, &[PO, PR, NU]) {
@@ -458,7 +454,7 @@ impl<'a> BreakState<'a> {
 
     /// LB26-LB28: Hangul syllables and letters.
     fn hangul_and_letter_rules(&mut self) -> ControlFlow<Option<LineBreak>> {
-        use generated::*;
+        use classes::*;
         let cur = self.current.class;
         let next = self.next.class;
         if (cur == i16::from(JL) && is_one_of(next, &[JL, JV, H2, H3]))
@@ -480,7 +476,7 @@ impl<'a> BreakState<'a> {
 
     /// LB28a: Brahmic orthographic syllables (Aksara).
     fn aksara_rules(&mut self) -> ControlFlow<Option<LineBreak>> {
-        use generated::*;
+        use classes::*;
         let cur = self.current.class;
         let next = self.next.class;
         let dotted_circle = 0x25cc;
@@ -506,7 +502,7 @@ impl<'a> BreakState<'a> {
 
     /// LB29-LB30b: letters with openers and closers, regional indicators, and emoji modifiers.
     fn letter_and_emoji_rules(&mut self) -> ControlFlow<Option<LineBreak>> {
-        use generated::*;
+        use classes::*;
         let cur = self.current.class;
         let next = self.next.class;
         if cur == i16::from(IS) && is_one_of(next, &[AL, HL]) {
@@ -562,7 +558,7 @@ impl<'a> BreakState<'a> {
             .partition_point(|character| character.start < position);
         self.source[first..]
             .iter()
-            .find(|character| character.class != i16::from(generated::SP))
+            .find(|character| character.class != i16::from(classes::SP))
             .map_or(EOT, |character| character.class)
     }
 
@@ -582,10 +578,10 @@ impl<'a> BreakState<'a> {
             } else {
                 return false;
             };
-            if character.class == i16::from(generated::NU) {
+            if character.class == i16::from(classes::NU) {
                 return true;
             }
-            if !is_one_of(character.class, &[generated::SY, generated::IS]) {
+            if !is_one_of(character.class, &[classes::SY, classes::IS]) {
                 return false;
             }
             position = character.start;
@@ -594,29 +590,10 @@ impl<'a> BreakState<'a> {
     }
 }
 
-pub(crate) fn properties(code_point: u32) -> Option<u32> {
-    // A trie: three reads instead of a binary probe per call. This is the hottest of the three
-    // property lookups, running per character on every scalar line-break pass. See D-341.
-    if code_point > 0x10_ffff {
-        return None;
-    }
-    let index = crate::unicode::trie::lookup(
-        generated::LINE_BREAK_ROOT,
-        generated::LINE_BREAK_MIDDLE,
-        generated::LINE_BREAK_LEAVES,
-        generated::LINE_BREAK_LEAF_SHIFT,
-        generated::LINE_BREAK_MIDDLE_SHIFT,
-        code_point,
-    );
-    Some(u32::from(generated::LINE_BREAK_VALUES[usize::from(index)]))
-}
-
-pub(crate) use generated::ALPHANUMERIC;
-
-/// `char::is_alphanumeric` at Unicode 17, from the line-break trie's `ALPHANUMERIC` bit, so the
-/// module does not link `core`'s own Alphabetic and N tables.
+/// `char::is_alphanumeric` at Unicode 17, so the module does not link `core`'s own Alphabetic and N
+/// tables.
 pub(crate) fn is_alphanumeric(character: char) -> bool {
-    properties(character as u32).is_some_and(|bits| bits & ALPHANUMERIC != 0)
+    unicode().row(character as u32).line & classes::ALPHANUMERIC != 0
 }
 
 fn is_one_of(class: i16, values: &[u8]) -> bool {

@@ -483,10 +483,10 @@ pub mod derived_property {
 
     #[inline]
     pub fn InCB_Extend(c: char) -> bool {
-        crate::category_trie::categories(c).4
+        crate::categories::categories(c).4
     }
 
-    /// The original range-table lookup, kept as the oracle for the trie.
+    /// The original range-table lookup, kept as the oracle for the table.
     #[cfg(test)]
     pub fn InCB_Extend_by_range(c: char) -> bool {
         super::util::bsearch_range_table(c, InCB_Extend_table)
@@ -547,14 +547,14 @@ pub mod grapheme {
         }
     }
 
-    /// The category of `c`, from the generated trie. The range is `c` alone: callers only use it to
+    /// The category of `c`, from the shared table. The range is `c` alone: callers only use it to
     /// skip a repeated lookup.
     #[inline]
     pub fn grapheme_category(c: char) -> (u32, u32, GraphemeCat) {
-        (c as u32, c as u32, crate::category_trie::categories(c).0)
+        (c as u32, c as u32, crate::categories::categories(c).0)
     }
 
-    /// The original range-table lookup, kept as the oracle for the trie.
+    /// The original range-table lookup, kept as the oracle for the table.
     #[cfg(test)]
     pub fn grapheme_category_by_range(c: char) -> (u32, u32, GraphemeCat) {
         // Perform a quick O(1) lookup in a precomputed table to determine
@@ -1402,14 +1402,14 @@ pub mod word {
         }
     }
 
-    /// The category of `c`, from the generated trie. The range is `c` alone: callers only use it to
+    /// The category of `c`, from the shared table. The range is `c` alone: callers only use it to
     /// skip a repeated lookup.
     #[inline]
     pub fn word_category(c: char) -> (u32, u32, WordCat) {
-        (c as u32, c as u32, crate::category_trie::categories(c).1)
+        (c as u32, c as u32, crate::categories::categories(c).1)
     }
 
-    /// The original range-table lookup, kept as the oracle for the trie.
+    /// The original range-table lookup, kept as the oracle for the table.
     #[cfg(test)]
     pub fn word_category_by_range(c: char) -> (u32, u32, WordCat) {
         // Perform a quick O(1) lookup in a precomputed table to determine
@@ -2017,14 +2017,14 @@ pub mod emoji {
         }
     }
 
-    /// The category of `c`, from the generated trie. The range is `c` alone: callers only use it to
+    /// The category of `c`, from the shared table. The range is `c` alone: callers only use it to
     /// skip a repeated lookup.
     #[inline]
     pub fn emoji_category(c: char) -> (u32, u32, EmojiCat) {
-        (c as u32, c as u32, crate::category_trie::categories(c).3)
+        (c as u32, c as u32, crate::categories::categories(c).3)
     }
 
-    /// The original range-table lookup, kept as the oracle for the trie.
+    /// The original range-table lookup, kept as the oracle for the table.
     #[cfg(test)]
     pub fn emoji_category_by_range(c: char) -> (u32, u32, EmojiCat) {
         // Perform a quick O(1) lookup in a precomputed table to determine
@@ -2248,14 +2248,14 @@ pub mod sentence {
         }
     }
 
-    /// The category of `c`, from the generated trie. The range is `c` alone: callers only use it to
+    /// The category of `c`, from the shared table. The range is `c` alone: callers only use it to
     /// skip a repeated lookup.
     #[inline]
     pub fn sentence_category(c: char) -> (u32, u32, SentenceCat) {
-        (c as u32, c as u32, crate::category_trie::categories(c).2)
+        (c as u32, c as u32, crate::categories::categories(c).2)
     }
 
-    /// The original range-table lookup, kept as the oracle for the trie.
+    /// The original range-table lookup, kept as the oracle for the table.
     #[cfg(test)]
     pub fn sentence_category_by_range(c: char) -> (u32, u32, SentenceCat) {
         // Perform a quick O(1) lookup in a precomputed table to determine
@@ -3401,12 +3401,12 @@ pub mod sentence {
 }
 
 #[cfg(test)]
-mod category_trie_tests {
+mod category_tests {
     use super::{emoji, grapheme, sentence, word};
 
-    /// The trie answers exactly what the range tables answer, for every scalar value.
+    /// The table answers exactly what the range tables answer, for every scalar value.
     #[test]
-    fn trie_matches_range_tables_for_every_scalar() {
+    fn table_matches_range_tables_for_every_scalar() {
         for c in (0..=0x10_ffff_u32).filter_map(char::from_u32) {
             assert_eq!(grapheme::grapheme_category(c).2, grapheme::grapheme_category_by_range(c).2, "{c:?}");
             assert_eq!(word::word_category(c).2, word::word_category_by_range(c).2, "{c:?}");

@@ -247,6 +247,7 @@ version = "0.0.0"
 dependencies = [
  "bitflags",
  "bytemuck",
+ "pmndrs-glyph-unicode",
  "read-fonts 0.41.0",
  "smallvec",
 ]
@@ -257,6 +258,10 @@ version = "0.0.0"
 dependencies = [
  "core_maths",
 ]
+
+[[package]]
+name = "pmndrs-glyph-unicode"
+version = "0.0.0"
 
 [[package]]
 name = "pmndrs-glyph-wasm-abi"

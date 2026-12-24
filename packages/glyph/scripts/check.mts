@@ -16,6 +16,7 @@ const rustCrates = [
   'slug-baker',
   'slug-core',
   'slug-fontations',
+  'unicode',
   'wasm-abi',
   'zstd-decoder',
 ] as const;

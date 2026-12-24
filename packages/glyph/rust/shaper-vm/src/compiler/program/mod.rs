@@ -1036,7 +1036,7 @@ fn boxed_glyphs(
     tables: &BTreeMap<u16, Lookup>,
     passes: &[(Set, Vec<u16>)],
 ) -> Option<metrics::Boxed> {
-    let unicode = crate::program::unicode::Unicode::new();
+    let unicode = pmndrs_glyph_unicode::unicode();
     let mapped = mapped(runs).chain(sequences.iter().map(|s| (s.1, s.2)));
     let mapped: Vec<_> = mapped.filter(|m| text.reaches(m.0)).collect();
     // The first stands for characters the font does not have.
@@ -1045,14 +1045,14 @@ fn boxed_glyphs(
         follow(Set::of(glyphs.chain([0])), tables, passes)
     };
     let is_mark = |c: u32| {
-        let props = unicode.props(c);
+        let props = unicode.row(c).shaping;
         props & CHARACTER_MARK != 0 && props & IGNORABLE == 0
     };
     // Even without characters, all of which are then missing.
     let is_any = text.is_all() || !mapped.is_empty();
     is_any.then(|| metrics::Boxed {
         glyphs: of(&|_| true),
-        marks: of(&|c| unicode.props(c) & CHARACTER_MARK != 0),
+        marks: of(&|c| unicode.row(c).shaping & CHARACTER_MARK != 0),
         // Substitutions can make one of the glyph for missing characters too.
         has_marks: runs.is_empty() || of(&is_mark) != Set::of([0]),
         is_whole: false,

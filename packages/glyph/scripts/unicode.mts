@@ -9,18 +9,10 @@ export async function runUnicode(arguments_: readonly string[]): Promise<void> {
   const { command, rest } = commandArguments(arguments_, 'unicode');
   switch (command) {
     case 'generate-data':
-      await runNode('scripts/generate-unicode-script-data.mjs', rest);
-      await runNode('scripts/generate-unicode-bidi-data.mjs', rest);
-      await runNode('scripts/generate-unicode-line-break-data.mjs', rest);
-      await runNode('scripts/generate-unicode-kernel-data.mjs', rest);
-      await runNode('scripts/generate-segmentation-trie.mjs', rest);
+      await runNode('scripts/generate-unicode-data.mjs', rest);
       return;
     case 'check-data':
-      await runNode('scripts/generate-unicode-script-data.mjs', ['--check', ...rest]);
-      await runNode('scripts/generate-unicode-bidi-data.mjs', ['--check', ...rest]);
-      await runNode('scripts/generate-unicode-line-break-data.mjs', ['--check', ...rest]);
-      await runNode('scripts/generate-unicode-kernel-data.mjs', ['--check', ...rest]);
-      await runNode('scripts/generate-segmentation-trie.mjs', ['--check', ...rest]);
+      await runNode('scripts/generate-unicode-data.mjs', ['--check', ...rest]);
       return;
     case 'sync-tests':
       await runNode('scripts/sync-unicode-test-data.mjs', rest);

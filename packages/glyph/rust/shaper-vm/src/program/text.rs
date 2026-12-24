@@ -8,6 +8,8 @@ use super::script;
 use super::unicode::*;
 use super::wire::*;
 use super::{Error, Text};
+use pmndrs_glyph_unicode::line_break::{LETTER, PICTOGRAPH};
+use pmndrs_glyph_unicode::Unicode;
 
 const SLASH: u32 = 0x2044;
 const JOINER_OF_GRAPHEMES: u32 = 0x034F;
@@ -101,7 +103,7 @@ pub(super) fn load(
         return Ok(());
     }
     look_around(text, run);
-    let continues = find_graphemes(&program.unicode, run);
+    let continues = find_graphemes(program.unicode, run);
     let circle =
         text.around[0].is_empty() && run.flags & (STARTS_TEXT | NO_DOTTED_CIRCLE) == STARTS_TEXT;
     if circle && run.glyphs[0].props & CHARACTER_MARK != 0 && program.glyph_of(0x25CC).is_some() {
@@ -135,7 +137,7 @@ pub(super) fn load(
         };
         let digits =
             ends(&|(glyph, c)| glyph.props & DIGIT != 0 || (0x1F1E6..=0x1F1FF).contains(c));
-        let letters = ends(&|(_, c)| program.unicode.is_letter(*c));
+        let letters = ends(&|(_, c)| program.unicode.row(*c).line & LETTER != 0);
         // Numbers and flags do not run right to left.
         run.backward = digits.is_none() || letters.is_some();
         if let Some(digits) = digits {
@@ -262,7 +264,7 @@ fn find_graphemes(unicode: &Unicode, run: &mut Run) -> bool {
                 second
             }
             0x200D => {
-                if next.is_some_and(|c| unicode.is_pictograph(c)) {
+                if next.is_some_and(|c| unicode.row(c).line & PICTOGRAPH != 0) {
                     run.glyphs[i].props |= CONTINUES;
                     i += 1;
                 } else if next.is_some() {

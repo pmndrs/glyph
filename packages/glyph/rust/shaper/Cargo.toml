@@ -86,6 +86,7 @@ flat = []
 
 [dependencies]
 pmndrs-glyph-shaper-vm = { path = "../shaper-vm", default-features = false }
+pmndrs-glyph-unicode = { path = "../unicode" }
 read-fonts = { version = "0.41.0", default-features = false, features = ["libm"], optional = true }
 serde_json = { version = "1.0.145", default-features = false, features = ["alloc"] }
 unicode-bidi = { version = "0.3.18", default-features = false }

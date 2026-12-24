@@ -657,13 +657,11 @@ fn ligature_script(code_point: u32) -> bool {
         0x5d0, // Hebrew
         0x627, // Arabic
     ];
-    let Some(script) = unicode::script(code_point) else {
-        return false;
-    };
+    let script = unicode::script(code_point);
     script == unicode::COMMON_SCRIPT
         || SAMPLES
             .iter()
-            .any(|sample| unicode::script(*sample) == Some(script))
+            .any(|sample| unicode::script(*sample) == script)
 }
 
 #[cfg(test)]

@@ -3,5 +3,12 @@
 version = 4
 
 [[package]]
+name = "pmndrs-glyph-unicode"
+version = "0.0.0"
+
+[[package]]
 name = "unicode-segmentation"
 version = "1.13.3"
+dependencies = [
+ "pmndrs-glyph-unicode",
+]

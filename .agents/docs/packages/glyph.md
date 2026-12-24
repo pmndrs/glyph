@@ -451,6 +451,7 @@ Three configs select a private typed shader set carried by each handle's rendere
 Every TypeScript subpath also publishes a custom `source` condition. Workspace Vite applications opt into that condition
 for direct TS/TSX hot reload, while ordinary Node and package consumers continue to resolve built declarations and ESM.
 Wasm and `package.json` exports remain distribution artifacts because they have no TypeScript source equivalent.
+`./text-shaper.wasm` is the bare engine: it does not check the bytes of a codec, which `compileCodec` does for every public call.
 
 The font-baker Rust source, direct-memory wrapper, schemas, tests, build pipeline, optimized Wasm, and generated ABI are
 owned by this package. There is no separately published font-baker package. The root entry has no static edge to the
@@ -2760,11 +2761,13 @@ bytes; measured sort bodies fell from 115.5 KiB in 64 functions to 79.5 KiB in 4
 and unreachable without a fork. The 22k-glyph benchmark lanes are unchanged within noise (cold 16.41 vs 16.51 ms,
 suffix-edit 14.01 vs 13.93 ms medians).
 
-The shaper resolves BCP 47 languages to OpenType language-system tags itself (`rust/shaper/src/language_tags.rs`, over
-generated tables in `generated/language_tag_data.rs`) and builds the HarfRust fork without its `language-tags`
-feature, passing the tags through `ShapePlan::new_with_language_tags`: HarfRust's resolution is about 150 subtag tests
-compiled as comparison code plus a 1,433-row table, and the data form reproduces it exactly, quirks included, as a
-differential test against `harfrust::opentype_language_tags` proves.
+A baked font has the rules by which its language systems are chosen: the compiler takes them from HarfBuzz's own table
+(`rust/shaper-vm/src/compiler/languages.txt`), and `rust/shaper-vm/src/program/language.rs` reads them against the BCP 47 name.
+`tests/language.rs` there compares every name of two and three letters and every rule with HarfBuzz 15.2.0.
+
+What layout, segmentation and shaping know of characters is one packed file in `rust/unicode`, unpacked when something first
+asks. `scripts/generate-unicode-data.mjs` writes it. Layout and segmentation follow Unicode 17, shaping the Unicode of HarfBuzz
+15.2.0, and the generator reads the latter only when it is given HarfBuzz's source.
 
 Each cached shape plan also derives, once, a `SimpleTextPlan` from the vendored HarfRust fork: the characters the plan
 shapes to their nominal glyphs whatever surrounds them, or none when the plan runs a stage that view does not model.
