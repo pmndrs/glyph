@@ -352,7 +352,8 @@ find /System/Library/Fonts ../../../../benches/fixtures/fonts ../../../../vendor
 plus the local adversarial fonts, which are never committed.
 
 **Size.** Builds each core alone with the shipped shaper's flags and prints raw, gzip and Brotli bytes. Character data
-is `rust/unicode/src/unicode.bin`, which layout reads too.
+is `rust/unicode/src/unicode.bin`, which layout reads too. Compare raw bytes first, with
+Brotli beside them: one changed digit can move Brotli by 176 B, so claim nothing from a difference below about 200 B.
 
 ```bash
 node bench/build.mjs program harfrust vm
