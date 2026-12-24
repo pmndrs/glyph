@@ -164,7 +164,7 @@ impl ShapedBreakCorrections<'_, '_> {
         let island_end = island(line_start).map(|(_, end)| end);
         // As Chromium reshapes line ends, a space ends the line as is.
         let tail_island = island(line_end)
-            .filter(|_| c.flags[line_end - 1] & CLUSTER_SPACE == 0 && cut.is_none());
+            .filter(|_| c.flags[line_end - 1] & CLUSTER_HANGS == 0 && cut.is_none());
         let tail_start = tail_island.map(|(start, _)| start.max(line_start));
         let whole = island_end
             .zip(tail_start)
@@ -249,14 +249,8 @@ impl ShapedBreakCorrections<'_, '_> {
         let scale = f64::from(style.font_size) / c.units_per_em[start];
         let paragraph = &c.glyph_ids[c.glyph_starts[start] as usize
             ..(c.glyph_starts[end - 1] + c.glyph_counts[end - 1]) as usize];
-        // Spacing first, then glyphs in order, as the arena sums: unchanged shapes correct by zero.
-        let mut advances: Vec<f64> = (start..end)
-            .map(|i| {
-                let space = c.flags[i] & CLUSTER_SPACE != 0;
-                f64::from(style.letter_spacing + if space { style.word_spacing } else { 0.0 })
-            })
-            .collect();
-        let mut same = true;
+        let mut advances = alloc::vec![0.0; end - start];
+        let (mut same, mut last) = (true, None);
         self.with_island((start, end), edges, slot, &mut |shaped, run| {
             let run = shaped.runs[run];
             let glyphs = run.glyph_start as usize..(run.glyph_start + run.glyph_count) as usize;
@@ -267,6 +261,12 @@ impl ShapedBreakCorrections<'_, '_> {
                 .zip(&shaped.x_advances[glyphs])
             {
                 let owner = c.index_at[*cluster as usize] as usize;
+                // Spacing first, then glyphs in order, as the arena sums: unchanged shapes correct by zero. A
+                // character whose glyph another one draws takes no spacing, as positioning lays the edge.
+                if last != Some(owner) {
+                    advances[owner - start] = style.spacing(c.flags[owner]);
+                    last = Some(owner);
+                }
                 advances[owner - start] += f64::from(advance.unsigned_abs()) * scale;
             }
             Ok(())
@@ -275,7 +275,7 @@ impl ShapedBreakCorrections<'_, '_> {
         let (mut advance, mut space, mut hung) = (0_i64, 0_i64, trail);
         for (i, shaped) in (start..end).zip(&advances).rev() {
             let is_space = c.flags[i] & CLUSTER_SPACE != 0;
-            hung &= is_space;
+            hung &= c.flags[i] & CLUSTER_HANGS != 0;
             let change =
                 crate::engine::layout_units::layout_units_from_scaled(*shaped) - c.advance_units[i];
             advance += change * i64::from(!hung);
@@ -285,7 +285,6 @@ impl ShapedBreakCorrections<'_, '_> {
         let correction = Correction {
             advance: unit(advance)?,
             space: unit(space)?,
-            trailing: 0,
         };
         Ok((correction, same))
     }
@@ -320,7 +319,7 @@ impl BreakCorrections for ShapedBreakCorrections<'_, '_> {
     /// tell: `left` found the paragraph's glyphs there differ from those the island draws as a line end.
     fn refused(&self, boundary: usize) -> bool {
         let c = self.clusters;
-        c.flags[boundary - 1] & CLUSTER_SPACE == 0
+        c.flags[boundary - 1] & CLUSTER_HANGS == 0
             && c.break_corrections[boundary - 1][2].get().is_some()
     }
 }

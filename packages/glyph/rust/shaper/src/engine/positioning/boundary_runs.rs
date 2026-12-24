@@ -367,7 +367,6 @@ impl PositionedGlyphArena {
     pub(super) fn rebuild_replacement_run_local(
         &mut self,
         boundary_shape: &BoundaryShapeArena,
-        text: &[u16],
         clusters: &ClusterArena,
         styles: &[StyleSegment],
         metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
@@ -399,7 +398,6 @@ impl PositionedGlyphArena {
                         role,
                         boundary,
                         boundary_shape,
-                        text,
                         clusters,
                         styles,
                         metrics_for,
@@ -432,7 +430,6 @@ pub(super) fn append_boundary_run_local(
     role: BoundaryRunRole,
     boundary: BoundaryShape,
     arena: &BoundaryShapeArena,
-    text: &[u16],
     clusters: &ClusterArena,
     styles: &[StyleSegment],
     metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
@@ -464,10 +461,7 @@ pub(super) fn append_boundary_run_local(
             )?;
         }
         return writer
-            .finish_cluster(ClusterFinish::Continue {
-                letter_spacing: 0.0,
-                word_spacing: None,
-            })
+            .finish_cluster(ClusterFinish::Continue(0.0))
             .map_err(run_local_build_error);
     }
 
@@ -496,18 +490,10 @@ pub(super) fn append_boundary_run_local(
                 break;
             }
         }
-        let word_spacing = clusters
-            .starts
-            .get(cluster)
-            .and_then(|start| usize::try_from(*start).ok())
-            .and_then(|start| text.get(start))
-            .filter(|unit| **unit == 0x20)
-            .map(|_| style.word_spacing);
         writer
-            .finish_cluster(ClusterFinish::Continue {
-                letter_spacing: style.letter_spacing,
-                word_spacing,
-            })
+            .finish_cluster(ClusterFinish::Continue(
+                style.spacing(clusters.flags[cluster]),
+            ))
             .map_err(run_local_build_error)?;
     }
     Ok(())

@@ -12,7 +12,6 @@ impl PositionedGlyphArena {
         boundary: BoundaryShape,
         mut cursor: f64,
         baseline: f64,
-        text: &[u16],
         clusters: &ClusterArena,
         runs: &[ShapingRun],
         styles: &[StyleSegment],
@@ -80,7 +79,6 @@ impl PositionedGlyphArena {
                     None,
                     cluster,
                     arena,
-                    text,
                     clusters,
                     styles,
                     metrics_for,
@@ -128,7 +126,6 @@ impl PositionedGlyphArena {
         boundary: BoundaryShape,
         cursor: f64,
         baseline: f64,
-        text: &[u16],
         clusters: &ClusterArena,
         runs: &[ShapingRun],
         styles: &[StyleSegment],
@@ -177,7 +174,6 @@ impl PositionedGlyphArena {
             Some(boundary.text_end),
             ellipsis_cluster,
             arena,
-            text,
             clusters,
             styles,
             metrics_for,
@@ -281,7 +277,6 @@ impl PositionedGlyphArena {
                 layout_run_index: run_index,
                 placement_handle: None,
                 canonical_revision: run.canonical_revision,
-                identity: PlacementIdentity::StableSource,
                 segment_anchor: clusters.stable_ids[owner_cluster],
                 source_anchor: clusters.stable_ids[owner_cluster],
                 numeric_block_ordinal: block_index
@@ -321,7 +316,6 @@ impl PositionedGlyphArena {
         cluster_override: Option<u32>,
         fallback_cluster: usize,
         arena: &BoundaryShapeArena,
-        text: &[u16],
         clusters: &ClusterArena,
         styles: &[StyleSegment],
         metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
@@ -423,16 +417,7 @@ impl PositionedGlyphArena {
                     .then(|| arena.shape.clusters.get(glyph + 1).copied())
                     .flatten();
                 if next_cluster != Some(shaped_cluster) {
-                    cursor += f64::from(style.letter_spacing);
-                    if clusters
-                        .starts
-                        .get(cluster_index)
-                        .and_then(|start| usize::try_from(*start).ok())
-                        .and_then(|start| text.get(start))
-                        == Some(&0x20)
-                    {
-                        cursor += f64::from(style.word_spacing);
-                    }
+                    cursor += style.spacing(clusters.flags[cluster_index]);
                 }
             }
         }

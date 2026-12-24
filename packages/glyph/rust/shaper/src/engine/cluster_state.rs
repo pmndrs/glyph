@@ -42,21 +42,60 @@ use super::{
 pub(crate) const CLUSTER_SAFE_BEFORE: u8 = 1 << 0;
 pub(crate) const CLUSTER_HARD_BREAK: u8 = 1 << 2;
 pub(crate) const CLUSTER_ALLOWED_BREAK: u8 = 1 << 3;
-/// The cluster starts with U+0020 — a justifiable, shrinkable word space.
+/// A space between words: word spacing, justification and shrinking change its width.
 pub(crate) const CLUSTER_SPACE: u8 = 1 << 4;
+/// The cluster hangs behind the end of its line: it takes no room there, and no line starts with it.
+pub(crate) const CLUSTER_HANGS: u8 = 1 << 1;
 /// Chunk-summary marker for a negative advance, packed above the cluster flag domain.
 pub(crate) const CHUNK_NEGATIVE_ADVANCE: u8 = 1 << 5;
+/// The text offers a break behind the cluster, whether or not the wrap mode takes it. Summaries leave it out, so
+/// theirs can hold [`CHUNK_NEGATIVE_ADVANCE`] in its place.
+pub(crate) const CLUSTER_BREAK_OFFERED: u8 = 1 << 5;
 /// A UAX #14 optional break opportunity that ends this cluster but is not shaping-safe:
 /// the glyphs on either side kern or ligate across it (#216). A line that breaks here needs
 /// the boundary reshaped, so the fitter charges a break correction to lines ending or
 /// starting at this cluster boundary instead of dropping the opportunity. The chunk
 /// summaries exclude this bit; corrections are paid only where a break is evaluated.
 pub(crate) const CLUSTER_BREAK_CORRECTION: u8 = 1 << 6;
+/// The cluster takes no letter spacing: every character of it is invisible.
+pub(crate) const CLUSTER_NO_LETTER_SPACING: u8 = 1 << 7;
+/// No two cluster flags share a bit.
+const _: () = assert!(
+    CLUSTER_SAFE_BEFORE
+        ^ CLUSTER_HANGS
+        ^ CLUSTER_HARD_BREAK
+        ^ CLUSTER_ALLOWED_BREAK
+        ^ CLUSTER_SPACE
+        ^ CLUSTER_BREAK_OFFERED
+        ^ CLUSTER_BREAK_CORRECTION
+        ^ CLUSTER_NO_LETTER_SPACING
+        == u8::MAX
+);
+/// What the text of a cluster alone decides. Its first character says whether it is a space, with or without marks.
+pub(crate) fn text_flags(cluster: &[u16]) -> u8 {
+    match cluster[0] {
+        unit if is_hard_break_unit(unit) => CLUSTER_HARD_BREAK,
+        0x09 | 0x20 => CLUSTER_SPACE | CLUSTER_HANGS,
+        0xa0 => CLUSTER_SPACE,
+        0x3000 => CLUSTER_HANGS,
+        _ if is_invisible(cluster) => CLUSTER_NO_LETTER_SPACING,
+        _ => 0,
+    }
+}
+
+/// Whether a line may start at a cluster with these flags where no break is allowed.
+pub(crate) fn starts_line(flags: u8) -> bool {
+    flags & (CLUSTER_SAFE_BEFORE | CLUSTER_HANGS) == CLUSTER_SAFE_BEFORE
+}
+
 /// The cluster flag bits a chunk summary folds; summary-only markers and the correction
 /// marker live outside it.
-const CHUNK_SUMMARY_FLAGS: u8 = !(CHUNK_NEGATIVE_ADVANCE | CLUSTER_BREAK_CORRECTION);
+const CHUNK_SUMMARY_FLAGS: u8 = !(CLUSTER_BREAK_OFFERED | CLUSTER_BREAK_CORRECTION);
 
-use super::shaping_state::GLYPH_FLAG_UNSAFE_TO_BREAK as GLYPH_UNSAFE_TO_BREAK;
+use super::{
+    editing::{is_hard_break_unit, is_invisible},
+    shaping_state::GLYPH_FLAG_UNSAFE_TO_BREAK as GLYPH_UNSAFE_TO_BREAK,
+};
 
 /// Intrinsic inline extents derived from one cluster-arena scan, mirroring the
 /// line breaker's own wrap-codec decisions rather than approximating them.
@@ -92,6 +131,15 @@ pub(crate) struct WordBreakRecord {
     pub space_units: i32,
 }
 
+/// How many clusters end where a line may break, or `None` when at least half of them do.
+pub(crate) fn sparse_break_count(flags: impl ExactSizeIterator<Item = u8>) -> Option<usize> {
+    let clusters = flags.len();
+    let breaks = flags
+        .filter(|flags| flags & (CLUSTER_ALLOWED_BREAK | CLUSTER_HARD_BREAK) != 0)
+        .count();
+    (breaks * 2 < clusters).then_some(breaks)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum WordSidecarMode {
     #[default]
@@ -105,7 +153,6 @@ pub(crate) enum WordSidecarMode {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PlacementCluster {
     pub segment_anchor: u32,
-    pub dense: bool,
     pub numeric_block_ordinal: u32,
     pub block_local_prefix: f64,
     pub block_anchor_inline: f64,
@@ -1029,7 +1076,7 @@ mod tests {
         assert_eq!(clusters.flags[0], CLUSTER_SAFE_BEFORE);
         assert_eq!(
             clusters.flags[1],
-            CLUSTER_SAFE_BEFORE | CLUSTER_ALLOWED_BREAK | CLUSTER_SPACE
+            CLUSTER_SAFE_BEFORE | CLUSTER_ALLOWED_BREAK | CLUSTER_SPACE | CLUSTER_HANGS
         );
         assert_eq!(clusters.flags[2], CLUSTER_SAFE_BEFORE);
         assert_eq!(clusters.flags[3], CLUSTER_HARD_BREAK);
@@ -1073,12 +1120,20 @@ mod tests {
         // (#216) when both sides share a font owner.
         assert_eq!(
             clusters.flags[1],
-            CLUSTER_SAFE_BEFORE | CLUSTER_SPACE | CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION
+            CLUSTER_SAFE_BEFORE
+                | CLUSTER_SPACE
+                | CLUSTER_HANGS
+                | CLUSTER_ALLOWED_BREAK
+                | CLUSTER_BREAK_CORRECTION
         );
         assert_eq!(clusters.flags[2], 0);
         assert_eq!(
             clusters.chunk_flags_or,
-            [CLUSTER_SAFE_BEFORE | CLUSTER_SPACE | CLUSTER_HARD_BREAK | CLUSTER_ALLOWED_BREAK],
+            [CLUSTER_SAFE_BEFORE
+                | CLUSTER_SPACE
+                | CLUSTER_HANGS
+                | CLUSTER_HARD_BREAK
+                | CLUSTER_ALLOWED_BREAK],
             "chunk summaries never fold the correction marker"
         );
     }
@@ -1385,10 +1440,10 @@ mod tests {
         let flags = vec![
             0,
             CLUSTER_ALLOWED_BREAK,
-            CLUSTER_SPACE | CLUSTER_ALLOWED_BREAK,
+            CLUSTER_SPACE | CLUSTER_HANGS | CLUSTER_ALLOWED_BREAK,
             0,
             CLUSTER_ALLOWED_BREAK,
-            CLUSTER_SPACE | CLUSTER_ALLOWED_BREAK,
+            CLUSTER_SPACE | CLUSTER_HANGS | CLUSTER_ALLOWED_BREAK,
             0,
         ];
         let starts = vec![0, 1, 2, 3, 4, 5, 6];
@@ -1415,7 +1470,7 @@ mod tests {
                     .iter()
                     .filter(|line_break| line_break.required && line_break.position < 3)
                     .map(|line_break| line_break.position);
-                let hard = crate::unicode::resync::is_hard_break_unit(unit);
+                let hard = is_hard_break_unit(unit);
                 assert!(required.eq(hard.then_some(2)), "U+{unit:04X} {next:04X}");
                 assert!(
                     !hard || unicode.grapheme_boundaries() == [0, 1, 2, 3],

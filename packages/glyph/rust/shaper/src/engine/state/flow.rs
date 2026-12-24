@@ -22,7 +22,6 @@ impl ParagraphState {
             next_glyph_id,
         )?;
         // Every fragment, retained or composed, gets its line edges shaped alone (or none).
-        let geometry = self.geometry.active();
         let shaper = RefCell::new(shaper);
         let mut corrections = ShapedBreakCorrections {
             shaper: &shaper,
@@ -33,7 +32,6 @@ impl ParagraphState {
         };
         attach_line_edges(
             &mut corrections,
-            geometry,
             self.flow_layout.pending_mut(),
             (&mut self.pending_boundary_shape, &self.previous_edge_ids),
             next_glyph_id,
@@ -105,87 +103,67 @@ impl ParagraphState {
                         .map(|binding| binding.shaping_handle)
                 })
         };
-        if !self.style_invalidation.metrics
+        let text_in_band;
+        let dirty_ranges = if self.style_invalidation.metrics
+            || self.boundary_shape.has_ellipsis()
+            || geometry
+                .constraints
+                .iter()
+                .any(|constraint| constraint.overflow == OVERFLOW_ELLIPSIS)
+        {
+            &[][..]
+        } else if let LocalizedGeometryChange::ExclusionBand(band) = localized_geometry_change
             && !self.clusters.is_prepared()
             && self.text_edits.is_empty()
-            && !self.boundary_shape.has_ellipsis()
-            && geometry
-                .constraints
-                .iter()
-                .all(|constraint| constraint.overflow != OVERFLOW_ELLIPSIS)
-            && let LocalizedGeometryChange::ExclusionBand(dirty) = localized_geometry_change
-            && {
-                let (pending_flow, committed_flow) = self.flow_layout.derive_mut();
-                pending_flow.rebuild_after_exclusion_change_until_state_converges(
-                    committed_flow,
-                    geometry,
-                    clusters,
-                    runs,
-                    styles,
-                    &mut self.flow_slot_scratch,
-                    dirty,
-                    (bidi, self.bidi.committed()),
-                    max_lines,
-                    max_slots_per_band,
-                    metrics_for,
-                    first_font_for_stack,
-                    &mut corrections,
-                )?
-            }
         {
-            self.flow_layout.mark_prepared();
-            return Ok(());
-        }
-        if !self.geometry.is_prepared()
-            && !self.style_invalidation.metrics
-            && !self.boundary_shape.has_ellipsis()
-            && geometry
-                .constraints
-                .iter()
-                .all(|constraint| constraint.overflow != OVERFLOW_ELLIPSIS)
+            text_in_band = self.flow_layout.committed().text_in_band(band);
+            text_in_band.as_slice()
+        } else if !self.geometry.is_prepared()
             && self.layout_dirty.valid
-            && !self.layout_dirty.ranges.is_empty()
-            && self.bidi.active().paragraph_levels.first()
-                == self.bidi.committed().paragraph_levels.first()
-            && {
-                #[cfg(test)]
-                crate::engine::work_attribution::record(|work| {
-                    work.flow_shape_windows += self.shape_window_scratch.len();
-                    work.flow_shape_window_units += self
-                        .shape_window_scratch
-                        .iter()
-                        .map(|window| (window.old_end - window.old_start) as usize)
-                        .sum::<usize>();
-                    work.flow_shape_window_first_start = self
-                        .shape_window_scratch
-                        .first()
-                        .map_or(0, |window| window.old_start as usize);
-                    work.flow_shape_window_last_end = self
-                        .shape_window_scratch
-                        .last()
-                        .map_or(0, |window| window.old_end as usize);
-                });
-                let (pending_flow, committed_flow) = self.flow_layout.derive_mut();
-                pending_flow.rebuild_until_state_converges(
-                    committed_flow,
-                    geometry,
-                    self.clusters.committed(),
-                    clusters,
-                    runs,
-                    styles,
-                    &mut self.flow_slot_scratch,
-                    self.layout_dirty.ranges.iter().cloned(),
-                    (bidi, self.bidi.committed()),
-                    max_lines,
-                    max_slots_per_band,
-                    metrics_for,
-                    first_font_for_stack,
-                    &mut corrections,
-                )?
-            }
+            && bidi.paragraph_levels.first() == self.bidi.committed().paragraph_levels.first()
         {
-            self.flow_layout.mark_prepared();
-            return Ok(());
+            self.layout_dirty.ranges.as_slice()
+        } else {
+            &[]
+        };
+        if !dirty_ranges.is_empty() {
+            #[cfg(test)]
+            crate::engine::work_attribution::record(|work| {
+                work.flow_shape_windows += self.shape_window_scratch.len();
+                work.flow_shape_window_units += self
+                    .shape_window_scratch
+                    .iter()
+                    .map(|window| (window.old_end - window.old_start) as usize)
+                    .sum::<usize>();
+                work.flow_shape_window_first_start = self
+                    .shape_window_scratch
+                    .first()
+                    .map_or(0, |window| window.old_start as usize);
+                work.flow_shape_window_last_end = self
+                    .shape_window_scratch
+                    .last()
+                    .map_or(0, |window| window.old_end as usize);
+            });
+            let (pending_flow, committed_flow) = self.flow_layout.derive_mut();
+            if pending_flow.rebuild_until_state_converges(
+                committed_flow,
+                geometry,
+                self.clusters.committed(),
+                clusters,
+                runs,
+                styles,
+                &mut self.flow_slot_scratch,
+                dirty_ranges,
+                (bidi, self.bidi.committed()),
+                max_lines,
+                max_slots_per_band,
+                metrics_for,
+                first_font_for_stack,
+                &mut corrections,
+            )? {
+                self.flow_layout.mark_prepared();
+                return Ok(());
+            }
         }
         // A change of geometry alone leaves every input of the fitter but the measure as the
         // committed flow read it, so that flow's fits answer wherever the measure allows.
@@ -446,7 +424,6 @@ impl ParagraphState {
         self.intrinsic_boundary_shape.clear();
         attach_line_edges(
             &mut corrections,
-            &self.intrinsic_geometry_scratch,
             &mut self.intrinsic_flow_layout_scratch,
             (&mut self.intrinsic_boundary_shape, &[]),
             &mut (1 << 30),
@@ -494,7 +471,6 @@ impl ParagraphState {
     ) -> Result<(), EngineError> {
         self.discard_positioned_candidate();
         self.positioning = deferred_positioning::PositioningState::Current;
-        let text = self.text.active().units.as_slice();
         let clusters = self.clusters.active();
         let runs = self.shaping_runs.active().runs();
         let previous_runs = self.shaping_runs.committed().runs();
@@ -521,7 +497,6 @@ impl ParagraphState {
             flow,
             retained_flow,
             recomposed_lines,
-            text,
             clusters,
             self.clusters.committed(),
             runs,

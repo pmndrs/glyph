@@ -8,36 +8,42 @@ stage unicode value 6 5a722ef66981a506
 stage bidi value 8 e800f23613a916d4
 stage style value 26 f19eb437e911c514
 stage shaping_run value 5 a7e1d9001ec88714
-stage shape value 14 2bd232f6d153a1bc
-stage cluster value 29 61ca2df473bd7e07
+stage shape value 14 7b84465fc36506d1
+stage cluster value 29 01320b50e6a71890
 stage cluster identity 4 c3fe8e3acf7295cc
-stage cluster repr 11 de1281ed96aef716
-stage run_local repr 16 08203536c3e4fc51
-stage flow value 35 9e340be3e6933cf1
-stage positioned identity 3 a2a5e328ab40afc4
-stage positioned value 13 4c44fe551a5a1ca3
-stage positioned repr 17 fe16eab345128fc8
-stage public value 13 ecd049950a5a3bf6
+stage cluster repr 11 2415c1f4b7e3b329
+stage cluster cache 5 9e104a28625e1b07
+stage run_local repr 16 7f79ff03ae604dd4
+stage flow value 35 5fccf0ac71a0e26c
+stage boundary value 28 60ac62941701ae4d
+stage boundary identity 1 4c47c1254805e6c5
+stage positioned identity 4 6266175cd854f72d
+stage positioned value 20 3cde1ebd7efa4f75
+stage positioned repr 36 e63470d7bda470c6
+stage public value 13 b547567e2c346abf
 stage public identity 1 eb05a14d2af00f93
 stage view identity 4 14c1295ce927a575
-stage view value 40 af92f338b66e667c
-stage wire wire 1 6a8f3cc489460048
-stage gather identity 7 06e810a60c104ca0
-stage gather value 36 d3678cf593290bc1
-stage gpu identity 2 be1536f79d60bddd
-stage gpu value 3 e896d8a3452caef1
+stage view value 40 c7fbb32680a42e5d
+stage wire wire 1 37579b860d00ee1e
+stage gather identity 7 5dd3784317a92f8c
+stage gather value 36 488c0f4492b60449
+stage gpu identity 2 d4857cfaf17e1acc
+stage gpu value 3 dc69df721b6e9632
 step 01 insert SpacedWord (5 units) at 40 + max lines 12 + insert Bidi (1 units) at 120
-class value 230 934d1f47eff3b755
-class identity 22 a43ca8c0a36e4f19
-class repr 44 ad070e3ce7faa418
-class wire 1 3310808dce8c5eda
+class value 265 ac5fc88cc3a9261c
+class identity 24 c48f196b53548306
+class repr 63 268718aa60dfddc7
+class cache 5 745b2fa2d1cd88e0
+class wire 1 6f0068a862cfb1c9
 step 02 insert HardBreak (1 units) at 25
-class value 230 e99b17297a65a4e8
-class identity 22 6884c68b46cc3782
-class repr 44 fa610d3736f6c00a
-class wire 1 fc4c6387f74e59d9
+class value 265 3c0998b4c624abc4
+class identity 24 ac1407f0019d5ffe
+class repr 63 a1333f18400e1c71
+class cache 5 0dcd9970ecd288ee
+class wire 1 d3510024fc724a9d
 step 03 insert SpacedWord (3 units) at 80
-class value 230 0c459f5ae49de8d3
-class identity 22 0ac3764730c3d546
-class repr 44 741e6b38fe20bc60
-class wire 1 7b4945cd19ed7fa7
+class value 265 421257712852f809
+class identity 24 35f8af0e9106a3eb
+class repr 63 2e0ef3c46f2fb659
+class cache 5 0f121b62a18c30c8
+class wire 1 632c86d2867f9365

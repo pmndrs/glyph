@@ -153,7 +153,12 @@ fn load(bytes: &[u8]) -> Option<Program> {
     if read_fonts::FontRef::new(bytes).is_ok() {
         return compiled(bytes);
     }
-    Program::new(bytes).ok()
+    unpacked(bytes)
+}
+
+/// A program that shows a tab as a space: fonts have no glyph for it, or one that is not a gap.
+fn unpacked(bytes: &[u8]) -> Option<Program> {
+    Some(Program::new(bytes).ok()?.showing(b'\t', b' '))
 }
 
 /// Makes the program of a font file, as the baker does.
@@ -173,7 +178,7 @@ fn compiled(bytes: &[u8]) -> Option<Program> {
     if let Some(program) = programs.get(bytes) {
         return Some(program.clone());
     }
-    let program = Program::new(&compile_font(bytes)?).ok()?;
+    let program = unpacked(&compile_font(bytes)?)?;
     programs.insert(bytes.to_vec(), program.clone());
     Some(program)
 }

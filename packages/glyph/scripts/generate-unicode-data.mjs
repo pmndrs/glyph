@@ -108,7 +108,10 @@ const initial = property('General_Category/Initial_Punctuation');
 const final = property('General_Category/Final_Punctuation');
 const unassigned = property('General_Category/Unassigned');
 const pictographic = property('Binary_Property/Extended_Pictographic');
-const conjunct = property('Binary_Property/InCB');
+// The vendored grapheme table also joins the conjuncts of two scripts Unicode leaves apart (see its GLYPH-FORK.md).
+const conjunct = new Set(
+  ['Binary_Property/InCB', 'Script/Gurmukhi', 'Script/Kannada'].flatMap((path) => [...property(path)]),
+);
 const alphanumeric = new Set(
   ['Binary_Property/Alphabetic', ...['Decimal', 'Letter', 'Other'].map((kind) => `General_Category/${kind}_Number`)]
     .map((path) => [...property(path)])

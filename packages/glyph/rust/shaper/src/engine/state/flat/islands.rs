@@ -45,8 +45,6 @@ struct Island {
     /// Whether the clusters end where their run does or at a boundary that is safe in the
     /// paragraph, and here whatever text follows.
     settled: bool,
-    /// What it changes of the width its clusters have in the paragraph.
-    change: Correction,
 }
 
 #[derive(Default)]
@@ -249,9 +247,7 @@ impl Islands {
             )
             .map_err(shaper_error)?;
 
-        if run.direction != 0 {
-            reverse_glyphs(shape, glyph_start);
-        }
+        order_by_text(shape, glyph_start, run.direction);
         let failed = |_| EngineError::ResultTooLarge;
         let first_lane = self.advances.len();
         self.advances
@@ -287,13 +283,7 @@ impl Islands {
             {
                 clear = Some(cluster);
             }
-            let is_space = lanes.flags[cluster] & CLUSTER_SPACE != 0;
-            let spacing = if is_space {
-                run.style.word_spacing
-            } else {
-                0.0
-            };
-            let mut sum = f64::from(run.style.letter_spacing + spacing);
+            let mut sum = run.style.spacing(lanes.flags[cluster]);
             for x_advance in &shape.x_advances[first..glyph] {
                 sum += f64::from(x_advance.unsigned_abs()) * scale;
             }
@@ -306,29 +296,37 @@ impl Islands {
             Some(clear) if !lead => clear..end,
             _ => start..end,
         };
-        let lane = first_lane + drawn.start - start;
-        let (mut advance, mut space, mut trailing) = (0_i64, 0_i64, 0_i64);
-        for (cluster, sum) in drawn.clone().zip(&self.advances[lane..]) {
-            let change = layout_units_from_scaled(*sum) - lanes.advance_units[cluster];
-            let is_space = i64::from(lanes.flags[cluster] & CLUSTER_SPACE != 0);
-            advance += change;
-            space += change * is_space;
-            trailing = (trailing + change) * is_space;
-        }
-        let unit = |value: i64| i32::try_from(value).map_err(|_| EngineError::ResultTooLarge);
         Ok(Island {
             key,
             from: start as u32,
             to: end as u32,
             start: drawn.start as u32,
             end: drawn.end as u32,
-            lane,
+            lane: first_lane + drawn.start - start,
             settled: is_closed || clear.is_some(),
-            change: Correction {
-                advance: unit(advance)?,
-                space: unit(space)?,
-                trailing: unit(trailing)?,
-            },
+        })
+    }
+
+    /// What islands change of the width that their clusters before `end` have in the paragraph.
+    fn change(
+        &self,
+        lanes: Lanes<'_>,
+        islands: [Option<Island>; 2],
+        end: usize,
+    ) -> Result<Correction, EngineError> {
+        let (mut advance, mut space) = (0_i64, 0_i64);
+        for island in islands.into_iter().flatten() {
+            let clusters = island.start as usize..end.min(island.end as usize);
+            for (cluster, sum) in clusters.zip(&self.advances[island.lane..]) {
+                let change = layout_units_from_scaled(*sum) - lanes.advance_units[cluster];
+                advance += change;
+                space += change * i64::from(lanes.flags[cluster] & CLUSTER_SPACE != 0);
+            }
+        }
+        let unit = |value: i64| i32::try_from(value).map_err(|_| EngineError::ResultTooLarge);
+        Ok(Correction {
+            advance: unit(advance)?,
+            space: unit(space)?,
         })
     }
 
@@ -428,7 +426,7 @@ impl BreakCorrections for Pricing<'_, '_, '_> {
         let edge = self
             .islands
             .edge(self.context, self.lanes, start, self.shaped_units)?;
-        Ok(edge.map_or(Correction::ZERO, |island| island.change))
+        self.islands.change(self.lanes, [edge, None], usize::MAX)
     }
 
     fn whole_line(&mut self, start: usize, end: usize) -> Result<Option<Correction>, EngineError> {
@@ -436,13 +434,8 @@ impl BreakCorrections for Pricing<'_, '_, '_> {
         let edges = self
             .islands
             .edges(self.context, self.lanes, line, self.shaped_units)?;
-        Ok(match edges.map(|edge| edge.map(|edge| edge.change)) {
-            [Some(lead), Some(tail)] => Some(Correction {
-                advance: lead.advance + tail.advance,
-                space: lead.space + tail.space,
-                trailing: tail.trailing,
-            }),
-            [lead, tail] => lead.or(tail),
-        })
+        // What hangs at the line's end takes no room.
+        let (hung, _) = hanging_run(|cluster| (self.lanes.flags[cluster], 0), start, end);
+        self.islands.change(self.lanes, edges, hung).map(Some)
     }
 }

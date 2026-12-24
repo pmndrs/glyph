@@ -1,6 +1,5 @@
-//! A line edge that shaping reaches across draws the clusters around it shaped alone. HarfRust
-//! can report a cluster that starts inside a grapheme there, and every glyph of the edge still
-//! has to be drawn.
+//! A line edge that shaping reaches across draws the clusters around it shaped alone. Each still
+//! starts where a grapheme does, and every glyph of the edge has to be drawn.
 //!
 //! `cargo test --release --features oracle --test corrected_edge_graphemes`
 #![cfg(feature = "oracle")]
@@ -43,7 +42,12 @@ fn drawn_clusters(library: &FontLibrary, text: &[u16], width: f32) -> BTreeSet<u
     let starts = cold.u32_rows("cluster.text_start");
     cold.u32_rows("positioned.glyph.cluster")
         .into_iter()
-        .map(|unit| starts[starts.partition_point(|start| *start <= unit) - 1])
+        .inspect(|unit| {
+            assert!(
+                starts.binary_search(unit).is_ok(),
+                "{unit} is inside a grapheme"
+            )
+        })
         .filter(|start| text[*start as usize] != 0x20)
         .collect()
 }
@@ -84,6 +88,25 @@ fn the_glyphs_of_a_line_edge_keep_their_ids_when_the_width_changes() {
     assert_eq!(ids[0].iter().collect::<BTreeSet<_>>().len(), 7);
     assert_eq!(ids[1], ids[0]);
     assert_eq!(ids[2], ids[0]);
+}
+
+/// A conjunct is one cluster, and what is unsafe inside it says nothing about the break before it.
+#[test]
+fn a_line_may_break_before_a_conjunct() {
+    let library = devanagari();
+    let mut session = Session::new(&library, &[&["devanagari"]]).expect("session");
+    let model = Model {
+        text: utf16("\u{915}\u{915}\u{928}\u{94d}\u{926}\u{940}"),
+        layout: Layout {
+            width: 30.0,
+            wrap: 3,
+            ..Layout::default()
+        },
+        ..Model::default()
+    };
+    let output = session.step(&model, &[], Route::FULL).expect("layout");
+    let layout = capture(&session, &output).expect("capture");
+    assert_eq!(layout.u32_rows("flow.fragment.text_start"), [0, 2]);
 }
 
 #[test]

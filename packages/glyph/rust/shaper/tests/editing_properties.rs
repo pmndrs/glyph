@@ -39,7 +39,6 @@ struct Tally {
     refused_paragraphs: usize,
     stops: usize,
     interior_ligature_stops: usize,
-    suppressed_boundaries: usize,
     carets: usize,
     clipped_carets: usize,
     split_carets: usize,
@@ -553,12 +552,8 @@ fn paragraph_equals_cold(
     warm_queries: &Queries<'_>,
     cold_queries: &Queries<'_>,
 ) -> bool {
-    let (Ok(stops), Ok(cold_stops)) = (warm_queries.caret_stops(), cold_queries.caret_stops())
-    else {
-        tally.fail(name, format!("after {label}: caret stops failed"));
-        return false;
-    };
-    if stops != cold_stops {
+    let stops = warm_queries.source().grapheme_boundaries();
+    if stops != cold_queries.source().grapheme_boundaries() {
         tally.fail(name, format!("after {label}: caret stops differ from cold"));
         return false;
     }
@@ -578,7 +573,7 @@ fn paragraph_equals_cold(
             offset = unit_range.end.max(offset + 1);
         }
     }
-    for &offset in &stops {
+    for &offset in stops {
         for position in both(offset) {
             let (warm_caret, cold_caret) = (
                 warm_queries.caret(position).expect("caret"),
@@ -634,10 +629,8 @@ fn properties_hold_for_every_oracle_fixture() {
                 continue;
             };
             tally.paragraphs += 1;
-            let stops = queries.caret_stops().expect("stops");
-            let graphemes = queries.source().grapheme_boundaries().len().max(1);
+            let stops = queries.source().grapheme_boundaries();
             tally.stops += stops.len();
-            tally.suppressed_boundaries += graphemes - stops.len();
             tally.interior_ligature_stops += stops
                 .iter()
                 .filter(|offset| {
@@ -647,9 +640,9 @@ fn properties_hold_for_every_oracle_fixture() {
                     located.cluster.start < **offset && **offset < located.cluster.end
                 })
                 .count();
-            round_trip(tally, &case.name, &queries, &stops);
-            logical_moves(tally, &case.name, &queries, &stops);
-            visual_walks(tally, &case.name, &queries, &stops);
+            round_trip(tally, &case.name, &queries, stops);
+            logical_moves(tally, &case.name, &queries, stops);
+            visual_walks(tally, &case.name, &queries, stops);
             boundaries_tile(tally, &case.name, &queries);
             ranges(tally, &case.name, &paragraph.model, &queries);
             pen_order(tally, &mut reversed, &case.name, &queries);
@@ -659,12 +652,11 @@ fn properties_hold_for_every_oracle_fixture() {
         }
     }
     println!(
-        "{:<14} {:>5} {:>8} {:>6} {:>6} {:>8} {:>7} {:>6} {:>8} {:>7} {:>8} {:>6} {:>7} {:>6} {:>6}",
+        "{:<14} {:>5} {:>8} {:>6} {:>8} {:>7} {:>6} {:>8} {:>7} {:>8} {:>6} {:>7} {:>6} {:>6}",
         "script",
         "cases",
         "stops",
         "lig",
-        "suppr",
         "carets",
         "clipped",
         "split",
@@ -679,12 +671,11 @@ fn properties_hold_for_every_oracle_fixture() {
     let mut failures = Vec::new();
     for (script, tally) in &tallies {
         println!(
-            "{:<14} {:>5} {:>8} {:>6} {:>6} {:>8} {:>7} {:>6} {:>8} {:>7} {:>8} {:>6} {:>7} {:>6} {:>6}  {}",
+            "{:<14} {:>5} {:>8} {:>6} {:>8} {:>7} {:>6} {:>8} {:>7} {:>8} {:>6} {:>7} {:>6} {:>6}  {}",
             script,
             tally.cases,
             tally.stops,
             tally.interior_ligature_stops,
-            tally.suppressed_boundaries,
             tally.carets,
             tally.clipped_carets,
             tally.split_carets,

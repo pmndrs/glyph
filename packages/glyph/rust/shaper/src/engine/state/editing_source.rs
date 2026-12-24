@@ -133,7 +133,7 @@ impl ParagraphSource<'_> {
         FragmentFacts {
             text_start: fragment.line.text_start,
             text_end: fragment.line.text_end,
-            origin: fragment_pen_origin(line, fragment, indent, paragraph_level, false, false),
+            origin: fragment_pen_origin(line, fragment, indent, paragraph_level, 0.0, false),
             paragraph_level,
         }
     }

@@ -190,7 +190,7 @@ pub(crate) struct ShapeRunRef<'a> {
     pub language: Option<&'a [u8]>,
     pub features: &'a [FeatureRecord],
     pub direction: u8,
-    /// Where the text's graphemes start. Each is one cluster.
+    /// Where the text's graphemes start: the clusters the shaper is given.
     pub graphemes: &'a [u32],
 }
 

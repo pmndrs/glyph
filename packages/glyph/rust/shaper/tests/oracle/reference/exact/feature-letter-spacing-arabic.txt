@@ -9,35 +9,35 @@ stage bidi value 8 af0e549dc355ed1f
 stage style value 26 847b34dd39b4d80e
 stage shaping_run value 5 2a2ab56d69b0ec95
 stage shape value 14 ccc84c9d892ecf3f
-stage cluster value 29 5dd0cdb6e38abee1
-stage cluster identity 4 4a4d1c81be2f2d3b
-stage cluster repr 11 0260808e04f44af4
+stage cluster value 29 761b35ff6aa91a87
+stage cluster identity 4 f9f8257276357680
+stage cluster repr 11 708a372c5d1471e0
 stage run_local repr 16 cfccc669fff8a863
 stage flow value 35 d1d67fa7cdfc4e45
-stage positioned identity 3 c6e54ce829a88bda
+stage positioned identity 3 ee23842aceeb0340
 stage positioned value 13 3ba73bdbf3be3d30
-stage positioned repr 17 1df99773855c0c1d
+stage positioned repr 16 ae67d6d2283baad8
 stage public value 13 b6fc77c0504694f3
 stage public identity 1 3464dd08206a3ffd
 stage view identity 4 688abf5df9a06c68
 stage view value 40 e822285f77fb0e19
-stage wire wire 1 203b6a2efa11a497
-stage gather identity 7 76ed717e6c0bed61
+stage wire wire 1 99b92fd91aee858d
+stage gather identity 7 d7f472611391e139
 stage gather value 36 a5555c2fc4bd78a3
-stage gpu identity 2 2bf271f72420efc6
+stage gpu identity 2 e2cd4836d054a3ee
 stage gpu value 3 5092eec89c84a678
 step 01 insert HardBreak (1 units) at 181
-class value 230 420523f4f490b3e6
-class identity 22 3991904f42534339
-class repr 44 7bce1f6a77ec6a50
-class wire 1 63d1b64e29f61684
+class value 230 a04aa9f35b21821f
+class identity 22 b5d840776cb6c44b
+class repr 43 49c074eedbad16ae
+class wire 1 8554a2c7b780ae2f
 step 02 width 892
-class value 230 36183b039e9b2307
-class identity 22 ec4466625d77ab37
-class repr 44 5e43e37c228b49c8
-class wire 1 12f608121729725d
+class value 230 40aedb1660242054
+class identity 22 930d8ba7e0cce767
+class repr 43 3e2273d804618cc7
+class wire 1 eaef12b65d01075f
 step 03 add span 1215..1220
-class value 230 5b3cf9464d4d9d9b
-class identity 22 653859e91f1480ed
-class repr 44 9fd7c5b91a2d03fe
-class wire 1 bd7ee62fa901316a
+class value 230 da0014d5a1b3800b
+class identity 22 006184001661cb7a
+class repr 43 087b2aa6f3e0fb9f
+class wire 1 3a9cee91c207cb7a

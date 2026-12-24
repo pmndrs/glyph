@@ -15,18 +15,13 @@ impl ClusterArena {
             self.word_sidecar_mode = WordSidecarMode::Short;
             return Ok(());
         }
-        let mut opportunity_count = 0usize;
-        for &flags in &self.flags {
-            opportunity_count +=
-                usize::from(flags & (CLUSTER_ALLOWED_BREAK | CLUSTER_HARD_BREAK) != 0);
-        }
         // Dense break streams stay on chunk/scalar composition; sparse records would rival the
         // source lanes, while negative-prefix summaries preserve first-overflow semantics.
-        if opportunity_count.saturating_mul(2) >= self.flags.len() {
+        let Some(break_count) = sparse_break_count(self.flags.iter().copied()) else {
             self.word_sidecar_mode = WordSidecarMode::Dense;
             return Ok(());
-        }
-        reserve(&mut self.word_breaks, opportunity_count.saturating_add(1))?;
+        };
+        reserve(&mut self.word_breaks, break_count + 1)?;
         let mut advance_units = 0_i64;
         let mut space_units = 0_i64;
         for (index, (&advance, &flags)) in self.advance_units.iter().zip(&self.flags).enumerate() {
@@ -122,6 +117,9 @@ impl ClusterArena {
     /// cluster: UAX #29 GB4 and GB5 make every hard-break control its own, and that cluster's
     /// `CLUSTER_HARD_BREAK` is the break. The one at the end of the text needs no flag.
     ///
+    /// What hangs stays together at the end of its line, so the opportunity between a space and a
+    /// tab or an ideographic space behind it is discarded too.
+    ///
     /// `index_at` names the cluster ending at the offset when the offset is a boundary and the
     /// cluster containing it otherwise. Both consumers of `line_breaks()` route through here.
     pub(super) fn break_target(&self, position: u32) -> Option<usize> {
@@ -131,6 +129,7 @@ impl ClusterArena {
             None => 0,
         };
         let target = self.ends.get(index)?;
-        (*target == position).then_some(index)
+        let next_hangs = |flags: &u8| flags & CLUSTER_HANGS != 0;
+        (*target == position && !self.flags.get(index + 1).is_some_and(next_hangs)).then_some(index)
     }
 }

@@ -31,6 +31,14 @@ there names one of 58 tuples of `(grapheme, word, sentence, emoji, InCB_Extend)`
 | `src/word.rs`       | The upstream property-test module needs `proptest` and is compiled out.                                                                                                                                                                                                                                                                                                                                                                                 |
 | `Cargo.toml`        | Benches, test targets and dev-dependencies removed; `pmndrs-glyph-unicode` added.                                                                                                                                                                                                                                                                                                                                                                       |
 
+Kannada and Gurmukhi are our one deliberate difference from Unicode 17. `GC_InCB_Consonant` also
+holds their consonants (11 rows: A15..A28, A2A..A30, A32..A33, A35..A36, A38..A39, A59..A5C, A5E;
+C95..CA8, CAA..CB3, CB5..CB9, CDE) and `is_incb_linker` their viramas (A4D, CCD). A conjunct such as
+ಕ್ಷಿ or ਪ੍ਰੇ is therefore one grapheme, so a caret moves over it whole, as in Chrome 159, WebKit 26.5
+and TextKit 2. Unicode gives the two scripts no Indic_Conjunct_Break data. The expected stops are in
+`packages/glyph/tests/integration/text-editing.test.mjs`. The shared Unicode table is made from
+these tables by `packages/glyph/scripts/generate-unicode-data.mjs`, which names the two scripts too.
+
 The segmentation algorithms are untouched; the shaper's UAX #29 conformance tests
 (`tests/unicode_*_conformance.rs`) run against this crate.
 

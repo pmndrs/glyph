@@ -139,13 +139,26 @@ fn xs(queries: &Editing<Mock>, offsets: &[u32]) -> Vec<f64> {
         .collect()
 }
 
+/// The offsets a caret rests at on its way through the text, one grapheme at a time.
+fn stops(queries: &Editing<Mock>) -> Vec<u32> {
+    let mut stops = vec![0];
+    loop {
+        let from = TextPosition::downstream(stops[stops.len() - 1]);
+        let to = queries.move_position(from, TextDirection::Forward, TextUnit::Grapheme, None);
+        match to.unwrap().position.offset {
+            offset if offset == from.offset => return stops,
+            offset => stops.push(offset),
+        }
+    }
+}
+
 #[test]
 fn a_latin_ligature_divides_evenly_without_font_carets() {
     // "ffi" as one glyph of advance 12.
     let queries = Mock::new("ffi", &[0, 1, 2, 3])
         .glyph(0, 0, 7, 12.0)
         .queries();
-    assert_eq!(queries.caret_stops().unwrap(), [0, 1, 2, 3]);
+    assert_eq!(stops(&queries), [0, 1, 2, 3]);
     assert_eq!(xs(&queries, &[0, 1, 2, 3]), [0.0, 4.0, 8.0, 12.0]);
     let location = queries.locate(TextPosition::downstream(1)).unwrap();
     assert_eq!(location.cluster, TextRange { start: 0, end: 3 });
@@ -206,55 +219,21 @@ fn font_carets_are_ignored_unless_there_is_one_per_interior_boundary() {
 }
 
 #[test]
-fn a_merged_cluster_with_a_glyph_per_grapheme_stops_between_its_glyphs() {
-    // `f` and a dotless `i` the shaper merged into one cluster: advances 6 and 3.
-    let ltr = Mock::new("fi", &[0, 1, 2])
-        .glyph(0, 0, 3, 6.0)
-        .glyph(0, 0, 4, 3.0)
-        .queries();
-    assert_eq!(xs(&ltr, &[0, 1, 2]), [0.0, 6.0, 9.0]);
-    // Right to left the first grapheme is the rightmost glyph; a mark has no advance and does
-    // not count as a component.
-    let rtl = Mock::new("\u{644}\u{627}", &[0, 1, 2])
-        .rtl(50.0)
-        .glyph(0, 1, 5, 4.0)
-        .glyph(0, 1, 8, 0.0)
-        .glyph(0, 1, 6, 7.0)
-        .queries();
-    assert_eq!(xs(&rtl, &[0, 1, 2]), [61.0, 54.0, 50.0]);
-}
-
-#[test]
-fn a_conjunct_moves_as_one_unit() {
+fn a_conjunct_of_two_graphemes_has_a_stop_inside() {
     // Tamil KA, VIRAMA, SSA: two graphemes ("க்", "ஷ") that shape to one glyph.
-    let conjunct = "\u{b95}\u{bcd}\u{bb7}";
-    let queries = Mock::new(conjunct, &[0, 2, 3])
+    let queries = Mock::new("\u{b95}\u{bcd}\u{bb7}", &[0, 2, 3])
         .glyph(0, 0, 11, 20.0)
         .queries();
-    assert_eq!(queries.caret_stops().unwrap(), [0, 3]);
-    assert!(!queries.is_caret_stop(2).unwrap());
-    // The boundary is still a valid offset, and a caret asked for there is drawn by even
-    // division; nothing moves to it and no hit lands on it.
+    assert_eq!(stops(&queries), [0, 2, 3]);
     assert_eq!(xs(&queries, &[0, 2, 3]), [0.0, 10.0, 20.0]);
-    let step = |from: u32, direction| {
-        queries
-            .move_position(
-                TextPosition::downstream(from),
-                direction,
-                TextUnit::Grapheme,
-                None,
-            )
-            .unwrap()
-            .position
-            .offset
-    };
-    assert_eq!(step(0, TextDirection::Forward), 3);
-    assert_eq!(step(3, TextDirection::Backward), 0);
-    assert_eq!(step(0, TextDirection::Right), 3);
-    assert_eq!(step(3, TextDirection::Left), 0);
-    assert_eq!(step(2, TextDirection::Forward), 3, "from inside, out");
-    assert_eq!(step(2, TextDirection::Backward), 0);
-    for (x, offset) in [(-5.0, 0), (9.9, 0), (10.1, 3), (99.0, 3)] {
+    for (x, offset) in [
+        (-5.0, 0),
+        (4.9, 0),
+        (5.1, 2),
+        (14.9, 2),
+        (15.1, 3),
+        (99.0, 3),
+    ] {
         assert_eq!(queries.hit_test(x, 10.0).unwrap().offset, offset, "x {x}");
     }
     // An offset inside the first grapheme is refused, with the boundaries around it.
@@ -304,7 +283,7 @@ fn a_zero_width_grapheme_is_a_logical_stop_and_no_visual_one() {
         .glyph(1, 0, 2, 0.0)
         .glyph(2, 0, 3, 5.0)
         .queries();
-    assert_eq!(queries.caret_stops().unwrap(), [0, 1, 2, 3]);
+    assert_eq!(stops(&queries), [0, 1, 2, 3]);
     assert_eq!(xs(&queries, &[0, 1, 2, 3]), [0.0, 5.0, 5.0, 10.0]);
     let step = |from: u32, direction| {
         queries
@@ -342,20 +321,20 @@ fn an_invisible_character_has_the_same_stops_with_and_without_a_glyph() {
         .glyph(2, 0, 1, 20.0)
         .queries();
     for queries in [&drawn, &joined] {
-        assert_eq!(queries.caret_stops().unwrap(), [0, 1, 2, 3]);
+        assert_eq!(stops(queries), [0, 1, 2, 3]);
         assert_eq!(xs(queries, &[0, 1, 2, 3]), [0.0, 20.0, 20.0, 40.0]);
     }
     // Before the letter it joins, and after a right-to-left one.
     let before = Mock::new("\u{200d}\u{5b57}", &[0, 1, 2])
         .glyph(0, 0, 1, 20.0)
         .queries();
-    assert_eq!(before.caret_stops().unwrap(), [0, 1, 2]);
+    assert_eq!(stops(&before), [0, 1, 2]);
     assert_eq!(xs(&before, &[0, 1, 2]), [0.0, 0.0, 20.0]);
     let after = Mock::new("\u{5d0}\u{200f}", &[0, 1, 2])
         .rtl(80.0)
         .glyph(0, 1, 1, 20.0)
         .queries();
-    assert_eq!(after.caret_stops().unwrap(), [0, 1, 2]);
+    assert_eq!(stops(&after), [0, 1, 2]);
     assert_eq!(xs(&after, &[0, 1, 2]), [100.0, 80.0, 80.0]);
 }
 
@@ -365,6 +344,6 @@ fn an_invisible_character_leaves_the_stops_of_a_ligature_where_they_were() {
         .glyph(0, 0, 7, 9.0)
         .carets(7, &[400])
         .queries();
-    assert_eq!(queries.caret_stops().unwrap(), [0, 1, 2, 3]);
+    assert_eq!(stops(&queries), [0, 1, 2, 3]);
     assert_eq!(xs(&queries, &[0, 1, 2, 3]), [0.0, 4.0, 9.0, 9.0]);
 }

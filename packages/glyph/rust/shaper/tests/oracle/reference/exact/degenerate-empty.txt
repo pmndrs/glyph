@@ -25,5 +25,5 @@ class wire 1 9bad95fe9b97776f
 step 03 insert Word (5 units) at 0 + replace 1 at 4
 class value 220 0aefe24fe7844ccf
 class identity 20 53f717e1e7896036
-class repr 21 8f7e50357f1d983d
+class repr 20 a39b6625ad901cb2
 class wire 1 eeed347259ba3b58

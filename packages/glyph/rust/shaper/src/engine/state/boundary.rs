@@ -115,17 +115,9 @@ pub(super) fn prepare_boundary_candidate(
                     .then_some(next)
                     .ok_or(EngineError::InvalidRequest)
             })?;
-        for cluster in cluster_start..cluster_end {
-            source_advance += f64::from(run.style.letter_spacing);
-            if clusters
-                .starts
-                .get(cluster)
-                .and_then(|start| usize::try_from(*start).ok())
-                .and_then(|start| text.get(start))
-                == Some(&0x20)
-            {
-                source_advance += f64::from(run.style.word_spacing);
-            }
+        for glyphs in source_shape.clusters.chunk_by(|a, b| a == b) {
+            let cluster = clusters.index_at[glyphs[0] as usize] as usize;
+            source_advance += run.style.spacing(clusters.flags[cluster]);
         }
     }
 
@@ -204,7 +196,6 @@ pub(super) fn same_glyphs(alone: impl ExactSizeIterator<Item = u32>, paragraph: 
 /// so the ordinary and the intrinsic flow draw the same edge glyphs.
 pub(super) fn attach_line_edges(
     corrections: &mut ShapedBreakCorrections<'_, '_>,
-    geometry: &FlowGeometryArena,
     flow: &mut FlowLayoutArena,
     out: (&mut BoundaryShapeArena, &[EdgeId]),
     next_glyph_id: &mut u32,
@@ -221,11 +212,7 @@ pub(super) fn attach_line_edges(
     flow.fragments
         .update_ordered(0..fragment_count, |_, current| {
             let line = fragment_lines.next().ok_or(EngineError::InvalidRequest)?;
-            let words = corrected
-                && geometry.constraints.iter().any(|constraint| {
-                    constraint.flow_thread_id == line.flow_thread_id && constraint.wrap == WRAP_WORD
-                });
-            let edges = if words {
+            let edges = if corrected {
                 corrections.line_edge_records(
                     *current,
                     line.flow_thread_id,

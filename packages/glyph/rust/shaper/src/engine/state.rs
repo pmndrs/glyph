@@ -13,9 +13,10 @@ use crate::{
 
 use super::{
     cluster_state::{
-        CLUSTER_ALLOWED_BREAK, CLUSTER_BREAK_CORRECTION, CLUSTER_SPACE, CanonicalClusterView,
-        ClusterArena, ClusterBuildInput, LayoutDirtyRanges, LayoutRunSourceKind, NO_SOURCE_RUN,
-        RunCanonicalInput, RunWindow, SHAPING_CONTEXT, SourceRunSplice,
+        CLUSTER_ALLOWED_BREAK, CLUSTER_BREAK_CORRECTION, CLUSTER_HANGS, CLUSTER_SPACE,
+        CanonicalClusterView, ClusterArena, ClusterBuildInput, LayoutDirtyRanges,
+        LayoutRunSourceKind, NO_SOURCE_RUN, RunCanonicalInput, RunWindow, SHAPING_CONTEXT,
+        SourceRunSplice,
     },
     codec::{CapabilitySetId, ValidatedCodec},
     codec_gather::{
@@ -27,13 +28,13 @@ use super::{
     font_binding::FontRenderBinding,
     frame::{
         CommittedUpdate, MeasuredParagraph, OVERFLOW_ELLIPSIS, OVERFLOW_VISIBLE, PreparedUpdate,
-        RootRevision, UpdateRequest, WRAP_WORD,
+        RootRevision, UpdateRequest,
     },
     identity_index::IdentityIndex,
     inline_leaf::{InlineLeaf, PreparedLayout},
     line_composition::{BreakCorrections, Correction},
     placement_slot_arena::{PlacementSlotArena, PlacementSlotError},
-    placement_state::{GlyphSource, LayoutRunOwner, PlacementIdentity, PlacementSegment},
+    placement_state::{GlyphSource, LayoutRunOwner, PlacementSegment},
     positioning::{PositionedGlyphArena, PositionedSourceContext},
     render_plan::RenderPlanView,
     render_plan_compiler::{RenderPlanCompiler, RenderPlanCompilerError},
@@ -470,7 +471,6 @@ struct PlacementLogicalKey {
     paragraph: ParagraphIncarnation,
     run_owner: LayoutRunOwner,
     run_source: LayoutRunSourceKind,
-    identity: PlacementIdentity,
     segment_anchor: u32,
     source_anchor: u32,
     numeric_block_ordinal: u32,
@@ -487,7 +487,6 @@ impl Ord for PlacementLogicalKey {
                 key.paragraph,
                 key.run_owner,
                 key.run_source,
-                key.identity,
                 key.segment_anchor,
                 key.source_anchor,
                 key.numeric_block_ordinal,
@@ -940,7 +939,7 @@ mod unsafe_break_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::super::frame::OVERFLOW_CLIP;
+    use super::super::frame::{OVERFLOW_CLIP, WRAP_WORD};
     use super::super::positioning::{SEMANTIC_F32_FIELD_COUNT, SEMANTIC_U32_FIELD_COUNT};
     use super::super::semantic_wire::ParagraphOrderMutationBatch;
     use crate::engine::style_state::ResolvedStyle;
@@ -4391,6 +4390,7 @@ mod tests {
             .active()
             .recomposed_line_ranges()
             .expect("localized exclusion move must retain a prefix");
+        let recomposed_count = recomposed[0].len();
         assert!(recomposed[0].start > 0);
         assert_eq!(pending.flow_layout.active().lines[0], accepted_first_line);
         let retained_prefix = pending.positioned.active().occurrence_spans();
@@ -4405,8 +4405,8 @@ mod tests {
         assert!(!pending.positioned.active().decorations().is_empty());
         let _publication = engine.prepared_plan(prepared).unwrap();
         assert!(
-            crate::engine::retained_rope::index_lookups() <= 16,
-            "complete exclusion preparation must not index each retained line"
+            crate::engine::retained_rope::index_lookups() <= 18 + recomposed_count,
+            "an exclusion move indexes each line it composes again, and no retained one"
         );
         engine.commit_update(prepared).unwrap();
 

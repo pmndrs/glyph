@@ -18,6 +18,8 @@ const fixtures = {
   inter: ['inter-bitmap-16-32.font.glb', [16, 32]],
   amiri: ['amiri-bitmap-16-32.font.glb', [16, 32]],
   fredoka: ['fredoka-issue-216-bitmap-16.font.glb', [16]],
+  cjk: ['noto-sans-cjk-showcase-bitmap-16-32.font.glb', [16, 32]],
+  devanagari: ['noto-sans-devanagari-bitmap-16-32.font.glb', [16, 32]],
 };
 const loaded = new Map();
 
@@ -84,6 +86,69 @@ test('move steps logically, visually and by line with a goal column', async (t) 
   assert.throws(() => text.move(down(3), 'up', 'word'), RangeError);
   assert.throws(() => text.move(down(3), 'sideways', 'grapheme'), TypeError);
   assert.throws(() => text.move({ offset: 3, affinity: 'middle' }, 'forward', 'grapheme'), TypeError);
+});
+
+/** The offsets a caret rests at on its way through the text and back. */
+function caretStops(text, length) {
+  const walk = (from, direction) => {
+    const stops = [from];
+    for (;;) {
+      const next = text.move(down(stops.at(-1)), direction, 'grapheme').position.offset;
+      if (next === stops.at(-1)) return stops;
+      stops.push(next);
+    }
+  };
+  const stops = walk(0, 'forward');
+  assert.deepEqual(walk(length, 'backward').reverse(), stops);
+  return stops;
+}
+
+/**
+ * Our one deliberate difference from Unicode 17: it leaves the conjuncts of these two scripts apart, and Chrome 159,
+ * WebKit 26.5 and TextKit 2 move over them whole.
+ */
+const wholeConjuncts = {
+  Kannada: { ಕ್ಷಿ: [0, 4], ಕನ್ನಡ: [0, 1, 4, 5], ಸ್ತ್ರೀ: [0, 6] },
+  Punjabi: { ਪ੍ਰੇ: [0, 4], 'ਸ੍ਰੀ ਪੜ੍ਹ': [0, 4, 5, 6, 9] },
+};
+
+test('a caret stops at the grapheme boundaries of Intl.Segmenter and nowhere else', async (t) => {
+  assert.equal(process.versions.unicode, '17.0', 'the Unicode version of our tables');
+  const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' });
+  const expected = (text) => [...segmenter.segment(text)].map(({ index }) => index).concat(text.length);
+  const texts = {
+    inter: [
+      'க்ஷி பக்கம் ஸ்ரீ தமிழ்', // Tamil
+      'ක්ෂ ශ්‍රී ලංකා ක්‍ෂ', // Sinhala, with and without a joiner
+      'ক্ষি বাংলা স্ত্রী', // Bengali
+      'క్షి తెలుగు స్త్రీ', // Telugu
+      'ക്ഷി മലയാളം സ്ത്രീ', // Malayalam
+      'ક્ષિ ગુજરાતી સ્ત્રી', // Gujarati
+      'ខ្មែរ ស្ត្រី', // Khmer
+      'น้ำ ภาษาไทย กี่', // Thai
+      '🇫🇷🇩🇪🇯 a\u200d👩‍🚀b 👍🏽',
+      'fi office',
+      '\u200fa 字\u200e字 \u200d👍', // Invisible characters the font has no glyph for
+    ],
+    cjk: ['字\u200e字'], // and one it has
+    devanagari: ['क्षि हिन्दी स्त्री र्क'],
+    amiri: ['لا سلام'],
+  };
+  for (const [font, samples] of Object.entries(texts)) {
+    for (const sample of samples) {
+      const text = await mount(t, font, sample);
+      assert.deepEqual(caretStops(text, sample.length), expected(sample), sample);
+    }
+  }
+  const known = { க்ஷி: [0, 2, 4], பக்கம்: [0, 1, 3, 4, 6], ක්‍ෂ: [0, 3, 4], क्षि: [0, 4], لا: [0, 1, 2] };
+  for (const [sample, stops] of Object.entries(known)) assert.deepEqual(expected(sample), stops, sample);
+  for (const samples of Object.values(wholeConjuncts)) {
+    for (const [sample, stops] of Object.entries(samples)) {
+      const text = await mount(t, 'inter', sample);
+      assert.deepEqual(caretStops(text, sample.length), stops, sample);
+      assert.notDeepEqual(expected(sample), stops, `${sample}: Unicode joins it now, so this list can go`);
+    }
+  }
 });
 
 test('move crosses a bidi run in x order and the boundary has a caret on each side', async (t) => {

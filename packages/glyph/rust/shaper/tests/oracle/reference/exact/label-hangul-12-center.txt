@@ -1,22 +1,29 @@
 # glyph layout oracle reference v1
 case label-hangul-12-center
 step cold
-stage owner value 1 07e27e8ffd8af189
+stage owner value 1 c7f92b4235467a6a
 stage text value 1 c14e428fdd715711
 stage text identity 1 757d47e9af3f50f6
 stage unicode value 6 3860be95db0c34cc
 stage bidi value 8 17c4b6e8c8406dfa
 stage style value 26 f926eb4599fd65a6
 stage shaping_run value 5 9cae4526833a7b94
-stage inline value 81 5d923ae65f823c31
-stage inline identity 5 6e7c101483ec214a
-stage inline repr 21 698adac8659ffc2e
-stage public value 13 eafb171d7fb1e22e
+stage shape value 14 b8d6796dd4dc52cc
+stage cluster value 29 c10962de65a934e3
+stage cluster identity 4 18b3ef52045b01f2
+stage cluster repr 8 791a9de0942609dd
+stage cluster cache 3 44e62dbf31c9577d
+stage run_local repr 16 01a056cd1b70f265
+stage flow value 35 3a668e2faac7e263
+stage positioned identity 3 2d552b271f206424
+stage positioned value 13 6f89ffe2024a771d
+stage positioned repr 16 76521a651842edd1
+stage public value 13 a6b05b770ac0dc58
 stage public identity 1 9516520da7dd0005
 stage view identity 4 9ff97a10525f924e
-stage view value 40 33342a9f51c7e826
-stage wire wire 1 b75db9111f99dc4f
-stage gather identity 7 ce903c67a5bfc463
-stage gather value 36 04cac5448305cecf
-stage gpu identity 2 db358e8f13ed7686
-stage gpu value 3 ecce689bab6ced38
+stage view value 40 88ab31c2ac306d82
+stage wire wire 1 8b49c26ee01a456b
+stage gather identity 7 aa9769cffa83e921
+stage gather value 36 0d86c0360430176c
+stage gpu identity 2 a58d8ba88d7ad1b6
+stage gpu value 3 b436299f0962cd02

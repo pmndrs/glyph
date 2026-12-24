@@ -7,7 +7,6 @@ impl PositionedGlyphArena {
     pub(super) fn position_drop_cap(
         &mut self,
         cap: FlowDropCap,
-        text: &[u16],
         clusters: &ClusterArena,
         runs: &[ShapingRun],
         boundary_shape: &BoundaryShapeArena,
@@ -16,19 +15,10 @@ impl PositionedGlyphArena {
         visually_ltr: bool,
         metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
     ) -> Result<f64, EngineError> {
-        if !visually_ltr {
-            prepare_line_levels(
-                &mut self.line_levels,
-                bidi,
-                cap.fragment.line.text_start,
-                cap.fragment.line.text_end,
-            )?;
-        }
         self.position_fragment(
             cap.line,
             cap.fragment,
             false,
-            text,
             clusters,
             runs,
             boundary_shape,
@@ -47,7 +37,6 @@ impl PositionedGlyphArena {
         line: FlowLine,
         fragment: FlowFragment,
         final_line: bool,
-        text: &[u16],
         clusters: &ClusterArena,
         runs: &[ShapingRun],
         boundary_shape: &BoundaryShapeArena,
@@ -75,12 +64,22 @@ impl PositionedGlyphArena {
             .map(|lead| lead.ok_or(EngineError::InvalidRequest))
             .transpose()?;
         let body_start = lead.map_or(cluster_start, |lead| lead.cluster_end as usize);
-        let hanging_start = hanging_cluster_start(fragment, clusters, cluster_start, cluster_end)?;
+        let hanging_start = hanging_start(
+            |index| (clusters.flags[index], clusters.advance_units[index]),
+            (cluster_start, cluster_end),
+            fragment.line.hung_advance,
+        )?;
         let step_start = self.pen_steps.len();
         let visual_start = self.visual_clusters.len();
         let paragraph_level = paragraph_level_at(bidi, fragment.line.text_start);
         let mut cut_stops = CutStops::logical(boundary.is_some(), paragraph_level);
         if !visually_ltr {
+            prepare_line_levels(
+                &mut self.line_levels,
+                bidi,
+                fragment.line.text_start,
+                fragment.line.text_end,
+            )?;
             self.reorder_fragment_clusters(
                 fragment.line.text_start,
                 cluster_start..retained_cluster_end,
@@ -127,7 +126,6 @@ impl PositionedGlyphArena {
             line,
             index: cut_index,
             boundary,
-            text,
             clusters,
             runs,
             styles,
@@ -148,7 +146,6 @@ impl PositionedGlyphArena {
                 lead,
                 state.cursor,
                 baseline,
-                text,
                 clusters,
                 runs,
                 styles,
@@ -480,7 +477,7 @@ impl PositionedGlyphArena {
                 cluster + 1,
                 clusters,
                 placement_cluster,
-                (false, direction),
+                direction,
                 state.cursor,
                 state.baseline,
             )?
@@ -559,7 +556,7 @@ impl PositionedGlyphArena {
                 cluster + 1,
                 clusters,
                 placement_cluster,
-                (false, direction),
+                direction,
                 state.cursor,
                 state.baseline,
             )?;
