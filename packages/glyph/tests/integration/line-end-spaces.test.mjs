@@ -134,9 +134,11 @@ test('a word that is wider than its line breaks inside, also right before a newl
 // Inter shapes the closing parenthesis together with what follows, across each of these characters.
 test('a line ends behind every character that allows a break and draws nothing', async (t) => {
   const lay = await layout(t);
-  const starts = (character) => [...lay(`(12)${character}apples`, 38).lineTextStarts].slice(0, 2);
+  const starts = (character, width = 38) => [...lay(`(12)${character}apples`, width).lineTextStarts].slice(0, 2);
   for (const code of [0x20, 0xad, 0x2000, 0x2002, 0x2006, 0x2008, 0x2009, 0x200a, 0x200b, 0x205f, 0x3000])
     assert.deepEqual(starts(String.fromCharCode(code)), [0, 5], `U+${code.toString(16)}`);
+  // Inter has no ogham space mark and draws a box for it, which needs its room.
+  assert.deepEqual(starts('\u1680', 60), [0, 5]);
   for (const code of [0xa0, 0x2007, 0x202f, 0x2060])
     assert.notDeepEqual(starts(String.fromCharCode(code)), [0, 5], `U+${code.toString(16)}`);
 });
