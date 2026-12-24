@@ -11,9 +11,9 @@ use crate::{FontGlyphExtents, FontMetrics, unicode::UnicodeAnalysis};
 
 use super::{
     cluster_state::{
-        CLUSTER_ALLOWED_BREAK, CLUSTER_HANGS, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE,
-        CLUSTER_SPACE, CanonicalCluster, CanonicalClusterView, CanonicalGlyph, IntrinsicWidths,
-        LAYOUT_CHUNK, LayoutRun, LayoutRunSourceKind, RunCanonicalInput, RunCanonicalSubject,
+        CLUSTER_ALLOWED_BREAK, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, CLUSTER_SPACE,
+        CanonicalCluster, CanonicalClusterView, CanonicalGlyph, IntrinsicWidths, LAYOUT_CHUNK,
+        LayoutRun, LayoutRunSourceKind, RunCanonicalInput, RunCanonicalSubject,
         assign_stable_glyph_ids_from_view, canonical_revision_for_run, intrinsic_widths_from_facts,
         prepare_run_revision_index, space_flags, sparse_break_count,
     },
@@ -28,7 +28,7 @@ use super::{
     },
     identity_index::IdentityIndex,
     line_composition::{
-        ClusterLineFacts, LineCursor, NoCorrections, layout_next_line_integer_facts,
+        ClusterLineFacts, LineCursor, NoCorrections, hanging_start, layout_next_line_integer_facts,
     },
     placement_slot_arena::PlacementHandle,
     placement_state::{
@@ -806,21 +806,16 @@ impl InlineLeaf {
         let line_start = self.placement.begin_line();
         let dense_words =
             sparse_break_count(self.clusters.iter().map(|cluster| cluster.flags)).is_none();
-        let mut hanging_start = self.clusters.len();
-        if fragment.line.hung_advance != 0.0 {
-            let mut units = 0_i64;
-            while hanging_start > 0 && self.clusters[hanging_start - 1].flags & CLUSTER_HANGS != 0 {
-                hanging_start -= 1;
-                units = units
-                    .checked_add(self.clusters[hanging_start].advance_units)
-                    .ok_or(EngineError::ResultTooLarge)?;
-            }
-            if super::layout_units::scaled_from_layout_units(units).to_bits()
-                != fragment.line.hung_advance.to_bits()
-            {
-                return Err(EngineError::InvalidRequest);
-            }
-        }
+        let hanging_start = hanging_start(
+            |index| {
+                (
+                    self.clusters[index].flags,
+                    self.clusters[index].advance_units,
+                )
+            },
+            (0, self.clusters.len()),
+            fragment.line.hung_advance,
+        )?;
         let run_anchor = self.clusters[0].stable_text_id;
         let mut word_anchor = run_anchor;
         let mut cluster_index = 0usize;

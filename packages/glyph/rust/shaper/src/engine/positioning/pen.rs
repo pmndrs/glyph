@@ -179,18 +179,17 @@ pub(super) fn distribute_units(total: i64, count: u32) -> (i64, i64) {
 pub(super) fn justifiable_span(
     clusters: &ClusterArena,
     start: usize,
-    mut end: usize,
+    end: usize,
 ) -> JustifiableSpan {
     // A hard break is a zero-advance sentinel that ends the line, so the spaces behind it
     // are still the line's terminating spaces. Stopping at the sentinel would leave them
     // justifiable here while the fit hangs them, and the two stages must agree on which
     // spaces exist — that disagreement is the whole subject of D-257.
-    if end > start && clusters.flags[end - 1] & CLUSTER_HARD_BREAK != 0 {
-        end -= 1;
-    }
-    while end > start && clusters.flags[end - 1] & CLUSTER_HANGS != 0 {
-        end -= 1;
-    }
+    let (end, _) = hanging_run(
+        |index| (clusters.flags[index], clusters.advance_units[index]),
+        start,
+        end,
+    );
     let mut spaces = 0_u32;
     let mut space_advance_units = 0_i64;
     // The D-245 flag-mask kernel scans sixteen cluster flags per step on
