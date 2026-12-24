@@ -1,0 +1,85 @@
+name: Package performance
+
+# Measures the `glyph-candidate-package` artifact of the calling run against a published release, one job per shard the
+# caller's `select-package-labs-suite.mts` step planned. Baseline and candidate share a runner.
+on:
+  workflow_call:
+    inputs:
+      shards:
+        description: JSON array of { name, suite, files }
+        required: true
+        type: string
+      baseline:
+        description: Published package spec to compare with
+        required: true
+        type: string
+      advisory:
+        description: Whether a failed shard leaves the calling run green
+        required: true
+        type: boolean
+      fail-slower-percent:
+        description: Fail a shard when a bench is significantly slower by more than this (blank never fails)
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: ${{ matrix.shard.name }}
+    continue-on-error: ${{ inputs.advisory }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.shards) }}
+    env:
+      CI: true
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install canonical toolchain
+        uses: jdx/mise-action@9e7f7633ff6f6d6048a9418a68d48f288f50eb14 # v4.2.3
+        with:
+          version: 2026.7.13
+          cache: true
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download candidate package
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: glyph-candidate-package
+          path: benches/.cache/labs-candidate
+
+      - name: Measure installed-package performance
+        shell: bash
+        env:
+          BASELINE: ${{ inputs.baseline }}
+          SUITE: ${{ matrix.shard.suite }}
+          FILES: ${{ matrix.shard.files }}
+          FAIL_SLOWER_PERCENT: ${{ inputs.fail-slower-percent }}
+        run: |
+          arguments=(--baseline "$BASELINE" --candidate .cache/labs-candidate --suite "$SUITE" --output .cache/labs-package)
+          if [[ -n "$FILES" ]]; then arguments+=(--files "$FILES"); fi
+          if [[ -n "$FAIL_SLOWER_PERCENT" ]]; then arguments+=(--fail-slower-percent "$FAIL_SLOWER_PERCENT"); fi
+          pnpm scripts run benchmark:labs-package -- "${arguments[@]}"
+
+      - name: Retain Labs performance report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: glyph-package-performance-${{ matrix.shard.name }}
+          path: benches/.cache/labs-package
+          if-no-files-found: warn
+          retention-days: 14

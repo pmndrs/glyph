@@ -88,6 +88,26 @@ export function renderLabsSummary({ suite, baseline, candidate, comparison }: La
   return lines.join('\n');
 }
 
+/**
+ * What a release gate fails on: a bench Labs calls slower by more than `limit` percent, a case the candidate failed, or
+ * a comparison with nothing in it. Inconclusive and skipped cases carry no speed verdict, and a case only the baseline
+ * failed guards behavior that predates it.
+ */
+export function labsGateFailures({ benches, failures, warnings }: LabsComparison, limit: number): readonly string[] {
+  if (!benches.some((bench) => 'change' in bench)) {
+    const notes = [...failures, ...warnings];
+    return [`no case was compared${notes.length === 0 ? '' : `: ${notes.join('; ')}`}`];
+  }
+  return benches.flatMap((bench) => {
+    if (bench.verdict === 'slower' && bench.change * 100 > limit) {
+      return [`${bench.name} is ${percent(bench.change)} slower (limit ${limit}%)`];
+    }
+    return bench.verdict === 'failed' && bench.reason.includes('candidate ✦')
+      ? [`${bench.name} failed: ${bench.reason}`]
+      : [];
+  });
+}
+
 /** Appends the summary to the Actions job summary when one exists, and always writes `summary.md` under `output`. */
 export async function writeLabsSummary(
   markdown: string,

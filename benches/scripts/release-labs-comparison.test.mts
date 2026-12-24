@@ -10,16 +10,15 @@ import { test } from 'node:test';
 import { packageLabsBaseline } from './support/package-labs-suite.mts';
 import { packageLabsHarnessDigest, validateSavedPackageLabs } from './support/saved-package-labs.mts';
 import { acceptLabsResult, assertFullLabsCoverage } from './support/labs-result.mts';
-import { type LabsRow, renderLabsSummary } from './support/labs-summary.mts';
+import { labsGateFailures, type LabsComparison, type LabsRow, renderLabsSummary } from './support/labs-summary.mts';
 
-test('pins manual release comparisons while preserving push and PR baselines', () => {
+test('pins manual and release comparisons while pull requests follow canary', () => {
   assert.equal(
     packageLabsBaseline({ eventName: 'workflow_dispatch', requestedVersion: '0.1.0' }),
     '@pmndrs/glyph@0.1.0',
   );
   assert.equal(packageLabsBaseline({ eventName: 'workflow_dispatch', requestedVersion: '' }), '@pmndrs/glyph@canary');
   assert.equal(packageLabsBaseline({ eventName: 'workflow_dispatch' }), '@pmndrs/glyph@canary');
-  assert.equal(packageLabsBaseline({ eventName: 'push', requestedVersion: '0.1.0' }), undefined);
   assert.equal(packageLabsBaseline({ eventName: 'pull_request', requestedVersion: '0.1.0' }), '@pmndrs/glyph@canary');
   for (const requestedVersion of ['latest', '^0.1.0', '0.1', '0.1.0 --suite full', '0.1.0; echo bad', '01.1.0']) {
     assert.throws(
@@ -234,4 +233,33 @@ test('reports absolute changes and workload medians without hiding large neutral
   assert.match(summary, /\| large \| 4\.00ms \| 6\.00s \| \+5996\.000ms \|/u);
   assert.match(summary, /\| tiny \| 800\.00ns \| 2\.00µs \| \+0\.001ms \|/u);
   assert.ok(summary.indexOf('| large |') < summary.indexOf('| medium |'));
+});
+
+test('fails a release gate on slowdowns beyond the limit, never on unresolved or baseline-only cases', () => {
+  const row = (name: string, verdict: LabsRow['verdict'], change: number): LabsRow => ({
+    name,
+    verdict,
+    change,
+    ci: [change, change],
+    p: 0.001,
+    minDetectableChange: 0.01,
+    baselineP50Ns: 1000,
+    candidateP50Ns: 1000 * (1 + change),
+  });
+  const gate = (benches: LabsComparison['benches']) =>
+    labsGateFailures({ outcome: 'failed', failures: [], warnings: [], benches }, 10);
+
+  assert.deepEqual(
+    gate([
+      row('slow', 'slower', 0.54),
+      row('slightly slow', 'slower', 0.08),
+      row('noisy', 'inconclusive', 0.4),
+      row('quick', 'faster', -0.3),
+      { name: 'batched differently', verdict: 'skipped', reason: 'sampling changed from batched to unbatched' },
+      { name: 'predates', verdict: 'failed', reason: 'baseline ✦ unsupported' },
+      { name: 'broken', verdict: 'failed', reason: 'candidate ✦ threw' },
+    ]),
+    ['slow is 54.0% slower (limit 10%)', 'broken failed: candidate ✦ threw'],
+  );
+  assert.equal(gate([]).length, 1);
 });

@@ -37,11 +37,6 @@ on:
         required: false
         default: ''
         type: string
-      candidate_run_id:
-        description: Reuse this main CI run's full results and package (blank measures the selected branch)
-        required: false
-        default: ''
-        type: string
 
 permissions:
   actions: read
@@ -737,22 +732,25 @@ jobs:
             fi
           done
 
-  performance:
-    name: Package performance report
-    if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+  # A push to main is not measured: it has no baseline to compare with. Releases measure the full suite (release.yml).
+  performance-plan:
+    name: Package performance selection
+    if: github.event_name != 'push'
     needs: check
-    continue-on-error: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 10
     env:
       CI: true
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      baseline: ${{ steps.plan.outputs.baseline }}
 
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          lfs: true
-          fetch-depth: 0
+          # The merge commit and its parents: their diff is what the pull request changes.
+          fetch-depth: 2
 
       - name: Install canonical toolchain
         uses: jdx/mise-action@9e7f7633ff6f6d6048a9418a68d48f288f50eb14 # v4.2.3
@@ -764,56 +762,68 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Download candidate package
-        if: inputs.candidate_run_id == ''
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: glyph-candidate-package
           path: benches/.cache/labs-candidate
 
-      - name: Download saved candidate package
-        if: inputs.candidate_run_id != ''
+      - name: Select affected benchmarks
+        id: plan
+        run: node benches/scripts/select-package-labs-suite.mts --report "$RUNNER_TEMP/selection.md"
+
+      - name: Retain the selection report
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: glyph-package-selection
+          path: ${{ runner.temp }}/selection.md
+          if-no-files-found: error
+          retention-days: 14
+
+  performance:
+    name: Package performance report
+    needs: performance-plan
+    if: needs.performance-plan.outputs.shards != '[]'
+    uses: ./.github/workflows/package-performance.yml
+    with:
+      shards: ${{ needs.performance-plan.outputs.shards }}
+      baseline: ${{ needs.performance-plan.outputs.baseline }}
+      advisory: true
+
+  performance-comment:
+    name: Package performance comment
+    needs: [performance-plan, performance]
+    if: always() && github.event_name == 'pull_request' && needs.performance-plan.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Download the selection and shard reports
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: glyph-candidate-package
-          path: benches/.cache/labs-candidate
-          run-id: ${{ inputs.candidate_run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Download saved candidate timings
-        if: inputs.candidate_run_id != ''
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: glyph-package-performance
-          path: benches/.cache/labs-saved-candidate
-          run-id: ${{ inputs.candidate_run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Select package performance suite
-        id: suite
-        run: node benches/scripts/select-package-labs-suite.mts
-
-      - name: Measure installed-package performance
-        run: >-
-          pnpm scripts run benchmark:labs-package --
-          ${{ steps.suite.outputs.baseline_arguments }}
-          ${{ inputs.candidate_run_id != '' && '--saved-candidate .cache/labs-saved-candidate' || '' }}
-          --candidate .cache/labs-candidate
-          --suite ${{ steps.suite.outputs.suite }}
-          --output .cache/labs-package
+          pattern: glyph-package-*
+          path: reports
 
       - name: Publish performance report comment
-        # The job summary already carries the report; this keeps one PR comment current, like the
-        # size and docs reports. Fork pull requests receive a read-only token, so this step may fail.
-        if: always() && github.event_name == 'pull_request'
+        # The job summaries already carry the report; this keeps one PR comment current, like the size and docs
+        # reports, so numbers from an earlier push never outlive a selection that measured nothing. Fork pull requests
+        # receive a read-only token, so this step may fail.
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          summary=benches/.cache/labs-package/summary.md
-          [ -f "$summary" ] || { echo "No Labs summary to publish"; exit 0; }
           body="$RUNNER_TEMP/labs-report.md"
-          { echo '<!-- glyph-labs-report -->'; cat "$summary"; } > "$body"
+          {
+            echo '<!-- glyph-labs-report -->'
+            cat reports/glyph-package-selection/selection.md
+            find reports -path '*/glyph-package-performance-*/summary.md' | sort | xargs -r cat
+          } > "$body"
+          # GitHub rejects comments past 65536 characters.
+          if [ "$(wc -c < "$body")" -gt 65000 ]; then
+            head -c 64000 "$body" > "$body.cut"
+            printf '\n\nTruncated. Each shard job summary carries its full report.\n' >> "$body.cut"
+            mv "$body.cut" "$body"
+          fi
           id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
             --jq '.[] | select(.body | startswith("<!-- glyph-labs-report -->")) | .id' | head -n 1)
           if [ -n "$id" ]; then
@@ -821,12 +831,3 @@ jobs:
           else
             gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F "body=@$body" > /dev/null
           fi
-
-      - name: Retain Labs performance report
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: glyph-package-performance
-          path: benches/.cache/labs-package
-          if-no-files-found: warn
-          retention-days: 14
