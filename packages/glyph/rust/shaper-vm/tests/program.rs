@@ -136,7 +136,9 @@ fn fuzz_program(
                 if let Some(wrong) = joined_wrong(&compiled, &plan, r, &actual, gap) {
                     return wrong;
                 }
-            } else if let Some(why) = judge::waits(&reference, &judge::asked(r), &plain(&actual)) {
+            } else if let Some(why) =
+                judge::corrected(&reference, &judge::asked(r), &plain(&actual))
+            {
                 *refused.lock().unwrap().entry(why.into()).or_default() += 1;
                 return (actual.clone(), actual);
             }
@@ -1103,12 +1105,17 @@ fn scripts_a_font_lacks_run_their_way() {
                     let actual = program_shaped(&run);
                     let expected = harfbuzz(&reference, &r, &actual);
                     assert_eq!(shortfall(&expected, &actual), None, "{r:?} {name}");
-                    let places =
-                        |glyphs: &[Glyph]| glyphs.iter().filter(|g| g.flags & 1 != 0).count();
-                    let most = places(&expected.glyphs);
-                    // What HarfBuzz says of a mark cut from all digits does not hold.
-                    let is_known = r.text[0] == 0xB01;
-                    assert!(is_known || places(&actual.glyphs) <= most, "{r:?} {name}");
+                    // The program alone forbids a break only where a part without a digit would run
+                    // the other way, which HarfBuzz does not say and need not show in every font.
+                    let is_digit = |c: &u16| matches!(*c, 0x30..=0x39 | 0x663);
+                    for (a, e) in actual.glyphs.iter().zip(&expected.glyphs) {
+                        let (before, after) = r.text.split_at(a.cluster as usize);
+                        let digits = [before, after].map(|part| part.iter().any(is_digit));
+                        assert!(
+                            a.flags & !e.flags & 1 == 0 || digits[0] != digits[1],
+                            "{r:?} {name}"
+                        );
+                    }
                     cuts_that_hold(&program, &r);
                 }
             }
@@ -1118,7 +1125,7 @@ fn scripts_a_font_lacks_run_their_way() {
 
 /// HarfBuzz turns such text around but not what is around it, and so gives a part of a text other
 /// glyphs than the whole has there, though it calls the cut safe. What the program does instead is
-/// what HarfBuzz gives for the whole. The owner has not decided yet which it is to be.
+/// what HarfBuzz gives for the whole.
 #[test]
 fn turned_text_is_as_in_its_whole() {
     let amiri = fs::read(repository(
@@ -1143,14 +1150,50 @@ fn turned_text_is_as_in_its_whole() {
             let actual = plain(&program_shaped(&run));
             let asked = judge::asked(&r);
             assert_eq!(
-                judge::waits(&reference, &asked, &actual),
-                Some(judge::WAITING),
+                judge::corrected(&reference, &asked, &actual),
+                Some(judge::AROUND),
                 "{r:?}"
             );
             others += reference.check(&asked, &actual).is_err() as usize;
         }
     }
     assert!(others > 0, "HarfBuzz turns what is around text now");
+}
+
+/// Joiners stay between the letters they are between when text is turned around, whatever else is
+/// behind the letter. The same letters written the other way tell which forms are right.
+#[test]
+fn turned_joiners_join_their_neighbors() {
+    let amiri = fs::read(repository(
+        "benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf",
+    ))
+    .unwrap();
+    let font = FontRef::new(&amiri).unwrap();
+    // Joiners are drawn as spaces.
+    let space = font.cmap().unwrap().map_codepoint(' ').unwrap().to_u32();
+    let program = load_program(&font).unwrap();
+    let reference = oracle::Font::new(&amiri, 0).unwrap();
+    for text in [
+        "\u{628}\u{200D}\u{627}",
+        "\u{628}\u{627}\u{200D}",
+        " \u{200D}\u{628}\u{200C}",
+        "\u{200D}\u{628}",
+        "\u{628}\u{200D}",
+        "\u{628}\u{200D}\u{200D}\u{628}\u{628}\u{200D} \u{628}",
+    ] {
+        let reversed: String = text.chars().rev().collect();
+        let expected = reference.shape(&oracle::Request::new(&reversed, 1, *b"Arab"));
+        let mut r = Request::new(text, 0, b"Arab");
+        r.level = 1;
+        let plan = program_plan(&program, &r).unwrap();
+        let mut run = program::Run::default();
+        program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+        let actual: Vec<_> = run.glyphs().iter().map(|g| g.glyph() as u32).collect();
+        let wanted: Vec<_> = expected.iter().map(|g| g.id).collect();
+        let letters =
+            |ids: Vec<u32>| -> Vec<_> { ids.into_iter().filter(|id| *id != space).collect() };
+        assert_eq!(letters(actual), letters(wanted), "{text:?}");
+    }
 }
 
 /// Text asked for against the direction of its script is shaped from its end, and what is around
@@ -1381,7 +1424,7 @@ fn clusters_start_where_the_text_says() {
                     ..oracle::Request::new(text, direction, *script)
                 };
                 // What is around such text is in question, and not here.
-                if reference.is_half_turned(&asked) {
+                if reference.is_turned(&asked) {
                     (from, r.item.start, asked.item.start) = (0, 0, 0);
                 }
                 let plan = program_plan(&program, &r).unwrap();

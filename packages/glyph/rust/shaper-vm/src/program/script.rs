@@ -64,9 +64,11 @@ pub(super) fn step(program: &Program, plan: &Plan, run: &mut Run, step: u32) -> 
     values[0] = count as i32;
     let keeps = if run.level > 1 { KEEPS_CLUSTERS } else { 0 };
     let turns = if run.backward { TURNS_AROUND } else { 0 };
+    let is_turned = run.backward != (plan.direction as u32 & 1 != 0);
+    let turned = if is_turned { TURNED } else { 0 };
     let more = if plan.mask != WHOLE { SETS_MORE } else { 0 };
     // The host's flags are a number that may have any bit.
-    values[1] = (run.flags & !SETS_MORE | keeps | turns | more) as i32;
+    values[1] = (run.flags & !(SETS_MORE | TURNED) | keeps | turns | more | turned) as i32;
     values[2] = plan.version as i32;
     values[3..][..PARAMETERS].copy_from_slice(&plan.parameters);
     values[REGISTERS..][..numbers.len()].copy_from_slice(numbers);

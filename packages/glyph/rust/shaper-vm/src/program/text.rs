@@ -146,14 +146,15 @@ pub(super) fn load(
             run.unsafe_to_concat(0, whole);
             run.beyond_pairs(0, whole);
             let (first, last) = letters.unwrap_or(digits);
-            // One character alone is the same either way, but for a mark, which gets a circle.
-            let is_mark = run.glyphs[0].props & CHARACTER_MARK != 0;
-            run.unsafe_to_break(!is_mark as usize, first + 1);
+            // One character alone is the same either way.
+            run.unsafe_to_break(1, first + 1);
             run.unsafe_to_break(last, whole - 1);
         }
     }
     if run.backward != backward {
-        // Text is shaped in the direction of its script, or down, whatever is asked for.
+        // Text is shaped in the direction of its script, or down, whatever is asked for. What comes
+        // first in it has nothing to continue.
+        run.glyphs[0].props &= !CONTINUES;
         each_grapheme(run, |run, start, end| {
             if run.level == 1 {
                 run.merge(start, end);
