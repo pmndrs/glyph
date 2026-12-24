@@ -432,3 +432,59 @@ test('reports a run that stopped early as not measured', (context) => {
   assert.match(run.stdout, /^::error::Not measured: smoke suite: ENOENT/mu);
   assert.match(readFileSync(join(directory, 'summary.md'), 'utf8'), /\*\*Not measured\.\*\*/u);
 });
+
+test('refuses a Labs result it cannot identify every run of', () => {
+  const run = { name: 'run', args: {} };
+  const benchmark = { groupName: 'group', alias: 'alias', runs: [run] };
+  const file = { file: 'a.bench.ts', benchmarks: [benchmark] };
+  const coverage = (result: unknown) => () => assertFullLabsCoverage(result, undefined, 'complete');
+
+  for (const result of [undefined, null, 'files', {}, { files: {} }]) {
+    assert.throws(coverage(result), { name: 'TypeError', message: 'Labs result is missing its files array' });
+  }
+  for (const [invalid, message] of [
+    [null, 'file'],
+    [{ ...file, file: 1 }, 'file'],
+    [{ ...file, benchmarks: {} }, 'file'],
+    [{ ...file, benchmarks: [null] }, 'benchmark'],
+    [{ ...file, benchmarks: [{ ...benchmark, groupName: 1 }] }, 'benchmark'],
+    [{ ...file, benchmarks: [{ ...benchmark, alias: 1 }] }, 'benchmark'],
+    [{ ...file, benchmarks: [{ ...benchmark, runs: {} }] }, 'benchmark'],
+    [{ ...file, benchmarks: [{ ...benchmark, runs: [null] }] }, 'run'],
+    [{ ...file, benchmarks: [{ ...benchmark, runs: [{ ...run, name: 1 }] }] }, 'run'],
+    [{ ...file, benchmarks: [{ ...benchmark, runs: [{ ...run, args: null }] }] }, 'run'],
+    [{ ...file, benchmarks: [{ ...benchmark, runs: [{ ...run, args: [] }] }] }, 'run'],
+  ] as const) {
+    assert.throws(coverage({ files: [invalid] }), {
+      name: 'TypeError',
+      message: new RegExp(`invalid ${message} identity`, 'u'),
+    });
+  }
+  assert.throws(
+    coverage({ files: [{ ...file, benchmarks: [{ ...benchmark, runs: [run, run] }] }] }),
+    /duplicate identity: \["a\.bench\.ts","group","alias","run",\{\}\]/u,
+  );
+  // Two arguments of one workload are two identities.
+  assert.throws(
+    coverage({ files: [{ ...file, benchmarks: [{ ...benchmark, runs: [run, { ...run, args: { size: 2 } }] }] }] }),
+    /found 2$/u,
+  );
+});
+
+test('names every failed run it can read, whatever shape the rest of the result has', () => {
+  const failing = (error: unknown) => ({ files: [{ file: 'a.bench.ts', benchmarks: [{ runs: [{ error }] }] }] });
+  const candidate = (result: unknown) => () => acceptLabsResult(result, 'candidate');
+
+  assert.throws(
+    candidate({
+      files: [null, { benchmarks: 1 }, { benchmarks: [null, { runs: 1 }, { runs: [null, { error: 'bare' }] }] }],
+    }),
+    /<unknown file> \/ <unknown benchmark> \/ <unknown run>: bare/u,
+  );
+  assert.throws(
+    candidate(failing({ message: 'thrown' })),
+    /a\.bench\.ts \/ <unknown benchmark> \/ <unknown run>: thrown/u,
+  );
+  assert.throws(candidate(failing({ code: 7 })), /<unknown run>: \{"code":7\}/u);
+  assert.throws(candidate({ files: 1 }), { name: 'TypeError', message: 'Labs result is missing its files array' });
+});

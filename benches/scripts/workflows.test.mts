@@ -243,6 +243,107 @@ test('selects the bench files that load something the two packages differ in', a
   }
 });
 
+test('reads what a bench loads, leaving out everything type erasure removes', async (context) => {
+  const root = await mkdtemp(join(tmpdir(), 'glyph-bench-sources-'));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const files: Record<string, string> = {
+    'benches/labs/package/example.bench.ts': [
+      "import type { A } from '@pmndrs/glyph/type-clause';",
+      "import { type B } from '@pmndrs/glyph/type-bindings';",
+      "export type { C } from '@pmndrs/glyph/type-export';",
+      "export { type D } from '@pmndrs/glyph/type-export-bindings';",
+      "type E = import('@pmndrs/glyph/type-position').E;",
+      "interface F { readonly path: '@pmndrs/glyph/type-literal' }",
+      "import { type G, h } from '@pmndrs/glyph/mixed';",
+      "import i, { type J } from '@pmndrs/glyph/with-default';",
+      "import * as k from '@pmndrs/glyph/namespace';",
+      "import '@pmndrs/glyph';",
+      "export * from '../helper.ts';",
+      "new URL('../../fixtures/fonts/', import.meta.url);",
+      "new URL('../../fixtures/data.bin', import.meta.url);",
+      "const built = 'dist/internal/frame.js';",
+    ].join('\n'),
+    'benches/labs/helper.ts': "export { l } from '@pmndrs/glyph/through-helper';",
+    'benches/fixtures/fonts/a.ttf': 'font',
+    'benches/fixtures/data.bin': 'data',
+    'benches/scripts/run-package-labs.mts': "import { m } from './support/runner-helper.mts';",
+    'benches/scripts/support/runner-helper.mts': 'export const m = 1;',
+    'benches/scripts/select-package-labs-suite.mts': '',
+    'benches/labs.config.ts': '',
+  };
+  for (const [path, source] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), source);
+  }
+
+  const { benches, runner } = benchmarkSources(root);
+  const bench = benches.get('package/example.bench.ts')!;
+  assert.deepEqual([...bench.entries].sort(), [
+    '@pmndrs/glyph',
+    '@pmndrs/glyph/mixed',
+    '@pmndrs/glyph/namespace',
+    '@pmndrs/glyph/through-helper',
+    '@pmndrs/glyph/with-default',
+    'dist/internal/frame.js',
+  ]);
+  assert.deepEqual([...bench.files].sort(), [
+    'benches/fixtures/data.bin',
+    'benches/fixtures/fonts/',
+    'benches/labs/helper.ts',
+    'benches/labs/package/example.bench.ts',
+  ]);
+  assert.equal(runner.has('benches/scripts/support/runner-helper.mts'), true);
+});
+
+test('follows export conditions, self references and dependency names through a built package', async (context) => {
+  const temporary = await mkdtemp(join(tmpdir(), 'glyph-closure-'));
+  context.after(() => rm(temporary, { recursive: true, force: true }));
+  const manifest = (dependencies: Record<string, string>) =>
+    JSON.stringify({
+      version: '1.0.0',
+      dependencies,
+      exports: {
+        './nested': { import: { default: './dist/nested.js' } },
+        './vue/*': { import: './dist/vue/*.js' },
+        './core': './dist/core.js',
+      },
+    });
+  const files = {
+    'package.json': manifest({ '@scope/dependency': '1.0.0', unrelated: '1.0.0' }),
+    'dist/nested.js': 'import"@scope/dependency/subpath";',
+    'dist/vue/composable.js': 'import"@pmndrs/glyph/core";',
+    'dist/core.js': 'export const core = 1;',
+  };
+  const baseline = await writeBuiltPackage(join(temporary, 'baseline'), files);
+  const bench = (entry: string) => ({ files: new Set<string>(), entries: new Set([entry]) });
+  const sources = {
+    runner: new Set<string>(),
+    benches: new Map([
+      ['nested.bench.ts', bench('@pmndrs/glyph/nested')],
+      ['vue.bench.ts', bench('@pmndrs/glyph/vue/composable')],
+      ['missing.bench.ts', bench('@pmndrs/glyph/absent')],
+    ]),
+  };
+  const selected = async (name: string, overrides: Record<string, string>) => {
+    const candidate = await writeBuiltPackage(join(temporary, name), { ...files, ...overrides });
+    return Object.fromEntries(affectedBenchmarks({ sources, candidate, baseline, changedPaths: [] }).selected);
+  };
+  // An entry neither package has is one the bench cannot load, so it always counts.
+  const absent = { 'missing.bench.ts': ['package:@pmndrs/glyph/absent'] };
+
+  assert.deepEqual(await selected('same', {}), absent);
+  assert.deepEqual(await selected('core', { 'dist/core.js': '' }), {
+    ...absent,
+    'vue.bench.ts': ['package:dist/core.js'],
+  });
+  assert.deepEqual(
+    await selected('dependency', {
+      'package.json': manifest({ '@scope/dependency': '2.0.0', unrelated: '2.0.0' }),
+    }),
+    { ...absent, 'nested.bench.ts': ['dependency:@scope/dependency'] },
+  );
+});
+
 test('runs affected files within the pull-request budget and names what it defers or skips', () => {
   const benchFiles = [
     'package/adapters.bench.ts',
