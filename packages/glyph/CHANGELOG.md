@@ -136,6 +136,7 @@ These affect code written against `@pmndrs/glyph/core` or the shader subpaths, n
 ### Fixed
 
 - Long texts no longer throw `status 7`. `Text.split()` failed on about 8,000 letters or more after one was typed. `measure()`, `readGlyphs()`, `rangeRects()`, `measureGlyphs()` and `split()` failed on a text of more than about 3,100 lines. A result over `commands.limits.maxOutputBytes` is still refused, and the error now says how many bytes it needs.
+- When the engine runs out of memory for one text, the other texts prepared in the same frame are drawn in that frame. If the memory grew while they were prepared again, the render threw a `TypeError` about a detached `ArrayBuffer` and drew none of the frame's changes until the next one.
 - `Glyphs.dispose()` and `Decorations.dispose()`, for the objects `Text.split()` returns, leave the object in the scene with nothing left to draw, as `Text.dispose()` does. They used to remove it from its parent, so disposing a scene inside `traverse()` threw. Call `removeFromParent()` yourself if you relied on the removal.
 - Disposing or removing the last text of a scene inside `scene.traverse()` no longer throws. The two private objects Glyph keeps in the scene are taken out in a microtask instead of at once.
 - WebKit no longer crashes a page that draws Slug text. Its DFG JIT crashed compiling the loop that writes Slug glyph tables, which took down every PixiJS 3D page drawing text in Playwright's WebKit 26.5.

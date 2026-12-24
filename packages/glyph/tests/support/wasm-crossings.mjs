@@ -147,6 +147,11 @@ export function shaperMemoryPages() {
   return memory.buffer.byteLength / 65_536;
 }
 
+/** Grows the memory of the most recently instantiated shaper, which detaches every view made before. */
+export function growShaperMemory() {
+  memory.grow(1);
+}
+
 /** Rewrites a Wasm module's memory section so its linear memory cannot grow past `maxPages`. */
 export function capWasmMemory(bytes, maxPages) {
   let offset = 8;
