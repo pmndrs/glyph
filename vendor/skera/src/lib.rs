@@ -1225,7 +1225,7 @@ fn try_subset<'a>(
 
     // ran out of room, reallocate more bytes
     let buf_size = s.allocated() * 2 + 16;
-    if buf_size > (table_len as usize) * 256 {
+    if buf_size as u64 > u64::from(table_len) * 256 {
         return ret;
     }
     s.reset_size(buf_size);

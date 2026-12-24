@@ -42,6 +42,55 @@ test('JavaScript uses the MurmurHash3 x86 128 wire format', () => {
   assert.equal(fingerprint128(encoder.encode('foo'), 0), '251b7c576525b6606525b6606525b660');
 });
 
+test('a subset grows its buffer for a source table of 16 MiB', async () => {
+  // Inter with a 16 MiB `glyf`: glyphs 1 to 50 have one contour of 65,535 points and the others are empty. The kept
+  // outlines outgrow the estimate, which goes by the number of glyphs.
+  const inter = await readFile(
+    new URL('../../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf', import.meta.url),
+  );
+  const points = 65_535;
+  const outline = Buffer.alloc((14 + points * 5 + 3) & ~3);
+  outline.writeInt16BE(1, 0);
+  outline.writeUInt16BE(points - 1, 10);
+  outline.fill(1, 14, 14 + points);
+  const glyf = Buffer.alloc(1 << 24);
+  for (let glyph = 0; glyph < 50; glyph += 1) outline.copy(glyf, glyph * outline.length);
+  const tables = Array.from({ length: inter.readUInt16BE(4) }, (_, index) => {
+    const at = 12 + 16 * index;
+    const offset = inter.readUInt32BE(at + 8);
+    return [inter.toString('latin1', at, at + 4), inter.subarray(offset, offset + inter.readUInt32BE(at + 12))];
+  });
+  const table = new Map(tables);
+  const loca = Buffer.alloc((table.get('maxp').readUInt16BE(4) + 1) * 4);
+  for (let glyph = 0; glyph < loca.length / 4; glyph += 1) {
+    loca.writeUInt32BE(Math.min(Math.max(glyph - 1, 0), 50) * outline.length, glyph * 4);
+  }
+  const head = Buffer.from(table.get('head'));
+  head.writeInt16BE(1, 50);
+  const kept = ['OS/2', 'cmap', 'hhea', 'hmtx', 'maxp', 'name', 'post'].map((tag) => [tag, table.get(tag)]);
+  const directory = [...kept, ['glyf', glyf], ['head', head], ['loca', loca]].sort(([a], [b]) => (a < b ? -1 : 1));
+  const header = Buffer.alloc(12 + 16 * directory.length);
+  header.writeUInt32BE(0x10000, 0);
+  header.writeUInt16BE(directory.length, 4);
+  const parts = [header];
+  let offset = header.length;
+  for (const [index, [tag, bytes]] of directory.entries()) {
+    const at = 12 + 16 * index;
+    header.write(tag, at, 'latin1');
+    header.writeUInt32BE(offset, at + 8);
+    header.writeUInt32BE(bytes.length, at + 12);
+    parts.push(bytes, Buffer.alloc(-bytes.length & 3));
+    offset += (bytes.length + 3) & ~3;
+  }
+
+  const baker = await createFontBaker(wasm);
+  const prepared = baker.prepare({
+    source: Buffer.concat(parts),
+    selection: { formatVersion: 0, fontFaceIndex: 0, unicodeRanges: [{ start: 0xc0, end: 0xc5 }] },
+  });
+  assert.ok(prepared.bytes.byteLength > 6 * outline.length, `kept ${prepared.bytes.byteLength} bytes`);
+});
+
 test('prepares and inspects one reusable subset through the packaged Wasm API', async () => {
   const source = await readFile(
     new URL('../../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf', import.meta.url),
