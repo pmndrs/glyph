@@ -878,10 +878,13 @@ fn holds_right_to_left(text: &[u16]) -> bool {
     })
 }
 
-/// Whether a space ends a line of left-to-right text in a right-to-left paragraph. UAX 9 gives it
-/// the paragraph's level, so it stands left of the text, as in Chromium and WebKit (table in the
-/// decision `flat-line-edges`). The retained engine draws it right of the text.
-fn hangs_a_space_on_its_own_side(flat: &FlatParagraph, text: &[u16], direction: u8) -> bool {
+/// Whether the retained engine places a line of a right-to-left paragraph otherwise.
+///
+/// UAX 9 gives the space that ends a line of left-to-right text the paragraph's level, so it stands
+/// left of the text, as in Chromium and WebKit (table in the decision `flat-line-edges`). The
+/// retained engine draws it right of the text. It also begins a line that is too wide at the left
+/// edge, where browsers begin it at the right one.
+fn is_placed_its_own_way(flat: &FlatParagraph, text: &[u16], width: f32, direction: u8) -> bool {
     let starts = flat.cluster_starts();
     let hangs = |line: &FlatLine| {
         let at = |cluster: u32| {
@@ -893,7 +896,9 @@ fn hangs_a_space_on_its_own_side(flat: &FlatParagraph, text: &[u16], direction: 
         let control = |unit: &&u16| matches!(**unit, 0x200e | 0x202a..=0x202e | 0x2066..=0x2069);
         line.iter().rev().find(|unit| !control(unit)) == Some(&0x20)
     };
+    let leaves = |line: &FlatLine| line.advance > f64::from(width);
     direction == 2 && !holds_right_to_left(text) && flat.lines().iter().any(hangs)
+        || direction != 1 && flat.lines().iter().any(leaves)
 }
 
 /// Whether a line ends where the retained engine draws its edges otherwise: it corrects them only
@@ -1677,7 +1682,7 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
                     set_whole(&mut set, &mut context, &text, given).map(|()| set)
                 };
                 let own_edges = has_edges_of_its_own(&flat, &cold)
-                    || hangs_a_space_on_its_own_side(&flat, &text, direction);
+                    || is_placed_its_own_way(&flat, &text, width, direction);
                 let compared = if own_edges {
                     Ok(())
                 } else {
@@ -2386,4 +2391,105 @@ fn resizes_and_edits_keep_no_more_edges_than_a_few_layouts_need() {
     }
     println!("first {first} resized {resized} most {most}");
     assert!(first > 0 && most <= first * 4, "{first}, then {most}");
+}
+
+/// A line too wide for its column leaves it on the far side, as in the browsers.
+#[test]
+fn a_line_too_wide_begins_at_its_own_edge() {
+    let library = library(&["amiri"]);
+    let mut own = Session::with_pages(&library, &[&["amiri"]], 0).expect("session");
+    let mut context = own.flat_context().unwrap();
+    let text = utf16(
+        "\u{627}\u{644}\u{633}\u{644}\u{627}\u{645} \u{627}\u{644}\u{633}\u{644}\u{627}\u{645}",
+    );
+    let mut spans = [1, 2].map(|direction| {
+        let config = FlatConfig {
+            wrap: 1,
+            font_size: 16.0,
+            direction,
+            ..plain_config(60.0)
+        };
+        let mut flat = FlatParagraph::new(&mut context, config).unwrap();
+        flat.set_text(&mut context, &text).unwrap();
+        let width = flat.lines()[0].advance as f32;
+        assert!(width > 61.0 && flat.lines().len() == 1);
+        let places = drawn_lines(&flat).concat();
+        let left = places
+            .iter()
+            .fold(f32::MAX, |left, glyph| left.min(glyph.1));
+        (left, width)
+    });
+    // Its letters are where they are left to right, moved so that it ends at the right edge.
+    spans[1].0 += spans[1].1 - 60.0;
+    assert!((spans[0].0 - spans[1].0).abs() < 1e-2, "{spans:?}");
+}
+
+/// Nothing is shaped across the start of a run, so such a line needs no edge, even if the run
+/// begins with a mark that leaves no glyph.
+#[test]
+fn a_line_breaks_before_a_mark_that_draws_nothing_at_the_start_of_a_run() {
+    let mut library = library(&["inter"]);
+    // It has neither a space nor the mark.
+    let bare = include_bytes!(
+        "../../../../../benches/fixtures/fonts/noto-sans-cjk-showcase-v0/NotoSansCJKjp-Showcase.otf"
+    );
+    library.insert("bare", bare.to_vec()).unwrap();
+    let mut own = Session::new(&library, &[&["bare", "inter"]]).unwrap();
+    let mut context = own.flat_context().unwrap();
+    let config = FlatConfig {
+        font_size: 16.0,
+        ..plain_config(52.0)
+    };
+    for text in ["c ciWcd", "c \u{200f}ciWcd"] {
+        let mut flat = FlatParagraph::new(&mut context, config).unwrap();
+        flat.set_text(&mut context, &utf16(text)).unwrap();
+        let starts: Vec<_> = flat.lines().iter().map(|line| line.cluster_start).collect();
+        assert_eq!((starts, flat.edge_clusters()), (vec![0, 2], 0), "{text:?}");
+    }
+}
+
+/// A text that changes its font takes later edits when the font it had is gone.
+#[test]
+fn a_text_needs_no_font_it_no_longer_has() {
+    let library = library(&["inter", "source-serif"]);
+    let session = || Session::new(&library, &[&["inter"], &["source-serif"]]).unwrap();
+    let mut own = session();
+    let styles = |text: &str, stack| {
+        let mut model = model(&utf16(text), 300.0, (0.0, 0.0), 0);
+        model.root.font_stack = stack;
+        let mut other = session();
+        other.step(&model, &[], Route::FULL).unwrap();
+        other.flat_styles().unwrap()
+    };
+    let mut flat =
+        FlatParagraph::new(&mut own.flat_context().unwrap(), plain_config(300.0)).unwrap();
+    let mut renderer = Renderer::default();
+    flat.set_styled(
+        &mut own.flat_context().unwrap(),
+        &utf16("abc"),
+        styles("abc", 0),
+    )
+    .unwrap();
+    renderer.read(&mut flat, &mut own, 0).unwrap();
+    for (step, removed, inserted, text) in [(1, 0, "", "abc"), (2, 0, "d", "abcd"), (3, 4, "", "")]
+    {
+        let mut context = own.flat_context().unwrap();
+        let start = if removed == 0 {
+            text.len() - inserted.len()
+        } else {
+            0
+        };
+        flat.update(
+            &mut context,
+            start,
+            removed,
+            &utf16(inserted),
+            Some(styles(text, 1)),
+        )
+        .unwrap();
+        renderer.read(&mut flat, &mut own, step).unwrap();
+        if step == 1 {
+            own.dispose_stack(0).unwrap();
+        }
+    }
 }
