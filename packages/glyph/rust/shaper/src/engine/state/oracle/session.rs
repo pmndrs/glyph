@@ -985,6 +985,8 @@ const FLAT_CODEC_HANDLE: u32 = CODEC_HANDLE + 1;
 #[cfg(feature = "flat")]
 fn stored_field_descriptor() -> CodecDescriptor {
     let mut descriptor = every_field_descriptor(SEMANTIC_U32_FIELD_COUNT);
+    // Ranges are not joined, so that rows which nobody marked stay old in the host's copy.
+    descriptor.capability_sets[0].fragmentation_budget = u16::MAX;
     let program = &mut descriptor.programs[0];
     let identities = [
         crate::engine::frame::SEMANTIC_U32_PLACEMENT_SLOT,
