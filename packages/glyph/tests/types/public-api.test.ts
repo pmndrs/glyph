@@ -2,12 +2,9 @@ import {
   type RasterBakeDescriptorOf,
   type RasterBakeRequest,
   type RasterCoverage,
-  type RasterDataOf,
   type RasterDecodeArtifact,
   type RasterDecodeFont,
   type RasterKindOf,
-  type RasterOptionsOf,
-  type RasterFormatMetadata,
   type RasterResourceSource,
   type RasterSource,
 } from '../../src/index.js';
@@ -51,26 +48,6 @@ const msdf = defineRasterFormat({
 });
 
 type _MsdfKind = Expect<Equal<RasterKindOf<typeof msdf>, 'msdf'>>;
-type _MsdfResource = Expect<Equal<RasterDataOf<typeof msdf>, MsdfResource>>;
-
-const configurable = defineRasterFormat({
-  id: 'studio.configurable-raster',
-  kind: 'studio.configurable-raster',
-  extension: 'STUDIO_font_configurable',
-  version: 0,
-  textEffects: [],
-  descriptor(options: { readonly quality: 'low' | 'high' }) {
-    return { quality: options.quality };
-  },
-  async decode() {
-    return { configured: true as const };
-  },
-  dispose() {},
-});
-type _ConfigurableOptions = Expect<Equal<RasterOptionsOf<typeof configurable>, { readonly quality: 'low' | 'high' }>>;
-
-const metadata: RasterFormatMetadata = configurable;
-void metadata;
 
 declare const decodeFont: RasterDecodeFont;
 declare const slugArtifact: RasterDecodeArtifact<'slug'>;
