@@ -596,7 +596,8 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
                 let machine = passes::legacy(glyphs, *classes, entries);
                 let starts = Set::of(aat::starts_of(&machine));
                 // Machines that move glyphs across the line undo what others do, and the first to
-                // run hangs all glyphs on each other. Only one along the line stands alone.
+                // run hangs all glyphs on each other, so any glyph the font lists as a start will
+                // do. Only one along the line stands alone.
                 let others = kern.crosses.then_some(&first);
                 first = Set::union(others.into_iter().chain([&starts]));
                 legacy.push(machine);
@@ -953,6 +954,9 @@ fn last_glyph(ir: Ir) -> Result<u16> {
             }),
             _ => {}
         }
+    }
+    if last == u16::MAX {
+        return refuse("glyph 65535 in a substitution or for a character");
     }
     Ok(last)
 }

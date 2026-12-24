@@ -1,6 +1,6 @@
 //! Reads the front end's words back as tables over glyphs.
 
-use crate::compiler::{lookups::nameable, refuse, Result};
+use crate::compiler::{refuse, Result};
 use crate::format::*;
 use crate::program::wire::Kind;
 use crate::vm::set_digest::hb_set_digest_t;
@@ -472,8 +472,7 @@ impl<'a> Ir<'a> {
             OP_SINGLE_DELTA => {
                 let map = part!(Single, BTreeMap::new());
                 for g in covered() {
-                    map.entry(g)
-                        .or_insert(nameable(g.wrapping_add(self.w(at + 1)).into()));
+                    map.entry(g).or_insert(g.wrapping_add(self.w(at + 1)));
                 }
             }
             OP_SINGLE_MAP => {

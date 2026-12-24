@@ -164,7 +164,11 @@ pub(super) fn write(out: &mut Out, font: &FontRef) -> Result<(u32, u32)> {
                 if (c, glyph) == (0xFFFF, MISS as u32) {
                     continue;
                 }
-                chars.insert(c, nameable(glyph));
+                let glyph = nameable(glyph, out.glyphs);
+                if glyph == MISS {
+                    return refuse(format!("U+{c:04X} maps to glyph {glyph}"));
+                }
+                chars.insert(c, glyph);
             }
         }
     }
@@ -277,7 +281,11 @@ fn variants(out: &mut Out, cmap: &Cmap) -> Result<u32> {
                     defaults.insert(c);
                 }
                 Some(MapVariant::Variant(g)) => {
-                    glyphs.insert(c, nameable(g.to_u32()));
+                    let glyph = nameable(g.to_u32(), out.glyphs);
+                    if glyph == MISS {
+                        return refuse("a variation sequence glyph above 0xFFFE");
+                    }
+                    glyphs.insert(c, glyph);
                 }
                 None => {}
             }

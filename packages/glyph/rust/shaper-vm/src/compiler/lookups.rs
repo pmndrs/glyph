@@ -199,34 +199,19 @@ impl<'a> LookupSource<'a> {
     ) -> Result<Subtable> {
         let data = self.table.split_off(offset);
         let data = data.ok_or(ReadError::OutOfBounds)?;
+        let glyphs = c.out.glyphs;
+        let nameable = |glyph: u16| nameable(glyph.into(), glyphs);
         let table = match (self.is_subst, kind) {
             (true, 1) => match SingleSubst::read(data)? {
-                SingleSubst::Format1(t) => Subtable {
-                    glyphs: coverage(&t.coverage()?).into_keys().collect(),
-                    words: vec![OP_SINGLE_DELTA, t.delta_glyph_id() as u16],
-                },
+                SingleSubst::Format1(t) => {
+                    let delta = t.delta_glyph_id() as u16;
+                    let to = |glyph: u16, _| Some(glyph.wrapping_add(delta));
+                    c.single(coverage(&t.coverage()?), to)?
+                }
                 SingleSubst::Format2(t) => {
-                    let covered = coverage(&t.coverage()?);
-                    let map: Map = covered
-                        .iter()
-                        .filter_map(|(g, i)| {
-                            let subst = t.substitute_glyph_ids().get(*i as usize)?;
-                            Some((*g, nameable(subst.get().into())))
-                        })
-                        .collect();
-                    // One delta for every glyph needs no map.
-                    let mut found = map.iter().map(|(g, s)| s.wrapping_sub(*g));
-                    let delta = found.next();
-                    let words = match delta {
-                        Some(delta) if map.len() == covered.len() && found.all(|d| d == delta) => {
-                            vec![OP_SINGLE_DELTA, delta]
-                        }
-                        _ => c.with_map(vec![OP_SINGLE_MAP], &map)?,
-                    };
-                    Subtable {
-                        glyphs: covered.into_keys().collect(),
-                        words,
-                    }
+                    let to = t.substitute_glyph_ids();
+                    let to = |_, i: u16| Some(to.get(i as usize)?.get().to_u16());
+                    c.single(coverage(&t.coverage()?), to)?
                 }
             },
             (true, 2) => {
@@ -235,7 +220,7 @@ impl<'a> LookupSource<'a> {
                 c.sets(vec![OP_MULTIPLE], covered, |i| {
                     let sequence = t.sequences().get(i as usize).ok()?;
                     let glyphs = sequence.substitute_glyph_ids();
-                    Some(counted(glyphs.iter().map(|g| nameable(g.get().into()))))
+                    Some(counted(glyphs.iter().map(|g| nameable(g.get().to_u16()))))
                 })?
             }
             (true, 3) => {
@@ -244,7 +229,7 @@ impl<'a> LookupSource<'a> {
                 c.sets(vec![OP_ALTERNATE], covered, |i| {
                     let set = t.alternate_sets().get(i as usize).ok()?;
                     let glyphs = set.alternate_glyph_ids();
-                    Some(counted(glyphs.iter().map(|g| nameable(g.get().into()))))
+                    Some(counted(glyphs.iter().map(|g| nameable(g.get().to_u16()))))
                 })?
             }
             (true, 4) => {
@@ -267,7 +252,7 @@ impl<'a> LookupSource<'a> {
                     .iter()
                     .filter_map(|(g, i)| {
                         let subst = t.substitute_glyph_ids().get(*i as usize)?;
-                        Some((*g, nameable(subst.get().into())))
+                        Some((*g, nameable(subst.get().to_u16())))
                     })
                     .collect();
                 let mut words = c.with_map(vec![OP_REVERSE], &map)?;
@@ -381,10 +366,11 @@ impl<'a> LookupSource<'a> {
     }
 }
 
-/// A glyph text can lead to. The last number is for deleted glyphs, and the one before it, which is as
-/// little in a font, stands for it.
-pub fn nameable(glyph: u32) -> u16 {
-    glyph.min(MISS as u32 - 1) as u16
+/// A glyph text can lead to. The last number is for deleted glyphs, and the one before it stands for
+/// it, unless the font has that too. Then the last stays, and whatever writes it refuses it.
+pub fn nameable(glyph: u32, glyphs: u32) -> u16 {
+    let last = MISS as u32 - (glyphs < MISS as u32) as u32;
+    glyph.min(last) as u16
 }
 
 /// `n values[n]`
@@ -496,6 +482,28 @@ impl Compiler<'_, '_> {
         })
     }
 
+    /// Glyphs that stand for others, by glyph and its place in the coverage.
+    fn single(&mut self, covered: Map, to: impl Fn(u16, u16) -> Option<u16>) -> Result<Subtable> {
+        let named = |glyph: u16| nameable(glyph.into(), self.out.glyphs);
+        let to = covered
+            .iter()
+            .filter_map(|(g, i)| Some((*g, named(to(*g, *i)?))));
+        let map: Map = to.collect();
+        // One delta for every glyph needs no map.
+        let mut found = map.iter().map(|(g, s)| s.wrapping_sub(*g));
+        let delta = found.next();
+        let words = match delta {
+            Some(delta) if map.len() == covered.len() && found.all(|d| d == delta) => {
+                vec![OP_SINGLE_DELTA, delta]
+            }
+            _ => self.with_map(vec![OP_SINGLE_MAP], &map)?,
+        };
+        Ok(Subtable {
+            glyphs: covered.into_keys().collect(),
+            words,
+        })
+    }
+
     fn ligatures(&mut self, t: &LigatureSubstFormat1, covered: Map) -> Result<Subtable> {
         const MAX_WORK: usize = 16_384;
         let table = t.ligature_sets();
@@ -509,7 +517,7 @@ impl Compiler<'_, '_> {
             let ligatures: Vec<_> = set.ligatures().iter().flatten().collect();
             let mut words = vec![ligatures.len() as u16];
             for ligature in ligatures {
-                words.push(nameable(ligature.ligature_glyph().into()));
+                words.push(nameable(ligature.ligature_glyph().into(), self.out.glyphs));
                 let components = ligature.component_glyph_ids().iter();
                 words.extend(counted(components.map(|g| g.get().to_u16())));
             }

@@ -971,6 +971,21 @@ fn the_last_glyph_there_can_be_is_empty() {
     actual.glyphs[1].id = 0xFFFF;
     let expected = harfbuzz(&reference, &r, &actual);
     assert_eq!(shortfall(&expected, &actual), None, "{:?}", actual.glyphs);
+
+    // In a font with every glyph there can be the one before it is a real one.
+    let mut maxp = font
+        .table_data(Tag::new(b"maxp"))
+        .unwrap()
+        .as_bytes()
+        .to_vec();
+    maxp[4..6].fill(0xFF);
+    let named = |gsub| {
+        let full = with_tables(&font, &[(*b"GSUB", gsub), (*b"maxp", &maxp)]);
+        load_program(&FontRef::new(&full).unwrap()).err()
+    };
+    let reason = named(&gsub).expect("it stands for another glyph");
+    assert!(reason.contains("glyph 65535"), "{reason}");
+    assert_eq!(named(&[]), None);
 }
 
 /// Rules and ligatures of 64 glyphs apply, and those of more never do.
