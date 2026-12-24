@@ -333,8 +333,9 @@ step indic_settle {
         if g[start].position == LEFT_MATRA {
             before = g[start - 1].origin & IN_WORD
             if start == 0 { before = (g[0].props & JOINING) / JOINING }
-            if before == 0 {
-                g[start].mask |= mask(init)
+            if before == 0 { g[start].mask |= mask(init) }
+            # A circle is no part of a word, but the sign it was put before can be.
+            if before == 0 && g[start - 1].category != DOTTEDCIRCLE {
                 unsafe_to_concat(start - 1, start + 1)
             } else {
                 unsafe_to_break(start - 1, start + 1)
