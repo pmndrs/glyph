@@ -1943,6 +1943,25 @@ fn ligatures_keep_the_flags_of_their_parts() {
     }
 }
 
+/// The same when it goes to another cluster and glyphs of that have come between those of its own.
+#[test]
+fn clusters_keep_the_flags_of_glyphs_that_leave() {
+    let file = repository("benches/fixtures/fonts/noto-sans-devanagari/NotoSansDevanagari.ttf");
+    let data = fs::read(file).unwrap();
+    let program = load_program(&FontRef::new(&data).unwrap()).unwrap();
+    // The first sign turns toward what it finds, over the circles between.
+    for text in [
+        "\u{93F}\u{902}\u{200C}\u{902}",
+        "\u{93F}\u{901}\u{200C}\u{901}",
+    ] {
+        for direction in [0, 1] {
+            let mut r = Request::new(text, direction, b"Deva");
+            r.level = 0;
+            cuts_that_hold(&program, &r);
+        }
+    }
+}
+
 /// Marks at the start of a text go to the letter that text before it ends with, past signs that are
 /// never seen: as rules or their boxes place them, or as one character with it.
 #[test]

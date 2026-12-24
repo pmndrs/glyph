@@ -99,6 +99,9 @@ impl Glyph {
     }
 }
 
+/// How far apart records of a cluster are looked for: a syllable is arranged in pieces of this many.
+const FARTHEST: usize = 64;
+
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Position {
     /// Right and up.
@@ -348,16 +351,21 @@ impl Run {
     /// Drops the current record.
     #[inline(never)]
     pub(super) fn leave_out(&mut self) {
-        self.leave(self.read, [self.write.saturating_sub(1), self.read + 1]);
+        self.leave(self.write);
         self.read += 1;
     }
 
-    /// What a record that leaves its cluster knows of it stays with those beside that are left.
-    fn leave(&mut self, place: usize, beside: [usize; 2]) {
-        let glyph = self.glyphs[place];
-        for other in beside {
-            let stays = self.glyphs.get_mut(other);
-            if let Some(other) = stays.filter(|other| other.cluster == glyph.cluster) {
+    /// What a record that leaves its cluster knows of it stays with those that are left, which others
+    /// can have come between.
+    fn leave(&mut self, number: usize) {
+        let glyph = self.glyphs[self.place(number)];
+        if glyph.mask & FLAGS == 0 {
+            return;
+        }
+        for i in number.saturating_sub(FARTHEST)..self.len().min(number + FARTHEST) {
+            let place = self.place(i);
+            let other = &mut self.glyphs[place];
+            if other.cluster == glyph.cluster {
                 other.mask |= glyph.mask & FLAGS;
             }
         }
@@ -406,11 +414,12 @@ impl Run {
                 start -= 1;
             }
         }
-        let beside = [start.saturating_sub(1), end].map(|i| self.place(i));
         for i in start..end {
             let place = self.place(i);
-            self.leave(place, beside);
-            self.glyphs[place].join(cluster);
+            if self.glyphs[place].cluster != cluster {
+                self.leave(i);
+                self.glyphs[place].join(cluster);
+            }
         }
     }
 
