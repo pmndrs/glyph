@@ -24,7 +24,7 @@ use crate::{
 
 use super::{
     EngineError, FrameFault,
-    cluster_state::{CLUSTER_HARD_BREAK, CLUSTER_INVISIBLE, CLUSTER_SPACE},
+    cluster_state::{CLUSTER_HARD_BREAK, CLUSTER_NO_LETTER_SPACING, CLUSTER_SPACE},
     sort,
 };
 
@@ -227,7 +227,7 @@ impl Default for ResolvedStyle {
 impl ResolvedStyle {
     /// What letter and word spacing add behind a cluster with these flags.
     pub(crate) fn spacing(self, flags: u8) -> f64 {
-        let letter = if flags & (CLUSTER_HARD_BREAK | CLUSTER_INVISIBLE) == 0 {
+        let letter = if flags & (CLUSTER_HARD_BREAK | CLUSTER_NO_LETTER_SPACING) == 0 {
             self.letter_spacing
         } else {
             0.0

@@ -366,6 +366,11 @@ static MODIFIED_COMBINING_CLASS: &[u8; 256] = &[
     combining_class::Invalid,
 ];
 
+/// Whether shaping hides this character, unless a font draws it on purpose.
+pub fn is_default_ignorable(character: char) -> bool {
+    u32::from(character).is_default_ignorable()
+}
+
 pub trait CharExt {
     fn script(self) -> Script;
     fn general_category(self) -> GeneralCategory;

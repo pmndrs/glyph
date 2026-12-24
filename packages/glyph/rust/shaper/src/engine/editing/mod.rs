@@ -20,8 +20,7 @@
 //! and TextKit do.
 //!
 //! The x of a stop inside a shaping cluster (a ligature, or a conjunct of several graphemes) is the
-//! font's `GDEF` ligature caret when the font supplies exactly one per interior boundary; else the
-//! boundary between two glyphs when the cluster draws each grapheme with its own glyph; else an
+//! font's `GDEF` ligature caret when the font supplies exactly one per interior boundary; else an
 //! even division of the cluster's advance.
 //!
 //! An invisible character, such as a direction mark or a joiner, has the same x whether or not the
