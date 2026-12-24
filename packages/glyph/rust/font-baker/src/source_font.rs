@@ -685,6 +685,91 @@ mod tests {
         }
     }
 
+    /// A font whose `calt` widens a space by glyph arithmetic that wraps past 65,536, as Noto Sans CJK's does between
+    /// Korean words: the shaper's `HangulCalt.ttf` stretched to `WIDE_SPACE + 1` empty glyphs, every glyph past its
+    /// own seven taking the last one's advance, with a `GSUB` of one single substitution stored as a glyph delta.
+    fn wrapping_single_substitution() -> Vec<u8> {
+        const HANGUL: &[u8] = include_bytes!("../../shaper/tests/fonts/HangulCalt.ttf");
+        const WIDE_SPACE: u16 = 40_000;
+        let source = FontRef::new(HANGUL).expect("HangulCalt");
+        let table = |tag: &[u8; 4]| {
+            source
+                .table_data(Tag::new(tag))
+                .expect("table")
+                .as_bytes()
+                .to_vec()
+        };
+        let space = source.charmap().map(' ').expect("space").to_u32() as u16;
+        let glyphs = WIDE_SPACE + 1;
+        let mut maxp = table(b"maxp");
+        maxp[4..6].copy_from_slice(&glyphs.to_be_bytes());
+        let mut hmtx = table(b"hmtx");
+        // Seven glyphs with an advance each, then only the side bearings of the others.
+        hmtx.resize(hmtx.len() + 2 * (usize::from(glyphs) - 7), 0);
+        let gsub = [
+            &[1, 0, 10, 30, 44][..],       // version, ScriptList, FeatureList, LookupList
+            &[1, 0x4446, 0x4c54, 8, 4, 0], // DFLT and its default language system
+            &[0, 0xffff, 1, 0],            // which has feature 0
+            &[1, 0x6361, 0x6c74, 8, 0, 1, 0], // calt, which has lookup 0
+            &[1, 4, 1, 0, 1, 8],           // a single substitution with one subtable
+            &[1, 6, WIDE_SPACE.wrapping_sub(space)], // format 1 and its delta
+            &[1, 1, space],                // coverage
+        ]
+        .concat()
+        .iter()
+        .flat_map(|value: &u16| value.to_be_bytes())
+        .collect::<Vec<_>>();
+        let mut builder = FontBuilder::new();
+        builder.add_raw(Tag::new(b"maxp"), maxp);
+        builder.add_raw(Tag::new(b"hmtx"), hmtx);
+        builder.add_raw(Tag::new(b"loca"), vec![0; 2 * (usize::from(glyphs) + 1)]);
+        builder.add_raw(Tag::new(b"GSUB"), gsub);
+        for tag in [b"OS/2", b"cmap", b"glyf", b"head", b"hhea", b"name"] {
+            builder.add_raw(Tag::new(tag), table(tag));
+        }
+        builder.build()
+    }
+
+    /// The clusters and advances HarfRust shapes `text` to, and the glyph each comes from.
+    fn shape(font: &[u8], text: &str) -> (Vec<(u32, i32)>, Vec<u32>) {
+        let font = harfrust::FontRef::new(font).expect("font");
+        let mut buffer = harfrust::UnicodeBuffer::new();
+        buffer.push_str(text);
+        buffer.guess_segment_properties();
+        let data = harfrust::ShaperData::new(&font);
+        let output = data
+            .shaper(&font)
+            .build()
+            .shape(buffer, harfrust::ShapeOptions::new());
+        output
+            .glyph_infos()
+            .iter()
+            .zip(output.glyph_positions())
+            .map(|(info, position)| ((info.cluster, position.x_advance), info.glyph_id))
+            .unzip()
+    }
+
+    #[test]
+    fn a_prepared_font_keeps_a_substitution_whose_glyph_delta_wraps() {
+        let source = wrapping_single_substitution();
+        let text = "\u{ac00} \u{ac00}";
+        let (placed, glyphs) = shape(&source, text);
+        assert_eq!(placed, [(0, 900), (3, 800), (4, 900)]);
+        assert_eq!(glyphs, [4, 40_000, 4]);
+        // Every code point keeps the source's glyph IDs; a subset numbers its glyphs in source order.
+        for (ranges, expected) in [
+            (EVERY_CODE_POINT, [4, 40_000, 4]),
+            (&[(0x20, 0x20), (0xac00, 0xac00)][..], [2, 3, 2]),
+        ] {
+            let prepared = subset(&source, ranges);
+            assert_eq!(
+                shape(&prepared.bytes, text),
+                (placed.clone(), expected.to_vec()),
+                "{ranges:?}"
+            );
+        }
+    }
+
     #[test]
     fn inspection_reports_exact_nominal_glyph_ids() {
         let inspection = inspect_font(INTER, 0).expect("inspect Inter");
