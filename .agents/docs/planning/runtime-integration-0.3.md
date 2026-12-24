@@ -69,7 +69,7 @@ dev-dependency for one test of language tags.
 | `measure()`, `constraints.anchor`                                                | retained                                                         |
 | `glyphs()`, `readGlyphs()`, `measureGlyphs()`, `split()`                         | retained                                                         |
 | `caret()`, `hitTest()`, `move()`, `boundary()`, `rangeRects()`                   | retained; ligature carets from the VM                            |
-| Several texts in a root, `order`, `TextGroup`                                    | retained                                                         |
+| Several texts in a root, `order`, `TextGroup`                                    | flat                                                             |
 | One missing glyph for all fonts                                                  | nobody; designed in `flat-missing-glyph.md`                      |
 | Three                                                                            | draws flat                                                       |
 | TypeGPU, PixiJS 3D                                                               | retained; flat's records need the changes in the record contract |
@@ -98,7 +98,8 @@ dev-dependency for one test of language tags.
    styles again. What flat lacks is an error. After an error in a preparation the paragraph is empty and draws nothing until
    its host states it anew; a failed update loses the root until its reset, as before. Proof:
    `a_flat_root_follows_the_wire`; pictures as in step 1. From here on speed can be measured, native and Wasm.
-5. **Several texts in a root.** Shared lanes in the publisher. Nearly every scene needs it.
+5. **Several texts in a root.** Done, but for texts that mix fonts: they are more draws than today until each font has its
+   table.
 6. **`measure()` and the width modes**, then glyph reads, caret, hit test and ranges; with the flat agent, who builds the
    layout features. React, Vue and bounding boxes wait for `measure()`.
 7. **TypeGPU and PixiJS 3D** read flat's records, as the record contract lists.
@@ -416,7 +417,7 @@ to put styles in order. The sort is the one part that may still shrink, once the
 
 ### Several texts in a root: the design
 
-Built in 65003c6ac and 805f024eb, but for point 3, the tables per font resource. What the retained engine does today, measured with Bitmap in Three: 200 labels, and 1,000, are **one draw** over 9
+Built in 65003c6ac, 805f024eb, b922a53a9 and 73cd164d6, but for point 3, the tables per font resource. What the retained engine does today, measured with Bitmap in Three: 200 labels, and 1,000, are **one draw** over 9
 buffers; 200 labels that each mix two fonts are 2 draws over 18. One publisher per text would make that hundreds of draws and
 thousands of buffers, so the texts of a root share their buffers.
 
@@ -437,13 +438,19 @@ thousands of buffers, so the texts of a root share their buffers.
 4. **One draw covers several texts** when layer, table, material and clip are the same, and the transform too if the program
    draws transforms apart (PixiJS 3D's codecs; records for Three and TypeGPU name their transform). Only a stretch of
    another material between them ends it.
-5. **Order across texts is not promised, as today:** the host always sends `compositingIndependent`, and the scene adapter puts
-   texts that must be ordered into different roots. Draws go under-decorations, glyphs, over-decorations. Blocks
-   lie in the order the texts came, whatever order the host states. Inside a text, stretches of one font and
+5. **Order across texts, as today:** of two texts of one font, material and clip the later one in the host's order is on top,
+   also after edits, additions and removals. Between fonts nothing is promised, here or in 0.2.0: each font is one draw, and
+   the one that comes first in the order is drawn first. Texts that must be ordered across fonts belong in different roots.
+   Draws go under-decorations, glyphs, over-decorations, each layer from buffers of its own, with zeros after the last row
+   of a text. A shared buffer holds the texts by what their first draw reads, then by the host's order, so labels that take
+   two fonts by turns are two draws, as today. A block out of its place ends the draw; more than two such places and one more
+   for every 64 texts lay all blocks out again. Inside a text, stretches of one font and
    material become one draw where that flag is set, as the retained engine does; without it each stretch keeps its draw.
 6. **Room.** A block that is too small moves to the end and its old rows are written as zeros; the last one grows where it
    is. All blocks are laid out again when the buffer is full or its rows exceed twice the blocks' plus 1,024. The new buffer
    has room for a quarter more than all texts but the longest. That one frame writes every record of the root.
+   A block never shrinks, and each added or removed text makes all texts be looked at: 18 M instructions of the frame at
+   1,000 labels, against 34 to 50 M today. Good enough for now.
 7. **Counts of 32 bits.** `PrimitiveRecord.record_count` is `u32`, so a flat draw is as long as its text. The retained engine
    still cuts at 65,535 (`draw_spans.rs`) until it goes.
 8. **Errors are thrown.** The other texts take their change; the host throws the error that names the text and its cause, as it
@@ -470,9 +477,11 @@ the glyph records behind the text move and are sent again. In a root of 1,000 la
 | Middle             |                 178,408 |
 | Last               |                   1,448 |
 
-Flat sends 1,800 bytes for a changed label, 1,636 for a recoloured one, 1,624 for an added one and 2,104 for a removed one,
-wherever it stands. The limit is kept but for the last, which writes zeros. All labels changed are 1,153 kB against 383 kB
-today, all recoloured 1,025 against 129: a label takes a page of 16 rows for its 8 glyphs, and dirt is known for all columns
+Flat sends 1,736 bytes for a changed label, 1,124 for a recoloured one, 1,624 for an added one and 2,104 for a removed one,
+wherever it stands. The limit is kept but for the last, which writes zeros. Dirt is marked by pages of 8 rows and a block has
+16 at least. With pages of 16 a recoloured label sent 1,636. Blocks of 8 would send 852 kB for all labels changed instead of
+1,153, but a label of nine letters outgrows its block and sends 2,812. The size in Wasm is the same for all three.
+All labels changed are 1,153 kB against 383 kB today, all recoloured 1,025 against 129, since dirt is known for all columns
 together. **Open: dirty rows per column,** which also is the one row of the next table where flat is behind.
 
 **Only texts that changed are looked at.** The first version walked over all texts and spent 1.2 M instructions on that in a
@@ -484,6 +493,10 @@ apart, so 1,000 labels stay 1,000 meshes, and a changed label builds one. Today 
 records move: all 1,000 for the first, 500 for the middle one. In million instructions of the frame: first 1,409 today, 143
 with flat; middle 785 and 132; last 133 and 125. One letter in a text of 22,000 builds its whole mesh: 1,825 today, 1,872 with
 flat, whose slack rows are in the mesh. A text has at most 65,536 units, so the 32-bit count makes no mesh longer.
+**This is the largest single cost we know of, in both engines: about twenty times the rest of the edit.** It is for the
+refactor of the renderers, not for this step. The place: `src/pixi3d/internal/renderer.ts`, where `#prepareDraws` keeps a mesh
+only if `reusable` finds nothing written to its rows, and `mesh.ts`, where `createRasterMeshes` expands every glyph again
+(`realizePage`, `expandedGeometry`). Writing only the vertices of the patched rows would do.
 
 ### The bar for labels
 
