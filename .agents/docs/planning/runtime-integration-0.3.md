@@ -120,12 +120,13 @@ compares the program in the file with HarfBuzz 15.2.0 on the original font (froz
 in two places:
 
 - Noto Sans CJK: skera 0.5.1 drops a single substitution whose delta wraps at 65,536 (`gsub/single_subst.rs`, line 65:
-  the sum is not cut to 16 bits), so `calt` loses the wide Korean space.
+  the sum is not cut to 16 bits), so `calt` loses the wide Korean space. With that one cast added in a scratch copy, all
+  requests of this font are right.
 - Inter, one request in Arabic, which the font does not have: the direction fault of the VM.
 
 It leaves out what files do not promise: characters the font lacks, features that are not kept, and in a subset the
 figure and punctuation spaces (U+2007, U+2008). Those are as wide as a digit and a point, and a subset without these has
-the wrong width, whichever subsetter makes it.
+the wrong width, whichever subsetter makes it. Likewise a subset shows the parts of `í` when it lacks the composed letter.
 
 ## A question: the compiler in place of the subsetter
 

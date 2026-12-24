@@ -154,10 +154,12 @@ fn baked_files_shape_as_harfbuzz_does_with_the_original_font() {
     let mut report = Vec::new();
     for font in frozen::all().expect("frozen results") {
         check(&font, None, &mut report);
-        // The characters of every other request, without spaces as wide as a digit or a point that may not be kept.
+        // The characters of every other request, but for spaces as wide as a digit or a point that may not be kept,
+        // and with the two that shaping composes from others: without them it would rightly show the parts.
         let kept = font.cases.iter().step_by(2);
         let kept = kept.flat_map(|(r, _)| characters(r));
-        let kept = kept.filter(|c| ![0x2007, 0x2008].contains(c)).collect();
+        let kept = kept.filter(|c| ![0x2007, 0x2008].contains(c));
+        let kept = kept.chain(['í', '큐'].map(u32::from)).collect();
         check(&font, Some(&kept), &mut report);
     }
     assert!(report.is_empty(), "{}", report.join("\n"));
