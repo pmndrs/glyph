@@ -142,7 +142,7 @@ pub(crate) fn constraint_typography(
     ThreadTypography {
         first_line_indent: f64::from(constraint.first_line_indent),
         justify: JustifyControls {
-            minimum_word_space_ratio: constraint.justify_min_word_space_ratio,
+            word_space_shrink: constraint_word_space_shrink(constraint),
             maximum_word_space_ratio: constraint.justify_max_word_space_ratio,
             letter_space_expansion: constraint.justify_letter_space_expansion,
             last_line_justify: constraint.last_line == crate::engine::frame::LAST_LINE_JUSTIFY,
@@ -224,9 +224,7 @@ pub(super) fn justification_adjustment(
     indent: f64,
     controls: JustifyControls,
 ) -> JustifyDistribution {
-    let justified = line.align == ALIGN_JUSTIFY
-        && (controls.last_line_justify || (!fragment.line.hard_break && !final_line));
-    if !justified {
+    if line.align != ALIGN_JUSTIFY {
         return JustifyDistribution::default();
     }
     let span = justifiable_span(clusters, cluster_start, cluster_end);
@@ -238,14 +236,22 @@ pub(super) fn justification_adjustment(
     let deficit_units = crate::engine::layout_units::layout_units_from_scaled(
         fragment.slot_end - fragment.slot_start - indent - fragment.line.advance,
     );
+    let space = elastic_space(
+        span.space_advance_units,
+        fragment.line.start_correction,
+        fragment.line.end_correction,
+    );
     if deficit_units >= 0 {
+        if !controls.last_line_justify && (fragment.line.hard_break || final_line) {
+            return JustifyDistribution::default();
+        }
         // Expansion: word spaces grow up to the declared cap — the excess ratio
         // is applied once with the shared half-up layout-unit contract — then
         // the remainder spills into inter-cluster gaps bounded per gap; any
         // residue stays unfilled and the line reads as under-full.
         let space_growth = if controls.maximum_word_space_ratio > 0.0 {
             deficit_units.min(crate::engine::layout_units::apply_ratio(
-                span.space_advance_units,
+                space,
                 f64::from(controls.maximum_word_space_ratio) - 1.0,
             ))
         } else {
@@ -279,16 +285,10 @@ pub(super) fn justification_adjustment(
             extra_gap_units,
             gap_end: span.trimmed_end,
         }
-    } else if controls.minimum_word_space_ratio > 0.0 {
-        // Compression: an overfull line shrinks its word spaces, never below the
-        // declared minimum of their natural advance sum. The capacity applies
-        // the SAME exact-ratio expression the integer fit used to admit the
-        // line, so positioning can always shrink what the fit promised to
-        // within the rounding contract's half unit.
-        let capacity = crate::engine::layout_units::apply_ratio(
-            span.space_advance_units,
-            1.0 - f64::from(controls.minimum_word_space_ratio),
-        );
+    } else {
+        // Compression: an overfull line, the last one too, shrinks its word spaces by at most
+        // what the integer fit counted on when it admitted the line.
+        let capacity = crate::engine::layout_units::apply_ratio(space, controls.word_space_shrink);
         let shrink = (-deficit_units).min(capacity);
         let (per_space_units, extra_space_units) = distribute_units(-shrink, span.spaces);
         JustifyDistribution {
@@ -300,8 +300,6 @@ pub(super) fn justification_adjustment(
             extra_gap_units: 0,
             gap_end: span.trimmed_end,
         }
-    } else {
-        JustifyDistribution::default()
     }
 }
 

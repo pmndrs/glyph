@@ -16,9 +16,11 @@ use super::{
         LayoutRunSourceKind, PlacementCluster, RunCanonicalRevision,
     },
     codec_gather::{LayoutGlyph, PAINT_LAYER_GLYPH},
-    flow_composition::{FlowDropCap, FlowFragment, FlowLayoutArena, FlowLine},
+    flow_composition::{
+        FlowDropCap, FlowFragment, FlowLayoutArena, FlowLine, constraint_word_space_shrink,
+    },
     frame::{ALIGN_CENTER, ALIGN_END, ALIGN_JUSTIFY},
-    line_composition::{hanging_run, hanging_start},
+    line_composition::{elastic_space, hanging_run, hanging_start},
     placement_slot_arena::PlacementHandle,
     reserve_vec as reserve,
     retained_rope::{RopeCursor, RopeCursorRange},
@@ -843,7 +845,8 @@ pub(crate) struct ThreadTypography {
 /// pre-tier equal-space distribution exactly.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct JustifyControls {
-    pub minimum_word_space_ratio: f32,
+    /// The fraction of its word spaces an overfull line may take back.
+    pub word_space_shrink: f64,
     pub maximum_word_space_ratio: f32,
     pub letter_space_expansion: f32,
     pub last_line_justify: bool,
@@ -2061,7 +2064,7 @@ mod tests {
         // total), so shrink clamps at -0.25 and the line stays 0.5 overfull.
         fragment.slot_end = 6.0;
         let controls = JustifyControls {
-            minimum_word_space_ratio: 0.75,
+            word_space_shrink: 0.25,
             maximum_word_space_ratio: 0.0,
             letter_space_expansion: 0.0,
             last_line_justify: false,
@@ -2071,6 +2074,10 @@ mod tests {
         assert_eq!(shrunk.per_space_units, -16_384);
         assert_eq!(shrunk.extra_space_units, 0);
         assert_eq!(shrunk.per_gap_units, 0);
+        // The spaces of a line's edges count at the width they are drawn with, as in the fit.
+        fragment.line.end_correction.space = -65_536;
+        let edge = justification_adjustment(line, fragment, true, &clusters, 0, 7, 0.0, controls);
+        assert_eq!(edge.per_space_units, -8_192);
         // Without a declared minimum an overfull line never shrinks.
         let rigid = justification_adjustment(
             line,

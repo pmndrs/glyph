@@ -88,3 +88,36 @@ test('justification widens a no-break space', async (t) => {
   const second = (align) => lay(`n\u00a0n ${'n'.repeat(20)}`, 200, { layout: { align } }).x[2];
   assert.ok(second('justify') > second('start') + 100);
 });
+
+for (const [text, wrap] of [
+  ['nn nn nn', 'word'],
+  ['nn nn nn\nn', 'word'],
+  ['nn nn nn', 'character'],
+]) {
+  test(`a last line that fits only with narrower spaces is drawn with them: ${JSON.stringify(text)}, ${wrap}`, async (t) => {
+    const lay = await layout(t);
+    const layoutOptions = { align: 'justify', justify: { minWordSpaceRatio: 0.5 }, wrap };
+    const natural = lay('nn nn nn').contentWidth;
+    const end = (room) => {
+      const { x, glyphAdvances } = lay(text, natural + room, { layout: layoutOptions });
+      return x[7] + glyphAdvances[7];
+    };
+    assert.ok(Math.abs(end(-2) - (natural - 2)) < 0.1, `${end(-2)} of ${natural - 2}`);
+    assert.ok(Math.abs(end(20) - natural) < 0.1, 'a last line with room to spare is not stretched');
+  });
+}
+
+for (const [name, room, justify] of [
+  ['an overfull line', -3, { minWordSpaceRatio: 0.5 }],
+  ['a short line', 30, { maxWordSpaceRatio: 2 }],
+]) {
+  test(`spaces that word spacing made negative keep their width in ${name}`, async (t) => {
+    const lay = await layout(t);
+    const style = { wordSpacing: -10 };
+    const width = lay('nn nn', undefined, { style }).contentWidth + room;
+    const at = (align) => [
+      ...lay('nn nn', width, { style, layout: { align, justify, lastLine: 'justify', wrap: 'none' } }).x,
+    ];
+    assert.deepEqual(at('justify'), at('start'));
+  });
+}
