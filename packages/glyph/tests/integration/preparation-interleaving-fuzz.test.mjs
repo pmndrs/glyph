@@ -18,6 +18,7 @@ import { ThreeConfig } from '@pmndrs/glyph/three';
 import * as THREE from 'three/webgpu';
 import { loadFont } from '../../dist/loader.js';
 import { textShaperAbi } from '../../dist/text-shaper-abi.js';
+import { chooser, choiceHistory } from '../support/choices.mjs';
 import { assertCommitted } from '../support/three-render.mjs';
 
 const fixtures = new URL('../../../../benches/fixtures/rendering/', import.meta.url);
@@ -50,25 +51,10 @@ const colors = ['#ffffff', '#ff0000', '#00ff0080'];
 const runs = Number(process.env.GLYPH_INTERLEAVING_RUNS ?? 64);
 const steps = Number(process.env.GLYPH_INTERLEAVING_STEPS ?? 200);
 
-// One step is the choices it may make, and shrinks to no step at all, so a failure keeps only the steps it needs.
-const step = fc.record({ frame: fc.nat(2), choices: fc.array(fc.nat(), { minLength: 6, maxLength: 6 }) });
-const history = fc.noBias(
-  fc.record({
-    setup: fc.array(fc.nat(), { minLength: 8, maxLength: 8 }),
-    steps: fc.array(fc.option(step, { freq: 1_000 }), { minLength: steps, maxLength: steps, size: 'max' }),
-  }),
-);
-
-/** Reads recorded choices as fractions in [0, 1), in order. */
-function chooser(choices) {
-  let index = 0;
-  return () => (choices[index++ % choices.length] % 1_000_003) / 1_000_003;
-}
-
 test(`${String(runs)} interleavings of up to ${String(steps)} steps never leave the OK path`, async () => {
   let run = 0;
   await fc.assert(
-    fc.asyncProperty(history, async ({ setup, steps: sequence }) => {
+    fc.asyncProperty(choiceHistory({ setup: 8, steps }), async ({ setup, steps: sequence }) => {
       run += 1;
       let next = chooser(setup);
       const pick = (values) => values[Math.floor(next() * values.length)];
@@ -176,10 +162,10 @@ test(`${String(runs)} interleavings of up to ${String(steps)} steps never leave 
       try {
         mount();
         mount();
-        for (const [index, { frame, choices }] of sequence.filter(Boolean).entries()) {
+        for (const [index, choices] of sequence.filter(Boolean).entries()) {
           next = chooser(choices);
           // Frames are a third of the steps, so runs of setters and reads of every length occur between them.
-          const name = frame === 0 ? 'frame' : pick(names);
+          const name = next() < 0.33 ? 'frame' : pick(names);
           trace.push(name);
           try {
             await operations[name]();
