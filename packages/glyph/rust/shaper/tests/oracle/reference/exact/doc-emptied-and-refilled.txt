@@ -34,32 +34,32 @@ stage p2:run_local repr 16 67b0b7d4703c0a16
 stage p2:flow value 35 2adf5970758bf729
 stage p2:positioned identity 3 2823aceb279cdf2a
 stage p2:positioned value 13 2601d61082e6e46e
-stage p2:positioned repr 16 6dc50dc0b9673acb
-stage p2:public value 13 66b3519edb29a0f9
+stage p2:positioned repr 16 b93d2ef6fd6d3b4b
+stage p2:public value 13 5ff596796c6db6f3
 stage p2:public identity 1 8df9a476e5cfb17e
 stage view identity 4 6febe55fb4844682
-stage view value 40 a88e28533eb49929
+stage view value 40 909dc40d6912ff44
 stage p2:view identity 2 e49feed775e6513d
-stage p2:view value 20 fd79a0ab2525f226
-stage wire wire 1 9001ff0c751e5974
+stage p2:view value 20 ebda499fe1678202
+stage wire wire 1 d54b4808dbab882e
 stage gather identity 7 fff8212120892229
-stage gather value 36 01d60544095da5cd
-stage gpu identity 2 1c4b78c54c704405
-stage gpu value 3 1b097bfe61c70e17
+stage gather value 36 1569bf15551f4e16
+stage gpu identity 2 0444635c868d5457
+stage gpu value 3 c9aacec4cab95bdd
 stage plan value 23 c6fac25bf3f88c92
 stage plan identity 7 e4589a0e40621213
 stage doc value 3 78f7e067128eb5cb
 step 01 remove every paragraph
 class wire 1 0649ab69cbd3b11a
-class identity 1 d5e3464968095cf9
+class identity 1 8923b0b5434d63d4
 class value 1 16373847b11b5f2e
 step 02 nothing, on an empty root
 class wire 1 fbb592b5158a9110
-class identity 1 d5e3464968095cf9
+class identity 1 8923b0b5434d63d4
 class value 1 16373847b11b5f2e
 step 03 three new paragraphs
-class value 538 72b32768f803819c
-class identity 45 ac0054bb0c916570
-class repr 126 8ff87739ac8ed410
+class value 538 278e5739e3ed193b
+class identity 45 dbc399a89e6eaf93
+class repr 126 3cdd7d8e7103635c
 class cache 3 bd7bf1e48747bc49
-class wire 1 ac553c4512e26e40
+class wire 1 29459fd4a45f0440

@@ -34,8 +34,8 @@ stage p2:run_local repr 16 67b0b7d4703c0a16
 stage p2:flow value 35 2adf5970758bf729
 stage p2:positioned identity 3 2823aceb279cdf2a
 stage p2:positioned value 13 2601d61082e6e46e
-stage p2:positioned repr 16 6dc50dc0b9673acb
-stage p2:public value 13 66b3519edb29a0f9
+stage p2:positioned repr 16 b93d2ef6fd6d3b4b
+stage p2:public value 13 5ff596796c6db6f3
 stage p2:public identity 1 8df9a476e5cfb17e
 stage p3:owner value 1 39fb75f4abad5a21
 stage p3:text value 1 bddc75df73215ded
@@ -75,30 +75,30 @@ stage p4:positioned repr 16 b6495a50e51a349b
 stage p4:public value 13 5c02aee380514dae
 stage p4:public identity 1 6b71a566c1d174a5
 stage view identity 4 4055000631658888
-stage view value 40 68554e188c2734b6
+stage view value 40 b23bae800034dfb3
 stage p2:view identity 2 e49feed775e6513d
-stage p2:view value 20 fd79a0ab2525f226
+stage p2:view value 20 ebda499fe1678202
 stage p3:view identity 2 87230c60fb05ca8b
 stage p3:view value 20 e939a354d718bbd2
 stage p4:view identity 2 051d4c8b861ce30f
 stage p4:view value 20 146bce9b51fc84ed
-stage wire wire 1 105f8a23048ffe2f
+stage wire wire 1 d156e2999eafa73b
 stage gather identity 7 fde25d9d35a725a4
-stage gather value 36 4ccbd32fe48907eb
-stage gpu identity 2 d452a574b8dd928a
-stage gpu value 3 494c8f7a2ef082b3
+stage gather value 36 fd24591a43ec67d8
+stage gpu identity 2 3fc415d18620ea6d
+stage gpu value 3 9744265aab983600
 stage plan value 23 c80e9de6d6b02b8e
 stage plan identity 7 0f8d2e29ded6dec0
 stage doc value 3 bc50abe8ec8b3781
 step 01 rank paragraphs 2 and 4 in a scope
-class value 749 8d3216eaee10925f
-class identity 60 678753808d5d2619
-class repr 169 ea539d16c7ae1f05
+class value 749 83c810ec6a2caedf
+class identity 60 7ee52ea7177b2c2b
+class repr 169 f190ab3d8fa82361
 class cache 3 95295bd90571493a
 class wire 1 4a0f7ced475b6f68
 step 02 remove paragraph 2
 class value 578 76dc579981f24111
-class identity 49 5bcda2375262e5a0
+class identity 49 053e600db44e0391
 class repr 126 c70b392f55d21d85
 class cache 3 95295bd90571493a
 class wire 1 b59e6f47d2ec5608

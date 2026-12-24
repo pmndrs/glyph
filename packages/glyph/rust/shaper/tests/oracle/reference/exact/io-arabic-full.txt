@@ -16,53 +16,53 @@ stage run_local repr 16 cd37f99ac10fc32c
 stage flow value 35 30107cbf54c24b9e
 stage positioned identity 3 5259eb6058e62e2f
 stage positioned value 13 d1ebecae887d9a33
-stage positioned repr 16 ae4f84c9d3b95d90
-stage public value 13 b6a85cd409925c03
+stage positioned repr 16 00ca18a04944b71a
+stage public value 13 ba6485582df55010
 stage public identity 1 439e606845cfd80b
 stage view identity 4 a5a25d18841c291d
-stage view value 40 92e8e580ddd996e2
-stage wire wire 1 57e67686381a8973
+stage view value 40 ac2b5bb639b415c5
+stage wire wire 1 f264b59f69aea9e4
 stage gather identity 7 a06cdc106a1e2f1c
-stage gather value 36 18fc44bd7379692d
-stage gpu identity 2 c2b5b1e1fb6a8bcc
-stage gpu value 3 42998609e655a7ad
+stage gather value 36 78d5b373d417107c
+stage gpu identity 2 f0efabe4f3e976da
+stage gpu value 3 5d82a80061efb341
 stage plan value 23 7c5d8d2630c52a97
 stage plan identity 7 e1b57f2b6239baf7
 step 01 add one at the end
-class value 253 c17bd2737a8c5500
-class identity 29 880677912f4f7642
-class repr 43 0c32f2bfcad96138
-class wire 1 4c7d3189ef069e8d
+class value 253 0acc9d01d6c2be74
+class identity 29 8c3ae3f0c810ce2b
+class repr 43 ec670b756408e0e4
+class wire 1 468bfdc4b0d99902
 step 02 move and grow the middle one
-class value 253 c17bd2737a8c5500
-class identity 29 880677912f4f7642
-class repr 43 0c32f2bfcad96138
-class wire 1 cef56560fb6e3aeb
+class value 253 0acc9d01d6c2be74
+class identity 29 8c3ae3f0c810ce2b
+class repr 43 ec670b756408e0e4
+class wire 1 ab7fc05aba281d10
 step 03 align to the text top with margins
-class value 253 c17bd2737a8c5500
-class identity 29 880677912f4f7642
-class repr 43 0c32f2bfcad96138
-class wire 1 4cbea7c5ea2a165f
+class value 253 0acc9d01d6c2be74
+class identity 29 8c3ae3f0c810ce2b
+class repr 43 ec670b756408e0e4
+class wire 1 098e1a20636a88c2
 step 04 edit the text and leave the objects
-class value 253 6f90288f278459d3
-class identity 29 29b3d1cc3588d832
-class repr 43 adf8075e7965f864
-class wire 1 2ddd214216bb9acf
+class value 253 40a29fe5c5de1c87
+class identity 29 7a85bfcd7da0f5eb
+class repr 43 518beca021200d8a
+class wire 1 830becaacce93c64
 step 05 narrow the measure and re-anchor
-class value 253 06d55d13143edc14
-class identity 29 5921a0bbe5cb4256
-class repr 43 e829be7a93e53b8d
-class wire 1 8304e04f4a648948
+class value 253 3f623e2b95a856b3
+class identity 29 05b7e7525ee727ec
+class repr 43 4eecd51bdbfa0270
+class wire 1 ac1311e0c350eab1
 step 06 remove every object
-class value 253 06d55d13143edc14
-class identity 29 5921a0bbe5cb4256
-class repr 43 e829be7a93e53b8d
-class wire 1 389c3663e9c0b0b0
+class value 253 3f623e2b95a856b3
+class identity 29 05b7e7525ee727ec
+class repr 43 4eecd51bdbfa0270
+class wire 1 96311801d40b081e
 step 07 put two back
-class value 253 06d55d13143edc14
-class identity 29 5921a0bbe5cb4256
-class repr 43 e829be7a93e53b8d
-class wire 1 835506986e4fafcf
+class value 253 3f623e2b95a856b3
+class identity 29 05b7e7525ee727ec
+class repr 43 4eecd51bdbfa0270
+class wire 1 f4901e19207f4747
 step 08 insert Mark (1 units) at 84 + delete 8 at 17 + insert Bidi (1 units) at 0 + direction 1
 class value 253 177d28d9fafbdac2
 class identity 29 f04659f34fdcda75

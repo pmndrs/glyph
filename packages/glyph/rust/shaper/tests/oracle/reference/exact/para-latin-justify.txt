@@ -58,12 +58,12 @@ class repr 43 7ca0b7fd9f1ed498
 class cache 3 2cae2f87056c81a2
 class wire 1 f687e2310775c898
 step 06 insert Mark (199 units) at 85 + direction 2 + insert SpacedWord (11 units) at 1209 + max lines 0
-class value 230 119cf31fde4b760c
-class identity 22 cdb7f1813c39ae20
-class repr 43 cea22cf5579ecbf6
-class wire 1 dc02621e909004be
+class value 230 3f30ca1c862def5a
+class identity 22 47172f6f9dfa517d
+class repr 43 a4836911001e27c6
+class wire 1 e9aee70f602882e5
 step 07 delete 5 at 1289
-class value 230 dd8faec39baa30b4
-class identity 22 a08b624f7a7d1991
-class repr 43 04bc9c373a5e6968
-class wire 1 82a6be82bef4fc80
+class value 230 65a44353e2fbc6a6
+class identity 22 a2be7ee2cd2ad7cc
+class repr 43 b245f7ffcdceefc7
+class wire 1 affb2cfdd36b902f

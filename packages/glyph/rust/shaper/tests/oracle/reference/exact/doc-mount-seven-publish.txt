@@ -34,8 +34,8 @@ stage p2:run_local repr 16 67b0b7d4703c0a16
 stage p2:flow value 35 2adf5970758bf729
 stage p2:positioned identity 3 2823aceb279cdf2a
 stage p2:positioned value 13 2601d61082e6e46e
-stage p2:positioned repr 16 6dc50dc0b9673acb
-stage p2:public value 13 66b3519edb29a0f9
+stage p2:positioned repr 16 b93d2ef6fd6d3b4b
+stage p2:public value 13 5ff596796c6db6f3
 stage p2:public identity 1 8df9a476e5cfb17e
 stage p3:owner value 1 39fb75f4abad5a21
 stage p3:text value 1 9d451c326f0c844d
@@ -89,8 +89,8 @@ stage p5:run_local repr 16 9529e57b93794a12
 stage p5:flow value 35 3b437d6380b67f93
 stage p5:positioned identity 3 632681f2dfb841c0
 stage p5:positioned value 13 16e8266d7414a952
-stage p5:positioned repr 16 f046c4f1dc5096e9
-stage p5:public value 13 682064201e11552f
+stage p5:positioned repr 16 e825193faa4e4103
+stage p5:public value 13 f6b5a5921928eae2
 stage p5:public identity 1 c129c73f258e7035
 stage p6:owner value 1 24fd2bdabf6088db
 stage p6:text value 1 4f8a3e9d3b18cf14
@@ -130,51 +130,51 @@ stage p7:positioned repr 16 6940fe1851ec3ea7
 stage p7:public value 13 7dfb07e8b1c03822
 stage p7:public identity 1 603b10da88429bf6
 stage view identity 4 6ff3dbd82138e613
-stage view value 40 99985a25ccb055c9
+stage view value 40 1862ce7c0619d408
 stage p2:view identity 2 e49feed775e6513d
-stage p2:view value 20 fd79a0ab2525f226
+stage p2:view value 20 ebda499fe1678202
 stage p3:view identity 2 2c6eb913310d35da
 stage p3:view value 20 c960788bad1af165
 stage p4:view identity 2 051d4c8b861ce30f
 stage p4:view value 20 146bce9b51fc84ed
 stage p5:view identity 2 d05705c29b4d61d7
-stage p5:view value 20 b8cd966857c3a7a3
+stage p5:view value 20 d18096491d1a1653
 stage p6:view identity 2 a349f9f33910dc1b
 stage p6:view value 20 e9f66094c129f9a4
 stage p7:view identity 2 786ff284d7c62606
 stage p7:view value 20 57337c8d8bf47332
-stage wire wire 1 db5023e92d210ba9
+stage wire wire 1 31c47abf6d685fcb
 stage gather identity 7 9e14f8dbe0b488f4
-stage gather value 36 8dc240123e7a60ec
-stage gpu identity 2 3645c93cdeb87ef1
-stage gpu value 3 e2505899210bab8d
-stage plan value 23 866f1876e7ca7b94
+stage gather value 36 671b3c63d28e4c7d
+stage gpu identity 2 4e9c34a50ae99350
+stage gpu value 3 eed9320a36146ab9
+stage plan value 23 42e2fefdfa438b7f
 stage plan identity 7 c87e13a8ad54591c
 stage doc value 3 bb52517d84517a30
 step 01 edit the last paragraph
-class value 1282 043416a8497eecbc
-class identity 95 59dd7e8786cc99cb
-class repr 295 948fe0957b6c7506
+class value 1282 bb7add4d7bb0576d
+class identity 95 4967a8d8428d4b9e
+class repr 295 0b2e872874217e56
 class cache 8 725dae21fd26b934
-class wire 1 fc16920f80b63162
+class wire 1 8406818c00b926cc
 step 02 nothing changes
-class value 1262 719b9c4623670c1e
-class identity 93 b53873741564e7ad
-class repr 295 948fe0957b6c7506
+class value 1262 691722fc0e617ef8
+class identity 93 abd453dc4216e953
+class repr 295 0b2e872874217e56
 class cache 8 725dae21fd26b934
 class wire 1 28cabc547af1be5b
 step 03 paragraph 7: add span 98..135 + insert Word (5 units) at 99 + width 471.75 + insert Word (4 units) at 182 + rank paragraph 2 3/-2 + rank paragraph 6 3/-2
-class value 1282 46d89281fa2f2d1d
-class identity 95 7c82de6c1b396bf2
-class repr 295 5f7484cd290b90c4
+class value 1282 562bdb6b4d5d7c59
+class identity 95 d0e01a255e3e6a10
+class repr 295 9a6691da253234b6
 class cache 8 725dae21fd26b934
-class wire 1 df7f96cc694485f6
+class wire 1 38e017a5c9c94961
 step 04 paragraph 5: insert Mark (1 units) at 113 + width 0 + paragraph 1: insert Space (1 units) at 104 + insert SpacedWord (9 units) at 190 + width 420.01563 + metrics size 16 spacing 0 line 1 word 0 + paragraph 2: delete 5 at 11 + paragraph 3: align 2 + delete 1 at 126 + replace 5 at 11 + insert Word (4 units) at 101 + paragraph 4: width 437.75 + paragraph 5: replace 3 at 0 + paragraph 6: align 4 + paragraph 7: delete 2 at 0
-class value 1282 f404eca9af6c208e
-class identity 95 fa5e933d4868af0f
-class repr 295 d330292a02f0f0ae
+class value 1282 58ce90bcb071f1ea
+class identity 95 cf59fa0b5e6bf0f9
+class repr 295 3e9aaa59fadfa1c8
 class cache 8 2440ec47399eef0b
-class wire 1 c5ddd66711aa72fb
+class wire 1 f682f29712d2e93f
 step 05 paragraph 2: delete 7 at 62 + paragraph 1: direction 0 + paragraph 2: align 3 + paragraph 3: flip case at 66 + paragraph 4: add span 188..204 + paragraph 5: delete 60 at 110 + direction 0 + paragraph 6: add span 28..31 + paragraph 7: width 0 + paragraph 6: width 427
 class value 1282 d9cb9ac39df4798a
 class identity 95 deeaa9ba623ae64b
