@@ -1,0 +1,17 @@
+---
+type: Log Entry
+title: 'Affected-benchmark selection and sharded release comparison'
+generated:
+  by: process:docs-new
+  at: '2026-12-23T18:15:20Z'
+---
+
+A push to `main` measured `full` alone for 76 minutes (run of 21a3b0210), with no baseline, and the next merge usually
+cancelled it. It is no longer measured. Release tags now compare `full` and `adapters` with the previous stable release
+in parallel jobs, and pull requests measure the bench files a changed path can load. See CI routing in
+[benchmarks](../packages/benchmarks.md). This departs from D-370's "pushes to `main` always run `full`".
+
+"Affected" compares the packed candidate with the packed baseline instead of mapping changed source paths, which had
+selected everything for lockfile, manifest and generator changes that ship no benchmarked difference. Evidence for
+comparing bytes: the CI candidate of 5f54b399 and its published canary differ only in `package.json`, as do three pairs
+of canaries across commits without source changes. Replaying eight such commits selects nothing but one runner `smoke`.
