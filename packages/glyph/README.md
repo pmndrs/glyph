@@ -83,6 +83,18 @@ A face not loaded on the handle throws `GlyphFontError`. A stack that names one 
 | `--outlines`               | Keeps each glyph's outline for `outlineAt()` reads.                         |
 | `--glyph-map <path>`       | Writes a JSON table from glyph name to code point, for icon fonts.          |
 
+An MSDF shadow has room for half the baked distance range, by default 1/16 of the font size: 2 px at 32 px. What
+reaches farther is cut off without an error. For a longer shadow, bake a larger range, with a larger file, and load the
+font with the same numbers. This gives 8 px at 32 px:
+
+```sh
+npx glyph bake --input Inter-Regular.ttf --output Inter.font.glb --msdf em-size=64,pixel-range=32
+```
+
+```ts
+const Inter = glyph.fontFace('/fonts/Inter.font.glb', { format: msdf({ emSize: 64, pixelRange: 32 }) });
+```
+
 A bake keeps the common OpenType features only. Text that enables a feature the bake dropped throws
 `GlyphInputError`, and the message names the flag to add. Run `npx glyph bake --help` for every option.
 
