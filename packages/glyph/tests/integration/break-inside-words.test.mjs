@@ -43,6 +43,27 @@ test('a word of kerned letters breaks where it leaves its line', async (t) => {
   }
 });
 
+test('a line of a long word is as wide as its letters alone', async (t) => {
+  for (const name of ['inter', 'source-serif-4']) {
+    const lay = await layout(t, name);
+    for (const wrap of ['word', 'character']) {
+      for (const [word, width] of [
+        ['AV'.repeat(50), 100],
+        ['AV'.repeat(50), 700],
+        ['ToVaWAy'.repeat(15), 420],
+      ]) {
+        const { lineTextStarts, lineTextEnds, lineAdvances } = lay(word, 16, width, wrap);
+        assert.ok(lineTextStarts.length > 1);
+        for (const [line, start] of lineTextStarts.entries()) {
+          const alone = lay(word.slice(start, lineTextEnds[line]), 16, 5000, wrap).lineAdvances[0];
+          assert.ok(Math.abs(lineAdvances[line] - alone) < 0.01, `${name}, ${wrap}, ${width}, line ${line}`);
+          assert.ok(alone <= width);
+        }
+      }
+    }
+  }
+});
+
 test('a line parts neither a ligature nor joined letters', async (t) => {
   const latin = (await layout(t, 'source-serif-4'))('offices', 16, 10, 'character');
   assert.ok(![...latin.lineTextStarts].some((start) => start === 2 || start === 3), 'the "ffi" is one glyph');

@@ -12,25 +12,19 @@ pub(in crate::engine) struct ShapedBreakCorrections<'a, 'b> {
 }
 impl ShapedBreakCorrections<'_, '_> {
     /// The correction on `side` (0 = L, 1 = R) of `boundary`, zero unless it needs one, priced on first use.
-    /// An island too long to reshape is never corrected, as on main.
     pub(super) fn correction(
         &mut self,
         boundary: usize,
         side: usize,
     ) -> Result<Correction, EngineError> {
         let c = self.clusters;
-        if !is_corrected(&c.flags, self, boundary) || (side == 0 && self.keeps_end(boundary)) {
+        if !is_corrected(&c.flags, boundary) || (side == 0 && self.keeps_end(boundary)) {
             return Ok(Correction::ZERO);
         }
-        let slots = &c.break_corrections[boundary - 1];
-        if let Some(correction) = slots[side].get() {
+        if let Some(correction) = c.break_correction(boundary, side) {
             return Ok(correction);
         }
-        let Some((start, end)) = self.island(boundary) else {
-            // Too long to reshape: uncorrected, and refused as a break.
-            slots[2].set(Some(Correction::ZERO));
-            return Ok(Correction::ZERO);
-        };
+        let (start, end) = self.island(boundary);
         let range = if side == 0 {
             (start, boundary)
         } else {
@@ -38,9 +32,9 @@ impl ShapedBreakCorrections<'_, '_> {
         };
         let (correction, drawn_alone) =
             self.delta(range, (side != 0, side == 0), Some((boundary, side)))?;
-        slots[side].set(Some(correction));
+        c.set_break_correction(boundary, side, correction);
         if side == 0 && !drawn_alone {
-            slots[2].set(Some(Correction::ZERO));
+            c.set_break_correction(boundary, 2, Correction::ZERO);
         }
         Ok(correction)
     }
@@ -52,12 +46,33 @@ impl ShapedBreakCorrections<'_, '_> {
 
     /// The clusters around `boundary` that a line edge there reshapes, up to a tab: that has the
     /// direction of the paragraph, so the text on its two sides need not stand side by side.
-    fn island(&self, boundary: usize) -> Option<(usize, usize)> {
+    fn island(&self, boundary: usize) -> (usize, usize) {
         let (c, text) = (self.clusters, self.text);
-        let (start, end) = c.reshapable_island(boundary)?;
+        let (start, end) = c.island(boundary);
         let before = (start + 1..boundary).rfind(|index| c.is_tab(text, index - 1));
         let after = (boundary..end).find(|index| c.is_tab(text, *index));
-        Some((before.unwrap_or(start), after.unwrap_or(end)))
+        (before.unwrap_or(start), after.unwrap_or(end))
+    }
+
+    /// The clusters of the island `[start, end)` whose new shapes count. Where a chain goes on past an edge, the
+    /// character there is shaped with its neighbor missing, so the paragraph's glyphs stay. A tab ends a chain.
+    pub(super) fn shaped_whole(
+        &self,
+        (mut start, mut end): (usize, usize),
+        (lead, trail): (bool, bool),
+    ) -> (usize, usize) {
+        let c = self.clusters;
+        let drawn = |index: usize| c.glyph_counts[index] != 0;
+        let cut = |index: usize| {
+            c.joined_before(index) && !c.is_tab(self.text, index - 1) && !c.is_tab(self.text, index)
+        };
+        if !lead && cut(start) {
+            start = (start + 1..end).find(|index| drawn(*index)).unwrap_or(end);
+        }
+        if !trail && cut(end) {
+            end = (start..end).rfind(|index| drawn(*index)).unwrap_or(start);
+        }
+        (start, end)
     }
 
     /// Shapes clusters `[start, end)` and hands the glyphs to `consume`. `lead`/`trail` say the
@@ -168,10 +183,8 @@ impl ShapedBreakCorrections<'_, '_> {
             index(fragment.line.cluster_end)?,
         );
         // The island a line edge at `boundary` reshapes, when that boundary is a corrected break.
-        let island = |boundary: usize| {
-            let corrected = is_corrected(&c.flags, self, boundary);
-            corrected.then(|| self.island(boundary)).flatten()
-        };
+        let island =
+            |boundary: usize| is_corrected(&c.flags, boundary).then(|| self.island(boundary));
         if line_start >= c.starts.len() {
             return Ok((NO_BOUNDARY, NO_BOUNDARY));
         }
@@ -223,6 +236,7 @@ impl ShapedBreakCorrections<'_, '_> {
                 glyphs = out.shape.append_from(shaped, run)?;
                 append_boundary_source_ids(out, (c, previous), next_glyph_id)
             })?;
+            let (start, end) = self.shaped_whole((start, end), edges);
             // What hangs at the end of the line or before a tab keeps the paragraph's glyphs: in a
             // line of two directions it stands apart from the word before it.
             let at = |index: usize| (c.flags[index], c.advance_units[index]);
@@ -233,12 +247,12 @@ impl ShapedBreakCorrections<'_, '_> {
             } else {
                 end
             };
-            let text_end = c.ends[end - 1];
-            let hangs = |cluster: &&u32| **cluster >= text_end;
+            let (text_start, text_end) = (c.starts[start], c.ends[end - 1]);
+            let outside = |cluster: &&u32| !(text_start..text_end).contains(*cluster);
             let (mut glyph_start, mut glyph_count) = glyphs;
             let shaped = &out.shape.clusters[glyph_start as usize..];
-            glyph_start += shaped.iter().take_while(hangs).count() as u32;
-            glyph_count -= shaped.iter().filter(hangs).count() as u32;
+            glyph_start += shaped.iter().take_while(outside).count() as u32;
+            glyph_count -= shaped.iter().filter(outside).count() as u32;
             let record =
                 u32::try_from(out.records.len()).map_err(|_| EngineError::ResultTooLarge)?;
             out.records.push(BoundaryShape {
@@ -272,21 +286,25 @@ impl ShapedBreakCorrections<'_, '_> {
     ) -> Result<(Correction, bool), EngineError> {
         let trail = edges.1;
         let c = self.clusters;
+        let (from, to) = self.shaped_whole((start, end), edges);
+        let kept = from..to;
         let style = self.runs[c.source_runs[start] as usize].style;
         let scale = f64::from(style.font_size) / c.units_per_em[start];
         let mut advances = alloc::vec![0.0; end - start];
-        let (mut same, mut last, mut ordinal) = (true, None, 0);
+        let (mut same, mut drawn, mut last, mut ordinal) = (true, 0, None, 0);
         self.with_island((start, end), edges, slot, &mut |shaped, run| {
             let run = shaped.runs[run];
             let glyphs = run.glyph_start as usize..(run.glyph_start + run.glyph_count) as usize;
-            let drawn: u32 = c.glyph_counts[start..end].iter().sum();
-            same = drawn == run.glyph_count;
             for ((cluster, advance), id) in shaped.clusters[glyphs.clone()]
                 .iter()
                 .zip(&shaped.x_advances[glyphs.clone()])
                 .zip(&shaped.glyph_ids[glyphs])
             {
                 let owner = c.index_at[*cluster as usize] as usize;
+                if !kept.contains(&owner) {
+                    continue;
+                }
+                drawn += 1;
                 // Spacing first, then glyphs in order, as the arena sums: unchanged shapes correct by zero. A
                 // character whose glyph another one draws takes no spacing, as positioning lays the edge.
                 if last != Some(owner) {
@@ -302,13 +320,14 @@ impl ShapedBreakCorrections<'_, '_> {
             }
             Ok(())
         })?;
+        same &= drawn == c.glyph_counts[kept.clone()].iter().sum::<u32>();
         // Terminating spaces hang, laid at base width until shaping substitutes glyphs: skipped.
         let (mut advance, mut space, mut hung) = (0_i64, 0_i64, trail);
-        for (i, shaped) in (start..end).zip(&advances).rev() {
+        for i in kept.rev() {
             let is_space = c.flags[i] & CLUSTER_SPACE != 0;
             hung &= c.flags[i] & CLUSTER_HANGS != 0;
-            let change =
-                crate::engine::layout_units::layout_units_from_scaled(*shaped) - c.advance_units[i];
+            let change = crate::engine::layout_units::layout_units_from_scaled(advances[i - start])
+                - c.advance_units[i];
             advance += change * i64::from(!hung);
             space += change * i64::from(!hung && is_space);
         }
@@ -335,33 +354,22 @@ impl BreakCorrections for ShapedBreakCorrections<'_, '_> {
         let tail = if end < c.starts.len() && !self.keeps_end(end) {
             self.island(end)
         } else {
-            Some((end, end))
+            (end, end)
         };
-        // Only islands that meet, and each short enough to reshape.
-        match (self.island(start), tail) {
-            (Some(head), Some(tail)) if head.1 > tail.0 => self
-                .delta((start, end), (true, true), None)
-                .map(|(whole, _)| Some(whole)),
-            _ => Ok(None),
+        // Only islands that meet.
+        if self.island(start).1 <= tail.0 {
+            return Ok(None);
         }
+        let (whole, _) = self.delta((start, end), (true, true), None)?;
+        Ok(Some(whole))
     }
 
-    /// Left to right only: joined letters keep their forms where a line parts them.
-    fn parts_word(&self, boundary: usize) -> bool {
-        let c = self.clusters;
-        (1..c.starts.len()).contains(&boundary)
-            && c.flags[boundary] & (CLUSTER_SAFE_BEFORE | CLUSTER_HANGS) == 0
-            && c.flags[boundary - 1] & CLUSTER_HARD_BREAK == 0
-            && c.same_owner(boundary - 1, boundary)
-            && self.runs[c.source_runs[boundary] as usize].bidi_level & 1 == 0
-    }
-
-    /// A corrected break that the font shapes as one unit, or whose island is too long to tell: `left` found the
+    /// A corrected break that the font shapes as one unit: `left` found the
     /// paragraph's glyphs there differ from those the island draws as a line end. UAX #14 allows a break
     /// behind a space or an invisible character whatever the font does there, and no letters are parted.
     fn refused(&self, boundary: usize) -> bool {
         let (c, before) = (self.clusters, boundary - 1);
-        c.break_corrections[before][2].get().is_some()
+        c.break_correction(boundary, 2).is_some()
             && c.flags[before] & (CLUSTER_HANGS | CLUSTER_NO_LETTER_SPACING) == 0
             && !matches!(
                 self.text[c.starts[before] as usize],
