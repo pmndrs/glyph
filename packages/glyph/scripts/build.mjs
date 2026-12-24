@@ -6,6 +6,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   immediateAbortEnvironment,
+  rebuiltCoreAndAlloc,
+  rebuiltStandardLibrary,
   shaperBuildEnvironment,
   shaperCargoArguments,
   shaperOptimizationArguments,
@@ -14,7 +16,6 @@ import {
 import { captureCommand } from './support/capture-command.mjs';
 import { rewritePublishedSourceMaps } from './support/published-source-maps.mjs';
 import { writeGeneratedTypescriptAbi } from './support/generated-typescript-abi.mjs';
-import { reproducibleRustEnvironment } from './support/reproducible-rust-env.mjs';
 import { rustTargetDirectory, withRustTarget } from './support/rust-target.mjs';
 
 const packageRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -65,7 +66,6 @@ const tsdown = fileURLToPath(
     import.meta.url,
   ),
 );
-const rustEnvironment = reproducibleRustEnvironment(workspaceRoot);
 const shaperSimdSetting = process.env.PMNDRS_GLYPH_SHAPER_SIMD;
 if (shaperSimdSetting !== undefined && shaperSimdSetting !== '0' && shaperSimdSetting !== '1') {
   throw new Error('PMNDRS_GLYPH_SHAPER_SIMD must be 0 or 1');
@@ -81,14 +81,11 @@ const shaperRustEnvironment = withRustTarget(
   shaperBuildEnvironment(workspaceRoot, shaperTargetDirectory, shaperSimd),
   shaperTargetDirectory,
 );
-const mtsdfArtifactRustEnvironment = withRustTarget(rustEnvironment, mtsdfArtifactTargetDirectory);
-const slugArtifactRustEnvironment = withRustTarget(rustEnvironment, slugArtifactTargetDirectory);
-const bitmapRustEnvironment = withRustTarget(rustEnvironment, bitmapTargetDirectory);
-const fontBakerRustEnvironment = withRustTarget(rustEnvironment, fontBakerTargetDirectory);
-const zstdDecoderRustEnvironment = withRustTarget(
-  immediateAbortEnvironment(workspaceRoot, zstdDecoderTargetDirectory),
-  zstdDecoderTargetDirectory,
-);
+const mtsdfArtifactRustEnvironment = shippedWasmEnvironment(mtsdfArtifactTargetDirectory);
+const slugArtifactRustEnvironment = shippedWasmEnvironment(slugArtifactTargetDirectory);
+const bitmapRustEnvironment = shippedWasmEnvironment(bitmapTargetDirectory);
+const fontBakerRustEnvironment = shippedWasmEnvironment(fontBakerTargetDirectory);
+const zstdDecoderRustEnvironment = shippedWasmEnvironment(zstdDecoderTargetDirectory);
 const executable = process.platform === 'win32' ? 'wasm-opt.CMD' : 'wasm-opt';
 const wasmOpt = fileURLToPath(new URL(`../node_modules/.bin/${executable}`, import.meta.url));
 const rustWasm = join(bitmapTargetDirectory, 'wasm32-unknown-unknown/release/pmndrs_glyph_bitmap_baker.wasm');
@@ -200,6 +197,7 @@ await run(
     'wasm32-unknown-unknown',
     '--release',
     '--locked',
+    rebuiltCoreAndAlloc,
     '--no-default-features',
   ],
   bitmapRustEnvironment,
@@ -214,6 +212,7 @@ await run(
     'wasm32-unknown-unknown',
     '--release',
     '--locked',
+    rebuiltCoreAndAlloc,
     '--no-default-features',
     '--features',
     'artifact-baker',
@@ -230,6 +229,7 @@ await run(
     'wasm32-unknown-unknown',
     '--release',
     '--locked',
+    rebuiltCoreAndAlloc,
     '--no-default-features',
     '--features',
     'artifact-baker',
@@ -248,6 +248,7 @@ await run(
     'wasm32-unknown-unknown',
     '--release',
     '--locked',
+    rebuiltStandardLibrary,
     '--no-default-features',
     '--features',
     'subsetting',
@@ -411,6 +412,10 @@ function run(command, args, environment = process.env) {
       else reject(new Error(`${command} exited with ${code ?? signal}`));
     });
   });
+}
+
+function shippedWasmEnvironment(targetDirectory) {
+  return withRustTarget(immediateAbortEnvironment(workspaceRoot, targetDirectory), targetDirectory);
 }
 
 function runCapture(command, args) {

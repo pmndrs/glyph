@@ -2741,6 +2741,12 @@ raw larger). `-O4` is 2-4% slower on the engine lanes. `-Zfmt-debug=none` and `-
 output byte-identical under `-Cpanic=immediate-abort`. Explicit `#[inline(never)]` stage seams in the update path measured
 size-neutral (+241 raw) and were rejected — the large export body is stage aggregation, not duplication.
 
+Every shipped Wasm module is built with `-Cpanic=immediate-abort`, `-Zlocation-detail=none` and a rebuilt standard library
+(`scripts/support/shaper-build.mjs`), so it holds no panic message, source path or line number. Its bytes depend only on
+the source: `scripts/support/stable-crate-id-rustc.sh` replaces Cargo's `-C metadata`, which hashes the checkout folder
+and the host and which rustc orders code by, with the package, version and features. Windows cannot run that script, so
+modules built there differ.
+
 SIMD expansion follows recorded kernel-lab admission (D-245). The complete scalar/auto-vectorized/explicit comparison
 over real paragraph arrays is checked in as shaper evidence (`rust/shaper/evidence/kernel-lab-v0.json`, linked from D-245): explicit break-opportunity masks run 7.6×, bidi transition
 masks 4.8×, and chunk-64 advance summaries 2.2× faster than auto-vectorization, while the pack loop and the production
