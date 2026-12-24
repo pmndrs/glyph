@@ -761,8 +761,9 @@ impl FlatParagraph {
     /// Forgets the islands if there are too many, and which of their glyphs the segments drew: the
     /// next ones take the same places. Every line then has to be placed.
     fn forget_islands(&mut self) -> bool {
-        let is_full = self.islands.compact(self.flags.len());
+        let is_full = self.islands.is_full();
         if is_full {
+            self.islands.clear();
             for segment in &mut self.segments {
                 segment.glyph_count *= u32::from(!segment.is_island());
             }

@@ -57,6 +57,8 @@ pub(super) struct Islands {
     pub advances: Vec<f64>,
     pub glyph_starts: Vec<u32>,
     pub glyph_counts: Vec<u32>,
+    /// How many clusters the first layout stored.
+    first: usize,
 }
 
 pub(super) struct Pricing<'a, 'b, 'c> {
@@ -182,14 +184,13 @@ impl Islands {
         self.islands.truncate(keep);
     }
 
-    /// Forgets every island once the lanes hold more than the edges of a text of `count` clusters
-    /// need at any width. The caller then places every line again.
-    pub fn compact(&mut self, count: usize) -> bool {
-        let is_full = self.advances.len() > 2048.max(count * 8);
-        if is_full {
-            self.clear();
+    /// Whether the lanes hold far more than the first layout after they were empty put there, so
+    /// that the same layout never fills them again.
+    pub fn is_full(&mut self) -> bool {
+        if self.first == 0 {
+            self.first = self.advances.len();
         }
-        is_full
+        self.advances.len() > 2048.max(self.first * 3)
     }
 
     /// Shapes clusters `start..end` as the start of a line, its end or both. What of them a line
@@ -248,18 +249,12 @@ impl Islands {
             .map_err(shaper_error)?;
 
         order_by_text(shape, glyph_start, run.direction);
-        let failed = |_| EngineError::ResultTooLarge;
         let first_lane = self.advances.len();
-        self.advances
-            .try_reserve_cold(end - start)
-            .map_err(failed)?;
-        self.glyph_starts
-            .try_reserve_cold(end - start)
-            .map_err(failed)?;
-        self.glyph_counts
-            .try_reserve_cold(end - start)
-            .map_err(failed)?;
-        self.islands.try_reserve_cold(1).map_err(failed)?;
+        (self.advances.try_reserve_cold(end - start))
+            .and_then(|()| self.glyph_starts.try_reserve_cold(end - start))
+            .and_then(|()| self.glyph_counts.try_reserve_cold(end - start))
+            .and_then(|()| self.islands.try_reserve_cold(1))
+            .map_err(|_| EngineError::ResultTooLarge)?;
         let mut glyph = glyph_start;
         let mut clear = None;
         for cluster in start..end {
@@ -351,6 +346,7 @@ impl Islands {
             Ok(at) => return Ok(Some(self.islands[at])),
             Err(at) => at,
         };
+        let (lane, glyphs) = (self.advances.len(), self.shape.glyph_ids.len());
         let mut pieces = 1;
         loop {
             let (far, is_closed) = lanes.beside(boundary, edge, pieces);
@@ -360,6 +356,10 @@ impl Islands {
                 self.islands.insert(at, island);
                 return Ok(Some(island));
             }
+            self.advances.truncate(lane);
+            self.glyph_starts.truncate(lane);
+            self.glyph_counts.truncate(lane);
+            self.shape.truncate(0, glyphs);
             pieces *= 2;
         }
     }
