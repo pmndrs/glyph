@@ -55,3 +55,11 @@ test('a line breaks between a space and a direction mark that draws nothing', as
   assert.deepEqual([...lay('c ciWcd', { constraints }).lineTextStarts], [0, 2]);
   assert.deepEqual([...lay('c \u200fciWcd', { constraints }).lineTextStarts], [0, 2]);
 });
+
+test('characters stay apart when an override turns their line around', async (t) => {
+  // U+202E runs Latin from right to left, so the shaper turns the text around before it shapes it.
+  const inter = await layout(t, 'inter');
+  assert.deepEqual([...new Set(inter('\u202ea\t\u0301b').clusters)].sort(), [0, 1, 2, 3, 4]);
+  const emoji = await layout(t, 'inter', 'font-awesome-free-6.7.2');
+  assert.equal(emoji('\u202eA\u200d👍').missingGlyphCount, 0);
+});

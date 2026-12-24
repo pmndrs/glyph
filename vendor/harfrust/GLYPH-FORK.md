@@ -1,7 +1,7 @@
 # HarfRust fork carried by pmndrs/glyph
 
 This directory is the published `harfrust` 0.12.0 crate with four cargo features, one constructor,
-three inlining attributes, three keyed plan-compile sorts, a per-property split of the generated Unicode table, one additive module (`SimpleTextPlan`) and one additive glyph flag (`UNSAFE_TO_CONCAT_BEYOND_PAIRS`) added, one difference in shaping and two upstream fixes backported. It is wired into `packages/glyph/rust/shaper` and `packages/glyph/rust/font-baker`
+three inlining attributes, three keyed plan-compile sorts, a per-property split of the generated Unicode table, one additive module (`SimpleTextPlan`) and one additive glyph flag (`UNSAFE_TO_CONCAT_BEYOND_PAIRS`) added, two differences in shaping and two upstream fixes backported. It is wired into `packages/glyph/rust/shaper` and `packages/glyph/rust/font-baker`
 with `[patch.crates-io]`, so both manifests still ask for `harfrust = "0.12.0"`.
 
 ## Base
@@ -17,7 +17,7 @@ with `[patch.crates-io]`, so both manifests still ask for `harfrust = "0.12.0"`.
 
 ## What the fork changes
 
-With default features the fork shapes exactly like the release, apart from the dotted circles and the backported fixes below. The features are on by default so
+With default features the fork shapes exactly like the release, apart from the dotted circles, the clusters of a run turned around, and the backported fixes below. The features are on by default so
 the same patch can be offered upstream; pmndrs/glyph depends on the crate with
 `default-features = false` and turns all four off in the shipped shaper.
 
@@ -246,6 +246,19 @@ so this difference is deliberate. The parity tests allow it, and nothing else.
 | File                           | Change                                                          |
 | ------------------------------ | --------------------------------------------------------------- |
 | `src/hb/ot_shaper_syllabic.rs` | `insert_dotted_circles` updates `last_syllable` at every glyph. |
+
+### Clusters of a run that is turned around
+
+A run set against its script's direction, such as Latin under U+202E, is reversed by graphemes before it is
+shaped. At cluster level 1 the release merges the clusters of each of its graphemes there. Our clusters are the
+graphemes of the text already, and the release's are larger: it joins a tab and a mark, and a letter, a joiner
+and an emoji. The fork reverses without merging, so the clusters of such a group may be out of order. The shaper
+still merges clusters for ligatures, reordering and deleted invisible characters.
+
+| File                  | Change                                                           |
+| --------------------- | ---------------------------------------------------------------- |
+| `src/hb/buffer.rs`    | `reverse_groups` has no `merge_clusters` parameter and no merge. |
+| `src/hb/ot_layout.rs` | `_hb_ot_layout_reverse_graphemes` passes the group rule only.    |
 
 ### `would_apply` of context lookups (backport)
 
