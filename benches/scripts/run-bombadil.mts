@@ -92,6 +92,9 @@ const SPECIFIED = {
   progress: 'framesFinish',
 } as const satisfies Record<Property | 'progress', string>;
 
+/** Bombadil's own properties for errors of a page. Either of them or ours may see an error first, and ends the run. */
+const BUILT_IN: ReadonlySet<string> = new Set(['noUncaughtExceptions', 'noUnhandledPromiseRejections']);
+
 const freePort = (): Promise<number> =>
   new Promise((done, failed) => {
     const server = createServer().once('error', failed);
@@ -199,7 +202,10 @@ try {
     const passed =
       expected === undefined
         ? outcome.exitCode === 0 && broken.length === 0
-        : outcome.exitCode === 2 && outcome.violated.includes(SPECIFIED[expected]);
+        : outcome.exitCode === 2 &&
+          outcome.violated.some(
+            (name) => name === SPECIFIED[expected] || (expected === 'errors' && BUILT_IN.has(name)),
+          );
     print(
       `${passed ? 'ok  ' : 'FAIL'} ${run.name}: ${String(outcome.actions)} actions, ${String(state?.ops ?? 0)} operations, ${String(state?.pixels.checks ?? 0)} frames compared, ${String(state?.caret.checked ?? 0)} carets, ${String(state?.fonts.checked ?? 0)} texts with a missing glyph, ${String(state?.failures.provoked ?? 0)} failures provoked, ${String(state?.idle.checks ?? 0)} idle and ${String(state?.released.checks ?? 0)} release checks, trace ${String(Math.round(size / 1024))} KiB`,
     );

@@ -278,6 +278,8 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
 /** 3. No letter lies in a box or its margin, unless it is alone in its piece of the line, where nothing can break. */
 function lettersOutsideBoxes(all: Lines, avoids: Avoids): string | null {
   const { text, lines, columns } = all;
+  // Nothing breaks there, so no letter can go past a box.
+  if (all.model.layout.wrap === 'none') return null;
   for (const line of lines) {
     if (line.column === -1) continue;
     for (const { rect } of columns[line.column]!.boxes) {
@@ -306,6 +308,8 @@ function lettersOutsideBoxes(all: Lines, avoids: Avoids): string | null {
 /** Letters that no rule of UAX #14 parts: those of scripts that put spaces between words. */
 const LETTER = '[\\p{sc=Latn}\\p{sc=Grek}\\p{sc=Cyrl}\\p{sc=Arab}\\p{sc=Deva}\\p{sc=Beng}]';
 const LETTER_BEFORE = new RegExp(`(?=${LETTER})\\p{L}\\p{M}*$`, 'u');
+/** A no-break space joins two words (LB12). */
+const UNBROKEN = '(?:\\S|[\u00a0\u2007\u202f])*';
 const LETTER_AFTER = new RegExp(`^(?=${LETTER})\\p{L}`, 'u');
 
 /** 4. A word is broken inside only when it does not fit on a line of its own. */
@@ -317,8 +321,8 @@ function wholeWords(lines: Lines, avoids: Avoids): string | null {
   const clusters = lines.lines.flatMap((line) => line.clusters);
   for (const line of lines.lines.slice(1)) {
     if (!LETTER_BEFORE.test(text.slice(0, line.start)) || !LETTER_AFTER.test(text.slice(line.start))) continue;
-    const start = line.start - /\S*$/u.exec(text.slice(0, line.start))![0].length;
-    const end = line.start + /^\S*/u.exec(text.slice(line.start))![0].length;
+    const start = line.start - new RegExp(`${UNBROKEN}$`, 'u').exec(text.slice(0, line.start))![0].length;
+    const end = line.start + new RegExp(`^${UNBROKEN}`, 'u').exec(text.slice(line.start))![0].length;
     const word = clusters.filter((cluster) => cluster.start >= start && cluster.start < end);
     lines.checked += 1;
     const left = width - sum(word) - slack(word);
@@ -394,6 +398,11 @@ const HANGING = /[ \t\p{Default_Ignorable_Code_Point}]+$/u;
 const leftOut = ({ text, lines }: Lines): string => text.slice(lines.at(-1)?.end).replace(/^[ \t]+$/u, '');
 const leftOf = (clusters: readonly Cluster[]): number => Math.min(...clusters.map(({ left }) => left));
 const rightOf = (clusters: readonly Cluster[]): number => Math.max(...clusters.map(({ right }) => right));
+/** An Arabic font may kern by drawing a letter beside its place, so the drawn letters and their widths differ a little. */
+const offsets = ({ text }: Lines, clusters: readonly Cluster[]): number =>
+  clusters.length > 0 && RIGHT_TO_LEFT.test(text)
+    ? Math.min(slack(clusters), Math.abs(sum(clusters) - rightOf(clusters) + leftOf(clusters)))
+    : 0;
 /** The most that the space between letters and words can add at one place of a text. */
 const spacingOf = ({ model }: Lines): number =>
   Math.max(
@@ -433,7 +442,12 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
       // A line that is too wide keeps its start at the start edge. Known fault `rtl-leaves-at-right`: from right to left it
       // does not.
       const start = rtl ? after : before;
-      if (before + after > -ROUNDING || (model.layout.align ?? 'start') !== 'start' || start > -ROUNDING) continue;
+      if (
+        before + after > -ROUNDING ||
+        (model.layout.align ?? 'start') !== 'start' ||
+        start > -ROUNDING - spacingOf(all)
+      )
+        continue;
       if (rtl && avoids('rtl-leaves-at-right')) continue;
       return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is too wide, and starts ${(-start).toFixed(2)} px outside its column`;
     }
@@ -535,7 +549,7 @@ function trueSizes(all: Lines, avoids: Avoids): string | null {
         lineWidth(all) !== undefined &&
         !loose;
       // Letter spacing is counted for each letter of a cluster.
-      const near = ROUNDING + spacingOf(all) * (1 + part.length - seen.length);
+      const near = ROUNDING + spacingOf(all) * (1 + part.length - seen.length) + offsets(all, seen);
       const indent = index === 0 ? (model.layout.firstLineIndent ?? 0) : 0;
       const spaced = spacedInvisible(all, lines[index]!) && avoids('invisible-takes-spacing');
       return (
@@ -551,9 +565,9 @@ function trueSizes(all: Lines, avoids: Avoids): string | null {
 /** 7. The selection rectangles of a line, and of its two halves, cover each part of it once. */
 function wholeSelections(all: Lines): string | null {
   const { text, columns, lines, select } = all;
-  const near = ROUNDING + spacingOf(all);
   for (const line of lines) {
     const clusters = line.clusters.filter(({ start }) => start < line.end);
+    const near = ROUNDING + spacingOf(all) + offsets(all, clusters);
     // Beside a box a line has gaps.
     if (clusters.length === 0 || columns[line.column]?.boxes.some(({ wide }) => !wide) === true) continue;
     // A joiner alone takes no room.

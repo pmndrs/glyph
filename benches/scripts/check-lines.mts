@@ -139,7 +139,7 @@ for (let id = 1; id <= Number(options.texts); id += 1) {
     lines += layout.lineCount;
     if (own === undefined) return true;
     const all = planted === undefined ? own : linesOf(model, ...spoil(planted, layout, own.select))!;
-    for (const question of QUESTIONS) {
+    for (const question of planted === undefined ? QUESTIONS : [planted]) {
       const { checked, problem } = ask(question, all, avoids);
       asked.set(question, (asked.get(question) ?? 0) + checked);
       if (problem !== null) found.set(question, [...(found.get(question) ?? []), { model, detail: problem }]);
