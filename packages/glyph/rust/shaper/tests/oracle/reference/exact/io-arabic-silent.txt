@@ -16,50 +16,50 @@ stage run_local repr 16 cd37f99ac10fc32c
 stage flow value 35 30107cbf54c24b9e
 stage positioned identity 3 5259eb6058e62e2f
 stage positioned value 13 d1ebecae887d9a33
-stage positioned repr 16 ae4f84c9d3b95d90
-stage public value 13 b6a85cd409925c03
+stage positioned repr 16 00ca18a04944b71a
+stage public value 13 ba6485582df55010
 stage public identity 1 439e606845cfd80b
 stage view identity 4 a5a25d18841c291d
-stage view value 40 92e8e580ddd996e2
-stage wire wire 1 57e67686381a8973
+stage view value 40 ac2b5bb639b415c5
+stage wire wire 1 f264b59f69aea9e4
 stage gather identity 7 a06cdc106a1e2f1c
-stage gather value 36 18fc44bd7379692d
-stage gpu identity 2 c2b5b1e1fb6a8bcc
-stage gpu value 3 42998609e655a7ad
+stage gather value 36 78d5b373d417107c
+stage gpu identity 2 f0efabe4f3e976da
+stage gpu value 3 5d82a80061efb341
 stage plan value 23 7c5d8d2630c52a97
 stage plan identity 7 e1b57f2b6239baf7
 step 01 add one at the end
-class value 213 47b9b546144ed5c4
-class identity 25 a8d48d1ef9a80749
-class repr 43 0c32f2bfcad96138
+class value 213 1353245f24a09bc3
+class identity 25 793583bf68139600
+class repr 43 ec670b756408e0e4
 class wire 1 e6719149d6032289
 step 02 move and grow the middle one
-class value 213 47b9b546144ed5c4
-class identity 25 a8d48d1ef9a80749
-class repr 43 0c32f2bfcad96138
+class value 213 1353245f24a09bc3
+class identity 25 793583bf68139600
+class repr 43 ec670b756408e0e4
 class wire 1 fbb592b5158a9110
 step 03 align to the text top with margins
-class value 213 47b9b546144ed5c4
-class identity 25 a8d48d1ef9a80749
-class repr 43 0c32f2bfcad96138
+class value 213 1353245f24a09bc3
+class identity 25 793583bf68139600
+class repr 43 ec670b756408e0e4
 class wire 1 7488e30c6f964a24
 step 04 edit the text and leave the objects
-class value 213 c60e43e417dbd4ca
-class identity 25 e644b23a975f004c
-class repr 43 adf8075e7965f864
-class wire 1 45fbfa04e744b138
+class value 213 204573e108dac940
+class identity 25 fc37bd989533fb1a
+class repr 43 518beca021200d8a
+class wire 1 023d8788356eb5fd
 step 05 narrow the measure and re-anchor
-class value 213 99233b742b6dd12b
-class identity 25 0ac987d0a59c6248
-class repr 43 e829be7a93e53b8d
-class wire 1 d23dc462f3558174
+class value 213 ede7f6329c8e9553
+class identity 25 411ff9e197a8cec2
+class repr 43 4eecd51bdbfa0270
+class wire 1 0c37309982bcab84
 step 06 remove every object
-class value 213 99233b742b6dd12b
-class identity 25 0ac987d0a59c6248
-class repr 43 e829be7a93e53b8d
+class value 213 ede7f6329c8e9553
+class identity 25 411ff9e197a8cec2
+class repr 43 4eecd51bdbfa0270
 class wire 1 a3170255e002b93e
 step 07 put two back
-class value 213 99233b742b6dd12b
-class identity 25 0ac987d0a59c6248
-class repr 43 e829be7a93e53b8d
+class value 213 ede7f6329c8e9553
+class identity 25 411ff9e197a8cec2
+class repr 43 4eecd51bdbfa0270
 class wire 1 0806540470378c7b

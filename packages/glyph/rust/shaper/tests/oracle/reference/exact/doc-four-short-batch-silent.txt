@@ -34,8 +34,8 @@ stage p2:run_local repr 16 67b0b7d4703c0a16
 stage p2:flow value 35 2adf5970758bf729
 stage p2:positioned identity 3 2823aceb279cdf2a
 stage p2:positioned value 13 2601d61082e6e46e
-stage p2:positioned repr 16 6dc50dc0b9673acb
-stage p2:public value 13 66b3519edb29a0f9
+stage p2:positioned repr 16 b93d2ef6fd6d3b4b
+stage p2:public value 13 5ff596796c6db6f3
 stage p2:public identity 1 8df9a476e5cfb17e
 stage p3:owner value 1 39fb75f4abad5a21
 stage p3:text value 1 bddc75df73215ded
@@ -75,68 +75,68 @@ stage p4:positioned repr 16 b6495a50e51a349b
 stage p4:public value 13 5c02aee380514dae
 stage p4:public identity 1 6b71a566c1d174a5
 stage view identity 4 4055000631658888
-stage view value 40 68554e188c2734b6
+stage view value 40 b23bae800034dfb3
 stage p2:view identity 2 e49feed775e6513d
-stage p2:view value 20 fd79a0ab2525f226
+stage p2:view value 20 ebda499fe1678202
 stage p3:view identity 2 87230c60fb05ca8b
 stage p3:view value 20 e939a354d718bbd2
 stage p4:view identity 2 051d4c8b861ce30f
 stage p4:view value 20 146bce9b51fc84ed
-stage wire wire 1 105f8a23048ffe2f
+stage wire wire 1 d156e2999eafa73b
 stage gather identity 7 fde25d9d35a725a4
-stage gather value 36 4ccbd32fe48907eb
-stage gpu identity 2 d452a574b8dd928a
-stage gpu value 3 494c8f7a2ef082b3
+stage gather value 36 fd24591a43ec67d8
+stage gpu identity 2 3fc415d18620ea6d
+stage gpu value 3 9744265aab983600
 stage plan value 23 c80e9de6d6b02b8e
 stage plan identity 7 0f8d2e29ded6dec0
 stage doc value 3 bc50abe8ec8b3781
 step 01 edit paragraph 2 alone
-class value 689 dcd77c6798663cec
-class identity 54 60c98f8bc5e10fa8
-class repr 169 623460f597ac01ec
+class value 689 1d856ec95eca8303
+class identity 54 bc5b79594f690441
+class repr 169 20578b4710187f79
 class cache 3 95295bd90571493a
-class wire 1 2cf0de0a2ed69966
+class wire 1 664b8a803476c5ef
 step 02 edit all four
-class value 724 529f27d2e594be41
-class identity 56 20dfcf9064a2e60c
-class repr 189 251ef6e9353e829e
+class value 724 2c82d146bd25c2e2
+class identity 56 28f2fe404f6897cd
+class repr 189 9f47bcedd6a62262
 class cache 5 825ee18a96071368
-class wire 1 f2a4e18ba53a7bff
+class wire 1 496ccd34ae792059
 step 03 narrow paragraph 3, edit paragraph 4
-class value 689 04ac4a1ef412040e
-class identity 54 ceb4f2d82a9ab1cf
-class repr 169 7da9bb5aa81bdfda
+class value 689 b2325d9fa1ad9f82
+class identity 54 b33132df81f8ccc4
+class repr 169 57b7887776db6d1d
 class cache 5 825ee18a96071368
-class wire 1 023d286415a1171a
+class wire 1 b45ff954e519b6f1
 step 04 move paragraph 1 last
-class value 689 b1748957449d189a
-class identity 54 370b829230aa2299
-class repr 169 7da9bb5aa81bdfda
+class value 689 c857087bc47ea0dc
+class identity 54 ab28cca7e56ac793
+class repr 169 57b7887776db6d1d
 class cache 5 825ee18a96071368
 class wire 1 f563b2c3d74ac26c
 step 05 rank paragraphs 1 and 4 in a scope
-class value 689 b1748957449d189a
-class identity 54 370b829230aa2299
-class repr 169 7da9bb5aa81bdfda
+class value 689 c857087bc47ea0dc
+class identity 54 ab28cca7e56ac793
+class repr 169 57b7887776db6d1d
 class cache 5 825ee18a96071368
 class wire 1 7c302c2aabd1c4ac
 step 06 remove paragraph 3
-class value 538 2c74d02af2f297f5
-class identity 45 7c316866907655d6
-class repr 129 e2e50169290c7396
+class value 538 6502540c8ea6f061
+class identity 45 c8bacb7638c37fa0
+class repr 129 ef9d010cdede5397
 class wire 1 bb4e029f81c65aa7
 step 07 add paragraph 5
-class value 689 f596dac70ade8d19
-class identity 54 38db0ffa0ba865ca
-class repr 172 ccd5466500690aef
-class wire 1 248dc95ee4011c5d
+class value 689 d9e317d1f9df8dcc
+class identity 54 9a4e23f945adb4a8
+class repr 172 4f33c8eeb4878a5f
+class wire 1 dbe5dd5878e5b7b1
 step 08 remove 2, add 6, edit 4
 class value 689 53b99430666cb243
-class identity 54 48009431e4b81b9d
+class identity 54 986711102055baf6
 class repr 169 f882a6d361868fa5
-class wire 1 9e04c65632d8cbc7
+class wire 1 d30f1f80e63b3bfc
 step 09 nothing changes
 class value 689 dcfd90b54b73a611
-class identity 54 01f0b48552d4e322
+class identity 54 c66bb7c44c072672
 class repr 169 f882a6d361868fa5
 class wire 1 956299db36e3c2be

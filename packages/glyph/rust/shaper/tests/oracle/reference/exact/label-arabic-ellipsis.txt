@@ -29,17 +29,17 @@ stage gather value 36 e6009adfc674dd42
 stage gpu identity 2 3b0353164b3a0c14
 stage gpu value 3 e39ab0c21638ac30
 step 01 insert HardBreak (1 units) at 22 + delete 2 at 44 + width 119 + insert SpacedWord (5 units) at 44
-class value 266 72d7f614c919a287
-class identity 24 b85d5d74d1848deb
-class repr 60 88c7d531c0daf87d
-class wire 1 c73eb064575190bf
+class value 266 e7a18cc08b3f2dff
+class identity 24 a7a6ad1bc888c652
+class repr 60 d7a2b457e625ed15
+class wire 1 69eb74cbe6e6d678
 step 02 max lines 0 + insert HardBreak (1 units) at 64 + insert HardBreak (1 units) at 0
-class value 230 c87378b59b194da8
-class identity 22 f78b137e0646a2b8
-class repr 40 388a239495586416
-class wire 1 fe3bd9dd16eb902f
+class value 230 e83e4dc1259de9c8
+class identity 22 3bab15bfae2c6b09
+class repr 40 6356648b656b916e
+class wire 1 f80bd01feb44af34
 step 03 add span 26..32
-class value 230 738013bcabffc8ca
-class identity 22 321b0ad752abebc5
-class repr 40 9526d25ea5344838
-class wire 1 647d319bf3d8dde5
+class value 230 2e157a670ff19c5c
+class identity 22 f5db7dcf64bd5198
+class repr 40 e520feb9f810b352
+class wire 1 b5ad5deba23a18cf
