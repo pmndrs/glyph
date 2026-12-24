@@ -228,9 +228,6 @@ impl TextEngine {
             .planners
             .get(&root_id)
             .ok_or(EngineError::RootMissing)?;
-        if planner.inputs_only {
-            return Err(EngineError::Unsupported("glyph and caret queries"));
-        }
         let binding = planner.codec_binding.ok_or(EngineError::InvalidRequest)?;
         if binding.handle != codec_handle {
             return Err(EngineError::InvalidRequest);

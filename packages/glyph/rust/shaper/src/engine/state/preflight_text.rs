@@ -10,8 +10,6 @@ pub(super) struct PreflightTextSources<'a> {
     pub(super) paragraph: Option<&'a mut RetainedParagraph>,
     pub(super) spare_paragraph: &'a mut Option<ParagraphState>,
     pub(super) spare_text_candidate_id: Option<u32>,
-    /// The flat engine analyses the text and moves the style ends to its graphemes.
-    pub(super) inputs_only: bool,
 }
 impl PreflightTextSources<'_> {
     /// Builds the candidate text of `paragraph_id`, records its edits against the committed
@@ -55,7 +53,7 @@ impl PreflightTextSources<'_> {
         };
         candidate.edit_start = edit_start;
         candidate.edit_end = edit_scratch.len();
-        if text_changed && !self.inputs_only {
+        if text_changed {
             self.prepare_candidate_unicode(
                 candidate,
                 &edit_scratch[edit_start..],

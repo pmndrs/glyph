@@ -166,7 +166,6 @@ impl PlannerState {
             style_validation_order_scratch,
             style_validation_nesting_scratch,
             style_validation_sort_pairs_pass,
-            inputs_only,
             ..
         } = self;
         let mut paragraph = paragraphs
@@ -183,7 +182,6 @@ impl PlannerState {
                 paragraph: paragraph.as_deref_mut(),
                 spare_paragraph: &mut *spare_paragraph,
                 spare_text_candidate_id,
-                inputs_only: *inputs_only,
             };
             Some(sources.prepare_candidate(
                 paragraph_id,
@@ -267,11 +265,6 @@ pub(super) fn stage_planner_inputs(
     scope: ParagraphInputScope,
     font_stacks: &[RegisteredFontStack],
 ) -> Result<StagedInputs, EngineError> {
-    if planner.inputs_only
-        && request.semantic_view_mask & super::super::frame::SEMANTIC_VIEW_MASK != 0
-    {
-        return Err(EngineError::Unsupported("measure()"));
-    }
     let implicit_paragraph = implicit_paragraph_id(planner, request)?;
     let lifecycle_plan = validate_lifecycle_input(
         planner,

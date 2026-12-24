@@ -30,6 +30,14 @@ test('rejects malformed GLB framing before schema or payload work', async () => 
     ['GLB_CHUNK_ORDER', mutateU32(artifact, 16, BIN_CHUNK)],
     ['GLB_CHUNK_ALIGNMENT', mutateU32(artifact, 12, readU32(artifact, 12) - 1)],
   ];
+  const binHeader = decodeDocument(artifact).binStart - 8;
+  const binLength = readU32(artifact, binHeader);
+  cases.push(
+    ['GLB_CHUNK_ALIGNMENT', mutateU32(artifact, binHeader, binLength + 1)],
+    ['GLB_CHUNK_RANGE', mutateU32(artifact, binHeader, binLength + 4)],
+    ['GLB_CHUNK_HEADER', mutateU32(artifact, binHeader, binLength - 4)],
+    ['GLB_CHUNK_ORDER', mutateU32(artifact, binHeader + 4, JSON_CHUNK)],
+  );
   for (const [code, bytes] of cases) await rejectsWithCode(bytes, code);
 
   const invalidJson = artifact.slice();
@@ -108,6 +116,46 @@ test('covers every PMNDRS_font required field and raster-source union one field 
     document.extensions.PMNDRS_font.rasters[0].source = source;
     await rejectsWithPrefix(encodeDocument(artifact, document), 'SCHEMA_');
   }
+});
+
+test('names what is wrong with a buffer or a buffer view', async () => {
+  const { document, binStart } = decodeDocument(artifact);
+  const { glyphExtentsBufferView: extents, glyphExtentsAvailabilityBufferView: available } =
+    document.extensions.PMNDRS_font.shaping.fontFunctions;
+  const program = document.extensions.PMNDRS_font.shaping.bufferView;
+  const cases = [
+    ['BIN_LENGTH', ({ buffers }) => (buffers[0].byteLength -= 4)],
+    // The Khronos validator reads the file first and names these two itself.
+    ['KHRONOS_CORE_INVALID', ({ bufferViews }) => (bufferViews[program].buffer = 1)],
+    ['KHRONOS_CORE_INVALID', ({ bufferViews, buffers }) => (bufferViews[available].byteLength = buffers[0].byteLength)],
+    ['BUFFER_VIEW_ALIGNMENT', ({ bufferViews }) => (bufferViews[extents].byteOffset += 2)],
+    ['BUFFER_VIEW_OVERLAP', ({ bufferViews }) => (bufferViews[extents].byteOffset -= 4)],
+    ['BUFFER_VIEW_GAP', ({ bufferViews }) => (bufferViews[program].byteLength = 4)],
+    [
+      'FONT_BUFFER_VIEW_ALIAS',
+      ({ extensions }) => (extensions.PMNDRS_font.shaping.fontFunctions.glyphExtentsBufferView = program),
+    ],
+    ['GLYPH_EXTENTS_LAYOUT', ({ bufferViews }) => (bufferViews[extents].byteStride = 12)],
+    ['GLYPH_EXTENTS_AVAILABILITY_LAYOUT', ({ bufferViews }) => (bufferViews[available].byteLength -= 1)],
+  ];
+  for (const [code, change] of cases) {
+    const changed = structuredClone(document);
+    change(changed);
+    await rejectsWithCode(encodeDocument(artifact, changed), code);
+  }
+
+  const { glyphCount } = document.extensions.PMNDRS_font.metrics;
+  assert.notEqual(glyphCount % 8, 0);
+  const unusedBit = artifact.slice();
+  const { byteOffset, byteLength } = document.bufferViews[available];
+  unusedBit[binStart + byteOffset + byteLength - 1] |= 0x80;
+  await rejectsWithCode(unusedBit, 'GLYPH_EXTENTS_UNUSED_BITS');
+
+  const padded = artifact.slice();
+  padded[padded.length - 1] = 1;
+  const shorter = structuredClone(document);
+  shorter.buffers[0].byteLength = padded.length - binStart - 1;
+  await rejectsWithCode(encodeDocument(padded, shorter), 'BIN_PADDING');
 });
 
 test('rejects semantic and embedded-payload mutations deterministically', async () => {

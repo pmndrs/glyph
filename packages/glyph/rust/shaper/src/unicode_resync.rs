@@ -67,12 +67,16 @@ pub fn is_resync_point(text: &[u16], position: usize) -> bool {
             .is_none_or(|unit| kernel::unit_class(*unit) != 0)
 }
 
-/// The unit before `position` forces a line: BK, LF, NL, or a CR that no LF follows.
+/// U+000A..U+000D, U+0085, U+2028 and U+2029 end a line where they stand.
+#[inline]
+pub const fn is_hard_break_unit(unit: u16) -> bool {
+    (unit.wrapping_sub(0x0a) < 4) | (unit == 0x85) | (unit.wrapping_sub(0x2028) < 2)
+}
+
+/// The unit before `position` forces a line.
 fn after_required_break(text: &[u16], position: usize) -> bool {
-    match text[position - 1] {
-        0x0d => text.get(position) != Some(&0x0a),
-        unit => kernel::unit_class(unit) & kernel::KERNEL_CLASS_MASK == kernel::K_HARD,
-    }
+    is_hard_break_unit(text[position - 1])
+        && (text[position - 1] != 0x0d || text.get(position) != Some(&0x0a))
 }
 
 /// The unit before `position` is a Sentence_Break paragraph separator (SB4).
@@ -387,6 +391,11 @@ pub(crate) mod tests {
 
     #[test]
     fn required_breaks_restart_only_the_lanes_they_end() {
+        for unit in 0..=u16::MAX {
+            let class = kernel::unit_class(unit) & kernel::KERNEL_CLASS_MASK;
+            let is_hard = class == kernel::K_HARD || unit == 0x0d;
+            assert_eq!(is_hard_break_unit(unit), is_hard, "{unit:x}");
+        }
         let units = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
         // U+000B forces a line but is Sentence_Break Sp, Bidi_Class S.
         let text = units("Mr.\u{b}smith a b");

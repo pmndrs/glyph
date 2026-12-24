@@ -84,7 +84,7 @@ fn finite(value: f64) -> Flat<f32> {
     value
         .is_finite()
         .then_some(value)
-        .ok_or(EngineError::InvalidRequest.into())
+        .ok_or(EngineError::InvalidRequest)
 }
 
 impl Decorations {

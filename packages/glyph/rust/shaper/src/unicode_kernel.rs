@@ -120,18 +120,17 @@ impl Kernel {
         self.classes.resize(blocks * BLOCK, 0);
         self.scripts.clear();
         self.scripts.resize(text.len(), 0);
-        let tables = lanes::AsciiTables::new();
+        let unicode = unicode();
         let mut start = 0;
         while start < text.len() {
             let end = (start + lanes::LANE).min(text.len());
             let units = &text[start..end];
             let classes = &mut self.classes[start..end];
             let scripts = &mut self.scripts[start..end];
-            if !lanes::classify_ascii(units, &tables, classes, scripts) {
+            if !lanes::classify_ascii(units, &unicode.ascii, classes, scripts) {
                 for ((unit, class), script) in units.iter().zip(classes).zip(scripts) {
-                    let value = unit_value(*unit);
-                    *class = (value & 0xff) as u8;
-                    *script = (value >> 8) as u8;
+                    let value = unicode.row(u32::from(*unit)).kernel;
+                    [*class, *script] = value.to_le_bytes();
                 }
             }
             start = end;
@@ -330,34 +329,16 @@ fn decode(classes: &[u8]) -> [u64; MASKS] {
 /// bytes; elsewhere both are the scalar forms, which the oracle's `kernels` command checks the
 /// simd128 forms against on random and adversarial input.
 pub(crate) mod lanes {
+    use pmndrs_glyph_unicode::Ascii;
+
     /// Units per lane.
     pub(crate) const LANE: usize = 16;
-
-    /// The class and script bytes of every ASCII unit, split.
-    pub(crate) struct AsciiTables {
-        pub(crate) classes: [u8; 128],
-        pub(crate) scripts: [u8; 128],
-    }
-
-    impl AsciiTables {
-        pub(crate) fn new() -> Self {
-            let mut tables = Self {
-                classes: [0; 128],
-                scripts: [0; 128],
-            };
-            for unit in 0..128 {
-                tables.classes[unit] = super::unit_class(unit as u16);
-                tables.scripts[unit] = super::unit_script(unit as u16);
-            }
-            tables
-        }
-    }
 
     /// Writes the class and script bytes of a lane of up to `LANE` units when every unit is
     /// ASCII, and returns whether it did; otherwise writes nothing.
     pub(crate) fn classify_ascii(
         units: &[u16],
-        tables: &AsciiTables,
+        tables: &Ascii,
         classes: &mut [u8],
         scripts: &mut [u8],
     ) -> bool {
@@ -370,7 +351,7 @@ pub(crate) mod lanes {
 
     pub(crate) fn classify_ascii_scalar(
         units: &[u16],
-        tables: &AsciiTables,
+        tables: &Ascii,
         classes: &mut [u8],
         scripts: &mut [u8],
     ) -> bool {
@@ -387,7 +368,7 @@ pub(crate) mod lanes {
     #[cfg(all(target_arch = "wasm32", feature = "simd128"))]
     pub(crate) fn classify_ascii_simd(
         units: &[u16],
-        tables: &AsciiTables,
+        tables: &Ascii,
         classes: &mut [u8],
         scripts: &mut [u8],
     ) -> bool {
@@ -640,17 +621,17 @@ fn reserve<T>(values: &mut Vec<T>, capacity: usize) -> Result<(), ()> {
 /// simd128 the forms are the twins themselves and the check is trivially equal.
 #[cfg(feature = "oracle")]
 pub(crate) fn twin_report(rounds: usize) -> Result<alloc::string::String, alloc::string::String> {
-    use lanes::{AsciiTables, LANE, classify_ascii, classify_ascii_scalar, planes, planes_scalar};
-    let tables = AsciiTables::new();
+    use lanes::{LANE, classify_ascii, classify_ascii_scalar, planes, planes_scalar};
+    let tables = &unicode().ascii;
     let checked = core::cell::Cell::new(0usize);
     let check_lane = |units: &[u16]| -> Result<(), alloc::string::String> {
         let (mut classes, mut scripts) = ([0xaa_u8; LANE], [0xaa_u8; LANE]);
         let (mut twin_classes, mut twin_scripts) = ([0xaa_u8; LANE], [0xaa_u8; LANE]);
         let n = units.len();
-        let fast = classify_ascii(units, &tables, &mut classes[..n], &mut scripts[..n]);
+        let fast = classify_ascii(units, tables, &mut classes[..n], &mut scripts[..n]);
         let slow = classify_ascii_scalar(
             units,
-            &tables,
+            tables,
             &mut twin_classes[..n],
             &mut twin_scripts[..n],
         );

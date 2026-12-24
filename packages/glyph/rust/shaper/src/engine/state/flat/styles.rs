@@ -8,10 +8,42 @@ use super::*;
 use crate::{
     bidi,
     engine::{
+        semantic_wire::StyleMutationBatch,
         shaping_state::forced_level,
-        style_state::{StyleArena, StyleSegment},
+        style_state::{ResolvedStyleArena, StyleArena, StyleSegment},
     },
 };
+
+/// One style, for a text that has no other.
+#[derive(Clone, Copy, Debug)]
+pub struct FlatStyle {
+    pub font_stack: u32,
+    pub font_size: f32,
+    pub line_height: f32,
+    pub letter_spacing: f32,
+    pub word_spacing: f32,
+    pub raster_pixel_ratio: f32,
+    pub foreground_rgba: u32,
+    /// Of the paragraph: 0 takes it from the text, 1 is left to right and 2 right to left.
+    pub direction: u8,
+}
+
+impl FlatStyle {
+    /// For a text of `units` UTF-16 units.
+    pub fn over(self, units: usize) -> FlatStyles {
+        let mut style = ResolvedStyle::default();
+        style.font_size = self.font_size;
+        style.line_height = self.line_height;
+        style.has_line_height = true;
+        style.letter_spacing = self.letter_spacing;
+        style.word_spacing = self.word_spacing;
+        style.raster_pixel_ratio = self.raster_pixel_ratio;
+        style.foreground_rgba = self.foreground_rgba;
+        style.font_stack_handle = self.font_stack;
+        style.direction = self.direction;
+        FlatStyles::one(style, units as u32)
+    }
+}
 
 /// The styles of a whole text.
 #[derive(Clone, Default)]
@@ -28,20 +60,37 @@ impl FlatStyles {
         }
     }
 
-    /// One style, for text that is still to come.
-    pub(super) fn one(style: ResolvedStyle) -> Self {
+    /// The styles `held` after `changes`, over a text of `units` UTF-16 units.
+    pub(super) fn after(
+        held: &StyleArena,
+        changes: StyleMutationBatch<'_>,
+        units: u32,
+        is_boundary: impl FnMut(u32) -> bool,
+        stacks: &[RegisteredFontStack],
+    ) -> Flat<Self> {
+        let mut arena = StyleArena::default();
+        let (mut order, mut resolved) = (Vec::new(), ResolvedStyleArena::default());
+        let (mut pairs, mut pass) = (Vec::new(), Vec::new());
+        // Their ends move to graphemes when the paragraph adopts them.
+        arena.prepare_from(held, changes, &[], &mut Vec::new(), &mut pairs)?;
+        arena.validate_text(units, is_boundary, |handle| {
+            find_font_stack(stacks, handle).is_ok()
+        })?;
+        arena.validate_nesting(&mut order, &mut Vec::new(), &mut pairs, &mut pass)?;
+        arena.resolve(&order, &mut resolved, &mut Vec::new())?;
+        let segments = resolved.segments().to_vec();
+        Ok(Self { arena, segments })
+    }
+
+    fn one(style: ResolvedStyle, text_end: u32) -> Self {
         Self {
             arena: StyleArena::default(),
             segments: alloc::vec![StyleSegment {
                 text_start: 0,
-                text_end: 0,
+                text_end,
                 style,
             }],
         }
-    }
-
-    pub(super) fn first(&self) -> Option<&ResolvedStyle> {
-        self.segments.first().map(|segment| &segment.style)
     }
 
     pub(super) fn font_stacks(&self) -> impl Iterator<Item = u32> + '_ {
@@ -90,7 +139,7 @@ pub(super) struct Styles {
 
 impl Default for Styles {
     fn default() -> Self {
-        let FlatStyles { arena, segments } = FlatStyles::one(ResolvedStyle::default());
+        let FlatStyles { arena, segments } = FlatStyles::one(ResolvedStyle::default(), 0);
         Self {
             arena,
             segments,
@@ -221,7 +270,7 @@ impl Styles {
     pub fn adopt(&mut self, next: FlatStyles, bounds: &[u32]) -> Flat<Restyle> {
         let end = |segments: &[StyleSegment]| segments.last().map(|segment| segment.text_end);
         if end(&self.segments) != end(&next.segments) {
-            return Err(EngineError::InvalidRequest.into());
+            return Err(EngineError::InvalidRequest);
         }
         let mut next = Self {
             arena: next.arena,

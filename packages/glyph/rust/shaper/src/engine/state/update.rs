@@ -274,12 +274,6 @@ fn prepare_root_update(
     planner.pending_next_glyph_id = *next_glyph_id;
     planner.pending_next_content_revision = pass.next_content_revision;
     planner.pending_compositing_independent = request.compositing_independent;
-    if planner.inputs_only {
-        planner.semantic_input_spans.clear();
-        reuse_placement(planner, pass)?;
-        planner.plan.prepare_reuse().map_err(plan_error)?;
-        return Ok(false);
-    }
     if reorder_only(planner, pass) && try_prepare_reorder_only(planner, target, pass)? {
         return Ok(false);
     }
@@ -465,7 +459,6 @@ fn prepare_dirty_paragraph(
     preflight_edit_scratch: &[TextEdit],
 ) -> Result<(), EngineError> {
     let request = pass.request;
-    let inputs_only = planner.inputs_only;
     let spans = planner.semantic_input_spans(paragraph_id);
     let text = request
         .text_mutations
@@ -508,10 +501,7 @@ fn prepare_dirty_paragraph(
             next_glyph_id,
             preflight_candidate,
             preflight_edit_scratch,
-            match inputs_only {
-                true => deferred_positioning::PositioningDemand::Inputs,
-                false => deferred_positioning::PositioningDemand::Now,
-            },
+            deferred_positioning::PositioningDemand::Now,
         )
         .map_err(|error| error.in_paragraph(paragraph_id))?;
     Ok(())

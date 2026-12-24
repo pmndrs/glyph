@@ -776,11 +776,11 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
 }
 
 /// Positions an operation has to visit: those of a glyph of the first set before one of the second,
-/// before one that may be passed over, or last. `None` accepts any next glyph. Rules whose failure on
-/// the next glyph leaves no trace need no visit there.
+/// before one that may be passed over, or last. `None` accepts any next glyph. Where the
+/// next glyph keeps rules from starting, both glyphs are marked without a visit.
 fn rule_triggers(rules: &[Rule], glyphs: u16) -> Vec<(Set, Option<Set>)> {
     let next = |rule: &Rule| match rule.kind {
-        Kind::Chain => rule.input.first().cloned(),
+        Kind::Chain | Kind::Ligature => rule.input.first().cloned(),
         Kind::LigatureFiltered => Some(rule.seconds.clone()),
         _ => None,
     };

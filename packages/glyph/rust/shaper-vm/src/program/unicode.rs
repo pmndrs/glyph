@@ -207,7 +207,11 @@ mod tests {
             let is_pictograph = row.line & line_break::PICTOGRAPH != 0;
             // Unicode 18 has other symbols there.
             let other = matches!(c, 0x1F1AE | 0x1F7DA | 0x1F7DB | 0x1F7F1..=0x1F7FF);
-            assert_eq!(is_pictograph || other, c.is_emoji_extended_pictographic(), "{c:x}");
+            assert_eq!(
+                is_pictograph || other,
+                c.is_emoji_extended_pictographic(),
+                "{c:x}"
+            );
             assert_eq!(unicode.mirror(c), mirror(c), "{c:x}");
             assert_eq!(props & 7, joins(c), "{c:x}");
             assert_eq!(row.line & line_break::LETTER != 0, is_letter(c), "{c:x}");

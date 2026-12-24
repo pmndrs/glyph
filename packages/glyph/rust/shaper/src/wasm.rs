@@ -28,6 +28,8 @@ use crate::{
 
 #[cfg(feature = "flat")]
 mod flat;
+#[cfg(feature = "flat")]
+use crate::engine::flat::FlatRoot;
 
 type TextQueries<'a> = Editing<ParagraphSource<'a>>;
 
@@ -209,9 +211,20 @@ pub unsafe extern "C" fn pmndrs_glyph_engine_register_font_stack(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pmndrs_glyph_engine_dispose_font_stack(handle: u32) -> u32 {
-    with_state(|state| match state.engine.dispose_font_stack(handle) {
-        Ok(()) => STATUS_OK,
-        Err(error) => engine_status(error),
+    with_state(|state| {
+        #[cfg(feature = "flat")]
+        if state
+            .flat
+            .roots
+            .values()
+            .any(|root| root.uses_font_stack(handle))
+        {
+            return STATUS_REGISTRATION_IN_USE;
+        }
+        match state.engine.dispose_font_stack(handle) {
+            Ok(()) => STATUS_OK,
+            Err(error) => engine_status(error),
+        }
     })
 }
 
@@ -292,9 +305,20 @@ pub unsafe extern "C" fn pmndrs_glyph_engine_register_codec(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pmndrs_glyph_engine_dispose_codec(handle: u32) -> u32 {
-    with_state(|state| match state.engine.dispose_codec(handle) {
-        Ok(()) => 0,
-        Err(error) => engine_status(error),
+    with_state(|state| {
+        #[cfg(feature = "flat")]
+        if state
+            .flat
+            .roots
+            .values()
+            .any(|root| root.uses_codec(handle))
+        {
+            return STATUS_REGISTRATION_IN_USE;
+        }
+        match state.engine.dispose_codec(handle) {
+            Ok(()) => 0,
+            Err(error) => engine_status(error),
+        }
     })
 }
 
@@ -321,6 +345,12 @@ pub extern "C" fn pmndrs_glyph_engine_create_root(
             Ok(transport) => transport,
             Err(status) => return status,
         };
+        #[cfg(feature = "flat")]
+        if state.flat.is_on {
+            state.flat.roots.insert(handle, FlatRoot::default());
+            state.frames.insert(handle, transport);
+            return 0;
+        }
         if let Err(error) = state.engine.create_root(handle) {
             return engine_status(error);
         }
@@ -352,6 +382,10 @@ pub extern "C" fn pmndrs_glyph_engine_reserve_root(
         if let Err(status) = transport.reserve(request_capacity, result_capacity) {
             return status;
         }
+        #[cfg(feature = "flat")]
+        if state.flat.roots.contains_key(&handle) {
+            return 0;
+        }
         if text_capacity != 0
             && let Err(error) = state.engine.reserve_root_text(handle, text_capacity)
         {
@@ -367,6 +401,11 @@ pub extern "C" fn pmndrs_glyph_engine_reset_root(handle: u32) -> u32 {
         if !state.frames.contains_key(&handle) {
             return STATUS_ROOT_MISSING;
         }
+        #[cfg(feature = "flat")]
+        if let Some(root) = state.flat.roots.get_mut(&handle) {
+            root.reset();
+            return 0;
+        }
         match state.engine.reset_root(handle) {
             Ok(()) => 0,
             Err(error) => engine_status(error),
@@ -380,19 +419,22 @@ pub extern "C" fn pmndrs_glyph_engine_dispose_root(handle: u32) -> u32 {
         if !state.frames.contains_key(&handle) {
             return STATUS_ROOT_MISSING;
         }
+        #[cfg(feature = "flat")]
+        if state.flat.roots.remove(&handle).is_some() {
+            state.frames.remove(&handle);
+            return 0;
+        }
         if let Err(error) = state.engine.dispose_root(handle) {
             return engine_status(error);
         }
         state.frames.remove(&handle);
-        #[cfg(feature = "flat")]
-        state.flat.stand_in.forget(handle);
         0
     })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pmndrs_glyph_engine_root_count() -> u32 {
-    with_state(|state| state.engine.root_count())
+    with_state(|state| state.frames.len().try_into().unwrap_or(u32::MAX))
 }
 
 #[unsafe(no_mangle)]
@@ -489,7 +531,7 @@ fn update(
     request_len: u32,
     grow_output: bool,
 ) -> u32 {
-    let revision = match state.engine.root_revision(root_id) {
+    let revision = match root_revision(state, root_id) {
         Ok(revision) => revision,
         Err(_) => return 0,
     };
@@ -524,6 +566,13 @@ fn update(
             return publish_failure(state, root_id, revision, STATUS_RESULT_TOO_LARGE, 0, 0);
         }
     };
+    #[cfg(feature = "flat")]
+    if let Some(root) = state.flat.roots.get_mut(&root_id) {
+        let (engine, shaper) = (&state.engine, &mut state.registry);
+        let made = root.update(engine, shaper, request, publication_generation);
+        let limit = request.limits.max_output_bytes;
+        return flat::send(state, root_id, revision, made, limit, grow_output);
+    }
     let prepared = match state.engine.prepare_update_with_shaper(
         &mut state.registry,
         request,
@@ -534,23 +583,7 @@ fn update(
             return publish_engine_failure(state, root_id, revision, error);
         }
     };
-    #[cfg(feature = "flat")]
-    let flat = state.engine.inputs_only.then(|| {
-        let host = &mut state.flat.stand_in;
-        host.publish(&state.engine, &mut state.registry, prepared)
-    });
-    #[cfg(feature = "flat")]
-    if let Some(Err(error)) = flat {
-        let status = flat::status(Err(error));
-        let fault = FrameFault::default();
-        return publish_prepared_failure(state, prepared, revision, status, fault, 0, 0);
-    }
     let plan = state.engine.prepared_plan(prepared);
-    #[cfg(feature = "flat")]
-    let plan = match flat {
-        Some(Ok(plan)) => Ok(plan),
-        _ => plan,
-    };
     let plan = match plan {
         Ok(plan) => plan,
         Err(error) => {
@@ -665,8 +698,6 @@ fn update(
             );
         }
     };
-    #[cfg(feature = "flat")]
-    state.flat.stand_in.sent(root_id);
     let Some(transport) = state.frames.get_mut(&root_id) else {
         return 0;
     };
@@ -690,7 +721,7 @@ pub unsafe extern "C" fn pmndrs_glyph_engine_copy_glyphs(
     stable_ids_count: u32,
 ) -> u32 {
     with_state(|state| {
-        let revision = match state.engine.root_revision(root_id) {
+        let revision = match root_revision(state, root_id) {
             Ok(revision) => revision,
             Err(_) => return 0,
         };
@@ -707,6 +738,9 @@ pub unsafe extern "C" fn pmndrs_glyph_engine_copy_glyphs(
             .chunks_exact(4)
             .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
             .collect();
+        if let Err(error) = has_queries(state, root_id) {
+            return publish_engine_failure(state, root_id, revision, error);
+        }
         if let Err(error) =
             state
                 .engine
@@ -763,10 +797,13 @@ pub unsafe extern "C" fn pmndrs_glyph_engine_copy_decorations(
     max_output_bytes: u32,
 ) -> u32 {
     with_state(|state| {
-        let revision = match state.engine.root_revision(root_id) {
+        let revision = match root_revision(state, root_id) {
             Ok(revision) => revision,
             Err(_) => return 0,
         };
+        if let Err(error) = has_queries(state, root_id) {
+            return publish_engine_failure(state, root_id, revision, error);
+        }
         if let Err(error) =
             state
                 .engine
@@ -878,7 +915,7 @@ fn prepare(
     request_len: u32,
     queried_paragraph: Option<u32>,
 ) -> u32 {
-    let revision = match state.engine.root_revision(root_id) {
+    let revision = match root_revision(state, root_id) {
         Ok(revision) => revision,
         Err(_) => return 0,
     };
@@ -903,6 +940,11 @@ fn prepare(
             }
         }
     };
+    #[cfg(feature = "flat")]
+    if let Some(root) = state.flat.roots.get_mut(&root_id) {
+        let made = root.prepare(&state.engine, &mut state.registry, request);
+        return flat::answer(state, root_id, revision, made);
+    }
     // A read names its paragraph. A batch states after its request which summaries it wants.
     let target = match queried_paragraph {
         Some(paragraph_id) => PreparationTarget::One(paragraph_id),
@@ -1105,8 +1147,8 @@ fn text_query(
 ) -> u32 {
     with_state(|state| {
         state.text_query = TextQueryResult::default();
-        if state.engine.inputs_only {
-            return engine_status(EngineError::Unsupported("glyph and caret queries"));
+        if let Err(error) = has_queries(state, root_id) {
+            return engine_status(error);
         }
         if state
             .engine
@@ -1280,6 +1322,24 @@ impl WasmState {
     }
 }
 
+/// The revision of a root of either engine.
+fn root_revision(state: &WasmState, root_id: u32) -> Result<RootRevision, EngineError> {
+    #[cfg(feature = "flat")]
+    if let Some(root) = state.flat.roots.get(&root_id) {
+        return root.revision();
+    }
+    state.engine.root_revision(root_id)
+}
+
+/// Whether glyphs and carets of the root can be asked for.
+fn has_queries(state: &WasmState, root_id: u32) -> Result<(), EngineError> {
+    #[cfg(feature = "flat")]
+    if state.flat.roots.contains_key(&root_id) {
+        return Err(EngineError::Unsupported("glyph and caret queries"));
+    }
+    Ok(())
+}
+
 fn owned_bytes(allocations: &[Allocation], pointer: u32, length: u32) -> Option<&[u8]> {
     if length == 0 {
         return (pointer == 0).then_some(&[]);
@@ -1402,7 +1462,7 @@ fn publish_attributed_failure(
     outcome_flags: u32,
 ) -> u32 {
     let flags = outcome_flags
-        | if state.engine.root_revision(root_id).is_err() {
+        | if root_revision(state, root_id).is_err() {
             crate::engine::frame::RESULT_FLAG_ROOT_INVALIDATED
         } else {
             0

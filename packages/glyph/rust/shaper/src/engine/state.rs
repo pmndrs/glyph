@@ -164,8 +164,6 @@ pub struct TextEngine {
     /// The next glyph id of the flat paragraphs, which share them.
     #[cfg(feature = "flat")]
     next_flat_id: core::cell::Cell<u32>,
-    /// Updates of new roots only take text, styles and constraints: the flat engine lays them out.
-    pub(crate) inputs_only: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -280,8 +278,6 @@ struct BoundaryCandidate {
 
 #[derive(Default)]
 struct PlannerState {
-    /// `TextEngine::inputs_only` when the root was made.
-    inputs_only: bool,
     revision: RootRevision,
     preparation_revision: u32,
     published_preparation_revision: u32,

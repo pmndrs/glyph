@@ -1,4 +1,4 @@
-import { fontBindingBytes, renderCodecBytesFromPrograms } from '../../tests/support/engine-abi.mjs';
+import { codecBytes, fontBindingBytes } from '../../tests/support/engine-abi.mjs';
 
 const ABSENT_PAGE = 0xffff;
 const MISSING_RESOURCE = 0xffff_ffff;
@@ -85,12 +85,11 @@ function slugProof(abi, raster) {
 }
 
 function proof(abi, descriptor, binding) {
-  const selected = descriptor;
   return {
-    codecBytes: renderCodecBytesFromPrograms(abi, [selected]),
+    codecBytes: codecBytes(abi, descriptor),
     bindingBytes: fontBindingBytes(abi, { techniqueId: TECHNIQUE_ID, ...binding }),
-    outputBytesPerGlyph: selected.buffers.reduce(
-      (sum, buffer) => sum + buffer.vectorWidth * scalarBytes(abi, buffer.scalar),
+    outputBytesPerGlyph: descriptor.buffers.reduce(
+      (sum, buffer) => sum + buffer.vectorWidth * (buffer.scalar === 'u16' ? 2 : 4),
       0,
     ),
   };
@@ -117,7 +116,7 @@ function bitmapProgram(abi, glyphScope) {
   ]);
   storeU32(6, 0, 29);
   storeU32(7, 0, 28);
-  return program(context, [...floatBuffers(abi, [2, 2, 2, 2, 4]), ...uintBuffers(abi, [1, 1], 6)]);
+  return program(context, [...floatBuffers([2, 2, 2, 2, 4]), ...uintBuffers([1, 1], 6)]);
 }
 
 function mtsdfProgram(abi) {
@@ -196,10 +195,10 @@ function mtsdfProgram(abi) {
     u32InputCount: 4,
   };
   return program(context, [
-    ...floatBuffers(abi, [4, 4]),
-    ...uintBuffers(abi, [2], 3),
-    { id: 4, scalar: abi.codec.scalarTypes.f32, vectorWidth: 4 },
-    { id: 5, scalar: abi.codec.scalarTypes.u32, vectorWidth: 1 },
+    ...floatBuffers([4, 4]),
+    ...uintBuffers([2], 3),
+    { id: 4, scalar: 'f32', vectorWidth: 4 },
+    { id: 5, scalar: 'u32', vectorWidth: 1 },
   ]);
 }
 
@@ -221,7 +220,7 @@ function slugProgram(abi) {
   ]);
   // The host's placement slot rides in the glyph buffer's second lane.
   stores(storeU32, [[3, [19, 18]]]);
-  return program(context, [...floatBuffers(abi, [4, 4]), ...uintBuffers(abi, [2], 3)]);
+  return program(context, [...floatBuffers([4, 4]), ...uintBuffers([2], 3)]);
 }
 
 function programContext(abi, bindingScope, bindingF32Count, bindingU32Count) {
@@ -296,12 +295,12 @@ function stores(write, groups) {
   }
 }
 
-function floatBuffers(abi, widths) {
-  return widths.map((vectorWidth, index) => ({ id: index + 1, scalar: abi.codec.scalarTypes.f32, vectorWidth }));
+function floatBuffers(widths) {
+  return widths.map((vectorWidth, index) => ({ id: index + 1, scalar: 'f32', vectorWidth }));
 }
 
-function uintBuffers(abi, widths, firstId) {
-  return widths.map((vectorWidth, index) => ({ id: firstId + index, scalar: abi.codec.scalarTypes.u32, vectorWidth }));
+function uintBuffers(widths, firstId) {
+  return widths.map((vectorWidth, index) => ({ id: firstId + index, scalar: 'u32', vectorWidth }));
 }
 
 function denseAtlasFields(view, glyphCount, units, pages, binding) {
@@ -353,8 +352,4 @@ function recordView(records) {
 
 function resource(_, index) {
   return { id: index + 1, generation: 1, kind: 1, reference: index + 1 };
-}
-
-function scalarBytes(abi, scalar) {
-  return scalar === abi.codec.scalarTypes.u16 ? 2 : 4;
 }

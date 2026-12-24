@@ -916,6 +916,38 @@ fn rules_that_fail_mark_what_they_saw() {
     assert!(tally.first.is_none(), "{}", tally.first.unwrap());
 }
 
+const fn half(t: &[u8; 2]) -> u16 {
+    u16::from_be_bytes(*t)
+}
+
+/// What comes before the lookups of a table whose first lookup is the only feature's.
+#[rustfmt::skip]
+const HEAD: [u16; 22] = [
+    1, 0, 10, 30, 44,
+    // The script list, its script and its language system.
+    1, half(b"DF"), half(b"LT"), 8, 4, 0, 0, 0xFFFF, 1, 0,
+    // The feature list and its feature, of the first lookup.
+    1, half(b"ca"), half(b"lt"), 8, 0, 1, 0,
+];
+
+/// A lookup that only a rule of an unreadable subtable names is left out with it.
+#[test]
+fn lookups_of_unreadable_subtables_are_left_out() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    // Of two glyphs the first has a rule that names the second lookup, the other a rule nowhere.
+    #[rustfmt::skip]
+    let lookups = [
+        2, 6, 48,
+        5, 0, 1, 8, 1, 10, 2, 18, 30, 1, 2, 1, 2, 1, 4, 1, 1, 0, 1, 1, 0,
+        // It would make its glyph 65535, which no program can.
+        1, 0, 1, 8, 1, 6, 0xFFFE, 1, 1, 1,
+    ];
+    let gsub = big_endian(&[&HEAD[..], &lookups].concat());
+    let changed = with_tables(&font, &[(*b"GSUB", &gsub)]);
+    assert_eq!(load_program(&FontRef::new(&changed).unwrap()).err(), None);
+}
+
 /// Rules and ligatures of 64 glyphs apply, and those of more never do.
 #[test]
 fn rules_of_more_than_64_glyphs_never_apply() {
@@ -923,15 +955,6 @@ fn rules_of_more_than_64_glyphs_never_apply() {
     let font = FontRef::new(&data).unwrap();
     let charmap = font.cmap().unwrap();
     let [a, b] = ['a', 'b'].map(|c| charmap.map_codepoint(c).unwrap().to_u32() as u16);
-    let half = |t: [u8; 2]| u16::from_be_bytes(t);
-    #[rustfmt::skip]
-    let head = [
-        1, 0, 10, 30, 44,
-        // The script list, its script and its language system.
-        1, half(*b"DF"), half(*b"LT"), 8, 4, 0, 0, 0xFFFF, 1, 0,
-        // The feature list and its feature, of the first lookup.
-        1, half(*b"ca"), half(*b"lt"), 8, 0, 1, 0,
-    ];
     let texts = [40, 64, 65, 140].map(|n| Request::new(&"a".repeat(n), 0, b"Latn"));
     for (length, is_ligature) in [(64, false), (65, false), (64, true), (65, true)] {
         let others = vec![a; length as usize - 1];
@@ -945,7 +968,7 @@ fn rules_of_more_than_64_glyphs_never_apply() {
         }
         let second = [1, 0, 1, 8, 1, 6, b.wrapping_sub(a), 1, 1, a];
         let lookups = [2, 6, 6 + first.len() as u16 * 2];
-        let gsub = big_endian(&[&head[..], &lookups, &first, &second].concat());
+        let gsub = big_endian(&[&HEAD[..], &lookups, &first, &second].concat());
         let changed = with_tables(&font, &[(*b"GSUB", &gsub)]);
         let compiled = load_program(&FontRef::new(&changed).unwrap()).unwrap();
         let reference = oracle::Font::new(&changed, 0).unwrap();
@@ -1022,6 +1045,7 @@ fn other_fonts() {
 }
 
 /// The places in a text where it may be cut, all of which have to give the same glyphs when it is.
+/// Where a cut is unsafe but no more than a pair reaches over it, only the cluster before moves.
 fn cuts_that_hold(program: &program::Program, r: &Request) -> usize {
     let shape = |item: std::ops::Range<usize>| {
         let r = Request { item, ..r.clone() };
@@ -1038,15 +1062,25 @@ fn cuts_that_hold(program: &program::Program, r: &Request) -> usize {
     let mut held = 0;
     for i in 1..whole.len() {
         let at = whole[i].cluster.max(whole[i - 1].cluster);
-        if whole[i].cluster == whole[i - 1].cluster
-            || whole.iter().any(|g| g.cluster == at && g.flags & 1 != 0)
-        {
+        let says = |flag: u32| {
+            let mut here = whole.iter().filter(|g| g.cluster == at);
+            here.any(|g| g.flags & flag != 0)
+        };
+        let is_paired = says(1) && r.flags & 0x140 == 0x140 && !says(BEYOND);
+        if whole[i].cluster == whole[i - 1].cluster || says(1) && !is_paired {
             continue;
         }
+        let mut whole = whole.clone();
         let mut parts = shape(r.item.start..at as usize);
         parts.extend(shape(at as usize..r.item.end));
         if whole[0].cluster >= at {
             parts.sort_by_key(|g| g.cluster < at);
+        }
+        let before = whole.iter().map(|g| g.cluster).filter(|c| *c < at).max();
+        for glyph in whole.iter_mut().chain(&mut parts) {
+            if is_paired && Some(glyph.cluster) == before {
+                (glyph.advance, glyph.offset) = Default::default();
+            }
         }
         assert_eq!(bare(&whole), bare(&parts), "{r:?} cut at {at}");
         held += 1;
@@ -1294,6 +1328,28 @@ fn letters_against_their_direction_are_cut_as_others() {
         }
     }
     assert!(held > 0);
+}
+
+/// Pairs of a lookup leave the glyph after a cut as it was. Those of a `kern` table move it too.
+#[test]
+fn cuts_between_pairs_move_only_what_is_before() {
+    for path in [
+        "benches/fixtures/fonts/fredoka-issue-216/Fredoka-Regular.ttf",
+        "vendor/harfrust-parity/fonts/cherry-cream-soda/CherryCreamSoda-Regular.ttf",
+        "vendor/harfrust-parity/fonts/syncopate/Syncopate-Regular-kernonly-SYNTH.ttf",
+    ] {
+        let font = fs::read(repository(path)).unwrap();
+        let program = load_program(&FontRef::new(&font).unwrap()).unwrap();
+        let text = Request::new("To Way AV A Ty. P, Yo", 0, b"Latn");
+        let held = [0x43, 0x143].map(|flags| {
+            let r = Request {
+                flags,
+                ..text.clone()
+            };
+            cuts_that_hold(&program, &r)
+        });
+        assert_eq!(held[0] < held[1], path.contains("fredoka"), "{held:?}");
+    }
 }
 
 /// Clusters descend in text shaped from its end, so a ligature meets the text before at its last

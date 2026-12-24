@@ -2,7 +2,7 @@
 
 use super::out::{push_d, Map, Out};
 use super::variations::Deltas;
-use super::{classes, coverage, refuse, OrRefuse, Result};
+use super::{classes, coverage, OrRefuse, Refused, Result};
 use crate::format::*;
 use crate::vm::set_digest::hb_set_digest_t;
 use read_fonts::tables::gpos::{
@@ -130,11 +130,16 @@ impl<'a> LookupSource<'a> {
             deltas,
             nested: BTreeSet::new(),
         };
+        let mut nested = BTreeSet::new();
         let mut lists: BTreeMap<u16, Vec<u32>> = BTreeMap::new();
         for offset in &offsets {
-            let Some(subtable) = self.subtable(&mut compiler, *offset, kind, false)? else {
-                continue;
+            compiler.nested.clear();
+            let subtable = match self.subtable(&mut compiler, *offset, kind, false) {
+                Ok(subtable) => subtable,
+                Err(Refused::Unreadable(_)) => continue,
+                Err(limit) => return Err(limit),
             };
+            nested.append(&mut compiler.nested);
             let at = compiler.out.blob(subtable.words);
             for g in subtable.glyphs {
                 lists.entry(g).or_default().push(at);
@@ -165,7 +170,6 @@ impl<'a> LookupSource<'a> {
         }
         listed.extend(words);
         let words = listed;
-        let nested = compiler.nested;
         let reverse = self.is_subst && self.is_reverse(kind, offsets.first());
         let mut record = Vec::with_capacity(LOOKUP_WORDS);
         push_d(&mut record, props);
@@ -192,35 +196,17 @@ impl<'a> LookupSource<'a> {
         offset: usize,
         kind: u16,
         extended: bool,
-    ) -> Result<Option<Subtable>> {
-        let Some(data) = self.table.split_off(offset) else {
-            return Ok(None);
-        };
-        // A subtable HarfRust cannot read, or whose first coverage it cannot read, is skipped.
-        macro_rules! read {
-            ($t:ty) => {
-                match <$t>::read(data) {
-                    Ok(t) => t,
-                    Err(_) => return Ok(None),
-                }
-            };
-        }
-        macro_rules! cover {
-            ($t:expr) => {
-                match $t {
-                    Ok(t) => coverage(&t),
-                    Err(_) => return Ok(None),
-                }
-            };
-        }
+    ) -> Result<Subtable> {
+        let data = self.table.split_off(offset);
+        let data = data.ok_or(ReadError::OutOfBounds)?;
         let table = match (self.is_subst, kind) {
-            (true, 1) => match read!(SingleSubst) {
+            (true, 1) => match SingleSubst::read(data)? {
                 SingleSubst::Format1(t) => Subtable {
-                    glyphs: cover!(t.coverage()).into_keys().collect(),
+                    glyphs: coverage(&t.coverage()?).into_keys().collect(),
                     words: vec![OP_SINGLE_DELTA, t.delta_glyph_id() as u16],
                 },
                 SingleSubst::Format2(t) => {
-                    let covered = cover!(t.coverage());
+                    let covered = coverage(&t.coverage()?);
                     let map: Map = covered
                         .iter()
                         .filter_map(|(g, i)| {
@@ -244,8 +230,8 @@ impl<'a> LookupSource<'a> {
                 }
             },
             (true, 2) => {
-                let t = read!(MultipleSubstFormat1);
-                let covered = cover!(t.coverage());
+                let t = MultipleSubstFormat1::read(data)?;
+                let covered = coverage(&t.coverage()?);
                 c.sets(vec![OP_MULTIPLE], covered, |i| {
                     let sequence = t.sequences().get(i as usize).ok()?;
                     let glyphs = sequence.substitute_glyph_ids();
@@ -253,8 +239,8 @@ impl<'a> LookupSource<'a> {
                 })?
             }
             (true, 3) => {
-                let t = read!(AlternateSubstFormat1);
-                let covered = cover!(t.coverage());
+                let t = AlternateSubstFormat1::read(data)?;
+                let covered = coverage(&t.coverage()?);
                 c.sets(vec![OP_ALTERNATE], covered, |i| {
                     let set = t.alternate_sets().get(i as usize).ok()?;
                     let glyphs = set.alternate_glyph_ids();
@@ -262,27 +248,21 @@ impl<'a> LookupSource<'a> {
                 })?
             }
             (true, 4) => {
-                let t = read!(LigatureSubstFormat1);
-                let covered = cover!(t.coverage());
+                let t = LigatureSubstFormat1::read(data)?;
+                let covered = coverage(&t.coverage()?);
                 c.ligatures(&t, covered)?
             }
             (true, 5) | (false, 7) => {
-                let t = read!(SequenceContext);
-                match c.context(&t)? {
-                    Some(t) => t,
-                    None => return Ok(None),
-                }
+                let t = SequenceContext::read(data)?;
+                c.context(&t)?
             }
             (true, 6) | (false, 8) => {
-                let t = read!(ChainedSequenceContext);
-                match c.chain(&t)? {
-                    Some(t) => t,
-                    None => return Ok(None),
-                }
+                let t = ChainedSequenceContext::read(data)?;
+                c.chain(&t)?
             }
             (true, 8) => {
-                let t = read!(ReverseChainSingleSubstFormat1);
-                let covered = cover!(t.coverage());
+                let t = ReverseChainSingleSubstFormat1::read(data)?;
+                let covered = coverage(&t.coverage()?);
                 let map: Map = covered
                     .iter()
                     .filter_map(|(g, i)| {
@@ -303,33 +283,33 @@ impl<'a> LookupSource<'a> {
                 }
             }
             (false, 1) => {
-                let t = read!(SinglePos);
-                let covered = cover!(match &t {
+                let t = SinglePos::read(data)?;
+                let covered = coverage(&match &t {
                     SinglePos::Format1(t) => t.coverage(),
                     SinglePos::Format2(t) => t.coverage(),
-                });
+                }?);
                 c.single_position(&t, covered)?
             }
-            (false, 2) => match read!(PairPos) {
+            (false, 2) => match PairPos::read(data)? {
                 PairPos::Format1(t) => {
-                    let covered = cover!(t.coverage());
+                    let covered = coverage(&t.coverage()?);
                     c.glyph_pairs(&t, covered)?
                 }
                 PairPos::Format2(t) => {
-                    let covered = cover!(t.coverage());
+                    let covered = coverage(&t.coverage()?);
                     c.class_pairs(&t, covered)?
                 }
             },
             (false, 3) => {
-                let t = read!(CursivePosFormat1);
-                let covered = cover!(t.coverage());
+                let t = CursivePosFormat1::read(data)?;
+                let covered = coverage(&t.coverage()?);
                 c.cursive(&t, covered)?
             }
             (false, 4) => {
-                let t = read!(MarkBasePosFormat1);
-                let marks = cover!(t.mark_coverage());
+                let t = MarkBasePosFormat1::read(data)?;
+                let marks = coverage(&t.mark_coverage()?);
                 let classes = t.mark_class_count();
-                let bases = coverage(&t.base_coverage().or_refuse("a base coverage")?);
+                let bases = coverage(&t.base_coverage()?);
                 let array = t.base_array().ok();
                 c.marks(
                     OP_MARK_BASE,
@@ -348,10 +328,10 @@ impl<'a> LookupSource<'a> {
                 )?
             }
             (false, 5) => {
-                let t = read!(MarkLigPosFormat1);
-                let marks = cover!(t.mark_coverage());
+                let t = MarkLigPosFormat1::read(data)?;
+                let marks = coverage(&t.mark_coverage()?);
                 let classes = t.mark_class_count();
-                let bases = coverage(&t.ligature_coverage().or_refuse("a ligature coverage")?);
+                let bases = coverage(&t.ligature_coverage()?);
                 let array = t.ligature_array().ok();
                 c.mark_ligatures(marks, t.mark_array().ok(), classes, bases, |c, i| {
                     let Some(array) = &array else { return Ok(None) };
@@ -360,7 +340,7 @@ impl<'a> LookupSource<'a> {
                     };
                     let mut words = vec![ligature.component_records().len() as u16];
                     for component in ligature.component_records().iter() {
-                        let component = component.or_refuse("a ligature component")?;
+                        let component = component?;
                         let anchors = component.ligature_anchors(ligature.offset_data());
                         words.extend(c.anchor_row(anchors.iter())?);
                     }
@@ -368,10 +348,10 @@ impl<'a> LookupSource<'a> {
                 })?
             }
             (false, 6) => {
-                let t = read!(MarkMarkPosFormat1);
-                let marks = cover!(t.mark1_coverage());
+                let t = MarkMarkPosFormat1::read(data)?;
+                let marks = coverage(&t.mark1_coverage()?);
                 let classes = t.mark_class_count();
-                let bases = coverage(&t.mark2_coverage().or_refuse("a mark coverage")?);
+                let bases = coverage(&t.mark2_coverage()?);
                 let array = t.mark2_array().ok();
                 c.marks(
                     OP_MARK_MARK,
@@ -390,14 +370,14 @@ impl<'a> LookupSource<'a> {
                 )?
             }
             (true, 7) | (false, 9) if !extended => {
-                let t = read!(ExtensionSubstFormat1<()>);
+                let t = ExtensionSubstFormat1::<()>::read(data)?;
                 let kind = t.extension_lookup_type();
                 let offset = offset + t.extension_offset().to_u32() as usize;
                 return self.subtable(c, offset, kind, true);
             }
-            _ => return Ok(None),
+            _ => return Err(ReadError::InvalidFormat(kind.into()).into()),
         };
-        Ok(Some(table))
+        Ok(table)
     }
 }
 
@@ -434,7 +414,7 @@ macro_rules! rules {
     ($set:expr) => {{
         let mut rules = Vec::new();
         for rule in $set.iter() {
-            let r = rule.or_refuse("an unreadable context rule")?;
+            let r = rule?;
             rules.push(Rule {
                 input: values!(r.input_sequence()),
                 records: records(r.seq_lookup_records()),
@@ -448,7 +428,7 @@ macro_rules! chain_rules {
     ($set:expr) => {{
         let mut rules = Vec::new();
         for rule in $set.iter() {
-            let r = rule.or_refuse("an unreadable context rule")?;
+            let r = rule?;
             rules.push(Rule {
                 back: values!(r.backtrack_sequence()),
                 input: values!(r.input_sequence()),
@@ -627,7 +607,7 @@ impl Compiler<'_, '_> {
         let map = match table {
             Ok(table) => classes(&table),
             Err(ReadError::NullOffset) if nullable => Map::new(),
-            Err(_) => return refuse("an unreadable context class definition"),
+            Err(e) => return Err(e.into()),
         };
         let at = self.out.map(&map)?;
         Ok((map, at))
@@ -670,12 +650,10 @@ impl Compiler<'_, '_> {
         })
     }
 
-    fn context(&mut self, t: &SequenceContext) -> Result<Option<Subtable>> {
-        Ok(Some(match t {
+    fn context(&mut self, t: &SequenceContext) -> Result<Subtable> {
+        Ok(match t {
             SequenceContext::Format1(t) => {
-                let Ok(covered) = t.coverage() else {
-                    return Ok(None);
-                };
+                let covered = t.coverage()?;
                 let sets = t.seq_rule_sets();
                 let covered = coverage(&covered);
                 self.rule_sets(OP_CONTEXT, MODE_GLYPH, [0; 3], covered, |_, i| {
@@ -686,9 +664,7 @@ impl Compiler<'_, '_> {
                 })?
             }
             SequenceContext::Format2(t) => {
-                let Ok(covered) = t.coverage() else {
-                    return Ok(None);
-                };
+                let covered = t.coverage()?;
                 let (classes, at) = self.class_map(t.class_def(), false)?;
                 let sets = t.class_seq_rule_sets();
                 let glyphs = by_class(&coverage(&covered), &classes);
@@ -700,9 +676,7 @@ impl Compiler<'_, '_> {
                 })?
             }
             SequenceContext::Format3(t) => {
-                let Ok(covered) = t.coverages().get(0) else {
-                    return Ok(None);
-                };
+                let covered = t.coverages().get(0)?;
                 self.coverage_rule(
                     OP_CONTEXT,
                     coverage(&covered),
@@ -710,15 +684,13 @@ impl Compiler<'_, '_> {
                     records(t.seq_lookup_records()),
                 )?
             }
-        }))
+        })
     }
 
-    fn chain(&mut self, t: &ChainedSequenceContext) -> Result<Option<Subtable>> {
-        Ok(Some(match t {
+    fn chain(&mut self, t: &ChainedSequenceContext) -> Result<Subtable> {
+        Ok(match t {
             ChainedSequenceContext::Format1(t) => {
-                let Ok(covered) = t.coverage() else {
-                    return Ok(None);
-                };
+                let covered = t.coverage()?;
                 let sets = t.chained_seq_rule_sets();
                 let covered = coverage(&covered);
                 self.rule_sets(OP_CHAIN, MODE_GLYPH, [0; 3], covered, |_, i| {
@@ -729,9 +701,7 @@ impl Compiler<'_, '_> {
                 })?
             }
             ChainedSequenceContext::Format2(t) => {
-                let Ok(covered) = t.coverage() else {
-                    return Ok(None);
-                };
+                let covered = t.coverage()?;
                 let (classes, input) = self.class_map(t.input_class_def(), false)?;
                 let (_, back) = self.class_map(t.backtrack_class_def(), true)?;
                 let (_, ahead) = self.class_map(t.lookahead_class_def(), true)?;
@@ -746,9 +716,7 @@ impl Compiler<'_, '_> {
                 })?
             }
             ChainedSequenceContext::Format3(t) => {
-                let Ok(covered) = t.input_coverages().get(0) else {
-                    return Ok(None);
-                };
+                let covered = t.input_coverages().get(0)?;
                 self.coverage_rule(
                     OP_CHAIN,
                     coverage(&covered),
@@ -760,7 +728,7 @@ impl Compiler<'_, '_> {
                     records(t.seq_lookup_records()),
                 )?
             }
-        }))
+        })
     }
 
     /// Reads value records and keeps the columns that are ever nonzero.
@@ -778,7 +746,7 @@ impl Compiler<'_, '_> {
                 if format >> bit & 1 == 0 {
                     continue;
                 }
-                let word: u16 = data.read_at(at).or_refuse("a truncated value record")?;
+                let word: u16 = data.read_at(at)?;
                 at += 2;
                 *column = if bit < 4 {
                     word
@@ -867,13 +835,11 @@ impl Compiler<'_, '_> {
                 continue;
             };
             let data = t.offset_data().split_off(offset.get().to_u32() as usize);
-            let data = data.or_refuse("a pair set outside its table")?;
-            let count: u16 = data.read_at(0).or_refuse("an unreadable pair set")?;
+            let data = data.ok_or(ReadError::OutOfBounds)?;
+            let count: u16 = data.read_at(0)?;
             let mut glyphs = Vec::new();
             for i in 0..count as usize {
-                let glyph: u16 = data
-                    .read_at(2 + i * size)
-                    .or_refuse("a truncated pair set")?;
+                let glyph: u16 = data.read_at(2 + i * size)?;
                 glyphs.push(glyph);
             }
             let first_record = firsts.len();

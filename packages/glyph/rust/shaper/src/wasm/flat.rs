@@ -2,7 +2,10 @@
 
 use super::*;
 use crate::engine::{
-    flat::{Dirty, FlatConfig, FlatError, FlatParagraph, FlatPublisher, StandIn},
+    flat::{
+        Dirty, FlatChange, FlatParagraph, FlatPublisher, FlatRoot, FlatSettings, FlatStyle,
+        FlatText,
+    },
     frame::{CommittedUpdate, RootRevision},
     render_plan_wire::publication_layout,
 };
@@ -11,7 +14,11 @@ use crate::engine::{
 #[derive(Default)]
 pub(super) struct FlatHost {
     paragraph: Option<FlatParagraph>,
-    pub(super) stand_in: StandIn,
+    /// Whether new roots are the flat engine's.
+    pub(super) is_on: bool,
+    pub(super) roots: crate::engine::id_map::IdMap<FlatRoot>,
+    /// Publications sent for updates.
+    sent: u32,
     publisher: FlatPublisher,
     /// Publications sent.
     revision: u32,
@@ -22,12 +29,88 @@ pub(super) struct FlatHost {
     report: [u32; 12],
 }
 
-pub(super) fn status(result: Result<(), FlatError>) -> u32 {
-    match result {
-        Ok(()) => STATUS_OK,
-        Err(FlatError::Unsupported(_)) => engine_status(EngineError::Unsupported("cluster order")),
-        Err(FlatError::Engine(error)) => engine_status(error),
+fn status(result: Result<(), EngineError>) -> u32 {
+    result.map_or_else(|error| engine_status(error), |()| STATUS_OK)
+}
+
+/// Writes what a root's update made where its host reads it, or why there is nothing.
+pub(super) fn send(
+    state: &mut WasmState,
+    root_id: u32,
+    revision: RootRevision,
+    made: Result<(), EngineError>,
+    most_bytes: u32,
+    grow_output: bool,
+) -> u32 {
+    let host = &mut state.flat;
+    let (Some(root), Some(transport)) =
+        (host.roots.get_mut(&root_id), state.frames.get_mut(&root_id))
+    else {
+        return 0;
+    };
+    let mut bytes = 0;
+    let staged = match made {
+        Err(error) => Err((engine_status(error), error.fault())),
+        Ok(()) => (|| {
+            let plan = root.plan();
+            let layout = publication_layout(plan, &[])?;
+            bytes = layout.byte_length;
+            if bytes > most_bytes {
+                return Err(STATUS_RESULT_TOO_LARGE);
+            }
+            if grow_output {
+                transport.reserve_publish_capacity(bytes)?;
+            } else {
+                transport.ensure_publish_capacity(bytes)?;
+            }
+            transport.stage_publication(plan, &[], layout)
+        })()
+        .map_err(|status| (status, FrameFault::default())),
+    };
+    match staged {
+        Ok(staged) => {
+            host.sent += 1;
+            let pointer = transport.publish_success(root.commit(root_id), staged);
+            u32::try_from(pointer).unwrap_or(0)
+        }
+        Err((status, fault)) => {
+            publish_attributed_failure(state, root_id, revision, status, fault, 0, bytes, 0)
+        }
     }
+}
+
+/// Answers a preparation, which publishes nothing.
+pub(super) fn answer(
+    state: &mut WasmState,
+    root_id: u32,
+    revision: RootRevision,
+    made: Result<(), EngineError>,
+) -> u32 {
+    let (Some(root), Some(transport)) = (
+        state.flat.roots.get(&root_id),
+        state.frames.get_mut(&root_id),
+    ) else {
+        return 0;
+    };
+    let Err(error) = made else {
+        let pointer = transport.stage_query(root_id, revision, &[]);
+        return pointer.map_or(0, |pointer| u32::try_from(pointer).unwrap_or(0));
+    };
+    let (mut fault, mut flags) = (error.fault(), 0);
+    if let Some(paragraph_id) = root.refused() {
+        fault.paragraph_id = paragraph_id;
+        flags = crate::engine::frame::RESULT_FLAG_PARAGRAPH_REFUSED;
+    }
+    publish_attributed_failure(
+        state,
+        root_id,
+        revision,
+        engine_status(error),
+        fault,
+        0,
+        0,
+        flags,
+    )
 }
 
 /// Runs `operation` on the paragraph with the two lanes of an owned allocation read as UTF-16.
@@ -37,7 +120,7 @@ fn update(
         &mut FlatParagraph,
         &mut crate::engine::flat::FlatContext<'_>,
         &[u16],
-    ) -> Result<(), FlatError>,
+    ) -> Result<(), EngineError>,
 ) -> u32 {
     with_state(|state| {
         let Some(bytes) = state
@@ -86,7 +169,7 @@ pub extern "C" fn pmndrs_glyph_flat_create(
         else {
             return STATUS_INVALID_HANDLE;
         };
-        let config = FlatConfig {
+        let style = FlatStyle {
             font_stack,
             font_size,
             line_height,
@@ -94,12 +177,19 @@ pub extern "C" fn pmndrs_glyph_flat_create(
             word_spacing: 0.0,
             raster_pixel_ratio: 1.0,
             foreground_rgba: 0xffff_ffff,
-            width,
-            wrap: wrap as u8,
             direction: crate::bidi::DIRECTION_AUTO,
         };
-        match FlatParagraph::new(&mut context, config) {
-            Ok(paragraph) => {
+        let change = FlatChange {
+            text: None,
+            styles: Some(style.over(0)),
+            settings: Some(FlatSettings {
+                width,
+                wrap: wrap as u8,
+            }),
+        };
+        let mut paragraph = FlatParagraph::default();
+        match paragraph.apply(&mut context, change) {
+            Ok(()) => {
                 state.flat = FlatHost {
                     paragraph: Some(paragraph),
                     codec,
@@ -115,8 +205,17 @@ pub extern "C" fn pmndrs_glyph_flat_create(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pmndrs_glyph_flat_set_text(pointer: u32, units: u32) -> u32 {
-    update((pointer, units), |paragraph, context, text| {
-        paragraph.set_text(context, text)
+    update((pointer, units), |paragraph, context, inserted| {
+        let text = FlatText {
+            start: 0,
+            removed: paragraph.text().len(),
+            inserted,
+        };
+        let change = FlatChange {
+            text: Some(text),
+            ..FlatChange::default()
+        };
+        paragraph.apply(context, change)
     })
 }
 
@@ -127,15 +226,32 @@ pub extern "C" fn pmndrs_glyph_flat_replace(
     pointer: u32,
     units: u32,
 ) -> u32 {
-    update((pointer, units), |paragraph, context, text| {
-        paragraph.replace(context, start as usize, removed as usize, text)
+    update((pointer, units), |paragraph, context, inserted| {
+        let text = FlatText {
+            start: start as usize,
+            removed: removed as usize,
+            inserted,
+        };
+        let change = FlatChange {
+            text: Some(text),
+            ..FlatChange::default()
+        };
+        paragraph.apply(context, change)
     })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pmndrs_glyph_flat_resize(width: f32) -> u32 {
     update((0, 0), |paragraph, context, _| {
-        paragraph.resize(context, width)
+        let settings = FlatSettings {
+            width,
+            ..paragraph.settings()
+        };
+        let change = FlatChange {
+            settings: Some(settings),
+            ..FlatChange::default()
+        };
+        paragraph.apply(context, change)
     })
 }
 
@@ -161,22 +277,16 @@ pub extern "C" fn pmndrs_glyph_flat_publish_status() -> u32 {
     with_state(|state| state.flat.status)
 }
 
-/// Turns on or off that the flat engine alone answers updates. Refused while there is a root.
+/// Turns on or off that the flat engine answers for the roots created from now on.
 #[unsafe(no_mangle)]
-pub extern "C" fn pmndrs_glyph_flat_stand_in(on: u32) -> u32 {
-    with_state(|state| {
-        if state.engine.root_count() != 0 {
-            return STATUS_ROOT_CONFLICT;
-        }
-        state.engine.inputs_only = on != 0;
-        STATUS_OK
-    })
+pub extern "C" fn pmndrs_glyph_flat_stand_in(on: u32) {
+    with_state(|state| state.flat.is_on = on != 0);
 }
 
 /// How many publications the flat engine made for updates.
 #[unsafe(no_mangle)]
 pub extern "C" fn pmndrs_glyph_flat_stand_in_count() -> u32 {
-    with_state(|state| state.flat.stand_in.sent)
+    with_state(|state| state.flat.sent)
 }
 
 fn publish(state: &mut WasmState, root_id: u32, checkpoint: bool) -> Result<u32, u32> {
@@ -187,7 +297,9 @@ fn publish(state: &mut WasmState, root_id: u32, checkpoint: bool) -> Result<u32,
         .engine
         .flat_context(&mut state.registry, host.codec, host.capability_set)
         .ok_or(STATUS_INVALID_HANDLE)?;
-    let result = host.publisher.publish(&context, paragraph, checkpoint);
+    let result = host
+        .publisher
+        .publish(&context, paragraph, checkpoint, false);
     match status(result) {
         STATUS_OK => {}
         failed => return Err(failed),

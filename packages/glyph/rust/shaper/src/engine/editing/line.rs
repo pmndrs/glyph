@@ -9,16 +9,11 @@ use crate::cold_growth::ColdGrowth as _;
 
 use alloc::{rc::Rc, vec::Vec};
 
-use crate::unicode;
+use crate::unicode::{self, resync::is_hard_break_unit};
 
 use super::{
     Editing, EditingError, FragmentFacts, GlyphInfo, GlyphRole, LayoutSource, MAX_LIGATURE_CARETS,
 };
-
-/// Whether a UTF-16 unit starts a hard line break, as the cluster build decides it.
-pub const fn is_hard_break_unit(unit: u16) -> bool {
-    (unit.wrapping_sub(0x0a) < 4) | (unit == 0x85) | (unit.wrapping_sub(0x2028) < 2)
-}
 
 /// One drawn grapheme.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -662,19 +657,4 @@ fn ligature_script(code_point: u32) -> bool {
         || SAMPLES
             .iter()
             .any(|sample| unicode::script(*sample) == script)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hard_break_units_match_the_cluster_build() {
-        for unit in [0x0a, 0x0b, 0x0c, 0x0d, 0x85, 0x2028, 0x2029] {
-            assert!(is_hard_break_unit(unit));
-        }
-        for unit in [0x09, 0x20, 0x0e, 0x84, 0x2027, 0x202a] {
-            assert!(!is_hard_break_unit(unit));
-        }
-    }
 }

@@ -21,9 +21,10 @@ These clusters are a second source of glyphs. They have the same lanes as the pa
 in the direction of their run. What another paragraph line holds has no say in it.
 
 An edge reaches as far as the change does: until a boundary that is safe in the paragraph is also safe in the new shaping,
-whatever text follows. The clusters past that boundary are shaped with it, so that the flag is known, but not drawn. If none is
-found within `ISLAND_CAP` clusters, the edge goes on to the end of its run or line. When the two edges of a line meet, or touch
-in one run, the whole line is shaped again. The fit uses the width that is drawn.
+whatever text follows. The clusters past that boundary are shaped with it, so that the flag is known, but not drawn. An edge
+looks at `ISLAND_CAP` clusters at most and never at its line, so what was laid out before has no say in it. When an edge does not
+settle there, or the two edges of a line meet or touch in one run, the whole line is shaped again. The fit uses the width that is
+drawn. Only while the end of a line is not known yet does it use the edge of its start alone.
 
 ## Why
 
@@ -41,7 +42,12 @@ Amiri and Noto Sans Devanagari.
   end of a line no longer keeps the paragraph's glyphs. `"(12) apples"` in Inter now ends its first line with the raised `)`, as
   HarfBuzz draws `(12) `. Chrome draws the low one.
 - The retained engine keeps D-372 until it is deleted.
-- An edge stops at the end of its run. A break between two styles inside a joined Arabic word counts as safe, as before.
+- Joined text without spaces is dear under `character`, where every candidate break is shaped: a repeated Arabic word in Amiri at
+  300 px shapes each letter about 7 times, and one without any safe place at 60 px 20 times. Both grow with the text and not
+  faster, from 1,000 to 10,000 letters. Ordinary Urdu in Noto Nastaliq shapes each letter once under `word`, and costs less there
+  than in the retained engine.
+- The edges kept are bounded by the length of the text. Without a safe place one layout can pass the bound, and then the next
+  resize shapes its edges anew.
 
 ## The space that ends a Latin line of a right-to-left paragraph
 

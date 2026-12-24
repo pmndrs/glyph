@@ -355,10 +355,11 @@ pub(super) fn act(
         let is_over = glyph.is_none();
         let mut stays = false;
         let is_open = gate.as_mut().is_none_or(|gate| gate.is_open(glyph));
-        let read = glyph.filter(|_| is_open);
-        let edge = transducer
-            .automaton
-            .edge(state, read.map_or(0, |glyph| transducer.class(glyph)));
+        let class = match glyph {
+            Some(glyph) if is_open => transducer.class(glyph),
+            _ => 0,
+        };
+        let edge = transducer.automaton.edge(state, class);
         // Where it is shut, the text before could end, and something be done there.
         if edge.flags & CUTS != 0 && run.write > 0 && !is_over {
             run.unsafe_to_break(run.write - 1, run.read + 1);

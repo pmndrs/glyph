@@ -212,6 +212,9 @@ pub(crate) struct ComposedLine {
     pub end_correction: Correction,
 }
 
+/// `left`, `EndCharge::Left` and `seed_trailing` go with the retained engine: the flat one answers
+/// `whole_line` wherever an edge is.
+///
 /// A corrected end's charge: `L(end)` over the seed, or the whole-line total replacing both (rule 6).
 #[derive(Clone, Copy)]
 enum EndCharge {
@@ -285,6 +288,8 @@ struct LineFit<'a, C> {
     word_wrap: bool,
     /// Rule 2 is spent once a corrected candidate has been admitted on this line.
     rescued: bool,
+    /// The end whose charge was asked for last, and that charge.
+    priced: (usize, Option<EndCharge>),
     /// The widest width a test admitted and the narrowest one refused: see [`FitWitness`].
     admitted: Cell<i64>,
     refused: Cell<i64>,
@@ -371,6 +376,13 @@ impl<C: BreakCorrections> LineFit<'_, C> {
     /// when the clusters shaped again for them meet, else `L(end)`; none when the font refuses the
     /// break.
     fn end_charge(&mut self, end: usize) -> Result<Option<EndCharge>, EngineError> {
+        if self.priced.0 != end {
+            self.priced = (end, self.price(end)?);
+        }
+        Ok(self.priced.1)
+    }
+
+    fn price(&mut self, end: usize) -> Result<Option<EndCharge>, EngineError> {
         let mut charge = EndCharge::NONE;
         let corrected = self.corrected(end);
         if corrected {
@@ -402,8 +414,8 @@ impl<C: BreakCorrections> LineFit<'_, C> {
         // The seed can be off when all of the line is shaped again, and nothing tests a line that
         // ends with its paragraph later.
         let starts_corrected = self.corrected(self.line_start);
-        let is_last = end == self.clusters.starts.len() || self.visible_end(end) < end;
-        if fits && !(is_last && starts_corrected) {
+        let is_last = || end == self.clusters.starts.len() || self.visible_end(end) < end;
+        if fits && !(starts_corrected && is_last()) {
             return Ok(false);
         }
         // Once rescued, the line ends at the rescued candidate whichever later one overflows.
@@ -803,6 +815,7 @@ pub(crate) fn layout_next_line_witnessed(
         word_space_shrink,
         word_wrap: wrap == WRAP_WORD,
         rescued: false,
+        priced: (0, None),
         admitted: Cell::new(0),
         refused: Cell::new(i64::MAX),
     };

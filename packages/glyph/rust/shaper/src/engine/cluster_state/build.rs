@@ -13,13 +13,7 @@ use super::{
     CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, CLUSTER_SPACE, ClusterArena, EngineError, FrameFault,
     GLYPH_UNSAFE_TO_BREAK, NO_SOURCE_RUN, ShapeArena, ShapingRun, StyleSegment, reserve,
 };
-use crate::engine::shaping_state::ShapedRun;
-
-/// U+000A..U+000D, U+0085, U+2028 and U+2029 end a line where they stand.
-#[inline]
-pub(super) const fn is_hard_break_unit(unit: u16) -> bool {
-    (unit.wrapping_sub(0x0a) < 4) | (unit == 0x85) | (unit.wrapping_sub(0x2028) < 2)
-}
+use crate::{engine::shaping_state::ShapedRun, unicode::resync};
 
 /// What one shaped run contributes to every cluster it owns.
 #[derive(Clone, Copy)]
@@ -168,7 +162,7 @@ impl ClusterArena {
                 .iter()
                 .map(|start| text[*start as usize]);
             for unit in first_units {
-                let hard_break = is_hard_break_unit(unit);
+                let hard_break = resync::is_hard_break_unit(unit);
                 let space = unit == 0x20;
                 self.flags.push(
                     (u8::from(hard_break) * CLUSTER_HARD_BREAK) | (u8::from(space) * CLUSTER_SPACE),

@@ -226,6 +226,10 @@ Fallow also finds nearly identical seeded mutation engines in `tests/support/art
 the first 64 KiB. A shared deterministic mutation primitive with an explicit maximum span can remove the copied PRNG and
 mutation modes while keeping separate font and raster wrappers/seeds.
 
+Done for 0.3.0: `mutateArtifact` takes the part of the file whose bytes it changes. The font validator's test names each part
+and the faults its changes must meet: headers, JSON, shaping program, extents. A change of a number in the program or the
+extents can leave a valid file, since a font file carries no checksum of its content.
+
 ### F8 — Clean finding: duplicated ABI writers are an independent oracle
 
 Fallow matches policy buffer/operation serialization in `src/core/render-policy.ts` and
@@ -233,6 +237,11 @@ Fallow matches policy buffer/operation serialization in `src/core/render-policy.
 must remain independent of the production compiler; sharing production serialization would let the same offset bug
 generate both the value and its expected result. The authenticated hand-numbered policy fixture and equivalence tests are
 the correct additional authority.
+
+**Changed for 0.3.0.** The engine no longer checks a codec: `compileCodec` is the one check, so bytes that did not pass it
+are no input the engine has to take. The support encoder for codecs is gone and `codecBytes` calls `compileCodec`. What
+is left against a shared offset bug: the engine reads the bytes with its own Rust layout and the tests check what it
+draws. The encoders for updates and font bindings stay independent, since the engine still checks those.
 
 ## Keep, consolidate, and remove decisions
 

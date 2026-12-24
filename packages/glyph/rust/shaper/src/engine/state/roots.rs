@@ -42,7 +42,6 @@ impl TextEngine {
         high_water: RootHighWater,
     ) -> Result<PlannerState, EngineError> {
         let mut planner = PlannerState {
-            inputs_only: self.inputs_only,
             next_glyph_id: high_water.next_glyph_id,
             next_content_revision: high_water.next_content_revision,
             acknowledged_publication_generation: high_water.acknowledged_publication_generation,

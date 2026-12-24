@@ -28,8 +28,7 @@ pub(super) struct Lanes<'a> {
 /// islands, if its glyphs are there.
 pub(super) type Part = (Range<usize>, Option<usize>);
 
-/// The boundary of a line's start or end, which of them it is, and the cluster at the other end if
-/// that was given, or 0.
+/// The boundary of a line's start or end, which of them it is, and for a whole line its other end.
 type Key = (u32, u8, u32);
 
 #[derive(Clone, Copy, Debug)]
@@ -60,8 +59,6 @@ pub(super) struct Islands {
     pub advances: Vec<f64>,
     pub glyph_starts: Vec<u32>,
     pub glyph_counts: Vec<u32>,
-    /// How many clusters the lanes held after the first layout they are of.
-    first: usize,
 }
 
 pub(super) struct Pricing<'a, 'b, 'c> {
@@ -187,14 +184,10 @@ impl Islands {
         self.islands.truncate(keep);
     }
 
-    /// Forgets every island once the lanes hold twice what one layout needed: the rest is of
-    /// widths and texts that are gone. The caller then places every line again.
-    pub fn compact(&mut self) -> bool {
-        let held = self.advances.len();
-        if self.first == 0 {
-            self.first = held;
-        }
-        let is_full = held >= 2048.max(self.first * 2);
+    /// Forgets every island once the lanes hold more than the edges of a text of `count` clusters
+    /// need at any width. The caller then places every line again.
+    pub fn compact(&mut self, count: usize) -> bool {
+        let is_full = self.advances.len() > 2048.max(count * 8);
         if is_full {
             self.clear();
         }
@@ -339,27 +332,30 @@ impl Islands {
         })
     }
 
-    /// The clusters beside `boundary` shaped as a line's start or end, as far as that changes them,
-    /// or up to cluster `far`.
+    fn find(&self, key: Key) -> Result<usize, usize> {
+        self.islands.binary_search_by_key(&key, |island| island.key)
+    }
+
+    /// The clusters beside `boundary` shaped as a line's start or end, as far as that changes them, or
+    /// the first `ISLAND_CAP`. No line has a say in it, so what was laid out before has none either.
     fn edge(
         &mut self,
         context: &mut FlatContext<'_>,
         lanes: Lanes<'_>,
-        (boundary, edge, far): (usize, u8, Option<usize>),
+        (boundary, edge): (usize, u8),
         shaped_units: &mut u32,
     ) -> Result<Option<Island>, EngineError> {
-        if far.is_none() && !lanes.corrected(boundary) {
+        if !lanes.corrected(boundary) {
             return Ok(None);
         }
-        let key = (boundary as u32, edge, far.unwrap_or(0) as u32);
-        let at = match self.islands.binary_search_by_key(&key, |island| island.key) {
+        let key = (boundary as u32, edge, 0);
+        let at = match self.find(key) {
             Ok(at) => return Ok(Some(self.islands[at])),
             Err(at) => at,
         };
         let mut pieces = 1;
         loop {
-            let (far, is_closed) =
-                far.map_or_else(|| lanes.beside(boundary, edge, pieces), |far| (far, true));
+            let (far, is_closed) = lanes.beside(boundary, edge, pieces);
             let clusters = (boundary.min(far), boundary.max(far));
             let island = self.shape(context, lanes, clusters, (key, is_closed), shaped_units)?;
             if island.settled || boundary.abs_diff(far) == ISLAND_CAP {
@@ -371,7 +367,7 @@ impl Islands {
     }
 
     /// What line `start..end` draws shaped again: its start and its end, or all of it when they
-    /// meet. One that did not settle goes on to the end of its run or of the line.
+    /// meet or one did not settle.
     fn edges(
         &mut self,
         context: &mut FlatContext<'_>,
@@ -379,28 +375,25 @@ impl Islands {
         (start, end): (usize, usize),
         shaped_units: &mut u32,
     ) -> Result<[Option<Island>; 2], EngineError> {
+        let lead = self.edge(context, lanes, (start, LEAD), shaped_units)?;
+        let tail = self.edge(context, lanes, (end, TRAIL), shaped_units)?;
         let is_open = |edge: Option<Island>| edge.is_some_and(|edge| !edge.settled);
-        let mut lead = self.edge(context, lanes, (start, LEAD, None), shaped_units)?;
-        let mut tail = self.edge(context, lanes, (end, TRAIL, None), shaped_units)?;
-        let one_run = || lanes.run_around(end - 1).start <= start;
-        if is_open(lead) && !one_run() {
-            let far = Some(lanes.run_around(start).end);
-            lead = self.edge(context, lanes, (start, LEAD, far), shaped_units)?;
-        }
-        if is_open(tail) && !one_run() {
-            let far = Some(lanes.run_around(end - 1).start);
-            tail = self.edge(context, lanes, (end, TRAIL, far), shaped_units)?;
-        }
         let first = lead.map_or(start as u32, |lead| lead.end);
         let last = tail.map_or(end as u32, |tail| tail.start);
-        // Each settled beside a glyph of the paragraph, which the other may have shaped again.
-        let touch = first == last && lead.is_some() && tail.is_some() && one_run();
+        // Edges that touch settled beside a glyph of the paragraph that the other shaped again.
+        let touch = first == last && lead.is_some() && tail.is_some();
+        let touch = touch && lanes.run_around(end - 1).start <= start;
         if !(is_open(lead) || is_open(tail) || first > last || touch) {
             return Ok([lead, tail]);
         }
-        let whole = (start, LEAD | TRAIL, Some(end));
-        let whole = self.edge(context, lanes, whole, shaped_units)?;
-        Ok([whole, None])
+        let key = (start as u32, LEAD | TRAIL, end as u32);
+        let at = match self.find(key) {
+            Ok(at) => return Ok([Some(self.islands[at]), None]),
+            Err(at) => at,
+        };
+        let whole = self.shape(context, lanes, (start, end), (key, true), shaped_units)?;
+        self.islands.insert(at, whole);
+        Ok([Some(whole), None])
     }
 
     /// What line `start..end` draws: its start, its body and its end.
@@ -425,25 +418,17 @@ impl Islands {
     }
 }
 
-impl Pricing<'_, '_, '_> {
-    fn price(&mut self, boundary: usize, edge: u8) -> Result<Correction, EngineError> {
-        let island = self.islands.edge(
-            self.context,
-            self.lanes,
-            (boundary, edge, None),
-            self.shaped_units,
-        )?;
-        Ok(island.map_or(Correction::ZERO, |island| island.change))
-    }
-}
-
 impl BreakCorrections for Pricing<'_, '_, '_> {
-    fn left(&mut self, boundary: usize) -> Result<Correction, EngineError> {
-        self.price(boundary, TRAIL)
+    fn left(&mut self, _: usize) -> Result<Correction, EngineError> {
+        Ok(Correction::ZERO)
     }
 
     fn right(&mut self, boundary: usize) -> Result<Correction, EngineError> {
-        self.price(boundary, LEAD)
+        let start = (boundary, LEAD);
+        let edge = self
+            .islands
+            .edge(self.context, self.lanes, start, self.shaped_units)?;
+        Ok(edge.map_or(Correction::ZERO, |island| island.change))
     }
 
     fn whole_line(&mut self, start: usize, end: usize) -> Result<Option<Correction>, EngineError> {
