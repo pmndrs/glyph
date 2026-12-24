@@ -26,16 +26,22 @@ export function random(seed: number): Random {
 
 const graphemes = new Intl.Segmenter('und', { granularity: 'grapheme' });
 
-// A caret does not stop inside these conjuncts, where Unicode 17 has two graphemes: decided as Apple and Chrome do it.
-const KANNADA = /\p{sc=Knda}\p{M}*\u0ccd[\p{M}\u200d]*$/u;
-const GURMUKHI = /\p{sc=Guru}\p{M}*\u0a4d[\p{M}\u200d]*$/u;
-const KANNADA_LETTER = /^(?=\p{sc=Knda})\p{L}/u;
-const GURMUKHI_LETTER = /^(?=\p{sc=Guru})\p{L}/u;
+// Decided as Apple and Chrome do it: a Kannada or Punjabi conjunct has no caret stop inside, though Unicode 17 has two
+// graphemes there. Its rule GB9c for the other Indic scripts, which joins a letter, a virama and a letter of any of
+// them, holds for these two as well.
+const INDIC_LETTER =
+  '[\u0915-\u0939\u0958-\u095f\u0978-\u097f\u0995-\u09b9\u09dc-\u09df\u09f0\u09f1\u0a15-\u0a39\u0a59-\u0a5e\u0a95-\u0ab9\u0af9\u0b15-\u0b39\u0b5c-\u0b5f\u0b71\u0c15-\u0c39\u0c58-\u0c5a\u0c95-\u0cb9\u0cde\u0d15-\u0d3a]';
+const JOINED = '(?!\u200c)[\\p{Grapheme_Extend}\u200d]';
+const VIRAMA = '[\u094d\u09cd\u0a4d\u0acd\u0b4d\u0c4d\u0ccd\u0d4d]';
+const CONJUNCT_BEFORE = new RegExp(`${INDIC_LETTER}(?:${JOINED})*${VIRAMA}(?:${JOINED})*$`, 'u');
+const CONJUNCT_AFTER = new RegExp(`^${INDIC_LETTER}`, 'u');
 const inConjunct = (before: string, after: string): boolean =>
-  (KANNADA.test(before) && KANNADA_LETTER.test(after)) || (GURMUKHI.test(before) && GURMUKHI_LETTER.test(after));
+  CONJUNCT_BEFORE.test(before) && CONJUNCT_AFTER.test(after);
 
-/** Every caret stop of `text`, 0 and its length included: the grapheme boundaries of the browser's own
- * Unicode data, except those inside a Kannada or Punjabi conjunct. */
+/**
+ * Every caret stop of `text`, 0 and its length included: the grapheme boundaries of the browser's own Unicode data,
+ * except those inside a Kannada or Punjabi conjunct.
+ */
 export function boundaries(text: string): number[] {
   const offsets = Array.from(graphemes.segment(text), (segment) => segment.index).filter(
     (index) => !inConjunct(text.slice(0, index), text.slice(index)),
