@@ -193,7 +193,7 @@ beside 4,000 marks take 0.29 s where they took 0.08 s. Only a made font does thi
 In this order. None of it needs fonts baked again, unless it says so. Fonts are named by file; those with a long name are
 from HarfBuzz's own tests.
 
-Marks against joining and cutting, each asked again on the last build of this list:
+Marks against joining and cutting. Only 2, 3 and 7 were asked again on 9ce4e5f59; the others stand as they were found:
 
 1. A rule deletes the sign at the end of a text, and nothing marks that end any more: U+0D25 U+0D4D before U+0D25 in
    `NotoSansMalayalam-VF-Mlym-sign-gone-ccmp-blwf.ttf`, a made font, level 1. The whole is `[40=0+641|39=2+896]`, each part
