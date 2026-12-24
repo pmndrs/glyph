@@ -32,7 +32,11 @@ fn turn_letters(skipped) {
 # letter, and are read before it.
 fn join_letters() {
     turned = flags & TURNED
-    if turned != 0 { turn_letters(1) }
+    if turned != 0 {
+        # What comes first has nothing to continue, though marks without a letter change places.
+        g[0].props = without(g[0].props, CONTINUES)
+        turn_letters(1)
+    }
     classify(JOINING_TYPES)
     join_outside(0, before)
     join_outside(1, after)

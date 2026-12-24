@@ -1547,6 +1547,7 @@ fn turned_marks_without_a_letter_keep_their_order() {
         "\u{651}\u{64E}\u{650}",
         "\u{65C}\u{655}",
         "\u{653}\u{654}\u{64E}",
+        "\u{200C}\u{651}\u{650}\u{64E}",
     ];
     let mut wrong = Vec::new();
     for marks in marks {
