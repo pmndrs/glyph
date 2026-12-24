@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test, { after } from 'node:test';
-import * as fc from 'fast-check';
 
 import { bitmap, createFontStack, glyph as glyphRuntime, span, txt } from '@pmndrs/glyph';
 import { createGlyphPlacements } from '@pmndrs/glyph/core';
@@ -11,6 +10,7 @@ import { PlanTransport } from '../../dist/internal/handle-state.js';
 import * as THREE from 'three/webgpu';
 
 import { createThreeTestHandle } from '../support/three-handle.mjs';
+import { seededRandom } from '../support/text-mutation-lanes.mjs';
 
 const fontUrls = {
   inter: new URL('../../../../benches/fixtures/rendering/inter-bitmap-16-32.font.glb', import.meta.url),
@@ -158,44 +158,35 @@ test('seeded pending split edits match freshly published Unicode layouts', async
   const scene = new THREE.Scene();
   const node = three.createText({ font, text: 'seed', style: { fontSize: 16 } });
   scene.add(node);
+  const random = seededRandom(0x51a17);
   const fragments = ['office', 'a\u0301', 'سلام', 'ab سلام cd', 'A\nB', 'one two three'];
-  const edit = fc.record({
-    fragment: fc.constantFrom(...fragments),
-    size: fc.integer({ min: 12, max: 23 }),
-    width: fc.integer({ min: 35, max: 134 }),
-  });
   try {
-    await fc.assert(
-      fc.asyncProperty(fc.noBias(fc.array(edit, { minLength: 1, maxLength: 32, size: 'max' })), async (history) => {
-        for (const [step, { fragment, size, width }] of history.entries()) {
-          const text = `${fragment} ${step}`;
-          const properties = {
-            style: { fontSize: size, color: step % 2 === 0 ? '#ff0000' : '#0000ff' },
-            constraints: { width: { mode: 'exact', size: width } },
-            layout: { wrap: 'word', align: step % 2 === 0 ? 'start' : 'center' },
-          };
-          node.set({ text, ...properties });
-          const [pending, decorations] = node.split();
-          assert.equal(node.commitState().status, 'pending', `step ${step} must not publish the source`);
-          const fresh = await mount(t, font, text, properties);
-          let published;
-          let publishedDecorations;
-          try {
-            [published, publishedDecorations] = fresh.node.split();
-            assert.deepEqual(copySnapshot(pending), copySnapshot(published), `seeded edit ${step}: ${text}`);
-            scene.updateMatrixWorld(true);
-            assert.equal(node.commitState().status, 'committed');
-          } finally {
-            pending.dispose();
-            decorations?.dispose();
-            published?.dispose();
-            publishedDecorations?.dispose();
-            unmount(fresh);
-          }
-        }
-      }),
-      { seed: 0x51a17, numRuns: 2 },
-    );
+    for (let step = 0; step < 32; step += 1) {
+      const text = `${fragments[Math.floor(random() * fragments.length)]} ${step}`;
+      const properties = {
+        style: { fontSize: 12 + Math.floor(random() * 12), color: step % 2 === 0 ? '#ff0000' : '#0000ff' },
+        constraints: { width: { mode: 'exact', size: 35 + Math.floor(random() * 100) } },
+        layout: { wrap: 'word', align: step % 2 === 0 ? 'start' : 'center' },
+      };
+      node.set({ text, ...properties });
+      const [pending, decorations] = node.split();
+      assert.equal(node.commitState().status, 'pending', `step ${step} must not publish the source`);
+      const fresh = await mount(t, font, text, properties);
+      let published;
+      let publishedDecorations;
+      try {
+        [published, publishedDecorations] = fresh.node.split();
+        assert.deepEqual(copySnapshot(pending), copySnapshot(published), `seeded edit ${step}: ${text}`);
+        scene.updateMatrixWorld(true);
+        assert.equal(node.commitState().status, 'committed');
+      } finally {
+        pending.dispose();
+        decorations?.dispose();
+        published?.dispose();
+        publishedDecorations?.dispose();
+        unmount(fresh);
+      }
+    }
   } finally {
     node.dispose();
   }
