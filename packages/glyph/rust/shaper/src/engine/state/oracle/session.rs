@@ -497,7 +497,7 @@ impl Session {
                 .map_err(debug)?;
             let layout = publication_layout(plan, views).map_err(status)?;
             self.transport
-                .reserve_publish_capacity(layout.byte_length)
+                .reserve_result(layout.byte_length, u32::MAX)
                 .map_err(status)?;
             output.published_views = views.to_vec();
             self.host_buffers.apply(plan, replace_bindings)?;
@@ -559,7 +559,7 @@ impl Session {
                 .map_err(debug)?;
             let layout = query_layout(views).map_err(status)?;
             self.transport
-                .reserve_publish_capacity(layout.byte_length)
+                .reserve_result(layout.byte_length, u32::MAX)
                 .map_err(status)?;
             self.transport
                 .stage_query(ROOT_ID, revision, views)

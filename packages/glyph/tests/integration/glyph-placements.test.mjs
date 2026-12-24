@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test, { after } from 'node:test';
 
-import { bitmap, createFontStack, glyph as glyphRuntime } from '@pmndrs/glyph';
+import { bitmap, createFontStack, glyph as glyphRuntime, span, txt } from '@pmndrs/glyph';
 import { createGlyphPlacements } from '@pmndrs/glyph/core';
 import { defineTextMaterial, defineThreeConfig } from '@pmndrs/glyph/three';
 import { loadFont as loadGlyphFont } from '../../dist/loader.js';
@@ -202,6 +202,69 @@ test('a long text splits after a letter is typed into it', async (t) => {
     decorations?.dispose();
   } finally {
     unmount(mounted);
+  }
+});
+
+const LINES = 4_000;
+const underlined = { fontSize: 16, decoration: { underline: true, color: '#38bdf8' } };
+// A tagged template of one coloured letter to a line.
+const manyLines = () =>
+  txt(
+    ['', ...Array(LINES).fill('\n')],
+    ...Array.from({ length: LINES }, (_, line) => span({ color: line % 2 ? '#ff0000' : '#0000ff' })`a`),
+  );
+
+test('a text of thousands of lines is measured, read and split, colours and underlines included', async (t) => {
+  const font = await loadFont();
+  // Each reads first on a text of its own: the first answer is the one that needs the room.
+  const reads = {
+    measure: (node) => assert.equal(node.measure().lineCount, LINES + 1),
+    readGlyphs: (node) =>
+      assert.equal(
+        node.readGlyphs((glyphs) => glyphs.glyphCount),
+        LINES,
+      ),
+    rangeRects: (node) => assert.equal(node.rangeRects(0, node.text.length).length, LINES),
+    measureGlyphs: (node) => assert.equal(node.measureGlyphs().length, LINES),
+    split(node) {
+      const [glyphs, decorations] = node.split();
+      assert.equal(glyphs.count, LINES);
+      const lines = decorations.children.reduce((sum, draw) => sum + (draw.geometry?.instanceCount ?? 0), 0);
+      assert.equal(lines, LINES);
+      glyphs.dispose();
+      decorations.dispose();
+    },
+  };
+  for (const [name, read] of Object.entries(reads)) {
+    const mounted = await mount(t, font, 'a', { style: underlined });
+    try {
+      mounted.node.text = manyLines();
+      assert.doesNotThrow(() => read(mounted.node), name);
+    } finally {
+      unmount(mounted);
+    }
+  }
+});
+
+test('a result over the configured limit is refused with its size, and the text stays usable', async (t) => {
+  const config = defineThreeConfig({});
+  const { commands } = config;
+  const limits = { ...commands.limits, maxOutputBytes: 400_000 };
+  const three = await createThreeTestHandle(t, { ...config, commands: { ...commands, limits } });
+  const node = three.createText({ font: await loadFont(), text: 'a'.repeat(12_000) });
+  const over = /the result needs \d+ bytes; commands\.limits\.maxOutputBytes sets the most/;
+  try {
+    assert.throws(() => node.split(), over);
+    assert.throws(() => {
+      node.text = 'a\n'.repeat(8_000);
+      node.measure();
+    }, over);
+    node.text = 'short';
+    const [glyphs] = node.split();
+    assert.equal(glyphs.count, 5);
+    glyphs.dispose();
+  } finally {
+    node.dispose();
   }
 });
 

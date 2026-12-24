@@ -440,15 +440,7 @@ pub unsafe extern "C" fn pmndrs_glyph_engine_update(
     request_offset: u32,
     request_len: u32,
 ) -> u32 {
-    with_state(|state| {
-        update(
-            state,
-            root_id,
-            Some(request_offset as usize),
-            request_len,
-            false,
-        )
-    })
+    with_state(|state| update(state, root_id, Some(request_offset as usize), request_len))
 }
 
 #[unsafe(no_mangle)]
@@ -461,7 +453,7 @@ pub unsafe extern "C" fn pmndrs_glyph_engine_update_batch(entries_pointer: u32, 
             entries_pointer as usize,
             count,
             |root_id, request_length| {
-                let result_pointer = update(state, root_id, None, request_length, true);
+                let result_pointer = update(state, root_id, None, request_length);
                 let status = if result_pointer == 0 {
                     STATUS_ROOT_MISSING
                 } else {
@@ -487,7 +479,6 @@ fn update(
     root_id: u32,
     request_pointer: Option<usize>,
     request_len: u32,
-    grow_output: bool,
 ) -> u32 {
     let revision = match state.engine.root_revision(root_id) {
         Ok(revision) => revision,
@@ -577,34 +568,12 @@ fn update(
         }
     };
     let required_output = layout.byte_length;
-    if required_output > request.limits.max_output_bytes {
-        return publish_prepared_failure(
-            state,
-            prepared,
-            revision,
-            STATUS_RESULT_TOO_LARGE,
-            FrameFault::default(),
-            0,
-            required_output,
-        );
-    }
-    if !state.frames.contains_key(&root_id) {
+    let max_output_bytes = request.limits.max_output_bytes;
+    let Some(transport) = state.frames.get_mut(&root_id) else {
         let _ = state.engine.invalidate_after_publication_failure(prepared);
         return 0;
-    }
-    let capacity = if grow_output {
-        state
-            .frames
-            .get_mut(&root_id)
-            .ok_or(STATUS_ROOT_MISSING)
-            .and_then(|transport| transport.reserve_publish_capacity(required_output))
-    } else {
-        state
-            .frames
-            .get(&root_id)
-            .ok_or(STATUS_ROOT_MISSING)
-            .and_then(|transport| transport.ensure_publish_capacity(required_output))
     };
+    let capacity = transport.reserve_result(required_output, max_output_bytes);
     if let Err(status) = capacity {
         return publish_prepared_failure(
             state,
@@ -724,12 +693,19 @@ pub unsafe extern "C" fn pmndrs_glyph_engine_copy_glyphs(
                 );
             }
         };
+        let layout = match publication_layout(view, &[]) {
+            Ok(layout) => layout,
+            Err(status) => return publish_failure(state, root_id, revision, status, 0, 0),
+        };
         let Some(transport) = state.frames.get_mut(&root_id) else {
             return 0;
         };
-        match transport.stage_detached_plan(root_id, revision, view, max_output_bytes) {
+        match transport
+            .reserve_result(layout.byte_length, max_output_bytes)
+            .and_then(|()| transport.stage_detached_plan(root_id, revision, view, layout))
+        {
             Ok(pointer) => u32::try_from(pointer).unwrap_or(0),
-            Err(status) => publish_failure(state, root_id, revision, status, 0, 0),
+            Err(status) => publish_failure(state, root_id, revision, status, 0, layout.byte_length),
         }
     })
 }
@@ -782,12 +758,19 @@ pub unsafe extern "C" fn pmndrs_glyph_engine_copy_decorations(
                 );
             }
         };
+        let layout = match publication_layout(view, &[]) {
+            Ok(layout) => layout,
+            Err(status) => return publish_failure(state, root_id, revision, status, 0, 0),
+        };
         let Some(transport) = state.frames.get_mut(&root_id) else {
             return 0;
         };
-        match transport.stage_detached_plan(root_id, revision, view, max_output_bytes) {
+        match transport
+            .reserve_result(layout.byte_length, max_output_bytes)
+            .and_then(|()| transport.stage_detached_plan(root_id, revision, view, layout))
+        {
             Ok(pointer) => u32::try_from(pointer).unwrap_or(0),
-            Err(status) => publish_failure(state, root_id, revision, status, 0, 0),
+            Err(status) => publish_failure(state, root_id, revision, status, 0, layout.byte_length),
         }
     })
 }
@@ -935,25 +918,15 @@ fn prepare(
             Err(error) => publish_engine_failure(state, root_id, revision, error),
         };
     }
-    // A batch sizes its own result arena; a read reports the capacity it needs instead.
-    let grow_output = queried_paragraph.is_none();
+    let max_output_bytes = request.limits.max_output_bytes;
     let staged = match state.engine.measured_semantic_views(measured) {
         Ok(semantic_views) => match query_layout(semantic_views) {
-            Ok(layout) if layout.byte_length > request.limits.max_output_bytes => Err((
-                STATUS_RESULT_TOO_LARGE,
-                FrameFault::default(),
-                layout.byte_length,
-            )),
             Ok(layout) => state
                 .frames
                 .get_mut(&root_id)
                 .ok_or(STATUS_ROOT_MISSING)
                 .and_then(|transport| {
-                    if grow_output {
-                        transport.reserve_publish_capacity(layout.byte_length)?;
-                    } else {
-                        transport.ensure_publish_capacity(layout.byte_length)?;
-                    }
+                    transport.reserve_result(layout.byte_length, max_output_bytes)?;
                     transport.stage_query(root_id, revision, semantic_views)
                 })
                 .map_err(|status| (status, FrameFault::default(), layout.byte_length)),

@@ -196,10 +196,6 @@ impl FrameTransport {
         self.output.bytes()
     }
 
-    pub fn result_capacity(&self) -> u32 {
-        self.output.capacity()
-    }
-
     pub fn result_status(&self, pointer: usize) -> Option<u32> {
         (self.output.pointer() == pointer)
             .then(|| read_u32(self.output.bytes(), ENGINE_RESULT_STATUS).ok())
@@ -234,15 +230,12 @@ impl FrameTransport {
             .ok_or(STATUS_INVALID_REQUEST)
     }
 
-    pub fn ensure_publish_capacity(&self, byte_length: u32) -> Result<(), u32> {
-        if byte_length <= self.result_capacity() {
-            Ok(())
-        } else {
-            Err(STATUS_RESULT_TOO_LARGE)
+    /// Makes room for a result, or refuses one longer than its caller accepts. Every result passes
+    /// here before it is written: a frame, a measurement and a detached copy.
+    pub fn reserve_result(&mut self, byte_length: u32, max_output_bytes: u32) -> Result<(), u32> {
+        if byte_length > max_output_bytes {
+            return Err(STATUS_RESULT_TOO_LARGE);
         }
-    }
-
-    pub fn reserve_publish_capacity(&mut self, byte_length: u32) -> Result<(), u32> {
         self.output.reserve(byte_length)
     }
 
@@ -280,13 +273,9 @@ impl FrameTransport {
         root_id: u32,
         revision: RootRevision,
         plan: RenderPlanView<'_>,
-        max_output_bytes: u32,
+        layout: EncodedPlanLayout,
     ) -> Result<usize, u32> {
-        let layout = super::render_plan_wire::publication_layout(plan, &[])?;
         encode_publication(plan, &[], layout, self.output.bytes_mut())?;
-        if layout.byte_length > max_output_bytes {
-            return Err(STATUS_RESULT_TOO_LARGE);
-        }
         self.write_header(HeaderValues {
             status: 0,
             fault: FrameFault::default(),
@@ -732,7 +721,7 @@ mod tests {
         transport.publish_success(commit(1), first_plan);
         let first_header = transport.output.bytes()[..ENGINE_RESULT_HEADER_SIZE as usize].to_vec();
 
-        transport.reserve_publish_capacity(1024).unwrap();
+        transport.reserve_result(1024, 1024).unwrap();
 
         assert_eq!(
             &transport.output.bytes()[..ENGINE_RESULT_HEADER_SIZE as usize],
@@ -775,19 +764,17 @@ mod tests {
     }
 
     #[test]
-    fn a_detached_checkpoint_grows_the_result_buffer_up_to_the_callers_limit() {
+    fn a_result_gets_room_up_to_its_callers_limit_and_the_arenas() {
         let mut transport = FrameTransport::new(256, ENGINE_RESULT_HEADER_SIZE).unwrap();
-        let revision = RootRevision { engine: 7, root: 5 };
-        let plan = RenderPlanView {
-            payload: &[1; 512],
-            ..plan()
-        };
-        let staged = transport.stage_detached_plan(3, revision, plan, 1024);
-        assert!(staged.is_ok(), "{staged:?}");
-        assert_eq!(
-            transport.stage_detached_plan(3, revision, plan, 256),
-            Err(STATUS_RESULT_TOO_LARGE)
-        );
+        assert_eq!(transport.reserve_result(1024, 1024), Ok(()));
+        assert!(transport.output.capacity() >= 1024);
+        for (byte_length, limit) in [(1025, 1024), (MAX_ARENA_BYTES + 1, u32::MAX)] {
+            assert_eq!(
+                transport.reserve_result(byte_length, limit),
+                Err(STATUS_RESULT_TOO_LARGE)
+            );
+        }
+        assert!(transport.output.capacity() < 64 * 1024);
     }
 
     #[test]
@@ -797,8 +784,9 @@ mod tests {
         let first = transport.publish_success(commit(1), first_plan);
 
         let revision = RootRevision { engine: 7, root: 5 };
+        let layout = crate::engine::render_plan_wire::publication_layout(plan(), &[]).unwrap();
         let detached = transport
-            .stage_detached_plan(3, revision, plan(), 1024)
+            .stage_detached_plan(3, revision, plan(), layout)
             .unwrap();
         assert_eq!(detached, first);
         assert_eq!(transport.publication_generation, 1);
