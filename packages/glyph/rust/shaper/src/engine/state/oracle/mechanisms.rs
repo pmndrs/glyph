@@ -185,6 +185,15 @@ fn mechanisms() -> Vec<Mechanism> {
         90.0,
         ("insert a letter that joins", 2, 0, "\u{644}"),
     );
+    // The shaper turns this around without an override, and it is short enough for the leaf.
+    add(
+        "turned-leaf",
+        &["amiri"],
+        Script::Overrides,
+        "\u{6e9}\u{200d}\u{a9}b".into(),
+        200.0,
+        ("delete the letter", 3, 1, ""),
+    );
 
     // Script resolution carries through Common characters and across hard breaks.
     add(

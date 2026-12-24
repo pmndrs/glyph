@@ -1075,7 +1075,7 @@ impl InlineShape {
         shaped: &harfrust::GlyphBuffer,
     ) -> Result<bool, u32> {
         self.clear();
-        if shaped.len() > LAYOUT_CHUNK {
+        if shaped.len() > LAYOUT_CHUNK || shaped.turned_direction().is_some() {
             return Ok(false);
         }
         let glyph_count =
