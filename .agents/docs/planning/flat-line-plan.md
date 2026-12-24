@@ -171,13 +171,53 @@ Two rules for whoever reads them:
 
 Each is a commit with its count before and after. Every test compares an edited text with a new one, and the lines with 0.2.0.
 
-1. Divide a new width into fit, stack, place and records by count. Nothing changes.
+1. Divide a new width into fit, stack, place and records by count. Nothing changes. Done, see below.
 2. Placing and writing wait for the frame. Gate: ten widths, then a frame, at 1,000, 22,000 and 200,000 characters.
 3. `line_start` with alignment, at-most and unconstrained widths, `firstLineIndent`, `spaceBefore`, `spaceAfter`.
 4. The cut without a marker: `maxLines`, height, `visible` and `clip`; edits that make the text shorter than the box.
 5. Justify. 6. Columns. 7. The marker, with `minWordSpaceRatio` and in lines of mixed direction.
 
 A setting that is not used may cost an existing row at most 0.5%.
+
+### A new width, divided
+
+Million instructions in Node 26.5 for a new width, `measure()` and a frame, by marks between the steps. Culling runs in
+TypeScript; the rest is in Wasm. What the marks do not cover is not listed, so a row does not add up to its total.
+
+| Text             | Before the frame | Frame | Fit  | Stack | Place | Records | Measured lines | Published rows | Culling |
+| ---------------- | ---------------- | ----- | ---- | ----- | ----- | ------- | -------------- | -------------- | ------- |
+| English, 1,000   | 0.87             | 0.80  | 0.17 | 0.00  | 0.19  | 0.03    | 0.06           | 0.02           | 0.26    |
+| English, 22,000  | 9.40             | 2.60  | 3.50 | 0.01  | 4.12  | 0.95    | 0.75           | 0.29           | 4.83    |
+| English, 200,000 | 79.06            | 28.17 | 31.8 | 0.08  | 37.2  | 7.60    | 6.66           | 3.93           | 55.6    |
+| Arabic, 22,000   | 36.01            | 8.24  | 3.43 | 0.01  | 10.2  | 21.6    | 0.73           | 0.85           | 5.74    |
+| Japanese, 22,000 | 25.04            | 3.44  | 6.18 | 0.02  | 5.08  | 12.6    | 0.95           | 0.95           | 5.60    |
+
+- Placing and writing wait for the frame in step 2. In English at 200,000 characters that takes 44.8 of the 79.1 million away
+  from a measured width and leaves about 34, against 21.3 in 0.2.0. Step 2 alone does not meet its gate there.
+- The rest is the fit. A second fit with every line edge already known costs the same (31.7 against 31.9), so it is the scan
+  over the clusters, not the shaping of edges. 0.2.0 skips whole chunks of 64 clusters by their sums; flat hands the fitter
+  empty sums. Whether sums that follow an edit in place cost less than they save has to be counted before they are built.
+
+### Pastes that send more than 0.2.0
+
+Median kB for an edit at a random place in 22,000 characters, flat / 0.2.0.
+
+| Text     | 500 in    | 500 out   | Step that brings it under               | Expected |
+| -------- | --------- | --------- | --------------------------------------- | -------- |
+| Arabic   | 808 / 460 | 875 / 459 | words in text order                     | 222, 73  |
+| Japanese | 666 / 505 | 590 / 539 | none yet; the cause is known, see below | open     |
+
+- Arabic: most of it is records written again with the values they had, because a line's segments change their order. The
+  expected numbers were counted with a trial of that order.
+- Japanese: text order changes nothing. Of a mean of 762 kB in and 767 kB out, 349 and 441 are unchanged rows between two
+  changed ones, sent along to keep the number of ranges at eight; 171 and 169 are segments cut anew at the new line ends.
+  Fewer separate places, or more ranges, would lower it. Neither is measured, so no number is promised.
+
+### Room between ideographs
+
+Justified Japanese stays as in 0.2.0. Stretching between ideographs could be added later without a new line fact, since the
+share of a gap follows from the line, its room and the settings. It would cost the records of every stretched line, because
+glyphs then move inside their segments, as they do with `letterSpaceExpansion`.
 
 ## Queries
 
