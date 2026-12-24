@@ -954,9 +954,6 @@ fn last_glyph(ir: Ir) -> Result<u16> {
             _ => {}
         }
     }
-    if last == u16::MAX {
-        return refuse("glyph 65535 in a substitution or for a character");
-    }
     Ok(last)
 }
 

@@ -211,7 +211,7 @@ impl<'a> LookupSource<'a> {
                         .iter()
                         .filter_map(|(g, i)| {
                             let subst = t.substitute_glyph_ids().get(*i as usize)?;
-                            Some((*g, subst.get().to_u16()))
+                            Some((*g, nameable(subst.get().into())))
                         })
                         .collect();
                     // One delta for every glyph needs no map.
@@ -235,7 +235,7 @@ impl<'a> LookupSource<'a> {
                 c.sets(vec![OP_MULTIPLE], covered, |i| {
                     let sequence = t.sequences().get(i as usize).ok()?;
                     let glyphs = sequence.substitute_glyph_ids();
-                    Some(counted(glyphs.iter().map(|g| g.get().to_u16())))
+                    Some(counted(glyphs.iter().map(|g| nameable(g.get().into()))))
                 })?
             }
             (true, 3) => {
@@ -244,7 +244,7 @@ impl<'a> LookupSource<'a> {
                 c.sets(vec![OP_ALTERNATE], covered, |i| {
                     let set = t.alternate_sets().get(i as usize).ok()?;
                     let glyphs = set.alternate_glyph_ids();
-                    Some(counted(glyphs.iter().map(|g| g.get().to_u16())))
+                    Some(counted(glyphs.iter().map(|g| nameable(g.get().into()))))
                 })?
             }
             (true, 4) => {
@@ -267,7 +267,7 @@ impl<'a> LookupSource<'a> {
                     .iter()
                     .filter_map(|(g, i)| {
                         let subst = t.substitute_glyph_ids().get(*i as usize)?;
-                        Some((*g, subst.get().to_u16()))
+                        Some((*g, nameable(subst.get().into())))
                     })
                     .collect();
                 let mut words = c.with_map(vec![OP_REVERSE], &map)?;
@@ -379,6 +379,12 @@ impl<'a> LookupSource<'a> {
         };
         Ok(table)
     }
+}
+
+/// A glyph text can lead to. The last number is for deleted glyphs, and the one before it, which is as
+/// little in a font, stands for it.
+pub fn nameable(glyph: u32) -> u16 {
+    glyph.min(MISS as u32 - 1) as u16
 }
 
 /// `n values[n]`
@@ -503,7 +509,7 @@ impl Compiler<'_, '_> {
             let ligatures: Vec<_> = set.ligatures().iter().flatten().collect();
             let mut words = vec![ligatures.len() as u16];
             for ligature in ligatures {
-                words.push(ligature.ligature_glyph().to_u16());
+                words.push(nameable(ligature.ligature_glyph().into()));
                 let components = ligature.component_glyph_ids().iter();
                 words.extend(counted(components.map(|g| g.get().to_u16())));
             }
