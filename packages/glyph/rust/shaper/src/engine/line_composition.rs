@@ -415,15 +415,14 @@ impl<C: BreakCorrections> LineFit<'_, C> {
         let fits = self.fits(base, EndCharge::NONE);
         // The seed can be off when all of the line is shaped again, and nothing tests a line that
         // ends with its paragraph later.
-        let starts_corrected = self.corrected(self.line_start);
         let flags = &self.clusters.flags;
-        let is_last = || end == flags.len() || flags[end - 1] & CLUSTER_HARD_BREAK != 0;
-        if fits && !(starts_corrected && is_last()) {
+        let is_last = end == flags.len() || flags[end - 1] & CLUSTER_HARD_BREAK != 0;
+        if fits && !(is_last && self.corrected(self.line_start)) {
             return Ok(false);
         }
         // Once rescued, the line ends at the rescued candidate whichever later one overflows.
         let is_candidate = self.corrected(end);
-        if !fits && (self.rescued || !(is_candidate || starts_corrected)) {
+        if !fits && (self.rescued || !(is_candidate || self.corrected(self.line_start))) {
             return Ok(true);
         }
         // A refused break is no candidate, so it neither overflows nor spends the rescue.
