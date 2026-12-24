@@ -1,0 +1,161 @@
+{
+  "micro/size": {
+    "asks": [
+      "What is the smallest library for GPU text?",
+      "How do I draw text in WebGPU without a big dependency?",
+      "Text for a js13k entry",
+      "How big is Glyph micro?",
+      "How do I start with micro?"
+    ],
+    "pages": [],
+    "api": [],
+    "related": ["micro/text", "micro/or-glyph", "micro/font"],
+    "more": "- 4,831 bytes is everything: text, pen, SVG paths and strokes, minified and gzipped, with the shaders inside. Text alone is 4,033; what you do not import is left out.\n- `font` is a TTF as a URL, a `Response` or an `ArrayBuffer`. `device`, the canvas and the render pass stay yours.\n- `matrix` is 16 numbers, column by column, from pixels (y down) to clip space.\n- The pass needs one colour target of `format`, with no depth buffer and no MSAA.\n- It is an entry of the same package: `@pmndrs/glyph/micro`. It has no dependencies and no wasm.\n- This page draws the boards with Glyph. The link at the top right opens micro itself. So far it has been checked in Chromium only."
+  },
+  "micro/text": {
+    "asks": [
+      "How do I wrap and centre text with micro?",
+      "Does micro kern?",
+      "Can micro draw accents like é and ß?",
+      "Which languages does micro support?"
+    ],
+    "pages": [],
+    "api": [],
+    "related": ["micro/change", "micro/letters", "type/size"],
+    "more": "- Defaults: size 16, `align` left, `lineHeight` 1.2, white. Without `width` it does not wrap; `\\n` always breaks.\n- It breaks after spaces and hyphens. There is no hyphenation and no justify.\n- Kerning is the browser's own: micro has it measure each pair once and remembers the answer.\n- English, French, Italian, German and Spanish are what it is made for. One character is one letter: no ligatures, no joined scripts, no right to left. A letter the font lacks draws the font's empty box.\n- `rotate` is in radians, clockwise, about the top left. `scale` is a number or `[x, y]`.\n- `dispose()` takes the text away. Until then every draw includes it."
+  },
+  "micro/change": {
+    "asks": [
+      "How do I update a score every frame?",
+      "Is text layout synchronous in micro?",
+      "Does changing text allocate or bake again?"
+    ],
+    "pages": [],
+    "api": [],
+    "related": ["micro/text", "micro/first-frame", "engine/lifecycle"],
+    "more": "- `set(words, options)`: leave out either. Options go on top of the ones it has.\n- Layout runs at once on the calling thread. A paragraph of 2,000 characters took 0.7 ms the first time and 0.17 ms after, measured in Chromium.\n- Only pairs of letters never seen before are measured, and only new letters are made ready.\n- `width` and `height` of the text are right as soon as `set` returns."
+  },
+  "micro/letters": {
+    "asks": [
+      "How do I animate single letters with micro?",
+      "How do I measure text before drawing it?",
+      "What are the twelve numbers in glyphs?"
+    ],
+    "pages": [],
+    "api": [],
+    "related": ["micro/change", "motion/letter-index", "micro/one-draw"],
+    "more": "- Twelve numbers a letter: x, y of its place on the baseline, glyph id, pixels per font unit, a 2×2 transform, then red, green, blue, alpha.\n- Spaces have no entry, and an accented letter may have two: its base and its accent. Counting by twelve matches the characters only for a word with neither.\n- `measure` also gives `width`, `height` and `lines`.\n- It takes the options `text` takes, so what you measure is what you will get."
+  },
+  "micro/one-draw": {
+    "asks": [
+      "How many draw calls does micro make?",
+      "Can micro draw thousands of labels?",
+      "How do I control what is on top in micro?"
+    ],
+    "pages": [],
+    "api": [],
+    "related": ["micro/camera", "scale/groups", "micro/letters"],
+    "more": "- One instanced draw for everything alive in that micro, whatever mix of text and shapes.\n- The order you made things is the order they are painted. To put something on top, make it last.\n- Everything is copied to the card on each draw, 48 bytes a letter or shape. That is fine for thousands of letters; for a huge page that never changes, use Glyph.\n- Nothing is culled. Take away what is off screen with `dispose()`.\n- Two Micros in one pass give you two layers."
+  },
+  "micro/camera": {
+    "asks": [
+      "Can micro draw text in 3D?",
+      "How do I draw a HUD and a world with micro?",
+      "What matrix does draw take?"
+    ],
+    "pages": [],
+    "api": [],
+    "related": ["micro/one-draw", "micro/zoom", "space/angle"],
+    "more": "- `viewOf` in the code stands for your own function: projection × view × model, times a flip, because micro's y points down.\n- Each draw paints everything that micro holds. For a fixed HUD over a moving world, make two Micros.\n- Letters stay sharp at a slant, since each pixel reads the curves through the whole matrix.\n- There is no depth buffer: draw far planes first.\n- Draws of one frame must be recorded in the same task."
+  },
+  "micro/zoom": {
+    "asks": ["Will micro text blur when I zoom in?", "Is micro an atlas or SDF renderer?", "What is Slug?"],
+    "pages": [],
+    "api": [],
+    "related": ["ink/slug", "micro/camera", "micro/first-frame"],
+    "more": "- micro draws with the Slug method only: for each pixel it works out how much the letter's curves cover.\n- There is no MSDF or Bitmap here, and so no size to choose when you make the font.\n- Edges are smoothed over one pixel at any scale, tilt or turn.\n- Scaling with `scale` keeps the layout as it is. Changing `size` lays the text out again."
+  },
+  "micro/pen": {
+    "asks": [
+      "How do I draw a custom shape with micro?",
+      "Can micro draw icons without a font?",
+      "How do I cut a hole in a shape?"
+    ],
+    "pages": [],
+    "api": [],
+    "related": ["micro/svg", "micro/stroke", "shapes/path"],
+    "more": "- `path()` closes what is open, hands you the shape and empties the pen for the next one. `move()` closes too.\n- Shape units are pixels at scale 1, and y points up, as in a font. The item's `x`, `y` are pixels, y down.\n- Two loops that turn opposite ways cut a hole. Or pass `evenOdd: true`.\n- A shape has fill and colour only. `bounds` gives left, top, right, bottom from its origin.\n- Items that show one shape share its data. When the last one is disposed, its room is used again."
+  },
+  "micro/svg": {
+    "asks": [
+      "Can micro draw an SVG?",
+      "How do I put an icon beside text in WebGPU?",
+      "Which SVG commands does micro read?"
+    ],
+    "pages": [],
+    "api": [],
+    "related": ["micro/pen", "shapes/svg", "micro/stroke"],
+    "more": "- It takes the `d` of a `<path>`, not a file: M L H V Q T C S A Z, large and small letters.\n- SVG's y points down and `svg()` turns it, so artwork comes out the right way up.\n- One colour a shape. For artwork in several colours, make one shape for each.\n- For whole SVG files with gradients, groups and strokes, use Glyph's `Svg`.\n- Adding `svg` costs about 500 bytes over the pen."
+  },
+  "micro/stroke": {
+    "asks": ["How do I draw a line with micro?", "Can micro draw a chart?", "Are curved strokes supported?"],
+    "pages": [],
+    "api": [],
+    "related": ["micro/pen", "shapes/joins", "shapes/dash"],
+    "more": "- `stroke([x0, y0, x1, y1, …], width)` gives a shape. Show it with `micro.shape`.\n- y points up, as with the pen.\n- Straight pieces only: flat ends, bevelled corners. Cut a curve into short pieces yourself.\n- The pieces lie over each other, so keep the default fill rule; `evenOdd` would cut holes.\n- A new width is a new shape. Do not make one every frame if you can scale the old one."
+  },
+  "micro/text-mode": {
+    "asks": [
+      "Can I make a terminal or roguelike with micro?",
+      "ASCII art animation on the GPU",
+      "How do I redraw a whole grid of letters each frame?"
+    ],
+    "pages": [],
+    "api": [],
+    "related": ["micro/change", "micro/one-draw", "micro/font"],
+    "more": "- Join the rows with `\\n` and set one text.\n- A monospaced font keeps the columns straight; kerning in such a font is zero.\n- Leading spaces keep their width when there is no `width` to wrap to.\n- Cut the font down to the letters the grid uses, and it may be a few kilobytes.\n- One text has one colour. For coloured cells, use one text for each colour, all on the same grid."
+  },
+  "micro/font": {
+    "asks": [
+      "How do I make a font smaller for micro?",
+      "Can micro use WOFF2 or OTF?",
+      "Do I have to bake fonts for micro?",
+      "How do I subset a font to a few letters?"
+    ],
+    "pages": [],
+    "api": [],
+    "related": ["fonts/command", "fonts/subset", "micro/size"],
+    "more": "- You do not have to: any TTF works. The command makes it smaller and takes OTF, WOFF and WOFF2 as well.\n- Inter Regular goes from 411,640 bytes to 29,544, or 14,798 gzipped.\n- It keeps the outlines and the kerning, and drops hinting, ligatures and the rest.\n- `--text` keeps exactly the letters given, `--unicodes` ranges, `--variation wght=900` fixes a variable font at one weight.\n- The result is an ordinary TTF: a style sheet can use the same file.\n- Without the command, Firefox and Safari may join fi while measuring and get that pair's space wrong. The cut-down font has no ligatures, so it cannot happen."
+  },
+  "micro/first-frame": {
+    "asks": [
+      "Why is my first micro frame slow?",
+      "How does micro work inside?",
+      "Does micro use a compute shader?",
+      "Do I need a worker with micro?"
+    ],
+    "pages": [],
+    "api": [],
+    "related": ["ink/slug", "micro/change", "micro/zoom"],
+    "more": "- The TTF already has the curves Slug needs. micro reads a letter's outline the first time it is laid out.\n- `draw` sends the new letters to a compute shader, which sorts each one's curves into 8 rows and 8 columns. Queue order puts that before your frame, so a letter shows on the frame it first appears.\n- While drawing, a pixel looks only at the curves in its own row and column.\n- Pipelines compile while the font loads. Cold, first text took about 112 ms in Chromium.\n- To have letters ready, `measure()` them early and call `draw` once.\n- It also runs whole inside a worker with an `OffscreenCanvas`."
+  },
+  "micro/rocks": {
+    "asks": ["What can I build with micro?", "A js13k game with real text", "Is there a full example of micro?"],
+    "pages": [],
+    "api": [],
+    "related": ["micro/size", "micro/pen", "micro/font"],
+    "more": "- The zip holds one page, one font of 6,780 bytes and nothing else: 13,305 of the 13,312 bytes js13k allows.\n- Its font was cut to the letters the game says.\n- `outline()` and `fly()` in the code stand for the game's own functions.\n- Every rock, shot and word is in one draw."
+  },
+  "micro/or-glyph": {
+    "asks": [
+      "Should I use micro or Glyph?",
+      "Does micro work with Three.js or React?",
+      "Does micro have a WebGL fallback?",
+      "What does micro leave out?"
+    ],
+    "pages": [],
+    "api": ["#glyph"],
+    "related": ["project/install", "frameworks/typegpu", "micro/size"],
+    "more": "- Take micro for a game, a demo, an embed or a tool on plain WebGPU with western text.\n- Take Glyph for Three.js, React, Vue or PixiJS, for WebGL 2, for any other script, or for text people select and edit.\n- micro leaves out: ligatures, mixed fonts or colours in one text, fallback fonts, underlines, shadows, outlines, culling, MSDF and Bitmap.\n- Both draw with Slug, so letters look alike. Kerning comes from the browser in micro and from Glyph's own shaper in Glyph.\n- They are separate entries of one package. Using micro brings in nothing of Glyph."
+  }
+}

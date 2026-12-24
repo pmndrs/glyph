@@ -1,0 +1,44 @@
+const page = surface.createText({
+  font: serif,
+  text: copy,
+  style: { fontSize: 0.72, lineHeight: 1.3 },
+});
+const rock = shapes.createShape({
+  path: path((pen) => pen.ellipse(0, 0, $radius)),
+  fill: gold,
+});
+
+function around(x, y) {
+  const ring = Array.from({ length: 20 }, (_, i) => [
+    x + Math.cos((i / 20) * 6.283) * $radius,
+    y + Math.sin((i / 20) * 6.283) * $radius,
+  ]);
+  return {
+    regions: [
+      {
+        key: 'page',
+        shape: {
+          kind: 'rectangle',
+          bounds: [0, 0, 14, 9],
+        },
+        exclusions: [
+          {
+            key: 'rock',
+            shape: {
+              kind: 'polygon',
+              vertices: ring,
+            },
+            marginInline: $margin,
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function frame(time) {
+  const x = 7 + Math.sin(time * 0.7) * 3.4;
+  const y = 4 + Math.cos(time * 0.9) * 1.4;
+  page.update({ flow: around(x, y) });
+  rock.update({ transform: [1, 0, 0, 1, x, y] });
+}

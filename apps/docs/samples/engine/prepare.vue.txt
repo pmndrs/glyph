@@ -1,0 +1,1 @@
+missing: Call glyph.prepare() in an effect, then measure each ref. It covers the text of every renderer.

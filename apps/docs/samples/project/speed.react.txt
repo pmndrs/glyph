@@ -1,0 +1,28 @@
+function Word({ i }) {
+  const word = useRef(null);
+  useFrame(({ elapsed: time }) => {
+    word.current.position.z = Math.sin(time * 2 + (i % 6)) * $lift;
+    const color = i === Math.floor(time * 12) % 48 ? gold : silver;
+    word.current.style = { fontSize: 0.7, color };
+  });
+  return (
+    <Text
+      ref={word}
+      font={inter}
+      position={[(i % 6) * 2.4, -0.4 - Math.floor(i / 6), 0]}
+      style={{ fontSize: 0.7 }}
+    >
+      {['quick', 'light', 'ready'][i % 3]}
+    </Text>
+  );
+}
+
+export function Example() {
+  return (
+    <TextGroup>
+      {Array.from({ length: 48 }, (_, i) => (
+        <Word key={i} i={i} />
+      ))}
+    </TextGroup>
+  );
+}

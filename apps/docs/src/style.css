@@ -1,0 +1,591 @@
+/* What the browser sets itself. Everything on the page is Glyph's, from the baked fonts beside these. */
+@font-face {
+  font-family: Inter;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../assets/page-text.ttf');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('../assets/page-code.ttf');
+}
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #0d0d0d;
+}
+canvas {
+  display: block;
+  touch-action: none;
+  outline: none;
+}
+canvas {
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+[data-ready] canvas {
+  opacity: 1;
+}
+#typing {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  font-size: 16px;
+  resize: none;
+  border: 0;
+  opacity: 0;
+}
+.corner {
+  position: fixed;
+  right: max(20px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 2;
+  display: flex;
+  gap: 6px;
+  align-items: end;
+  pointer-events: none;
+}
+.corner button {
+  display: grid;
+  place-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  margin-bottom: -6px;
+  color: #a9a49d;
+  pointer-events: auto;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+.corner button:hover,
+.corner button[aria-pressed='true'] {
+  color: #fef8f4;
+}
+.corner button:focus-visible {
+  outline: 2px solid #ffc043;
+  outline-offset: -2px;
+}
+.corner path {
+  fill: currentcolor;
+}
+.meter {
+  display: flex;
+  gap: 14px;
+  margin: 0;
+  font:
+    400 11px/1.3 'JetBrains Mono',
+    ui-monospace,
+    monospace;
+  font-variant-numeric: tabular-nums;
+  color: #a9a49d;
+}
+.meter dt {
+  font-size: 10px;
+}
+.meter dd {
+  min-width: 3ch;
+  margin: 0;
+  color: #fef8f4;
+}
+.meter[data-slow='true'] div:nth-child(-n + 2) dd {
+  color: #ffc043;
+}
+nav {
+  position: fixed;
+  z-index: 2;
+  top: max(28px, env(safe-area-inset-top));
+  left: max(32px, env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  width: 190px;
+  max-height: calc(100% - 80px);
+  font:
+    400 14px/1 Inter,
+    ui-sans-serif,
+    system-ui,
+    sans-serif;
+  color: #d8d3cc;
+}
+/* The contents have ground of their own: the page darkens under them, so nothing drawn there reads through. */
+@media (orientation: landscape) {
+  nav::before {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: -1;
+    width: 300px;
+    pointer-events: none;
+    content: '';
+    background: linear-gradient(90deg, #0d0d0d80 0, #0d0d0d6b 210px, #0d0d0d00 100%);
+  }
+}
+nav button {
+  padding: 8px 0;
+  font: inherit;
+  font-weight: 600;
+  color: #fef8f4;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+nav header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+nav .home {
+  display: grid;
+  place-content: center end;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  margin: -8px 0;
+}
+nav .home::after {
+  content: none;
+}
+nav .home path {
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+nav ol {
+  padding: 0;
+  margin: 6px 0 0;
+  list-style: none;
+  border-top: 1px solid #6b6862;
+}
+/* Only the list scrolls. A box that scrolls cuts off what is drawn past it, and the ground under it is wider. */
+nav > ol {
+  min-height: 0;
+  padding-bottom: 28px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(#000 calc(100% - 28px), transparent);
+}
+nav a {
+  display: flex;
+  justify-content: space-between;
+  padding: 7px 0;
+  color: inherit;
+  text-decoration: none;
+}
+nav a::after {
+  font-variant-numeric: tabular-nums;
+  color: #a9a49d;
+  content: attr(data-mark);
+  content: attr(data-mark) / '';
+}
+nav ol ol {
+  padding: 2px 0 8px 14px;
+  margin: 0;
+  border: 0;
+}
+nav ol ol a {
+  padding: 4px 0;
+  font-size: 13px;
+  color: #bdb7af;
+}
+nav a:hover,
+nav a[aria-current] {
+  color: #fef8f4;
+}
+nav a[aria-current],
+nav a[aria-current]::after {
+  font-weight: 600;
+  color: #e8b64c;
+}
+nav :focus-visible {
+  outline: 2px solid #e8b64c;
+  outline-offset: 3px;
+}
+nav ol :focus-visible {
+  outline-offset: -2px;
+}
+@media (orientation: portrait) {
+  nav {
+    top: max(10px, env(safe-area-inset-top));
+    left: 20px;
+  }
+  /* Ground for the button that fades out instead of ending, and a solid sheet only while the list is open. */
+  nav::before {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: -1;
+    height: 76px;
+    pointer-events: none;
+    content: '';
+    background: linear-gradient(#0d0d0dcc, #0d0d0d00);
+  }
+  nav:has(ol) {
+    padding: 0 14px 10px 0;
+    background: #0d0d0deb;
+    box-shadow: 0 0 22px 20px #0d0d0deb;
+  }
+}
+
+.switcher {
+  position: fixed;
+  top: max(20px, env(safe-area-inset-top));
+  right: max(32px, env(safe-area-inset-right));
+  z-index: 2;
+  display: flex;
+  max-width: calc(100vw - 32px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.switcher button,
+.switcher a {
+  flex: none;
+  min-height: 44px;
+  padding: 0 12px;
+  font:
+    400 14px/1 Inter,
+    ui-sans-serif,
+    system-ui,
+    sans-serif;
+  color: #bdb7af;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+.switcher a {
+  display: grid;
+  align-items: center;
+  padding-right: 0;
+  color: #ffc043;
+  text-decoration: none;
+}
+.switcher a:hover {
+  color: #fef8f4;
+}
+.switcher a:focus-visible {
+  outline: 2px solid #ffc043;
+  outline-offset: -4px;
+}
+#copy {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  display: grid;
+  place-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: #bdb7af;
+  cursor: pointer;
+  visibility: hidden;
+  background: none;
+  border: 0;
+}
+#copy:hover {
+  color: #fef8f4;
+}
+#copy:focus-visible {
+  outline: 2px solid #ffc043;
+  outline-offset: -6px;
+}
+#copy path {
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+#copy span {
+  position: absolute;
+  right: 42px;
+  align-self: center;
+  font:
+    400 14px/1 Inter,
+    ui-sans-serif,
+    system-ui,
+    sans-serif;
+  color: #fef8f4;
+  white-space: nowrap;
+}
+.switcher button:last-child {
+  padding-right: 0;
+}
+.switcher button:hover,
+.switcher button[aria-pressed='true'] {
+  color: #fef8f4;
+}
+.switcher button[aria-pressed='true'] {
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: #ffc043;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 8px;
+}
+.switcher button:focus-visible {
+  outline: 2px solid #ffc043;
+  outline-offset: -4px;
+}
+@media (width <= 760px) {
+  .switcher {
+    top: auto;
+    right: 0;
+    bottom: calc(max(16px, env(safe-area-inset-bottom)) + 30px);
+    left: 16px;
+  }
+}
+
+/* A phone has one bar along the bottom, on ground of its own: which library, then the guide and the frame rate. */
+@media (width <= 760px) {
+  body::after {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 1;
+    height: calc(112px + env(safe-area-inset-bottom));
+    pointer-events: none;
+    content: '';
+    background: linear-gradient(#0d0d0d00, #0d0d0df2 22px);
+  }
+  .switcher {
+    right: 0;
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 34px);
+    left: 0;
+    padding: 0 20px;
+  }
+  .corner {
+    right: 20px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+  .meter div:nth-child(n + 2) {
+    display: none;
+  }
+}
+
+/* What is said and not drawn. Each part has a size, or some readers run its words together. */
+.spoken > *,
+p.spoken {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 40ch;
+  height: 1px;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+/* What the keyboard first comes to, and the part of the article it is in, are shown while it is there. */
+.skip button {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  z-index: 5;
+  min-height: 44px;
+  padding: 0 20px;
+  font:
+    600 14px/1 Inter,
+    ui-sans-serif,
+    system-ui,
+    sans-serif;
+  color: #0d0d0d;
+  background: #e8b64c;
+  border: 0;
+  outline: 2px solid #fef8f4;
+  transform: translateX(-50%);
+}
+html:not([data-plain]) .skip button:not(:focus-visible) {
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.spoken {
+  font:
+    400 14px/1.5 Inter,
+    ui-sans-serif,
+    system-ui,
+    sans-serif;
+  color: #d8d3cc;
+}
+.spoken > section:has(:focus-visible) {
+  top: auto;
+  bottom: 64px;
+  left: 50%;
+  z-index: 4;
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 32px));
+  height: auto;
+  max-height: 44vh;
+  padding: 18px 22px 20px;
+  overflow-y: auto;
+  clip-path: none;
+  pointer-events: auto;
+  background: #0d0d0df2;
+  border: 1px solid #6b6862;
+  transform: translateX(-50%);
+}
+.spoken h1,
+.spoken h2 {
+  font-weight: 600;
+  color: #fef8f4;
+  outline: 0;
+}
+.spoken h2 {
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+.spoken ul {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.spoken li {
+  padding: 5px 0;
+}
+.spoken section > a {
+  display: inline-block;
+  padding: 8px 18px 8px 0;
+}
+.spoken a {
+  color: #ffc043;
+}
+.spoken label {
+  display: grid;
+  grid-template-columns: 9em 1fr 5ch;
+  gap: 14px;
+  align-items: center;
+  min-height: 36px;
+}
+.spoken input {
+  accent-color: #e8b64c;
+}
+.spoken :is(select, button) {
+  min-height: 36px;
+  padding: 0 12px;
+  font: inherit;
+  color: #fef8f4;
+  background: #0d0d0d;
+  border: 1px solid #6b6862;
+}
+.spoken pre {
+  max-height: 24vh;
+  padding: 12px;
+  margin: 0 0 12px;
+  overflow: auto;
+  font:
+    400 13px/1.5 'JetBrains Mono',
+    ui-monospace,
+    monospace;
+  color: #fef8f4;
+  background: #1a1a1a;
+}
+.spoken section :focus-visible {
+  outline: 2px solid #ffc043;
+  outline-offset: 2px;
+}
+
+/* The same article as an ordinary page: for whoever asks for it, and where nothing can be drawn. */
+[data-plain],
+[data-plain] :is(body, #root) {
+  height: auto;
+  min-height: 100%;
+  overflow: visible;
+}
+[data-plain] body {
+  display: block;
+}
+[data-plain] .skip {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  padding: 16px 16px 0;
+}
+[data-plain] .skip button {
+  position: static;
+  color: #fef8f4;
+  background: none;
+  outline: 0;
+  transform: none;
+}
+[data-plain] .skip button:first-child:not(:focus-visible) {
+  display: none;
+}
+[data-plain] .skip button:focus-visible {
+  outline: 2px solid #ffc043;
+}
+[data-plain] main.spoken {
+  max-width: 68ch;
+  padding: 24px 24px 160px;
+  margin: 0 auto;
+  font-size: 16px;
+}
+[data-plain] main.spoken > :is(h1, p, div, section, section:has(:focus-visible)) {
+  position: static;
+  width: auto;
+  height: auto;
+  max-height: none;
+  padding: 0;
+  margin: 0 0 24px;
+  overflow: visible;
+  clip-path: none;
+  pointer-events: auto;
+  background: none;
+  border: 0;
+  transform: none;
+}
+[data-plain] main.spoken h1 {
+  font-size: 40px;
+  line-height: 1.2;
+}
+[data-plain] main.spoken h2 {
+  font-size: 20px;
+}
+[data-plain] main.spoken [role='img']::before {
+  display: block;
+  padding: 12px 16px;
+  content: attr(aria-label);
+  border-left: 2px solid #e8b64c;
+}
+[data-plain] main.spoken pre {
+  max-height: none;
+}
+[data-plain] #copy {
+  display: none;
+}
+@media (width <= 1100px) {
+  [data-plain] nav {
+    position: static;
+    width: auto;
+    max-height: none;
+    padding: 24px;
+  }
+  [data-plain] nav > ol {
+    overflow: visible;
+    mask-image: none;
+  }
+  [data-plain] #relay {
+    position: static;
+    padding: 24px;
+  }
+  [data-plain] body::after,
+  [data-plain] nav::before {
+    content: none;
+  }
+}
+@media (forced-colors: active) {
+  .spoken > section:has(:focus-visible),
+  .skip button {
+    border: 1px solid;
+  }
+}

@@ -1,0 +1,25 @@
+<script setup>
+const panel = shallowRef([1, 1, 1]);
+
+function fit(_, { width, height }) {
+  panel.value = [width + $edge * 2, height + $edge * 2, 1];
+}
+</script>
+
+<template>
+  <Shape
+    :path="path((pen) => pen.rect(0, 0, 1, 1))"
+    :position="[1 - $edge, -2 + $edge, 0]"
+    :scale="panel"
+    :fill="gold"
+    :fill-opacity="0.22"
+  />
+  <Text
+    :font="serif"
+    :position="[1, -2, 0]"
+    :text-style="{ fontSize: $size }"
+    :on-layout="fit"
+  >
+    Fit
+  </Text>
+</template>

@@ -1,0 +1,159 @@
+{
+  "shapes/shape": {
+    "asks": [
+      "How do I draw 2D vector shapes in three.js?",
+      "Rounded box or rectangle, a button, a panel behind my text",
+      "My shape is upside down",
+      "How do I detect a click on a shape?"
+    ],
+    "pages": [],
+    "api": ["three/shape#Shape", "three/shape#ShapeProperties", "react/shape#Shape", "shape#path"],
+    "related": ["shapes/path", "shapes/group", "shapes/hairline"],
+    "more": "- Import from `@pmndrs/glyph/three/shape`, `/react/shape`, `/vue/shape`, `/typegpu/shape` or `/pixi3d/shape`. No font, no Wasm and no `glyph.init()`.\n- Defaults: white fill, no stroke, `strokeWidth` 1. `null` turns either off.\n- One path unit is one scene unit. y points down inside the path, so a shape at the origin hangs below it.\n- Edges stay sharp at any zoom; there is no texture and no triangle mesh to refine.\n- Colours are any that Three takes, `\"tomato\"` included, unlike text.\n- Change properties with `shape.set({…})`; only a new path uploads curves.\n- Pointer events hit the ink, not the box. It tests depth but does not write it.\n- An unknown property or a negative width throws `GlyphInputError`."
+  },
+  "shapes/path": {
+    "asks": [
+      "How do I turn SVG path data into a shape?",
+      "Path2D or THREE.Shape equivalent?",
+      "How do I draw a circle, star or polygon?",
+      "Can I combine two paths?"
+    ],
+    "pages": [],
+    "api": [
+      "shape#path",
+      "shape#ShapePen",
+      "shape#ShapePath",
+      "shape#ShapePen.rect",
+      "shape#ShapePen.polygon",
+      "shape#ShapePen.add"
+    ],
+    "related": ["shapes/shape", "shapes/along", "shapes/fill-rule"],
+    "more": "- `path(\"M0 0…\")` or `path((pen) => pen…)`. The result never changes; build a new one to change it.\n- Pen: `moveTo`, `lineTo`, `quadTo`, `cubicTo`, `arcTo`, `close`, `rect(x, y, w, h, radius)`, `ellipse(cx, cy, rx, ry)`, `polygon([x, y, …], closed)`, `add(path, x, y, scale)`, `svg(d)`.\n- Angles for `arcTo` are degrees, as in SVG.\n- Cubics become quadratics within 1/5000 of the size of the path.\n- Bad path data throws with the position of the character.\n- It has `bounds`, `length`, `pointAt()`, `contains()` and `distanceTo()`, all without a renderer.\n- In React build it outside render or in `useMemo`: a new path each frame is uploaded each frame.\n- A very dense filled path is refused; split it."
+  },
+  "shapes/fill-rule": {
+    "asks": ["How do I cut a hole in a shape?", "nonzero versus evenodd", "The hole in my ring or letter is filled in"],
+    "pages": [],
+    "api": ["three/shape#ShapeProperties", "shape#ShapeFillRule", "shape#ShapePath.contains"],
+    "related": ["shapes/path", "shapes/svg", "shapes/shape"],
+    "more": "- `fillRule` is `\"nonzero\"` (default) or `\"evenodd\"`.\n- With `nonzero` a hole must run the other way round from its outer contour. With `evenodd` every second overlap is empty, whatever the direction.\n- Pen shapes such as `ellipse` all run the same way, so for a ring made of two use `evenodd`.\n- Glyph outlines are made for `nonzero`: with `evenodd`, overlapping strokes of a variable font show holes.\n- It can change live without uploading the path again.\n- `path.contains(x, y, rule)` takes the rule too, and pointer events follow the shape’s own.\n- SVG files bring their own `fill-rule`."
+  },
+  "shapes/dash": {
+    "asks": [
+      "A dashed or dotted line between points",
+      "stroke-dasharray and dashoffset?",
+      "Marching ants selection border",
+      "LineDashedMaterial alternative"
+    ],
+    "pages": [],
+    "api": ["three/shape#ShapeProperties", "three/shape#Shape", "shape#ShapePath.length"],
+    "related": ["shapes/trim", "shapes/joins", "shapes/along"],
+    "more": "- `strokeDash: [dash, gap]` in path units, exactly two numbers, 0 or more. `null` is a solid line.\n- Longer SVG patterns are not supported; an imported one keeps its first two lengths.\n- Dots: `[0, gap]` with `strokeCap: \"round\"`.\n- Caps are added to each dash, so round caps eat into the gap by one stroke width.\n- Animate `strokeDashOffset`. A larger offset moves the dashes backwards along the path, as in SVG.\n- For a seamless loop divide `path.length` by a whole number and use that as dash plus gap.\n- With `strokeUnits: \"pixel\"` only the width is in pixels; dash lengths stay in path units."
+  },
+  "shapes/joins": {
+    "asks": [
+      "Sharp corners stick out as spikes",
+      "stroke-linejoin and stroke-linecap?",
+      "How do I round the ends of a line?",
+      "A stroke looks cut off at the corner"
+    ],
+    "pages": [],
+    "api": ["three/shape#ShapeProperties", "shape#ShapeJoin", "shape#ShapeCap"],
+    "related": ["shapes/dash", "shapes/hairline", "shapes/shape"],
+    "more": "- `strokeJoin`: `miter` (default), `round`, `bevel`. `strokeCap`: `butt` (default), `round`, `square`.\n- `strokeMiterLimit` is 4 by default, as in SVG: corners sharper than about 29° turn into bevels. Raise it for spikes.\n- `round` and `square` caps add half the width to each end. A closed contour has no caps.\n- The stroke is centred on the path, half inside and half out. There is no inner or outer setting.\n- For a stroke outside only, draw a filled copy on top.\n- Smooth joins between curves never show a corner, whatever the setting.\n- All of it can change live."
+  },
+  "shapes/trim": {
+    "asks": [
+      "Animate a path or stroke so it draws itself",
+      "Progress bar or loading ring",
+      "After Effects trim paths?",
+      "Handwriting or signature animation"
+    ],
+    "pages": [],
+    "api": ["three/shape#ShapeProperties", "three/shape#Shape", "shape#ShapePath.length"],
+    "related": ["shapes/dash", "shapes/along", "shapes/svg"],
+    "more": "- `strokeStart` and `strokeEnd` are fractions, 0 and 1 by default. Outside 0–1 there is nothing more to draw.\n- The fill is not trimmed. Set `fill: null`, or fade it in afterwards.\n- All contours draw at once. For one after another make each its own shape and delay it.\n- A progress ring starts where the path starts. An `ellipse` starts at the right; rotate it by 90° for the top.\n- When start equals end nothing is drawn, not even a round cap.\n- Changing it writes a few numbers, no geometry, so hundreds can run at once.\n- It works together with a dash."
+  },
+  "shapes/hairline": {
+    "asks": [
+      "How do I keep line width constant when zooming?",
+      "vector-effect: non-scaling-stroke?",
+      "Line2 or fat lines alternative",
+      "One pixel lines in WebGPU"
+    ],
+    "pages": [],
+    "api": ["three/shape#ShapeProperties", "three/shape#Shape"],
+    "related": ["shapes/joins", "shapes/dash", "shapes/group"],
+    "more": "- `strokeUnits: \"pixel\"` makes `strokeWidth` device pixels. For CSS pixels multiply by `devicePixelRatio`.\n- Under 1 the line fades instead of breaking up, as its coverage falls.\n- Dashes, trims and miter limits still follow the path.\n- Pointer events treat it as having no width. Put a wider invisible shape or a plane there to catch the pointer.\n- An SVG’s `vector-effect: non-scaling-stroke` becomes this.\n- Width is measured on the screen, so the line does not thin out with perspective. For that use `\"path\"`, the default.\n- Unlike WebGPU’s own lines, it can be any width, with joins and caps."
+  },
+  "shapes/along": {
+    "asks": [
+      "getPointAtLength equivalent?",
+      "Move an object along a path or curve at an even speed",
+      "Space markers evenly on a curve",
+      "Offset-path animation in 3D"
+    ],
+    "pages": [],
+    "api": ["shape#ShapePath.pointAt", "shape#ShapePath.length", "shape#ShapePathPoint", "shape#ShapePath.distanceTo"],
+    "related": ["shapes/path", "motion/ribbon", "shapes/trim"],
+    "more": "- `path.pointAt(distance)` gives `{ x, y, tangentX, tangentY }`. Distances are lengths, so equal steps are equally spaced.\n- Multiply a fraction by `path.length`. Below 0 or past the end you get the end point; for a loop take the remainder yourself.\n- y points **down**: place at `(x, -y)` and turn by `atan2(-tangentY, tangentX)`.\n- Several contours count as one long line, one after another, and the point jumps between them.\n- An empty path gives `undefined`.\n- `distanceTo(x, y)` answers how far a point is from the line, handy for snapping.\n- It is plain arithmetic, needs no renderer, and may run every frame."
+  },
+  "shapes/svg": {
+    "asks": [
+      "Load or import an SVG from Figma or Illustrator",
+      "SVGLoader alternative that stays sharp",
+      "How do I recolor one part of an SVG?",
+      "Gradients or text in my SVG are missing"
+    ],
+    "pages": [],
+    "api": ["three/shape#Svg", "three/shape#SvgOptions", "react/shape#Svg", "shape#SvgDocument.unsupported"],
+    "related": ["shapes/parse", "shapes/group", "shapes/path"],
+    "more": "- It takes the markup, not a URL: fetch it, or import it with `?raw`.\n- Size is the document’s own units, so scale it down. The top left of the `viewBox` sits at the origin, right way up.\n- `byId(\"name\")` gives an **array** of shapes; call `set({ fill })` on them. `svg.shapes` has all.\n- `currentColor` is an option.\n- Drawn: paths and basic shapes, `g`, `use`, transforms, inline styles and presentation attributes.\n- Not drawn: text, images, masks, filters, clip paths, `<style>` sheets. A gradient is painted with its first stop. `document.unsupported` lists them. Run SVGO with inlined styles, and turn text into paths.\n- In React a new `source` or `currentColor` rebuilds the drawing."
+  },
+  "shapes/parse": {
+    "asks": [
+      "Can I read an SVG in Node or a worker?",
+      "Which parts of my SVG will not render?",
+      "Get the paths and colors out of an SVG",
+      "Does it need DOMParser?"
+    ],
+    "pages": [],
+    "api": [
+      "shape#parseSvg",
+      "shape#SvgDocument.shapes",
+      "shape#SvgDocument.unsupported",
+      "shape#SvgShape",
+      "shape#SvgDocument.viewBox"
+    ],
+    "related": ["shapes/svg", "shapes/path", "fonts/inspect"],
+    "more": "- `parseSvg(markup, { currentColor })` from `@pmndrs/glyph/shape`. No DOM and no renderer, so it runs in Node and in workers.\n- It returns `viewBox`, `shapes` in painting order, and `unsupported`.\n- Each shape has `id`, `classNames`, `path`, `transform` (six numbers), `fill`, `stroke` and the stroke settings.\n- Transforms are not baked into the path. Apply `transform` yourself.\n- y still points down, as in the file.\n- Without a `viewBox`, `width` and `height` are used, or 300 × 150. Percentages are read as plain numbers.\n- Pass the result to `new Svg(document)` to reuse one parse for many drawings.\n- In a build, fail when `unsupported` is not empty."
+  },
+  "shapes/group": {
+    "asks": [
+      "How do I draw thousands of icons fast?",
+      "InstancedMesh for 2D shapes?",
+      "Draw order of overlapping shapes",
+      "Why are my shapes more than one draw call?"
+    ],
+    "pages": [],
+    "api": ["three/shape#ShapeGroup", "react/shape#ShapeGroup", "three/shape#ShapeProperties"],
+    "related": ["shapes/shape", "shapes/material", "scale/groups"],
+    "more": "- The outermost group draws everything below it. Groups inside add order and transforms, not draws.\n- Painting order is the order in the scene tree, then `renderOrder`. Depth between shapes of a group plays no part.\n- Fill, stroke, dash, size and place can all differ within one draw. Only a change of `material` starts another, so keep equal ones together.\n- Changing a shape writes 128 bytes; moving one, its matrix. A path is stored once however often it is used.\n- It is culled as one. Group by place on a large map.\n- `group.draws` tells how many draws it made.\n- `dispose()` on a group disposes the shapes below it too.\n- Text and shapes never share a draw."
+  },
+  "shapes/material": {
+    "asks": [
+      "Gradient fill on a shape",
+      "Custom TSL shader on an SVG icon",
+      "Make shapes react to light",
+      "How do I give each shape its own shader value?"
+    ],
+    "pages": [],
+    "api": [
+      "three/shape#defineShapeMaterial",
+      "three/shape#ShapeMaterialContext",
+      "three/shape#TslShapeShaderOutput",
+      "three/shape#ShapeProperties.data"
+    ],
+    "related": ["shapes/group", "ink/material", "ink/positions"],
+    "more": "- The factory gets `shader` and `createDefaultMaterial()`, which is unlit. Return a new node material each time, and define it outside render.\n- `shader` has `pathCoordinate` (path units, y down), `color`, `opacity`, `coverage`, `strokeDistance`, `normalView` and `data`.\n- Keep `opacity`: it is the antialiased edge.\n- A gradient: mix two colours by `pathCoordinate`. Divide by the shape’s size, passed in `data`.\n- `data` is four numbers per shape, changed with `set({ data })`, and does not split the draw.\n- For light return a `MeshStandardNodeMaterial` and wire position, colour and opacity.\n- If you move vertices, state `boundsPadding`.\n- PixiJS 3D takes shader bits, TypeGPU `transformColor`."
+  }
+}

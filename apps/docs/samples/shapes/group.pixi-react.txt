@@ -1,0 +1,25 @@
+function Dot({ i }) {
+  const shape = useRef(null);
+  useTick(({ lastTime }) => {
+    const time = lastTime / 1000;
+    shape.current.scale.set(0.6 + 0.4 * Math.sin(time * 2 + i * 0.4));
+  });
+  return (
+    <Shape
+      ref={shape}
+      path={dot}
+      position={{ x: (i % 25) * 0.56, y: -Math.floor(i / 25) * 0.56, z: 0 }}
+      fill={i % 3 ? silver : gold}
+    />
+  );
+}
+
+export function Example() {
+  return (
+    <pixiContainer3D>
+      {Array.from({ length: $count }, (_, i) => (
+        <Dot key={i} i={i} />
+      ))}
+    </pixiContainer3D>
+  );
+}

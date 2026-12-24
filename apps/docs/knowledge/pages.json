@@ -1,0 +1,1682 @@
+{
+  "commit": "48304c58e2bfb4638f71460205f2ab3eec489ff8",
+  "pages": {
+    "explanation/coordinate-spaces": {
+      "title": "Coordinate spaces",
+      "about": "The coordinate spaces Glyph reports positions in (paragraph-local, Text-local and the renderer's object space), what an anchor changes, which units they use, and how to convert between them.",
+      "sections": [
+        "the-three-spaces",
+        "paragraph-local",
+        "text-local-logical",
+        "object-space",
+        "what-the-anchor-does",
+        "converting-between-spaces",
+        "units",
+        "rasterpixelratio",
+        "spaces-inside-a-custom-material",
+        "see-also"
+      ]
+    },
+    "explanation/formats": {
+      "title": "Raster formats",
+      "about": "How the Bitmap, MSDF and Slug formats differ in what they store, what their shaders compute, their memory use, their sharpness under scale and their effects, and which to choose.",
+      "sections": [
+        "what-stays-the-same",
+        "bitmap-finished-pixels",
+        "msdf-a-distance-field",
+        "slug-the-outline-itself",
+        "side-by-side",
+        "choosing",
+        "see-also"
+      ]
+    },
+    "explanation/how-it-works": {
+      "title": "How it works",
+      "about": "The path from a font file and a string to drawn glyphs, which part of the package owns each stage, and what crosses the WebAssembly boundary.",
+      "sections": [
+        "the-parts-and-who-owns-them",
+        "bake",
+        "load",
+        "shape-and-lay-out",
+        "the-render-plan",
+        "the-renderer-integration",
+        "what-crosses-the-wasm-boundary",
+        "see-also"
+      ]
+    },
+    "explanation/performance": {
+      "title": "Performance",
+      "about": "What costs what in Glyph (preparation, publication, draw calls, GPU memory and culling) and how to reason about each from what your application changes per frame.",
+      "sections": [
+        "five-costs",
+        "preparation-shaping-and-layout",
+        "publication",
+        "draw-calls-and-batching",
+        "gpu-memory",
+        "raster-formats",
+        "culling",
+        "roots-as-units-of-change",
+        "rendering-on-demand",
+        "how-to-reason-about-a-slow-frame",
+        "see-also"
+      ]
+    },
+    "explanation/render-plan": {
+      "title": "The render plan",
+      "about": "What the engine publishes to a renderer for each changed root (resource and buffer updates, byte patches, retirements and an ordered display list) and what both sides keep between frames.",
+      "sections": [
+        "a-retained-model",
+        "what-a-publication-contains",
+        "updates",
+        "the-display-list",
+        "checkpoints-and-revisions",
+        "typed-bindings-not-numeric-ids",
+        "how-draws-form",
+        "the-view-is-borrowed",
+        "what-this-buys",
+        "see-also"
+      ]
+    },
+    "explanation/renderer-integration": {
+      "title": "Renderer integration",
+      "about": "How a renderer integration is built on @pmndrs/glyph/core (the config, its schema and codec, the root recipe and its hooks, and the text controller), as a map for writing your own.",
+      "sections": [
+        "what-an-integration-is-responsible-for",
+        "the-codec",
+        "the-schema",
+        "resolve-and-resource-leases",
+        "the-renderer",
+        "the-root-recipe-and-its-services",
+        "shape-hooks",
+        "the-text-controller",
+        "a-complete-minimal-config",
+        "where-to-look-next",
+        "see-also"
+      ]
+    },
+    "explanation/topologies": {
+      "title": "Topologies",
+      "about": "How the engine, handles, roots, scenes and fonts relate, what each one owns, and how to arrange them for one canvas, several scenes, several canvases or a worker.",
+      "sections": [
+        "the-ownership-tree",
+        "names",
+        "reasons-to-add-a-root",
+        "reasons-to-add-a-handle",
+        "several-canvases",
+        "workers",
+        "disposal",
+        "see-also"
+      ]
+    },
+    "explanation/when-layout-runs": {
+      "title": "When layout runs",
+      "about": "The preparation model, in which setters record, reads prepare, and a frame prepares the rest and publishes, and why failures found while rendering are thrown from the render.",
+      "sections": [
+        "three-states",
+        "reads-prepare-and-are-never-stale",
+        "glyphprepare-and-glyphshape",
+        "the-layout-phase-and-onlayout",
+        "commitstate",
+        "why-render-time-failures-throw-from-the-render",
+        "see-also"
+      ]
+    },
+    "getting-started/examples": {
+      "title": "Examples",
+      "about": "Every live demo in one gallery, and a clean full-page route for each.",
+      "sections": ["showcases", "see-also"]
+    },
+    "getting-started/installation": {
+      "title": "Installation",
+      "about": "Install the package and its peers, and choose the entry points for your renderer.",
+      "sections": [
+        "peers-by-renderer",
+        "entry-points",
+        "webgpu-and-the-react-three-fiber-entry",
+        "font-files-in-a-bundler",
+        "typescript",
+        "see-also"
+      ]
+    },
+    "getting-started/introduction": {
+      "title": "Introduction",
+      "about": "What @pmndrs/glyph is, what it can do, and where to go next.",
+      "sections": ["what-it-does", "where-to-go-next", "about-the-live-demos"]
+    },
+    "guides/editing/caret-and-selection": {
+      "title": "Place a caret and draw a selection",
+      "about": "Turn a pointer into a caret position with hitTest, draw the caret from caret(), and cover a selected range with rangeRects, including wrapped, clipped and bidirectional text.",
+      "sections": [
+        "know-the-coordinate-space",
+        "convert-a-pointer-to-a-caret-position",
+        "draw-the-caret",
+        "choose-the-affinity",
+        "draw-a-split-caret-in-bidirectional-text",
+        "handle-text-that-was-not-drawn",
+        "draw-the-selection",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/editing/edit-text": {
+      "title": "Edit text",
+      "about": "Insert, delete and replace ranges of a text with replace(), keep styled spans intact across an edit, stay on grapheme boundaries, and handle TextOffsetError.",
+      "sections": [
+        "replace-a-range",
+        "type-at-the-caret",
+        "delete-by-grapheme",
+        "keep-spans-styled-across-an-edit",
+        "prefer-replace-over-setting-the-whole-string",
+        "handle-an-invalid-offset",
+        "snap-an-offset-yourself",
+        "other-errors",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/editing/input-methods": {
+      "title": "Support input methods",
+      "about": "Show an input method's composition inside a Glyph text with replace() and rangeRects(), position the candidate window, and commit or cancel the composition.",
+      "sections": [
+        "track-the-composition-as-a-range",
+        "wire-the-dom-events",
+        "place-the-candidate-window",
+        "carets-inside-the-composition",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/editing/keyboard-movement": {
+      "title": "Move the caret with the keyboard",
+      "about": "Map arrow keys, Home, End and word shortcuts to move(), keep the column across lines with goalX, and select words, sentences and lines with boundary().",
+      "sections": [
+        "move-left-and-right",
+        "choose-a-direction",
+        "choose-a-unit",
+        "move-up-and-down-and-keep-the-column",
+        "select-a-word-a-sentence-or-a-line",
+        "extend-a-selection-with-shift",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/fonts/bake-fonts": {
+      "title": "Bake fonts",
+      "about": "Turn a TTF or OTF into a .font.glb with the glyph CLI, choose its raster formats and packaging, and bake every font a project declares.",
+      "sections": [
+        "bake-one-font",
+        "keep-the-opentype-features-your-text-uses",
+        "name-the-output",
+        "skip-work-that-is-already-done",
+        "choose-packaging",
+        "verify-in-ci",
+        "bake-every-font-a-project-declares",
+        "bake-from-a-script",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/fonts/fallback-stacks": {
+      "title": "Use fallback fonts",
+      "about": "Build a font stack with createFontStack so characters a font lacks are drawn from the next one, and detect glyphs no font covers.",
+      "sections": [
+        "build-a-stack",
+        "how-a-font-is-chosen",
+        "order-the-stack",
+        "find-missing-glyphs",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/fonts/icons": {
+      "title": "Use an icon font",
+      "about": "Bake a few icons from an icon font, draw them as text, and mix them into labels with a font stack or a nested span.",
+      "sections": [
+        "bake-the-icons-you-use",
+        "draw-an-icon",
+        "put-icons-inside-labels",
+        "with-a-font-stack",
+        "with-a-nested-span",
+        "check-the-result",
+        "troubleshooting",
+        "see-also"
+      ]
+    },
+    "guides/fonts/load-a-font": {
+      "title": "Load a font",
+      "about": "Declare a font with glyph.fontFace, choose its raster format, load it in three.js or React, and handle a failed load.",
+      "sections": [
+        "declare-the-face",
+        "choose-formats-at-load",
+        "use-the-face-in-threejs",
+        "use-the-face-in-react",
+        "name-faces-for-a-subtree",
+        "handle-a-failed-load",
+        "release-the-face",
+        "see-also"
+      ]
+    },
+    "guides/fonts/pixel-perfect-bitmap": {
+      "title": "Draw pixel-perfect bitmap text",
+      "about": "Bake bitmap strikes at the sizes you draw, match strike selection to the device pixel ratio, snap text and its decorations to the pixel grid, and choose the page filter for pixel art drawn larger.",
+      "sections": [
+        "bake-the-sizes-you-draw",
+        "tell-the-text-its-pixel-ratio",
+        "make-one-unit-one-pixel",
+        "snap-to-the-pixel-grid",
+        "draw-pixel-art-larger-than-its-strike",
+        "check-the-result",
+        "troubleshooting",
+        "see-also"
+      ]
+    },
+    "guides/fonts/runtime-baking": {
+      "title": "Bake fonts at runtime",
+      "about": "Load a TTF or OTF directly and let the browser bake it in a worker, for fonts that cannot be baked ahead of time.",
+      "sections": [
+        "choose-between-runtime-and-ahead-of-time-baking",
+        "bake-from-a-url",
+        "bake-a-file-the-user-picked",
+        "what-it-costs",
+        "caching",
+        "limits",
+        "report-progress-with-the-worker-host",
+        "see-also"
+      ]
+    },
+    "guides/fonts/subset-coverage": {
+      "title": "Subset a font",
+      "about": "Keep baked fonts small by baking only the code points you draw, and limit a single raster further with RasterCoverage.",
+      "sections": [
+        "measure-first",
+        "subset-the-whole-font-with-unicode-ranges",
+        "find-the-code-points-you-need",
+        "limit-one-raster-with-coverage",
+        "other-ways-to-cut-size",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/inspect/glyph-outlines": {
+      "title": "Read glyph outlines",
+      "about": "Bake a font with outlines, read each glyph's contours with outlineAt(), place them over the text, and turn them into paths or three.js shapes.",
+      "sections": [
+        "bake-the-font-with-outlines",
+        "read-the-contours-of-a-glyph",
+        "place-an-outline-over-the-text",
+        "build-a-threejs-shape",
+        "cache-shapes-by-glyph",
+        "read-outlines-without-copying-the-layout",
+        "errors",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/inspect/measure-text": {
+      "title": "Measure text",
+      "about": "Read a paragraph's size, baselines, intrinsic widths, ink bounds and per-line metrics with text.measure(), and place other objects from them.",
+      "sections": [
+        "measure-a-text",
+        "know-the-coordinate-space",
+        "choose-between-the-box-the-content-and-the-ink",
+        "read-the-baselines",
+        "ask-how-wide-the-text-wants-to-be",
+        "read-line-metrics",
+        "check-font-coverage",
+        "cost",
+        "see-also"
+      ]
+    },
+    "guides/inspect/react-to-layout": {
+      "title": "React to layout",
+      "about": "Run code whenever a text's measurement changes with onLayout, size and place other objects before the frame that draws the text, and know what a layout callback may write.",
+      "sections": [
+        "size-a-panel-from-the-layout",
+        "in-react",
+        "in-vue",
+        "when-it-runs",
+        "what-a-callback-may-write",
+        "if-the-callback-throws",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/inspect/read-glyphs": {
+      "title": "Read glyph positions",
+      "about": "Read every glyph's position, advance, ink box, cluster and font from a text with glyphs(), readGlyphs() and measureGlyphs(), and choose between them.",
+      "sections": [
+        "choose-a-method",
+        "copy-the-columns-with-glyphs",
+        "read-without-copying-with-readglyphs",
+        "decode-shaper-flags",
+        "get-threejs-boxes-with-measureglyphs",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/layout/anchor-text": {
+      "title": "Anchor text to a point",
+      "about": "Choose which point of the paragraph box sits on the object's position with Constraints.anchor, and read the offset it applied.",
+      "sections": [
+        "center-a-label-on-a-point",
+        "sit-text-on-a-baseline",
+        "read-the-offset",
+        "change-one-axis",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/layout/columns": {
+      "title": "Lay out text in columns",
+      "about": "Flow one paragraph through side-by-side columns with ParagraphLayout.columns.",
+      "sections": [
+        "set-the-columns",
+        "give-the-box-a-width-and-a-height",
+        "expect-unbalanced-columns",
+        "combine-with-other-layout-properties",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/layout/drop-caps": {
+      "title": "Add a drop cap",
+      "about": "Enlarge a paragraph's first letter and run the body text beside it with ParagraphLayout.dropCap.",
+      "sections": [
+        "make-the-first-letter-a-cap",
+        "size-the-cap-to-the-lines",
+        "align-the-cap",
+        "choose-the-side",
+        "set-the-clearance",
+        "follow-the-letters-shape",
+        "when-no-cap-is-made",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/layout/flow-through-regions": {
+      "title": "Flow text through regions",
+      "about": "Flow one paragraph through an ordered list of rectangles and polygons with the flow property.",
+      "sections": [
+        "define-the-regions",
+        "order-and-keys",
+        "how-lines-fill-a-region",
+        "how-layout-and-constraints-apply",
+        "clip-bounds",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/layout/indent-and-spacing": {
+      "title": "Indent and space paragraphs",
+      "about": "Indent a paragraph's first line and reserve space above and below it with firstLineIndent, spaceBefore and spaceAfter.",
+      "sections": [
+        "indent-the-first-line",
+        "add-space-before-and-after",
+        "stack-paragraphs",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/layout/justify": {
+      "title": "Justify text",
+      "about": "Fill every line to both edges with align justify, bound how far word spaces stretch and shrink, and decide what the last line does.",
+      "sections": [
+        "turn-justification-on",
+        "bound-the-word-spaces",
+        "decide-the-last-line",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/layout/size-a-paragraph": {
+      "title": "Size a paragraph",
+      "about": "Give a paragraph a width and a height with Constraints, and read back the box it resolved to.",
+      "sections": [
+        "set-a-width",
+        "set-a-height",
+        "read-the-resolved-box",
+        "change-the-box-later",
+        "name-the-boxes-you-reuse",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/layout/truncate": {
+      "title": "Truncate text",
+      "about": "Limit a paragraph to a number of lines or a height, end it with an ellipsis, and detect that text was cut.",
+      "sections": [
+        "limit-the-lines",
+        "choose-what-happens-at-the-foot-of-the-box",
+        "end-with-an-ellipsis",
+        "the-font-must-have-the-ellipsis-character",
+        "the-ellipsis-follows-the-paragraph-direction",
+        "know-what-each-overflow-value-does",
+        "detect-truncation",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/layout/wrap-and-align": {
+      "title": "Wrap and align text",
+      "about": "Choose where lines may break with ParagraphLayout.wrap and where each line sits in the paragraph width with align.",
+      "sections": [
+        "choose-where-lines-break",
+        "align-the-lines",
+        "name-the-rules-you-reuse",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/layout/wrap-around-3d-objects": {
+      "title": "Wrap text around 3D objects",
+      "about": "Project a scene object through the camera onto a paragraph and use the result as a flow exclusion.",
+      "sections": [
+        "before-you-start",
+        "project-a-bounding-box",
+        "handle-nothing-to-exclude",
+        "follow-a-silhouette-instead-of-a-box",
+        "allow-for-approximation",
+        "use-it-from-react",
+        "know-the-limits",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/layout/wrap-around-shapes": {
+      "title": "Wrap text around shapes",
+      "about": "Carve rectangles and polygons out of a paragraph with flow exclusions, and control which side the text keeps.",
+      "sections": [
+        "add-an-exclusion",
+        "follow-an-outline-with-a-polygon",
+        "set-the-clearance",
+        "choose-the-side-that-keeps-text",
+        "move-the-shape",
+        "use-several-shapes-and-regions",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/project/custom-format": {
+      "title": "Add a custom raster format",
+      "about": "Define your own raster format with its decoder, codec, baker and three.js shader program, and draw text with it through the existing three.js integration.",
+      "sections": [
+        "the-five-pieces",
+        "1-define-the-format",
+        "2-describe-the-instance-layout",
+        "3-register-the-codec",
+        "4-write-the-baker",
+        "5-register-the-threejs-program",
+        "6-add-the-format-to-a-config",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/project/handle-errors": {
+      "title": "Handle errors",
+      "about": "Catch invalid input where you write it, catch failures found while rendering where you render, add React and Vue boundaries, and handle font load failures.",
+      "sections": [
+        "find-the-right-place-to-catch",
+        "catch-invalid-input",
+        "catch-invalid-offsets",
+        "catch-failures-found-while-rendering",
+        "keep-layout-callbacks-from-throwing",
+        "catch-font-load-failures",
+        "add-boundaries-in-react",
+        "handle-errors-in-vue",
+        "report-what-you-do-not-catch",
+        "check-your-handling",
+        "see-also"
+      ]
+    },
+    "guides/project/migrate-from-0.1": {
+      "title": "Migrate from 0.1 to 0.2",
+      "about": "Every change an application must make to move from @pmndrs/glyph 0.1.0 to 0.2.0, in the order to make them, with the behavior that changes without a code change.",
+      "sections": [
+        "1-rename-what-was-renamed",
+        "2-remove-what-was-removed",
+        "3-move-error-handling",
+        "4-replace-caret-and-selection-code",
+        "5-fix-code-that-indexes-detached-glyphs",
+        "6-remove-workarounds-for-stale-reads",
+        "7-update-custom-materials",
+        "8-check-fixed-height-text",
+        "9-rebake-every-font-with-the-opentype-features-your-text-uses",
+        "10-check-behavior-that-changes-without-a-code-change",
+        "what-is-new",
+        "verify-the-migration",
+        "integrators",
+        "see-also"
+      ]
+    },
+    "guides/project/performance": {
+      "title": "Improve performance",
+      "about": "Concrete changes that reduce draw calls, engine calls, uploads and GPU memory for text, with a way to check each one.",
+      "sections": [
+        "count-draws-before-and-after",
+        "put-related-labels-in-one-group",
+        "keep-materials-and-fonts-contiguous",
+        "choose-where-batches-may-merge",
+        "choose-a-capacity-policy",
+        "keep-atlases-small",
+        "prepare-once-before-reading-many-texts",
+        "put-fast-changing-text-on-its-own-root",
+        "animate-with-transforms-and-paint",
+        "render-on-demand",
+        "see-also"
+      ]
+    },
+    "guides/project/testing": {
+      "title": "Test text",
+      "about": "Test layout, measurement, editing and error behavior of Glyph text in Node without a GPU, simulate a frame headlessly, and know which assertions need a real browser.",
+      "sections": [
+        "what-needs-what",
+        "prepare-a-font-fixture",
+        "write-a-layout-test",
+        "stand-in-for-a-frame",
+        "test-editing",
+        "test-errors",
+        "choose-stable-assertions",
+        "test-react-components",
+        "test-pixels-in-a-browser",
+        "see-also"
+      ]
+    },
+    "guides/project/troubleshooting": {
+      "title": "Troubleshooting",
+      "about": "Common symptoms when using Glyph, each with its cause and its fix, including the error messages the package throws.",
+      "sections": [
+        "setup",
+        "await-glyphinit-before-creating-a-glyph-handle",
+        "glyph-handle-app-already-exists",
+        "three-text-must-be-created-with-handlecreatetext-or-an-r3f-text-component",
+        "fonts",
+        "fontface-inter-format-msdf-is-not-loaded",
+        "fontface-inter-does-not-implement-the-declared-msdf-format",
+        "some-characters-draw-as-empty-boxes-or-nothing",
+        "raster-format-pmndrsbitmap-does-not-support-outline-in-text-style",
+        "nothing-is-drawn",
+        "a-threejs-text-never-appears-and-commitstate-stays-pending-or-unbound",
+        "three-root-unnamed-capacity-is-fixed-at-512-text-units-and-600-are-needed",
+        "rendererrender-throws-glyph-text--was-not-drawn",
+        "glyphs-of-a-custom-material-disappear-near-the-screen-edge",
+        "wrong-place-or-size",
+        "text-hangs-below-the-point-where-it-was-placed",
+        "a-caret-or-selection-is-drawn-mirrored-vertically-or-offset-from-the-text",
+        "a-box-sized-from-measure-is-one-frame-behind-the-text",
+        "bitmap-text-is-blurry",
+        "errors-from-setters-and-reads",
+        "glyphinputerror",
+        "glyphlayoutphaseerror-inside-onlayout",
+        "textoffseterror",
+        "text-has-been-disposed",
+        "glyphshape-cannot-be-reentered",
+        "scenes-and-roots",
+        "three-root-hud-spans-more-than-one-scene",
+        "one-three-textgroup-cannot-contain-text-objects-from-different-glyph-roots",
+        "scenechildren0-is-not-my-object",
+        "frameworks",
+        "an-invalid-prop-unmounts-the-react-canvas",
+        "process-is-not-defined-when-loading-the-typegpu-entry-directly-in-a-browser",
+        "see-also"
+      ]
+    },
+    "guides/project/typescript": {
+      "title": "Use the types",
+      "about": "Type fonts and texts by raster format, annotate refs, handles and styles, narrow material contexts and errors, and work with the package's branded identities.",
+      "sections": [
+        "configure-the-compiler",
+        "type-a-font-by-its-formats",
+        "type-a-text-by-its-format",
+        "type-refs-in-react",
+        "type-handles-and-roots",
+        "type-styles-layouts-and-constraints",
+        "narrow-a-material-context",
+        "narrow-errors",
+        "work-with-branded-identities",
+        "with-exactoptionalpropertytypes",
+        "see-also"
+      ]
+    },
+    "guides/renderers/pixi3d": {
+      "title": "Use Glyph with PixiJS 3D",
+      "about": "Add Glyph text to a PixiJS 3D scene as Container3D nodes on WebGPU or WebGL2, light or unlight it, extend its material with shader bits, and catch failures.",
+      "sections": [
+        "install",
+        "draw-text-in-a-view3d",
+        "update-measure-and-remove",
+        "light-the-text-or-do-not",
+        "add-your-own-shader-bit",
+        "catch-failures",
+        "differences-from-the-threejs-renderer",
+        "see-also"
+      ]
+    },
+    "guides/renderers/react-three-fiber": {
+      "title": "Use Glyph with React Three Fiber",
+      "about": "Draw text in a React Three Fiber canvas with @pmndrs/glyph/react - the canvas, font hooks and Suspense, Text and TextGroup, refs, GlyphProvider, error boundaries and frameloop=\"demand\".",
+      "sections": [
+        "install",
+        "create-the-canvas",
+        "load-a-font",
+        "draw-text",
+        "group-texts",
+        "read-and-write-through-a-ref",
+        "name-fonts-and-choose-a-handle-with-glyphprovider",
+        "handle-errors",
+        "render-on-demand",
+        "see-also"
+      ]
+    },
+    "guides/renderers/three-typegpu": {
+      "title": "Use three.js with TypeGPU shaders",
+      "about": "Switch the three.js integration to the experimental config whose glyph shaders are authored in TypeGPU, and know when that is worth doing.",
+      "sections": [
+        "when-to-use-it",
+        "install-the-peers",
+        "change-the-import",
+        "use-it-from-react-or-vue",
+        "check-that-it-works",
+        "see-also"
+      ]
+    },
+    "guides/renderers/three": {
+      "title": "Use Glyph with three.js",
+      "about": "Set up @pmndrs/glyph/three in a plain three.js app - the renderer, a handle, fonts, the render loop, rendering on demand, disposal, and the WebGL 2 fallback.",
+      "sections": [
+        "install",
+        "create-the-renderer",
+        "start-the-engine-and-make-a-handle",
+        "load-a-font-and-create-text",
+        "render",
+        "publishing-without-rendering",
+        "update-text",
+        "catch-failures-found-while-rendering",
+        "render-on-demand",
+        "use-several-scenes",
+        "what-glyph-adds-to-your-scene",
+        "dispose",
+        "webgpu-and-the-webgl-2-fallback",
+        "see-also"
+      ]
+    },
+    "guides/renderers/typegpu": {
+      "title": "Use Glyph with TypeGPU",
+      "about": "Draw Glyph text into your own WebGPU render pass with TypeGPU, update it, project and tint it on the GPU, and edit it.",
+      "sections": [
+        "install",
+        "draw-a-line-of-text",
+        "update-text",
+        "measure-and-react-to-layout",
+        "project-text-on-the-gpu",
+        "catch-failures",
+        "edit-text",
+        "see-also"
+      ]
+    },
+    "guides/renderers/vue": {
+      "title": "Use Glyph with Vue and TresJS",
+      "about": "Draw Glyph text in a TresJS canvas with the Vue components, load fonts with composables, read the three.js object through a template ref, and handle errors.",
+      "sections": [
+        "install",
+        "create-the-canvas",
+        "load-a-font-and-draw-text",
+        "style-part-of-a-paragraph",
+        "group-texts",
+        "reach-the-threejs-object",
+        "react-to-layout",
+        "choose-a-handle-or-name-font-faces",
+        "preload-a-font",
+        "handle-errors",
+        "render-on-demand",
+        "see-also"
+      ]
+    },
+    "guides/scene/animate-glyphs": {
+      "title": "Animate individual glyphs",
+      "about": "Copy a paragraph's glyphs out with text.split(), move each one with its own matrix, and dispose of the copy.",
+      "sections": [
+        "1-split-the-text",
+        "2-read-where-each-glyph-started",
+        "3-write-a-matrix-per-glyph",
+        "4-write-world-space-matrices",
+        "5-change-how-the-copy-looks",
+        "6-dispose-of-the-copy",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/scene/culling": {
+      "title": "Cull text outside the view",
+      "about": "How text draws are frustum culled, how to keep off-screen text drawn, and what a material that moves vertices must declare.",
+      "sections": [
+        "what-is-culled",
+        "keep-a-text-drawn-off-screen",
+        "declare-how-far-a-material-moves-vertices",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/scene/custom-materials": {
+      "title": "Write a custom material",
+      "about": "Change how text is shaded with defineTextMaterial, pick the right position node, declare displacement for culling, and apply a material to a span, a text, a group or a root.",
+      "sections": [
+        "1-start-from-the-default-material",
+        "2-branch-on-what-is-being-drawn",
+        "3-replace-the-material-class",
+        "4-pick-the-right-position",
+        "5-move-vertices-and-say-how-far",
+        "6-apply-it-at-the-right-scope",
+        "material-studies",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/scene/glyph-facts": {
+      "title": "Animate glyphs by index and origin",
+      "about": "Turn on glyphFacts and write one material that moves, scales or colours each glyph from its layout index and pen origin, with the underline following, and no split().",
+      "sections": [
+        "1-create-the-handle-with-glyph-facts",
+        "2-key-an-effect-by-index",
+        "3-move-a-glyph-about-its-own-origin",
+        "4-know-what-the-index-is",
+        "other-renderers",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/scene/group-and-batch": {
+      "title": "Group and batch text",
+      "about": "Put texts under a TextGroup, control where their draws may merge with batching, and order overlapping text with renderOrder.",
+      "sections": [
+        "1-create-a-group-and-add-texts",
+        "2-know-when-draws-merge",
+        "3-choose-a-batching-scope",
+        "4-order-overlapping-text",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/scene/labels": {
+      "title": "Labels over objects",
+      "about": "Attach a label to a moving object, keep it facing the camera, center it above the object, and choose whether nearer geometry hides it.",
+      "sections": [
+        "1-parent-the-label-to-the-object",
+        "2-face-the-camera",
+        "3-center-the-label-on-its-anchor-point",
+        "4-choose-whether-geometry-hides-the-label",
+        "5-keep-many-labels-cheap",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/scene/place-text-in-3d": {
+      "title": "Place text in 3D",
+      "about": "Position, rotate and parent text like any scene object, choose its units, and decide whether scene geometry hides it.",
+      "sections": [
+        "transform-it-like-any-object",
+        "size-it-in-scene-units",
+        "choose-the-origin",
+        "decide-whether-geometry-hides-it",
+        "view-it-at-an-angle",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/scene/post-processing": {
+      "title": "Apply post-processing to text",
+      "about": "Run text through a post-processing pipeline such as bloom, in React Three Fiber and in plain three.js.",
+      "sections": [
+        "1-make-the-text-bright-enough",
+        "2-add-the-effect-in-react-three-fiber",
+        "3-add-the-effect-in-plain-threejs",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/text/bidirectional-text": {
+      "title": "Bidirectional text",
+      "about": "Set right-to-left and mixed-direction text with TextStyle.direction, and know how alignment, the ellipsis and spans follow the base direction.",
+      "sections": [
+        "let-the-text-decide",
+        "set-the-base-direction-explicitly",
+        "align-to-start-and-end",
+        "truncate-on-the-correct-side",
+        "force-a-direction-on-a-span",
+        "cover-the-script",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/text/decorations": {
+      "title": "Decorations",
+      "about": "Underline, overline and strike through text with TextStyle.decoration, and adjust the color, thickness and position of the lines.",
+      "sections": [
+        "turn-a-line-on",
+        "color-the-line",
+        "change-thickness-and-position",
+        "decorate-part-of-a-paragraph",
+        "use-only-solid-lines",
+        "give-the-line-its-own-material",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/text/languages-and-scripts": {
+      "title": "Languages and scripts",
+      "about": "Set the language of a text for language-specific glyph forms, shape complex scripts, break lines in Chinese and Japanese, and make sure the font covers what you draw.",
+      "sections": [
+        "set-the-language",
+        "mix-languages-in-one-paragraph",
+        "shape-complex-scripts",
+        "cover-the-characters-you-draw",
+        "break-lines-without-spaces",
+        "know-the-limits",
+        "see-also"
+      ]
+    },
+    "guides/text/opentype-features": {
+      "title": "OpenType features",
+      "about": "Turn OpenType features such as ligatures, small capitals and old-style figures on or off with TextStyle.features, for a whole text or a range of it.",
+      "sections": [
+        "turn-a-feature-on",
+        "turn-a-default-feature-off",
+        "apply-a-feature-to-part-of-the-text",
+        "bake-the-features-the-text-uses",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/text/outline-and-shadow": {
+      "title": "Outline and shadow",
+      "about": "Add an outline or a hard shadow to MSDF text with TextStyle, keep both inside the reach of the baked distance field, and know what other formats do.",
+      "sections": [
+        "use-an-msdf-font",
+        "add-an-outline",
+        "add-a-shadow",
+        "stay-inside-the-fields-reach",
+        "know-what-other-formats-do",
+        "combine-with-opacity-and-spans",
+        "see-also"
+      ]
+    },
+    "guides/text/reuse-styles": {
+      "title": "Reuse styles",
+      "about": "Name style rules once with TextStyle.create, combine them with property lists and conditions, and know what a span inherits.",
+      "sections": [
+        "name-your-rules",
+        "combine-rules-in-a-list",
+        "switch-a-rule-on-a-condition",
+        "build-a-rule-from-other-rules",
+        "do-the-same-for-layout-and-constraints",
+        "know-what-a-span-inherits",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/text/rich-text": {
+      "title": "Rich text",
+      "about": "Style part of a paragraph with nested Text in React or the txt and span template tags in three.js, and keep those spans through edits.",
+      "sections": [
+        "write-spans-in-react",
+        "write-spans-in-threejs",
+        "choose-what-a-span-changes",
+        "give-a-span-another-font",
+        "change-the-text-and-keep-the-spans",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "guides/text/style-text": {
+      "title": "Style text",
+      "about": "Set font size, line height, letter and word spacing, color and opacity on a paragraph with TextStyle, and know which units each one uses.",
+      "sections": [
+        "pass-a-style",
+        "choose-the-size-and-its-unit",
+        "set-the-line-height",
+        "set-the-color",
+        "fade-with-opacity",
+        "change-a-style-later",
+        "check-the-result",
+        "see-also"
+      ]
+    },
+    "reference/bake": {
+      "title": "Bake API",
+      "about": "Reference for @pmndrs/glyph/bake - bakeFont, bakeProject, inspectFont, fontIsUpToDate, validateFontArtifact, their options, reports and errors.",
+      "sections": [
+        "exports",
+        "bakefont",
+        "parameters-nodebakeoptions",
+        "raster-plans",
+        "return-value",
+        "behavior",
+        "exceptions",
+        "bakeproject",
+        "parameters-projectbakeoptions",
+        "return-value-projectbakereport",
+        "exceptions",
+        "inspectfont",
+        "parameters-nodefontinspectoptions",
+        "return-value-fontinspection",
+        "fontisuptodate",
+        "parameters",
+        "return-value-fontfreshness",
+        "validatefontartifact",
+        "parameters",
+        "return-value-validatedfontartifact",
+        "checks",
+        "reports",
+        "nodefontbakereport",
+        "errors",
+        "core-baker",
+        "see-also"
+      ]
+    },
+    "reference/bakers": {
+      "title": "Bakers",
+      "about": "Reference for the raster bakers in @pmndrs/glyph/bakers/bitmap, /msdf and /slug, and for rasterBake, defineRasterBaker and the baker types in @pmndrs/glyph/baker.",
+      "sections": [
+        "using-a-baker",
+        "bitmapbaker",
+        "msdfbaker",
+        "slugbaker",
+        "baker-errors",
+        "low-level-constructors",
+        "rasterbake",
+        "definerasterbaker",
+        "rasterbakermodule",
+        "rasterbakerequest",
+        "rasterbakeartifact",
+        "types-in-pmndrsglyphbaker",
+        "see-also"
+      ]
+    },
+    "reference/cli": {
+      "title": "CLI",
+      "about": "Reference for the glyph command - glyph bake and glyph glyphs, with every option, default, output format and exit status.",
+      "sections": [
+        "synopsis",
+        "exit-status",
+        "glyph-bake",
+        "direct-font-options",
+        "raster-options",
+        "packaging-options",
+        "output-options",
+        "discovery-options",
+        "layout-features",
+        "the-up-to-date-check",
+        "standard-output",
+        "discovery-rules",
+        "errors",
+        "examples",
+        "glyph-glyphs",
+        "output",
+        "errors",
+        "see-also"
+      ]
+    },
+    "reference/constraints": {
+      "title": "Constraints",
+      "about": "Reference for the Constraints object - the width and height an axis may take, the anchor that places the paragraph box, and Constraints.create.",
+      "sections": [
+        "type",
+        "where-it-is-accepted",
+        "properties",
+        "width-and-height",
+        "anchor",
+        "constraintscreate",
+        "syntax",
+        "parameters",
+        "return-value",
+        "exceptions",
+        "validation",
+        "example",
+        "see-also"
+      ]
+    },
+    "reference/core": {
+      "title": "@pmndrs/glyph/core",
+      "about": "Index of every export of the @pmndrs/glyph/core entry point, which holds the renderer-neutral contract for writing a renderer integration or a raster format, grouped by purpose.",
+      "sections": [
+        "config",
+        "roots-and-handles",
+        "text",
+        "binding-schema",
+        "render-plan-and-renderer",
+        "codec-descriptor",
+        "codec-program-dsl",
+        "technique-schema",
+        "portable-resources",
+        "raster-formats",
+        "raster-codecs",
+        "built-in-formats",
+        "example",
+        "see-also"
+      ]
+    },
+    "reference/editing": {
+      "title": "Editing",
+      "about": "Reference for the six editing methods (caret, hitTest, move, boundary, rangeRects, replace), the position, caret, movement and range types, and TextOffsetError.",
+      "sections": [
+        "availability",
+        "conventions",
+        "caret",
+        "hittest",
+        "move",
+        "boundary",
+        "rangerects",
+        "replace",
+        "textposition",
+        "textaffinity",
+        "textcaret",
+        "textmovement",
+        "textrange",
+        "textdirection",
+        "textunit",
+        "textoffseterror",
+        "texteditingqueries",
+        "see-also"
+      ]
+    },
+    "reference/errors": {
+      "title": "Errors",
+      "about": "Reference for every error class and error code @pmndrs/glyph throws, with the fields each carries, what throws it, and an example.",
+      "sections": [
+        "summary",
+        "glypherror",
+        "glypherrorcode",
+        "glyphinputerror",
+        "glyphlayoutphaseerror",
+        "textoffseterror",
+        "glyphfonterror",
+        "glyphenginestatuserror",
+        "glyphenginestatuserrordetails",
+        "fontbakeerror",
+        "nodebakeerror",
+        "raster-bake-errors",
+        "fontartifactvalidationerror",
+        "other-thrown-values",
+        "where-render-time-failures-are-thrown",
+        "see-also"
+      ]
+    },
+    "reference/font-face": {
+      "title": "FontFace",
+      "about": "Reference for FontFace declarations, their format selections, the loaded Font value, FontMetrics, FontFaceSource, FontFaceConfig and the types for transferring a font between realms.",
+      "sections": [
+        "fontfacesource",
+        "fontfaceconfig",
+        "fontfaceformat",
+        "fontface",
+        "properties",
+        "fontfaceload",
+        "fontfaceisloaded",
+        "fontfaceformats",
+        "fontfaceclone",
+        "fontfacedispose",
+        "fontfaceselection",
+        "related-types",
+        "font",
+        "fontmetrics",
+        "transfer-types",
+        "fontfacetransfer",
+        "serializedfontface",
+        "serializedfontfaceraster",
+        "serializedfontfaceresource-and-serializedfontfaceresourceidentity",
+        "glyphfonterror",
+        "see-also"
+      ]
+    },
+    "reference/font-stack": {
+      "title": "Font stack",
+      "about": "Reference for createFontStack, FontStack and FontSelection - an ordered list of loaded fonts used as one font with per-cluster fallback.",
+      "sections": [
+        "createfontstack",
+        "syntax",
+        "parameters",
+        "return-value",
+        "exceptions",
+        "fontstack",
+        "fontselection",
+        "fallback-behavior",
+        "example-read-what-is-missing",
+        "renderer-support",
+        "see-also"
+      ]
+    },
+    "reference/formats": {
+      "title": "Formats",
+      "about": "Reference for the three raster formats - bitmap, msdf and slug - with every option, default, constraint, descriptor and data type, and the generic format types.",
+      "sections": [
+        "summary",
+        "using-a-format",
+        "bitmap",
+        "options-bitmapformatoptions",
+        "strike-selection",
+        "descriptor-bitmapdescriptor",
+        "data-bitmapdata",
+        "msdf",
+        "options-msdfoptions",
+        "text-effects",
+        "descriptor-msdfdescriptor",
+        "data-msdfdata",
+        "renderer-note",
+        "slug",
+        "options-slugoptions",
+        "descriptor-slugdescriptor",
+        "data-slugdata",
+        "rastercoverage",
+        "generic-format-types",
+        "format-methods",
+        "renderer-support",
+        "see-also"
+      ]
+    },
+    "reference/formatted-text": {
+      "title": "Formatted text",
+      "about": "Reference for txt, span, FormattedText and the related span types used to style ranges inside one paragraph.",
+      "sections": [
+        "txt",
+        "interpolated-values",
+        "return-value",
+        "exceptions",
+        "span",
+        "parameters",
+        "return-value",
+        "exceptions",
+        "nesting-and-inheritance",
+        "span-boundaries",
+        "using-a-value",
+        "spans-under-replace",
+        "types",
+        "formattedtext",
+        "textinput",
+        "textliteral",
+        "textspanfragment",
+        "paragraphspan",
+        "spanstyle-spanformat-spantag-unboundspantag",
+        "nested-text-in-react-and-vue",
+        "see-also"
+      ]
+    },
+    "reference/glyph": {
+      "title": "glyph",
+      "about": "Reference for the glyph singleton exported by @pmndrs/glyph - engine initialization, renderer handles, font declarations and the prepare and shape calls.",
+      "sections": [
+        "members",
+        "glyphinit",
+        "syntax",
+        "parameters",
+        "return-value",
+        "behavior",
+        "example-supply-the-module-yourself",
+        "glyphinitialized",
+        "glyphhandle",
+        "parameters",
+        "return-value",
+        "exceptions",
+        "notes",
+        "glyphfontface",
+        "parameters",
+        "return-value",
+        "exceptions",
+        "glyphprepare",
+        "glyphshape",
+        "see-also"
+      ]
+    },
+    "reference/measurement": {
+      "title": "Measurement",
+      "about": "Reference for the values measure(), glyphs() and readGlyphs() return - paragraph and line metrics, per-glyph columns, borrowed glyph views, shaper flags and glyph outlines - with the coordinate space of every field.",
+      "sections": [
+        "where-the-values-come-from",
+        "coordinate-spaces",
+        "layoutbox",
+        "layoutpoint",
+        "baselinemetrics",
+        "typographicreferences",
+        "linefontmetrics",
+        "paragraphmeasurement",
+        "paragraphintrinsicwidths",
+        "paragraphlinemetrics",
+        "paragraphlayoutsummary",
+        "glyphlayout",
+        "glyphlayoutinspection",
+        "outlineat",
+        "borrowedglyphlayout",
+        "borrowedglyph",
+        "glyphflags",
+        "glyphoutlinecurve",
+        "glyphoutlinecontour",
+        "glyphoutlineview",
+        "renderer-specific-measurements",
+        "see-also"
+      ]
+    },
+    "reference/paragraph-layout": {
+      "title": "ParagraphLayout",
+      "about": "Reference for the ParagraphLayout object - wrap, align, overflow, maxLines, indent, spacing, justification, columns and dropCap - and ParagraphLayout.create.",
+      "sections": [
+        "type",
+        "where-it-is-accepted",
+        "properties",
+        "wrap",
+        "align",
+        "overflow",
+        "maxlines",
+        "firstlineindent",
+        "spacebefore-and-spaceafter",
+        "justify",
+        "lastline",
+        "columns",
+        "dropcap",
+        "paragraphlayoutcreate",
+        "syntax",
+        "parameters",
+        "return-value",
+        "exceptions",
+        "validation",
+        "example",
+        "see-also"
+      ]
+    },
+    "reference/pixi3d": {
+      "title": "PixiJS 3D",
+      "about": "Reference for every export of @pmndrs/glyph/pixi3d, the PixiJS 3D renderer, with the config, the text class, the material class, the shader bits and the detached snapshot.",
+      "sections": [
+        "exports",
+        "pixi3dconfig",
+        "definepixi3dconfig",
+        "glyph-facts",
+        "pixi3dhandle",
+        "pixi3droot",
+        "createtext",
+        "pixi3dtext",
+        "properties",
+        "update",
+        "measure-and-measureink",
+        "computeboundingbox",
+        "measureglyphs",
+        "glyphs-and-readglyphs",
+        "editing-methods",
+        "split",
+        "dispose-and-destroy",
+        "pixi3dtextsnapshot",
+        "pixi3dtextmaterial",
+        "constructor-options",
+        "members",
+        "the-material-factory",
+        "shader-bits",
+        "createglyphslugbits",
+        "shader-sources",
+        "errors",
+        "differences-from-the-threejs-renderer",
+        "see-also"
+      ]
+    },
+    "reference/react": {
+      "title": "React",
+      "about": "Reference for every export of @pmndrs/glyph/react, the React Three Fiber components and font hooks, with props tables and exact behavior.",
+      "sections": [
+        "exports",
+        "text",
+        "props",
+        "updates",
+        "nested-text",
+        "the-font-prop",
+        "onlayout",
+        "the-ref",
+        "textgroup",
+        "props",
+        "glyphprovider",
+        "props",
+        "handle",
+        "fontfaces",
+        "immutability",
+        "fallback-and-errorfallback",
+        "the-default-handle-and-root",
+        "frames-and-on-demand-rendering",
+        "glypherrorboundary",
+        "usefont",
+        "usefontpreload",
+        "usefontclear",
+        "usemsdf",
+        "useslug",
+        "usebitmap",
+        "types",
+        "see-also"
+      ]
+    },
+    "reference/runtime-bake": {
+      "title": "Runtime bake",
+      "about": "Reference for @pmndrs/glyph/runtime-bake - bakeFontInWorker, its request, the BakeProgress events, caching and errors.",
+      "sections": [
+        "bakefontinworker",
+        "syntax",
+        "parameters",
+        "return-value",
+        "behavior",
+        "exceptions",
+        "bakeprogress",
+        "caching",
+        "what-the-loader-does",
+        "requirements",
+        "see-also"
+      ]
+    },
+    "reference/shaders": {
+      "title": "Shader entry points",
+      "about": "Reference for @pmndrs/glyph/shaders/tsl and @pmndrs/glyph/shaders/typegpu, the shader implementations of the bitmap, MSDF, Slug and decoration techniques, for renderer integrations.",
+      "sections": [
+        "pmndrsglyphshaderstsl",
+        "bitmapshader",
+        "msdfshader",
+        "slugshader",
+        "decorationshader",
+        "types",
+        "pmndrsglyphshaderstypegpu",
+        "bitmap",
+        "msdf",
+        "slug",
+        "decoration",
+        "differences-between-the-two",
+        "technique-coverage",
+        "see-also"
+      ]
+    },
+    "reference/text-flow": {
+      "title": "TextFlow",
+      "about": "Reference for flow regions and exclusions - TextFlow, TextFlowRegion, TextFlowExclusion, TextFlowShape - and the three.js projection helpers projectTextFlowBounds and projectTextFlowSilhouette.",
+      "sections": [
+        "types",
+        "coordinates",
+        "where-it-is-accepted",
+        "textflow",
+        "textflowregion",
+        "textflowexclusion",
+        "textflowshape",
+        "validation",
+        "projecttextflowbounds",
+        "syntax",
+        "parameters",
+        "return-value",
+        "exceptions",
+        "projecttextflowsilhouette",
+        "syntax",
+        "parameters",
+        "return-value",
+        "exceptions",
+        "projection-errors",
+        "renderer-support",
+        "see-also"
+      ]
+    },
+    "reference/text-style": {
+      "title": "TextStyle",
+      "about": "Reference for the TextStyle object, its nested types, TextStyle.create, PropertyList, and every validation error a style can raise.",
+      "sections": [
+        "where-a-style-is-accepted",
+        "fields",
+        "fontsize",
+        "lineheight",
+        "letterspacing",
+        "wordspacing",
+        "language",
+        "direction",
+        "features",
+        "decoration",
+        "color",
+        "opacity",
+        "outline",
+        "shadow",
+        "colorinput",
+        "fontfeature",
+        "textdecorationstyle",
+        "inheritance-in-spans",
+        "textstylecreate",
+        "parameters",
+        "return-value",
+        "exceptions",
+        "propertylist",
+        "validation-errors",
+        "renderer-support",
+        "see-also"
+      ]
+    },
+    "reference/three-config": {
+      "title": "Three config",
+      "about": "Reference for ThreeConfig, defineThreeConfig and every ThreeConfigOptions field of @pmndrs/glyph/three.",
+      "sections": [
+        "threeconfig",
+        "definethreeconfig",
+        "parameters",
+        "return-value",
+        "exceptions",
+        "threeconfigoptions",
+        "capacity",
+        "transformmode",
+        "defaultfontformat",
+        "material",
+        "msdfatlas",
+        "bitmapfilter",
+        "glyphfacts",
+        "maxtextunits",
+        "threefontformats",
+        "related-types",
+        "see-also"
+      ]
+    },
+    "reference/three-glyphs": {
+      "title": "Glyphs and Decorations",
+      "about": "Reference for the detached objects returned by Text.split() in @pmndrs/glyph/three, their per-glyph matrices and measurements, and the matrix helpers.",
+      "sections": [
+        "obtaining-the-objects",
+        "coordinate-space",
+        "glyphs",
+        "properties",
+        "getmatrixat",
+        "setmatrixat",
+        "getworldmatrixat-and-setworldmatrixat",
+        "glyphat",
+        "outlineat",
+        "dispose",
+        "detachedglyph",
+        "decorations",
+        "threeglyphmeasurement",
+        "anchorpoint",
+        "glyphanchor-and-glyphanchoraxis",
+        "threeglyphgeometrysource",
+        "localtoworldmatrix",
+        "worldtolocalmatrix",
+        "see-also"
+      ]
+    },
+    "reference/three-materials": {
+      "title": "Materials",
+      "about": "Reference for defineTextMaterial, ThreeTextMaterial and the material context each raster format passes to a factory in @pmndrs/glyph/three.",
+      "sections": [
+        "definetextmaterial",
+        "parameters",
+        "return-value",
+        "exceptions",
+        "threetextmaterial",
+        "the-factory",
+        "threetextmaterialcontext",
+        "fields-common-to-every-context",
+        "position-and-paragraphposition",
+        "glyphindex-and-glyphorigin",
+        "threerootcontext",
+        "createdefaultmaterial",
+        "decoration-context",
+        "bitmap-context",
+        "msdf-context",
+        "slug-context",
+        "where-a-material-is-set",
+        "span-with-a-material",
+        "custom-raster-formats",
+        "see-also"
+      ]
+    },
+    "reference/three-root": {
+      "title": "ThreeHandle and ThreeRoot",
+      "about": "Reference for the three.js handle and its roots - creation, named roots, attach, onInvalidate, createText, createTextGroup, material, counters and disposal.",
+      "sections": [
+        "creating-a-handle",
+        "threehandle",
+        "handlename",
+        "members-that-differ-from-a-named-root",
+        "when-to-use-a-named-root",
+        "threeroot",
+        "properties",
+        "createtext",
+        "createtextgroup",
+        "attach",
+        "oninvalidate",
+        "dispose",
+        "a-root-in-the-scene",
+        "see-also"
+      ]
+    },
+    "reference/three-text-group": {
+      "title": "TextGroup",
+      "about": "Reference for the three.js TextGroup object - options, batching modes, renderOrder, material, pixelSnapping, textCount and disposal.",
+      "sections": [
+        "creating-a-textgroup",
+        "textgroupoptions",
+        "members-at-a-glance",
+        "properties",
+        "inherited-object3d-properties",
+        "batching",
+        "renderorder",
+        "add",
+        "dispose",
+        "types",
+        "see-also"
+      ]
+    },
+    "reference/three-text": {
+      "title": "Text",
+      "about": "Reference for the three.js Text object - every property, set, measure, glyphs, readGlyphs, measureGlyphs, boundingBox, commitState, onLayout, split and dispose.",
+      "sections": [
+        "creating-a-text",
+        "how-setters-and-reads-behave",
+        "members-at-a-glance",
+        "desired-state-properties",
+        "read-only-properties",
+        "object3d-properties-with-a-text-meaning",
+        "set",
+        "measure",
+        "glyphs",
+        "readglyphs",
+        "measureglyphs",
+        "boundingbox",
+        "commitstate",
+        "onlayout",
+        "split",
+        "editing-methods",
+        "dispose",
+        "types",
+        "see-also"
+      ]
+    },
+    "reference/typegpu": {
+      "title": "TypeGPU",
+      "about": "Reference for every export of @pmndrs/glyph/typegpu, the direct TypeGPU renderer, with the config options, the root and draw API, and every member of a text.",
+      "sections": [
+        "exports",
+        "definetypegpuconfig",
+        "options",
+        "typegpupositiontransform",
+        "typegpucolortransform",
+        "glyph-facts",
+        "example",
+        "typegpuhandle",
+        "typegpuroot",
+        "createtext",
+        "pixelsnapping",
+        "typegpudraw",
+        "draw",
+        "with",
+        "typegputext",
+        "update",
+        "onlayout",
+        "measure-glyphs-and-readglyphs",
+        "editing-methods",
+        "support-compared-with-threejs",
+        "bundling",
+        "see-also"
+      ]
+    },
+    "reference/vue": {
+      "title": "Vue",
+      "about": "Reference for every export of @pmndrs/glyph/vue and its format subpaths, the TresJS components and font composables, with props tables and exact behavior.",
+      "sections": [
+        "exports",
+        "text",
+        "props",
+        "slot-content",
+        "events",
+        "updates",
+        "nested-text",
+        "the-font-prop",
+        "template-ref",
+        "textgroup",
+        "glyphprovider",
+        "without-a-provider",
+        "usefont",
+        "preloadfont",
+        "clearfont",
+        "format-subpaths",
+        "see-also"
+      ]
+    },
+    "tutorials/editable-text-field": {
+      "title": "Build an editable text field",
+      "about": "A step-by-step tutorial that builds a single-paragraph text field in React Three Fiber with a caret, drag selection, arrow keys, typing and word selection.",
+      "sections": [
+        "before-you-start",
+        "1-draw-the-paragraph-on-a-panel",
+        "2-turn-a-pointer-into-a-caret-position",
+        "3-draw-the-caret",
+        "4-select-by-dragging",
+        "5-move-with-the-arrow-keys",
+        "6-type-and-delete",
+        "7-select-a-word-on-double-click",
+        "the-complete-component",
+        "what-you-built",
+        "see-also"
+      ]
+    },
+    "tutorials/first-text-react": {
+      "title": "Your first text in React",
+      "about": "Build a styled, wrapped, centered paragraph in a React Three Fiber canvas, from an empty project to a baked font, a hook, a Text component, constraints and an inline span.",
+      "sections": [
+        "1-create-the-project",
+        "2-bake-a-font",
+        "3-add-a-canvas",
+        "4-draw-a-line-of-text",
+        "5-style-it",
+        "6-wrap-and-center-it",
+        "7-color-one-word",
+        "the-finished-file",
+        "see-also"
+      ]
+    },
+    "tutorials/first-text-three": {
+      "title": "Your first text in three.js",
+      "about": "Build a styled, wrapped, centered paragraph in a plain three.js scene - the renderer, glyph.init, a handle, a baked font, createText, constraints and an inline span.",
+      "sections": [
+        "1-create-the-project",
+        "2-bake-a-font",
+        "3-set-up-the-renderer",
+        "4-start-the-engine-and-create-a-handle",
+        "5-load-the-font-and-draw-a-line-of-text",
+        "6-style-it",
+        "7-wrap-and-center-it",
+        "8-color-one-word",
+        "the-finished-file",
+        "see-also"
+      ]
+    }
+  }
+}
