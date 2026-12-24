@@ -70,10 +70,10 @@ export const KNOWN_FAULTS = {
     test: 'word-over-box',
     avoids: 'a word wider than every place beside a box ran over the box, and did not go below it',
   },
-  'wide-space-takes-room': {
+  'ideographic-space': {
     renderers: EVERY,
-    test: 'wide-space-takes-room',
-    avoids: 'a word went to the next line because the ideographic, em or other wide space after it did not fit',
+    test: 'ideographic-space',
+    avoids: 'a word went to the next line because the ideographic space after it did not fit',
   },
   'exact-gap': {
     renderers: EVERY,

@@ -52,7 +52,7 @@ export type Avoids = (
     | 'flow-without-width'
     | 'invisible-takes-spacing'
     | 'exact-gap'
-    | 'wide-space-takes-room'
+    | 'ideographic-space'
     | 'indent-past-place'
     | 'word-over-box',
 ) => boolean;
@@ -199,7 +199,8 @@ const SPACE_BREAK = /(?<=[\p{L}\p{N}]\p{M}* +)(?=(?![\p{sc=Han}])[\p{L}\p{N}])|(
 const breaksIn = (text: string): number[] => Array.from(text.matchAll(SPACE_BREAK), ({ index }) => index);
 /** Where the text of a line ends that takes room: spaces hang, and invisible characters draw nothing. */
 const hung = (text: string, start: number, end: number): number =>
-  start + text.slice(start, end).replace(/[\s\p{Default_Ignorable_Code_Point}]+$/u, '').length;
+  start +
+  text.slice(start, end).replace(/[ \t\u3000\n\v\f\r\u0085\u2028\u2029\p{Default_Ignorable_Code_Point}]+$/u, '').length;
 const quote = (text: string): string => JSON.stringify(text.length > 40 ? `${text.slice(0, 40)}…` : text);
 
 /**
@@ -243,8 +244,10 @@ function fullLines(lines: Lines, avoids: Avoids): string | null {
         space !== undefined &&
         next.clusters.some(({ start, safe }) => start >= space.start && start <= space.start + 1 && !safe);
       if (mixed && unsafe && avoids('rtl-space-break')) continue;
-      // Known fault `wide-space-takes-room`: with that space at the end of the line, the word did not fit.
-      if (after !== undefined && WIDE_SPACE.test(text[after.start]!) && avoids('wide-space-takes-room')) continue;
+      // Known fault `ideographic-space`: with that space at the end of the line, the word did not fit.
+      // Before the end of a paragraph the browsers disagree on an ideographic space that does not fit.
+      if (after !== undefined && /^\u3000+(?:[\n\v\f\r\u0085\u2028\u2029]|$)/u.test(text.slice(after.start))) continue;
+      if (after !== undefined && text[after.start] === '\u3000' && avoids('ideographic-space')) continue;
       const word = quote(text.slice(next.start, hung(text, next.start, (piece.at(-1)?.start ?? next.start) + 1)));
       return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} has room for ${word} and ${left.toFixed(2)} px more`;
     }
@@ -416,10 +419,9 @@ const drawn = ({ text }: Lines, line: Line): readonly Cluster[] => {
   const inked = line.start + text.slice(line.start, line.end).replace(HANGING, '').length;
   return line.clusters.filter(({ start }) => start < inked);
 };
-/** Spaces of other widths, but for those that join words. CSS Text 3 lets them hang like an ordinary space. */
-const WIDE_SPACE = /[\u2000-\u2006\u2008-\u200a\u205f\u3000]/u;
-const HANGING = /[ \t\u2000-\u2006\u2008-\u200a\u205f\u3000\p{Default_Ignorable_Code_Point}]+$/u;
-const endsWide = (text: string): boolean => WIDE_SPACE.test(HANGING.exec(text)?.[0] ?? '');
+/** The spaces that hang at the end of a line. Browsers let no other space do so, although CSS Text 3 asks for it. */
+const HANGING = /[ \t\u3000\p{Default_Ignorable_Code_Point}]+$/u;
+const endsWide = (text: string): boolean => (HANGING.exec(text)?.[0] ?? '').includes('\u3000');
 /** The text after the last line, but for spaces that hang there; an empty last line is a line too. */
 const leftOut = ({ text, lines }: Lines): string => text.slice(lines.at(-1)?.end).replace(/^[ \t]+$/u, '');
 const leftOf = (clusters: readonly Cluster[]): number => Math.min(...clusters.map(({ left }) => left));
@@ -465,8 +467,8 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
     if (seen.length === 0 || line.column === -1 || rtl === undefined || line.clusters.at(-1)!.start >= line.end)
       continue;
     if (MARKED_SPACE.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs')) continue;
-    // Known fault `wide-space-takes-room`: at the end of a line that space takes part in its width.
-    if (endsWide(text.slice(line.start, line.end)) && avoids('wide-space-takes-room')) continue;
+    // Known fault `ideographic-space`: at the end of a line that space takes part in its width.
+    if (endsWide(text.slice(line.start, line.end)) && avoids('ideographic-space')) continue;
     const { bounds } = columns[line.column]!;
     const before = leftOf(seen) - bounds[0];
     const after = bounds[2] - rightOf(seen);
@@ -554,7 +556,7 @@ function trueSizes(all: Lines, avoids: Avoids): string | null {
       if (problem !== null) return problem;
       const seen = drawn(all, lines[index]!);
       if (MARKED_SPACE.test(all.text.slice(line.textStart, line.textEnd)) && avoids('marked-space-hangs')) return null;
-      if (endsWide(all.text.slice(line.textStart, line.textEnd)) && avoids('wide-space-takes-room')) return null;
+      if (endsWide(all.text.slice(line.textStart, line.textEnd)) && avoids('ideographic-space')) return null;
       const part = all.text.slice(line.textStart, line.textEnd);
       // A space hangs only at the very end, and a justified line may widen one at its edge.
       const loose =
@@ -672,7 +674,7 @@ function lineStarts(all: Lines, avoids: Avoids): string | null {
     if (above === undefined || HARD_BREAK.test(text.slice(above.start, line.start))) continue;
     all.checked += 1;
     if (text[line.start] !== ' ') continue;
-    if (endsWide(text.slice(above.start, line.start)) && avoids('wide-space-takes-room')) continue;
+    if (endsWide(text.slice(above.start, line.start)) && avoids('ideographic-space')) continue;
     // Known fault `space-starts-line`: where a line ends without a place to break, as before a closing mark or in a word
     // wider than its line.
     const width = lineWidth(all);
