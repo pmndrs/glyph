@@ -1371,10 +1371,7 @@ impl FlatParagraph {
                 self.index_shaped_runs(run, old.len(), glyphs.len(), by);
                 return Ok(Some((window.new_start..window.new_end, old, glyphs)));
             }
-            if widen.0 + widen.1 >= WINDOW_WIDENINGS {
-                return Ok(None);
-            }
-            widen = (widen.0 + u8::from(!ends.0), widen.1 + u8::from(!ends.1));
+            widen = widened(widen, ends);
         }
     }
 

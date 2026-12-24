@@ -172,10 +172,7 @@ impl ParagraphState {
                             old_run,
                             delta,
                         );
-                        (ends != (true, true)).then_some(ShapeAttempt::Widen {
-                            start: !ends.0,
-                            end: !ends.1,
-                        })
+                        (ends != (true, true)).then_some(ShapeAttempt::Widen(ends))
                     }
                 };
                 if let Some(refused) = refused {
@@ -582,9 +579,12 @@ pub(super) fn concat_boundary_is_safe(shape: &ShapeArena, boundary: u32) -> bool
 /// fonts look ahead, and an end the fresh shape refuses is moved out instead.
 const PROBE_MARGIN: usize = 4;
 
-/// How many times one edit moves a refused end of its window further out before the run is
-/// reshaped whole.
-pub(super) const WINDOW_WIDENINGS: u8 = 3;
+/// How many boundaries to skip at each end of a window whose `ends` a fresh shape refused or not:
+/// 1, 3, 7. The rules of a font reach a few clusters or many, and an end of the run always holds.
+pub(super) fn widened(skip: (usize, usize), ends: (bool, bool)) -> (usize, usize) {
+    let further = |skip: usize, holds| if holds { skip } else { skip * 2 + 1 };
+    (further(skip.0, ends.0), further(skip.1, ends.1))
+}
 
 /// One shaped run's clusters by position in text order, whichever way its glyphs run. A
 /// position is a count of glyphs from the run's first character.
@@ -724,7 +724,7 @@ pub(super) fn build_edit_shape_window(
     shaped_run: ShapedRun,
     old_run: ShapingRun,
     new_run: ShapingRun,
-    widen: (u8, u8),
+    widen: (usize, usize),
     windows: &mut Vec<ShapeWindow>,
 ) -> Result<bool, EngineError> {
     windows.clear();

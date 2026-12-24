@@ -238,11 +238,8 @@ struct ShapeWindow {
 enum ShapeAttempt {
     Prepared,
     RetryWholeRun,
-    /// The fresh shape refused these ends of an edit's window.
-    Widen {
-        start: bool,
-        end: bool,
-    },
+    /// The fresh shape refused an end of an edit's window; `true` for the ends that hold.
+    Widen((bool, bool)),
     NeedsFallback,
 }
 

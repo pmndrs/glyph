@@ -183,9 +183,8 @@ impl ParagraphState {
             [edit] => Some(edit),
             _ => None,
         };
-        // One edit's window widens at the ends a fresh shape refuses, a bounded number of
-        // times; after that, and for anything else a fresh shape refuses, the run is reshaped
-        // whole.
+        // One edit's window widens at the ends a fresh shape refuses. For anything else that it
+        // refuses, the run is reshaped whole.
         let mut widen = (0, 0);
         let mut whole_run = false;
         loop {
@@ -234,14 +233,8 @@ impl ParagraphState {
                 verify,
             )? {
                 ShapeAttempt::Prepared => break,
-                ShapeAttempt::Widen { start, end } if widen.0 + widen.1 < WINDOW_WIDENINGS => {
-                    widen = (widen.0 + u8::from(start), widen.1 + u8::from(end));
-                }
-                ShapeAttempt::RetryWholeRun | ShapeAttempt::Widen { .. }
-                    if verify != VerifyWindows::No =>
-                {
-                    whole_run = true;
-                }
+                ShapeAttempt::Widen(ends) => widen = widened(widen, ends),
+                ShapeAttempt::RetryWholeRun if verify != VerifyWindows::No => whole_run = true,
                 _ => return Ok(false),
             }
         }

@@ -2060,6 +2060,35 @@ fn a_lost_publication_is_followed_by_a_checkpoint() {
     assert!(!renderer.publisher.is_checkpoint());
 }
 
+/// Inter raises the brackets around capitals, so an edit there reaches a dozen letters and no more.
+#[test]
+fn an_edit_at_a_bracket_shapes_no_more_than_its_rules_reach() {
+    let body = "lorem ipsum dolor sit amet ".repeat(80);
+    let text = utf16(&format!(
+        "{body}see (ii) and the (GPL) of it, or (a) then {body}"
+    ));
+    let library = library(&["inter"]);
+    let mut own = Session::with_pages(&library, &[&["inter"]], 1).expect("session");
+    let context = &mut own.flat_context().unwrap();
+    let mut paragraph = FlatParagraph::new(context, plain_config(600.0)).unwrap();
+    paragraph.set_text(context, &text).unwrap();
+    for at in body.len()..text.len() - body.len() {
+        for piece in ["", "x", "A", "("] {
+            let piece = utf16(piece);
+            let removed = usize::from(piece.is_empty());
+            let edits = [
+                (removed, &piece[..]),
+                (piece.len(), &text[at..at + removed]),
+            ];
+            for (removed, inserted) in edits {
+                paragraph.replace(context, at, removed, inserted).unwrap();
+                let shaped = paragraph.work().shaped_units;
+                assert!(shaped < 300, "{shaped} units for an edit at {at}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_letter_keeps_its_id_when_it_gains_a_mark() {
     for (font, letter, mark) in [("amiri", "\u{628}", "\u{64e}"), ("inter", "x", "\u{301}")] {
