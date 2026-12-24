@@ -39,11 +39,6 @@ export const KNOWN_FAULTS = {
     test: 'flow-without-width',
     avoids: 'lines in regions were not aligned to their region, because the text has no width',
   },
-  'invisible-takes-spacing': {
-    renderers: EVERY,
-    test: 'invisible-spacing',
-    avoids: 'an invisible character took letter spacing',
-  },
   'indent-past-place': {
     renderers: EVERY,
     test: 'indent-past-place',

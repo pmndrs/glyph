@@ -49,7 +49,6 @@ export type Avoids = (
     | 'ellipsis-ignores-indent'
     | 'empty-line-left-out'
     | 'flow-without-width'
-    | 'invisible-takes-spacing'
     | 'exact-gap'
     | 'indent-past-place'
     | 'word-over-box',
@@ -120,7 +119,9 @@ export function linesOf(model: TextModel, layout: GlyphLayoutInspection, select:
   const letters = Math.max(...styles.map(({ letterSpacing }) => letterSpacing ?? model.style.letterSpacing ?? 0));
   const words = Math.max(...styles.map(({ wordSpacing }) => wordSpacing ?? model.style.wordSpacing ?? 0));
   const spacing = (part: string): number =>
-    letters * (letters > 0 ? part.length : 1) + words * (part.match(/[ \t\u00a0]/gu)?.length ?? 0);
+    // Invisible characters take none.
+    letters * (letters > 0 ? part.replace(/\p{Default_Ignorable_Code_Point}/gu, '').length : 1) +
+    words * (part.match(/[ \t\u00a0]/gu)?.length ?? 0);
   let column = 0;
   let above = -Infinity;
   const lines = layout.lines.map((line): Line => {
@@ -185,12 +186,9 @@ function lineWidth({ columns, model }: Lines): number | undefined {
   return widths[0]! - (model.layout.firstLineIndent ?? 0);
 }
 
-/** Known fault `invisible-takes-spacing`: invisible characters get letter spacing, which CSS Text 3 and Chrome give none. */
 /** How much closer negative letter spacing brings two letters, in any part of a text. */
 const closerBy = ({ style, spans }: TextModel): number =>
   Math.max(0, ...[style, ...spans.map((span) => span.style)].map(({ letterSpacing }) => -(letterSpacing ?? 0)));
-const spacedInvisible = (all: Lines, { start, end }: Line): boolean =>
-  spacingOf(all) > 0 && /\p{Default_Ignorable_Code_Point}/u.test(all.text.slice(start, end));
 
 /** Known fault `flow-without-width`: without a width, lines are aligned to the widest place of all regions, not to theirs. */
 const freeFlow = ({ model }: Lines): boolean => model.flow !== undefined && model.width === null;
@@ -274,7 +272,6 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
     // Closer letters move the last edge, once more for each letter without a glyph of its own.
     const closer = closerBy(model) * (1 + line.end - line.start - seen.length);
     if (outside <= ROUNDING + closer) continue;
-    if (spacedInvisible(lines, line) && avoids('invisible-takes-spacing')) continue;
     // Known fault `marked-space-hangs`: a space with a mark on it, which draws, hangs like one without.
     if (MARKED_SPACE.test(text.slice(line.start, inked)) && avoids('marked-space-hangs')) continue;
     const spaces = breaksIn(text.slice(line.start, inked)).map((place) => line.start + place);
@@ -555,7 +552,6 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
       const marked = spaces.some((space) => /^ \p{M}/u.test(text.slice(space.start)));
       if (marked && avoids('marked-space-hangs')) continue;
       if (spaces.length > 0 && Math.max(Math.abs(before), Math.abs(after)) > near) {
-        if (spacedInvisible(all, line) && avoids('invisible-takes-spacing')) continue;
         return what;
       }
       if (spacingOf(all) > 0) continue;
@@ -568,7 +564,6 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
     const left = align === 'center' ? undefined : (align === 'end') === rtl;
     const off = left === undefined ? before - after : left ? before : after;
     if (Math.abs(off) <= near) continue;
-    if (spacedInvisible(all, line) && avoids('invisible-takes-spacing')) continue;
     return what;
   }
   return null;
@@ -627,10 +622,9 @@ function trueSizes(all: Lines, avoids: Avoids): string | null {
       // Letter spacing is counted for each letter of a cluster.
       const near = ROUNDING + spacingOf(all) * (1 + part.length - seen.length) + offsets(all, seen);
       const indent = index === 0 ? (model.layout.firstLineIndent ?? 0) : 0;
-      const spaced = spacedInvisible(all, lines[index]!) && avoids('invisible-takes-spacing');
       return (
         inkOf(`inkBounds of line ${String(index)}`, line.inkBounds, inks(line.glyphStart, line.glyphCount)) ??
-        (plain && !spaced
+        (plain
           ? differ(`advance of line ${String(index)}`, line.advance, rightOf(seen) - leftOf(seen) + indent, near)
           : null)
       );
@@ -714,9 +708,6 @@ function linesWithinLimit(all: Lines, avoids: Avoids): string | null {
     reach <= indent + ROUNDING + spacingOf(all) &&
     avoids('ellipsis-ignores-indent')
   )
-    return null;
-  const invisible = /\p{Default_Ignorable_Code_Point}/u.test(text.slice(line.start, line.end));
-  if (reach > 0 && invisible && (closerBy(model) > 0 || spacingOf(all) > 0) && avoids('invisible-takes-spacing'))
     return null;
   if (reach > ROUNDING + spacingOf(all) && columns.length === 1)
     return `the line with the ellipsis is ${reach.toFixed(2)} px wider than its column`;
