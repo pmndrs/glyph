@@ -676,11 +676,7 @@ impl Shared {
             let mut ops = self.table(section).column(0).iter();
             ops.all(|op| self.is_pass(*op, places))
         };
-        // A choice that goes by a rule for languages names one there is.
-        let last_rule = LANGUAGE + self.table(LANGUAGES).len() as u32;
-        let mut choices = self.table(CHOICES).column(0).iter();
         let is_whole = self.table(TRIGGERS).len() == self.ops.len()
-            && choices.all(|key| *key <= last_rule)
             && kerns >= self.rules as usize
             && (kerns..self.ops.len()).all(|op| self.is_pass(op as u32, true))
             && are_passes(REWRITING, false)

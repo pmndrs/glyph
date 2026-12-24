@@ -755,7 +755,6 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
     let triggers = triggers.iter().map(|rows| turned(rows, 3));
     out.section(TRIGGERS, vec![Column::Tables(triggers.collect())]);
     systems.write_others(&mut out);
-    passes.write(&lowered, &mut out);
     let of = |setup: &Setup| {
         setup
             .tables
@@ -770,6 +769,7 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
         .filter_map(|language| language.0.clone());
     let names: Vec<_> = names.collect();
     out.section(LANGUAGES, languages::rules(&tags.collect(), &names));
+    passes.write(&lowered, &mut out);
     design.write(&mut out);
     // What the reader refuses is a font that says something this does not foresee.
     if crate::program::Program::new(&out.0).is_err() {

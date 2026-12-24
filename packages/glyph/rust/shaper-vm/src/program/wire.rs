@@ -94,11 +94,11 @@ pub const SECTIONS: [(&[u8], u8, u32); 16] = [
     (b"N(Nt=s=j=)", b'n', 0),
     (b"N(N=c)", b'n', 0),
     (b"N(N=d)", b'n', 0),
+    (b"N(N=)(N=)(N=)", b'x', LANGUAGE + 1),
     (b"N=(N===)", b'h', 0),
     (b"N==s==h=", b'n', 0),
     (b"N==s=", b'n', 0),
-    (b"N=====", b'n', 0),
-    (b"N(N=)(N=)(N=)", b'n', 0),
+    (b"N=x====", b'n', 0),
 ];
 /// Names of features.
 pub const FEATURE_NAMES: usize = 0;
@@ -130,21 +130,21 @@ pub const TRIGGERS: usize = 8;
 /// For each of `SUBSTITUTING`, and then of `PLACING`, what stands in for it in each case of the
 /// design. Those after the last row have none.
 pub const STANDING_IN: usize = 9;
+/// Rules for languages, of which the last that fits counts: what one starts with, what it has further
+/// on, and the names of its systems, best first. Those that choices go by come first and name none.
+pub const LANGUAGES: usize = 11;
 /// Flags of a group of passes, and what choices do to them in order: the choice, the flags it
 /// keeps and those it adds.
-pub const GROUPS: usize = 11;
+pub const GROUPS: usize = 12;
 /// Passes that change glyphs: the operation, the set of glyphs without one of which it does nothing,
 /// bits as from `STARTS_GONE` on, and the group whose flags must have one of the bits that follow.
-pub const REWRITING: usize = 12;
+pub const REWRITING: usize = 13;
 /// Passes that place glyphs: the same without a group.
-pub const MOVING: usize = 13;
+pub const MOVING: usize = 14;
 /// What a value of a feature asks for, the last one of its tag that starts at the value or below:
 /// the tag, that value, its name, how much that grows with the value, and bits of the name that
 /// choices share of which only the first counts.
-pub const CHOICES: usize = 14;
-/// Rules for languages, of which the last that fits counts: what one starts with, what it has further
-/// on, and the names of its systems, best first. Those that choices go by come first and name none.
-pub const LANGUAGES: usize = 15;
+pub const CHOICES: usize = 15;
 /// Maps of a machine to glyphs, and to other numbers.
 pub const MAPS: [&[u8]; 2] = [b"N(N+~g)", b"N(N+~)"];
 /// Its lists of actions.
