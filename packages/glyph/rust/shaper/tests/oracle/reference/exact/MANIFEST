@@ -287,7 +287,7 @@ f2b35dc6dfd1d738 label-emoji-128-end
 61e888eb69553925 label-emoji-128-start
 b71f6345aff6db2b label-emoji-256-center
 2e8adf0bbe697450 label-emoji-256-end
-2a2d039ccbc83987 label-emoji-256-start
+87a8729c6a62bdac label-emoji-256-start
 62bc3fb3592728e0 label-emoji-48-center
 98bb936687bfa02b label-emoji-48-end
 51840a6b0e463f7a label-emoji-48-start
@@ -297,7 +297,7 @@ fd64f07c47cd916e label-emoji-64-center
 159743c5149f8785 label-emoji-80-center
 b2540b04013d7646 label-emoji-80-end
 79a4d7f2ebb87128 label-emoji-80-start
-7fbd2a3427aea9ab label-emoji-ellipsis
+7d569241bb73afda label-emoji-ellipsis
 73d5328f9ebbe5c5 label-fredoka-12-center
 cf8cb6f5f61c91f9 label-fredoka-12-end
 3abb5570a4fa122d label-fredoka-12-start
@@ -603,4 +603,4 @@ d757785e8f3f5ea2 rg-columns-2-latin-silent-then-measure
 8597398766bc7ef4 rg-columns-3-justify-latin-silent
 cd897a2c1648bd88 rg-columns-3-justify-latin-silent-then-measure
 90bfe088da2d6744 rg-columns-3-paragraph-latin-full
-5fd3d5ffa57fac91 set
+93d8d6ffec694ccf set
