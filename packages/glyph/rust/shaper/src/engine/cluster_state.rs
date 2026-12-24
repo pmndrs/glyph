@@ -90,7 +90,7 @@ pub(crate) fn starts_line(flags: u8) -> bool {
 
 /// The cluster flag bits a chunk summary folds; summary-only markers and the correction
 /// marker live outside it.
-const CHUNK_SUMMARY_FLAGS: u8 = !(CLUSTER_BREAK_OFFERED | CLUSTER_BREAK_CORRECTION);
+pub(crate) const CHUNK_SUMMARY_FLAGS: u8 = !(CLUSTER_BREAK_OFFERED | CLUSTER_BREAK_CORRECTION);
 const _: () = assert!(CHUNK_SUMMARY_FLAGS & CHUNK_NEGATIVE_ADVANCE == 0);
 
 use super::{

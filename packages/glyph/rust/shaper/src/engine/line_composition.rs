@@ -1,10 +1,11 @@
-use core::cell::Cell;
+use core::{cell::Cell, ops::Range};
 
 use super::{
     EngineError,
     cluster_state::{
-        CHUNK_NEGATIVE_ADVANCE, CLUSTER_ALLOWED_BREAK, CLUSTER_BREAK_CORRECTION, CLUSTER_HANGS,
-        CLUSTER_HARD_BREAK, CLUSTER_SPACE, ClusterArena, WordBreakRecord, starts_line,
+        CHUNK_NEGATIVE_ADVANCE, CHUNK_SUMMARY_FLAGS, CLUSTER_ALLOWED_BREAK,
+        CLUSTER_BREAK_CORRECTION, CLUSTER_HANGS, CLUSTER_HARD_BREAK, CLUSTER_SPACE, ClusterArena,
+        WordBreakRecord, starts_line,
     },
     frame::{WRAP_CHARACTER, WRAP_NONE, WRAP_WORD},
     layout_units::{apply_ratio, scaled_from_layout_units},
@@ -502,13 +503,14 @@ impl<C: BreakCorrections> LineFit<'_, C> {
     }
 }
 
-// Counts the chunk-64 skips the scalar fit takes on this thread; the skip tests prove
-// a corrected start still consumes whole chunks.
+// Counts the clusters a fit takes together on this thread; the tests prove that it does.
 #[cfg(test)]
 extern crate std;
 #[cfg(test)]
 std::thread_local! {
     static CHUNK_SKIPS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    // Makes a fit without stored sums read every cluster by itself.
+    static ONE_BY_ONE: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
     // Counts the fits run on this thread; the reuse tests prove a repeated line runs none.
     static FITS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
 }
@@ -849,25 +851,38 @@ fn layout_next_line_integer_scalar<C: BreakCorrections>(
 ) -> Result<Option<ComposedLine>, EngineError> {
     let clusters = fit.clusters;
     let count = clusters.starts.len();
-    let (line_start, wrap) = (fit.line_start, fit.wrap);
+    let (line_start, wrap, word_space_shrink) = (fit.line_start, fit.wrap, fit.word_space_shrink);
     let mut scan = ScalarScan::default();
     let mut selected_end = count;
     let mut selected_advance = 0_i64;
-    // Chunk-64 fast path (D-245, word wrap only): a chunk whose summary fits in
-    // full is consumed with three loads instead of sixty-four iterations. The last
-    // break candidate inside a skipped chunk is deferred — resolved only if a break
-    // is actually needed and no later scalar candidate superseded it, which the
-    // monotonic scan guarantees by clearing the pending entry on any later scalar
-    // candidate. Exactness holds because integer chunk sums equal the per-cluster
-    // sums.
-    let chunk_summaries = wrap == WRAP_WORD
-        && clusters.chunk_flags_or.len() == count.div_ceil(super::cluster_state::LAYOUT_CHUNK)
+    // Fast path (D-245, word wrap only): clusters whose sum fits in full are taken together, by
+    // the stored sums of 64 where the caller has them, else by a sum made here of the next 16.
+    // The last break candidate among them is deferred — resolved only if a break is actually
+    // needed and no later scalar candidate superseded it, which the monotonic scan guarantees by
+    // clearing the pending entry on any later scalar candidate. Exactness holds because integer
+    // sums equal the per-cluster sums.
+    let stored = clusters.chunk_flags_or.len()
+        == count.div_ceil(super::cluster_state::LAYOUT_CHUNK)
         && clusters.chunk_auxiliary_sums.len() == clusters.chunk_flags_or.len();
+    // Sixteen that did not fit go one by one before the next are summed.
+    let mut sum_from = line_start;
 
     let mut index = line_start;
     while index < count {
-        if chunk_summaries && scan.skip_chunk(fit, index) {
-            index += super::cluster_state::LAYOUT_CHUNK;
+        let sums = if wrap != WRAP_WORD {
+            None
+        } else if stored {
+            stored_sums(clusters, index)
+        } else if index >= sum_from {
+            sum_from = index + SUMMED;
+            next_sums(clusters, index, word_space_shrink)
+        } else {
+            None
+        };
+        if let Some(sums) = sums
+            && scan.skip(fit, index, &sums)
+        {
+            index += sums.len;
             continue;
         }
         if let Some(selected) = scan.cluster(fit, index)? {
@@ -893,6 +908,54 @@ fn layout_next_line_integer_scalar<C: BreakCorrections>(
     fit.compose(cursor, selected_end, selected_advance)
 }
 
+/// How many clusters are summed at once where no sums are stored.
+const SUMMED: usize = 16;
+
+/// Consecutive clusters taken together.
+struct Sums {
+    len: usize,
+    flags_or: u8,
+    advance: i64,
+    /// As in [`ClusterArena::chunk_auxiliary_sums`].
+    auxiliary: i64,
+}
+
+/// The stored sums of the 64 clusters that start at `index`.
+#[inline(always)]
+fn stored_sums(clusters: &ClusterLineFacts<'_>, index: usize) -> Option<Sums> {
+    let len = super::cluster_state::LAYOUT_CHUNK;
+    let chunk = index / len;
+    (index.is_multiple_of(len) && index + len <= clusters.starts.len()).then(|| Sums {
+        len,
+        flags_or: clusters.chunk_flags_or[chunk],
+        advance: clusters.chunk_advance_sums[chunk],
+        auxiliary: clusters.chunk_auxiliary_sums[chunk],
+    })
+}
+
+/// Sums the clusters from `index` on, unless they hold spaces that shrink or an advance below
+/// zero, or reach the last cluster, whose line may be shaped anew.
+#[inline(always)]
+fn next_sums(clusters: &ClusterLineFacts<'_>, index: usize, shrink: f64) -> Option<Sums> {
+    if index + SUMMED >= clusters.starts.len() {
+        return None;
+    }
+    #[cfg(test)]
+    if ONE_BY_ONE.with(core::cell::Cell::get) {
+        return None;
+    }
+    let advances: &[i64; SUMMED] = clusters.advance_units[index..].first_chunk()?;
+    let flags: &[u8; SUMMED] = clusters.flags[index..].first_chunk()?;
+    let flags_or = flags.iter().fold(0, |all, flags| all | flags) & CHUNK_SUMMARY_FLAGS;
+    let signs = advances.iter().fold(0, |all, advance| all | advance);
+    (signs >= 0 && (shrink == 0.0 || flags_or & CLUSTER_SPACE == 0)).then(|| Sums {
+        len: SUMMED,
+        flags_or,
+        advance: advances.iter().sum(),
+        auxiliary: 0,
+    })
+}
+
 /// The end of a line and its base advance.
 type Selected = (usize, i64);
 
@@ -906,30 +969,34 @@ struct ScalarScan {
     /// What hangs at the end of the accumulated line.
     hanging: Base,
     last_allowed: Option<(usize, Base)>,
-    /// The last candidate inside a skipped chunk, resolved only if a break is needed.
-    pending_allowed: Option<(usize, Base)>,
+    /// The clusters taken together that hold the last candidate, and the sums before them,
+    /// resolved only if a break is needed.
+    pending_allowed: Option<(Range<usize>, Base)>,
 }
 
 impl ScalarScan {
-    /// Consumes the whole chunk starting at `index` when its summary fits, deferring the last
-    /// break candidate inside it. Returns whether it did.
+    /// Takes the clusters of `sums`, which start at `index`, if they fit, deferring the last break
+    /// candidate among them. Returns whether it did.
     #[inline(always)]
-    fn skip_chunk<C: BreakCorrections>(&mut self, fit: &LineFit<'_, C>, index: usize) -> bool {
+    fn skip<C: BreakCorrections>(
+        &mut self,
+        fit: &LineFit<'_, C>,
+        index: usize,
+        &Sums {
+            len,
+            flags_or,
+            advance,
+            auxiliary,
+        }: &Sums,
+    ) -> bool {
         let clusters = fit.clusters;
-        let end = index + super::cluster_state::LAYOUT_CHUNK;
-        if !index.is_multiple_of(super::cluster_state::LAYOUT_CHUNK) || end > clusters.starts.len()
-        {
-            return false;
-        }
-        let chunk = index / super::cluster_state::LAYOUT_CHUNK;
-        let flags_or = clusters.chunk_flags_or[chunk];
+        let end = index + len;
         if flags_or & CLUSTER_HARD_BREAK != 0 {
             return false;
         }
         let has_spaces = flags_or & CLUSTER_SPACE != 0;
-        let auxiliary = clusters.chunk_auxiliary_sums[chunk];
         let next = self.base.plus(Base {
-            advance: clusters.chunk_advance_sums[chunk],
+            advance,
             space: if has_spaces { auxiliary } else { 0 },
         });
         let fits = if flags_or & CHUNK_NEGATIVE_ADVANCE == 0 {
@@ -949,7 +1016,7 @@ impl ScalarScan {
         #[cfg(test)]
         CHUNK_SKIPS.with(|skips| skips.set(skips.get() + 1));
         if flags_or & CLUSTER_ALLOWED_BREAK != 0 {
-            self.pending_allowed = Some((chunk, self.base));
+            self.pending_allowed = Some((index..end, self.base));
         }
         let (start, run) = hanging_run(|index| clusters.at(index), index, end);
         // What hung before the chunk still hangs when the whole chunk does.
@@ -1051,7 +1118,8 @@ impl ScalarScan {
         // candidate, so it resolves first; the safe chain answers when nothing settles.
         let settled = self
             .pending_allowed
-            .and_then(|(chunk, entry)| last_allowed_in_chunk(clusters, chunk, entry))
+            .clone()
+            .and_then(|(taken, entry)| last_allowed_in(clusters, taken, entry))
             .or(self.last_allowed)
             .map(|first| fit.settle(first, step_back))
             .transpose()?
@@ -1154,15 +1222,16 @@ fn layout_next_word_line_indexed<C: BreakCorrections>(
     fit.compose(cursor, selected_end, base.advance)
 }
 
-/// Resolves the deferred break candidate inside a fully consumed chunk: the last allowed break,
+/// Resolves the deferred break candidate among clusters taken together: the last allowed break,
 /// with the exact prefix sums the scalar loop would have recorded there.
-fn last_allowed_in_chunk(
+fn last_allowed_in(
     clusters: &ClusterLineFacts<'_>,
-    chunk: usize,
+    taken: Range<usize>,
     entry: Base,
 ) -> Option<(usize, Base)> {
-    let start = chunk * super::cluster_state::LAYOUT_CHUNK;
-    let last = (start..start + super::cluster_state::LAYOUT_CHUNK)
+    let start = taken.start;
+    let last = taken
+        .into_iter()
         .rfind(|&index| clusters.flags[index] & CLUSTER_ALLOWED_BREAK != 0)?;
     let base = (start..=last).fold(entry, |base, index| base.plus(clusters.sums(index)));
     Some((last + 1, base))
@@ -1170,7 +1239,7 @@ fn last_allowed_in_chunk(
 
 #[cfg(test)]
 mod tests {
-    use super::super::cluster_state::CLUSTER_SAFE_BEFORE;
+    use super::super::cluster_state::{CLUSTER_BREAK_OFFERED, CLUSTER_SAFE_BEFORE};
 
     use super::*;
     use alloc::vec;
@@ -2046,13 +2115,13 @@ mod tests {
             chunked.chunk_flags_or.len() >= 8,
             "the corpus must span chunks"
         );
-        let mut scalar = make_quantized_clusters(advances, flags);
-        scalar.word_breaks.clear();
-        scalar.chunk_flags_or.clear();
+        let mut summed = make_quantized_clusters(advances, flags);
+        summed.word_breaks.clear();
+        summed.chunk_flags_or.clear();
         [
             (indexed, "indexed"),
             (chunked, "chunked"),
-            (scalar, "scalar"),
+            (summed, "summed"),
         ]
     }
 
@@ -2090,7 +2159,7 @@ mod tests {
     }
 
     #[test]
-    fn a_random_table_keeps_scalar_chunked_and_indexed_fits_on_the_reference() {
+    fn a_random_table_keeps_summed_chunked_and_indexed_fits_on_the_reference() {
         let chunk = super::super::cluster_state::LAYOUT_CHUNK;
         let mut total = ReferenceStats::default();
         for seed in [1_u64, 2, 3, 5, 8] {
@@ -2109,8 +2178,12 @@ mod tests {
                             lines, expected,
                             "{name} seed {seed} width {width} shrink {shrink}"
                         );
-                        if name == "chunked" && width >= 800.0 {
-                            assert!(chunk_skips() > skips_before, "{name} must skip chunks");
+                        let takes = name == "chunked" || name == "summed" && shrink == 0.0;
+                        if takes && width >= 800.0 {
+                            assert!(
+                                chunk_skips() > skips_before,
+                                "{name} must take clusters together"
+                            );
                         }
                         total.rescues += stats.rescues;
                         total.step_backs += stats.step_backs;
@@ -2141,6 +2214,85 @@ mod tests {
                 fit_all_corrected(&clusters, None, 0.0, &mut table),
                 reference_word_lines(&clusters, None, 0.0, &table).0,
                 "{name} unconstrained"
+            );
+        }
+    }
+
+    /// Random clusters as scripts have them: `[longest word, one in how many letters may be
+    /// broken after, one in how many is a mark, ends words with a space]`.
+    fn script_corpus(random: &mut Lcg, script: [u64; 4], count: usize) -> ClusterArena {
+        let [longest, breaks, marks, spaces] = script;
+        let (mut advances, mut flags) = (alloc::vec::Vec::new(), alloc::vec::Vec::new());
+        while advances.len() < count {
+            for _ in 0..1 + random.below(longest) {
+                let kind = random.below(marks);
+                let units = match kind {
+                    0 => 0,
+                    1 if random.below(20) == 0 => -65_536 - random.below(65_536) as i64,
+                    _ => 4 * 65_536 + random.below(6 * 65_536) as i64,
+                };
+                advances.push(units as f64 * UNIT);
+                let safe = CLUSTER_SAFE_BEFORE * u8::from(random.below(3) != 0);
+                let allowed = (CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_OFFERED)
+                    * u8::from(random.below(breaks) == 0);
+                flags.push(safe | allowed);
+            }
+            // Several spaces, and spaces before a hard break, hang together.
+            for _ in 0..spaces * (1 + random.below(8) / 7 * random.below(20)) {
+                advances.push(3.0);
+                flags.push(CLUSTER_SAFE_BEFORE | CLUSTER_ALLOWED_BREAK | SPACE);
+            }
+            if random.below(25) == 0 {
+                advances.push(0.0);
+                flags.push(CLUSTER_SAFE_BEFORE | CLUSTER_HARD_BREAK);
+            }
+        }
+        advances.truncate(count);
+        flags.truncate(count);
+        let mut clusters = make_quantized_clusters(&advances, &flags);
+        clusters.word_breaks.clear();
+        clusters.chunk_flags_or.clear();
+        clusters
+    }
+
+    #[test]
+    fn clusters_summed_together_break_where_single_ones_do() {
+        let [latin, arabic, hindi, japanese, long] = [
+            [9, 40, 50, 1],
+            [7, 1_000, 30, 1],
+            [6, 1_000, 4, 1],
+            [30, 1, 1_000, 0],
+            [90, 1_000, 40, 1],
+        ];
+        let mut random = Lcg(16);
+        for script in [latin, arabic, hindi, japanese, long] {
+            let (mut taken, mut lines) = (0, 0);
+            for case in 0..400 {
+                // Around whole groups of 16, so that the last one is cut at every place.
+                let count = 1 + random.below(if case % 4 == 0 { 600 } else { 50 }) as usize;
+                let clusters = script_corpus(&mut random, script, count);
+                let width = random.below(if case % 3 == 0 { 1_500 } else { 250 }) as i64;
+                let width = Some(width * 65_536 + random.below(65_536) as i64);
+                for wrap in [WRAP_WORD, WRAP_CHARACTER, WRAP_NONE] {
+                    for shrink in [0.0, 0.3] {
+                        let fit = || fit_all_integer(&clusters, width, wrap, shrink);
+                        let before = chunk_skips();
+                        let summed = fit();
+                        taken += chunk_skips() - before;
+                        ONE_BY_ONE.with(|one_by_one| one_by_one.set(true));
+                        let single = fit();
+                        ONE_BY_ONE.with(|one_by_one| one_by_one.set(false));
+                        lines += summed.len();
+                        assert_eq!(
+                            summed, single,
+                            "{script:?} case {case} width {width:?} wrap {wrap} shrink {shrink}"
+                        );
+                    }
+                }
+            }
+            assert!(
+                taken > 500 && lines > 5_000,
+                "{script:?}: {taken} of {lines}"
             );
         }
     }

@@ -208,7 +208,10 @@ compared at every width. "End known" jumps to the end of each line from sums mad
 | 16 clusters at once, not stored | 6.3     | 5.2    | 10.0     | nothing                     | nothing                | + 520 B   |
 | End known                       | 5.6     | 4.0    | 12.9     | -                           | -                      | -         |
 
-- **Chosen: 16 clusters at once.** A SIMD sum over the next 16 advances is taken if it still fits and there is no hard break
+- **As built** it costs 12.5, 11.4 and 16.0, worked out from what a whole new width became cheaper. Brotli: 36 bytes less with
+  flat, 34 more without. The table's 6.3, 5.2 and 10.0 were a trial with SIMD written by hand. The built one sums in plain
+  loops, and the compiler makes no SIMD of them. Open: the same sums by hand.
+- **Chosen: 16 clusters at once.** A sum over the next 16 advances is taken if it still fits and there is no hard break
   and no negative advance among them; else those 16 go one by one, as today. It needs word wrap and spaces that keep their
   width: with `minWordSpaceRatio` the fit stays as it is until the spaces are summed as well, which justify has to count.
 - **Sums per 64** follow the cluster's index, so an edit moves every chunk behind it and they are summed again to the end of the
@@ -227,6 +230,9 @@ from the counts, not run.
 | English            | 67.8  | 18.7  | 29           | 8                     |
 | Arabic             | 305.9 | 18.3  | 28           | 7                     |
 | Japanese           | 199.2 | 57.0  | 55           | 17                    |
+
+With the fit as built, and without step 2, a run gives 48.2, 285.4 and 161.3; 0.2.0 in the same run gives 18.0, 17.5 and 57.5.
+The last column becomes about 6 dearer in every row until the sums are SIMD.
 
 ### Pastes that send more than 0.2.0
 
