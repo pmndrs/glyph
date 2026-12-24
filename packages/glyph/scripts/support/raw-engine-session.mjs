@@ -23,8 +23,6 @@ const rootId = 1;
 const codecHandle = 1;
 const fontHandle = 1;
 const fontStackHandle = 1;
-/** The block end of a flow without a height. */
-const unboundedBlockSize = 16_777_216;
 
 export function rawEngineCases(corpus) {
   return rustLayoutBenchmarkCases(corpus);
@@ -80,8 +78,7 @@ export async function createRawEngineSession({
   // time of its own request; building the request bytes and the undo of a paste are not timed. With `flat` the flat
   // engine answers, for a wasm built with that feature.
   function createEditSession({ flat = false } = {}) {
-    const height = { height: unboundedBlockSize, heightMode: 'unconstrained', maxLines: 0 };
-    const geometry = { ...baseGeometry, ...height };
+    const geometry = { ...baseGeometry, height: undefined, maxLines: 0 };
     if (flat) instance.exports.pmndrs_glyph_flat_stand_in(1);
     let units = utf16.slice();
     let width = baseGeometry.width;

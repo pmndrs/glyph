@@ -77,6 +77,9 @@ export function engineUpdateBytes(
   return bytes;
 }
 
+/** The block end of a flow whose geometry gives no height. */
+const unboundedBlockSize = 16_777_216;
+
 export function engineFrameUpdateBytes(
   abi,
   {
@@ -189,12 +192,15 @@ export function engineFrameUpdateBytes(
     view.setUint32(constraintOffset + constraint.paragraphId, geometry.paragraphId ?? paragraphId, true);
     view.setUint32(constraintOffset + constraint.flowThreadId, flowThreadId, true);
     view.setFloat32(constraintOffset + constraint.width, geometry.width, true);
-    view.setFloat32(constraintOffset + constraint.height, geometry.height, true);
-    view.setFloat32(constraintOffset + constraint.viewportBlockEnd, geometry.height, true);
+    view.setFloat32(constraintOffset + constraint.height, geometry.height ?? 0, true);
+    view.setFloat32(constraintOffset + constraint.viewportBlockEnd, geometry.height ?? unboundedBlockSize, true);
     view.setUint32(constraintOffset + constraint.maxLines, geometry.maxLines, true);
     view.setUint16(constraintOffset + constraint.regionCount, 1, true);
     view.setUint8(constraintOffset + constraint.widthMode, abi.engine.axisModes.exact);
-    view.setUint8(constraintOffset + constraint.heightMode, abi.engine.axisModes[geometry.heightMode ?? 'exact']);
+    view.setUint8(
+      constraintOffset + constraint.heightMode,
+      abi.engine.axisModes[geometry.height === undefined ? 'unconstrained' : 'exact'],
+    );
     view.setUint8(constraintOffset + constraint.wrap, abi.engine.wrapModes.word);
     view.setUint8(constraintOffset + constraint.align, abi.engine.inlineAlignments[geometry.align ?? 'start']);
     view.setUint8(constraintOffset + constraint.overflow, abi.engine.overflowModes.visible);
@@ -208,9 +214,9 @@ export function engineFrameUpdateBytes(
     view.setUint8(regionOffset + region.writingMode, abi.engine.writingModes.horizontalTb);
     view.setUint8(regionOffset + region.textOrientation, abi.engine.textOrientations.mixed);
     view.setFloat32(regionOffset + region.inlineEnd, geometry.width, true);
-    view.setFloat32(regionOffset + region.blockEnd, geometry.height, true);
+    view.setFloat32(regionOffset + region.blockEnd, geometry.height ?? unboundedBlockSize, true);
     view.setFloat32(regionOffset + region.clipInlineEnd, geometry.width, true);
-    view.setFloat32(regionOffset + region.clipBlockEnd, geometry.height, true);
+    view.setFloat32(regionOffset + region.clipBlockEnd, geometry.height ?? unboundedBlockSize, true);
   }
   return bytes;
 }
