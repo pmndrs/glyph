@@ -642,7 +642,7 @@ impl<'a> RunClusters<'a> {
 
     /// Where the cluster after the one that starts at `position` starts.
     #[inline(never)]
-    fn after(self, position: usize) -> usize {
+    pub(super) fn after(self, position: usize) -> usize {
         let text = self.text(position);
         let mut next = position + 1;
         while next < self.len && self.text(next) == text {
@@ -653,7 +653,7 @@ impl<'a> RunClusters<'a> {
 
     /// Where the cluster before the one that starts at `position` starts.
     #[inline(never)]
-    fn before(self, position: usize) -> usize {
+    pub(super) fn before(self, position: usize) -> usize {
         let text = self.text(position - 1);
         let mut previous = position - 1;
         while previous > 0 && self.text(previous - 1) == text {
@@ -679,7 +679,7 @@ impl<'a> RunClusters<'a> {
     /// Whether the cluster that starts at `position` and the one before it stand alone: nothing
     /// but a simple pair reaches into or out of either.
     #[inline(never)]
-    fn stands_alone(self, position: usize) -> bool {
+    pub(super) fn stands_alone(self, position: usize) -> bool {
         position > 0
             && position < self.len
             && self.free(self.before(position), true)

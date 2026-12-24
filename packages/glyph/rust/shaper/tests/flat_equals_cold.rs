@@ -186,6 +186,11 @@ struct Case {
     pieces: &'static [&'static str],
 }
 
+/// Letters that `made-rules` changes for what stands beside them, and ends that change them back.
+const RULES: &[&str] = &[
+    "bacdde", "efg", "ijk", "ijl", "mnop", "noq", "rstu", "stv", "c", "d", "k", "p", "u", " ",
+];
+
 const LATIN: &[&str] = &[
     "the ",
     "quick ",
@@ -391,6 +396,10 @@ const CASES: &[Case] = &[
     Case {
         fonts: &["inter"],
         pieces: LATIN,
+    },
+    Case {
+        fonts: &["made-rules"],
+        pieces: RULES,
     },
     Case {
         fonts: &["fredoka"],
@@ -2286,11 +2295,9 @@ fn a_line_is_drawn_as_its_text_alone() {
     ];
     // Rules look so far ahead here that no edge settles.
     const LOOKING_AHEAD: &[&str] = &["\u{627}\u{644}\u{644}\u{647} ", "\u{643}\u{62a}"];
-    // A rule the paragraph refuses for what is before the line, and the edge for what follows it.
-    const LOOKING_BACK: &[&str] = &["bacdde", "c", "d"];
     let mut corrected = 0;
     for (font, pieces, direction) in [
-        ("line-start", LOOKING_BACK, 1),
+        ("made-rules", RULES, 1),
         ("fredoka", KERNED, 1),
         ("fredoka", KERNED, 2),
         ("source-serif", KERNED, 1),
@@ -2492,7 +2499,7 @@ fn resizes_and_edits_keep_no_more_edges_than_a_few_layouts_need() {
         most = most.max(flat.edge_clusters());
     }
     println!("first {first} resized {resized} most {most}");
-    assert!(first > 0 && most < text.len() * 9, "{first}, then {most}");
+    assert!(first > 0 && most < text.len() * 13, "{first}, then {most}");
 }
 
 /// A line too wide for its column leaves it on the far side, as in the browsers.

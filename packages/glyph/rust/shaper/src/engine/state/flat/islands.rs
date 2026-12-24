@@ -130,7 +130,11 @@ impl Lanes<'_> {
             if pieces > 0 {
                 pieces -= usize::from(is_safe);
             } else {
-                past = if is_safe { 0 } else { past - 1 };
+                past = if is_safe && past < SHAPING_CONTEXT {
+                    0
+                } else {
+                    past - 1
+                };
             }
         }
         (at, at == last)
@@ -259,6 +263,15 @@ impl Islands {
             .and_then(|()| self.glyph_counts.try_reserve_cold(end - start))
             .and_then(|()| self.islands.try_reserve_cold(1))
             .map_err(|_| EngineError::ResultTooLarge)?;
+        let shape = &self.shape;
+        let clusters = |shape, first, end| RunClusters {
+            shape,
+            first,
+            len: end - first,
+            rtl: false,
+        };
+        let own = clusters(shape, glyph_start, shape.glyph_ids.len());
+        let paragraph = clusters(lanes.shape, 0, lanes.shape.glyph_ids.len());
         let mut glyph = glyph_start;
         let mut clear = None;
         for cluster in start..end {
@@ -270,20 +283,21 @@ impl Islands {
             {
                 glyph += 1;
             }
-            // A pair that kerns across the boundary makes it unsafe to break. A rule of more than a
-            // pair finds what follows it only in the paragraph, and what is before it only here.
-            let is_clear = |shape: &ShapeArena, mut glyphs: Range<usize>| {
-                glyphs.all(|glyph| {
-                    shape.glyph_flags[glyph] & GLYPH_FLAG_UNSAFE_TO_BREAK == 0
-                        && !shape.beyond_pairs[glyph]
-                })
-            };
-            let old = lanes.glyph_starts[cluster] as usize;
+            let is_unkerned = |flags: &u16| flags & GLYPH_FLAG_UNSAFE_TO_BREAK == 0;
+            let at = first - glyph_start;
+            // The text before a boundary and the text after it can come from two shapes if the
+            // clusters beside it stand alone in both. An end that is neither the line's nor the
+            // run's hides what lies past it, so the last cluster before that end does not count.
             if cluster > start
                 && (clear.is_none() || !lead)
                 && lanes.flags[cluster] & CLUSTER_SAFE_BEFORE != 0
-                && is_clear(shape, first..glyph)
-                && is_clear(lanes.shape, old..old + lanes.glyph_counts[cluster] as usize)
+                && first < glyph
+                && lanes.glyph_counts[cluster] > 0
+                && shape.glyph_flags[first..glyph].iter().all(is_unkerned)
+                && own.stands_alone(at)
+                && (is_closed || !lead || own.after(at) < own.len)
+                && (is_closed || lead || own.before(at) > 0)
+                && paragraph.stands_alone(lanes.glyph_starts[cluster] as usize)
             {
                 clear = Some(cluster);
             }
