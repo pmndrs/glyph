@@ -511,6 +511,8 @@ bf4504694209dd8b mech-span-restyle-paragraph-full
 aff6dd764b219cbe mech-span-restyle-paragraph-measure-first
 55e592dbf92afd21 mech-span-restyle-paragraph-silent
 cd02125f27f8d641 mech-span-restyle-paragraph-silent-then-measure
+2436381892b7e0df mech-turned-leaf
+98b06be9a28d0e3c mech-turned-leaf-justify
 501c8016f03e5c44 mech-virama-bengali
 fe31a7e6b9f2ea45 mech-virama-bengali-justify
 0d55ae1ece2442a6 mech-virama-devanagari
@@ -607,4 +609,4 @@ c82710fa6958924e rg-columns-3-justify-latin-full
 dbb7871fbae50822 rg-columns-3-justify-latin-silent
 a2efb752d2950f90 rg-columns-3-justify-latin-silent-then-measure
 1e2f37ed70dad23b rg-columns-3-paragraph-latin-full
-621ff8b071aaccea set
+7d1cd834ef9b3d45 set

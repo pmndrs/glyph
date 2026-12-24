@@ -182,6 +182,8 @@ fn the_characters_of_a_turned_run_keep_their_order() {
         ("inter", "\u{202e}a\t\u{301}b", [0, 4, 3, 2, 1].as_slice()),
         ("amiri", "\u{202e}a\t\u{301}b", &[0, 4, 3, 2, 1]),
         ("inter", "\u{202e}a\u{200d}\u{a9}b", &[0, 4, 3, 1]),
+        // Turned without an override: an Arabic sign that has no direction of its own.
+        ("amiri", "\u{6e9}\u{200d}\u{a9}", &[0, 2]),
     ] {
         let mut clusters = lay_out(font, text, None).u32_rows("shape.glyph.cluster");
         clusters.dedup();
@@ -199,6 +201,7 @@ fn an_edit_in_a_turned_run_equals_a_cold_layout() {
             "\u{202e}AV\t\u{301}\u{308}AVA",
             "\u{202e}VA\u{200d}\u{a9}b",
             "\u{202e}\u{301}\t\u{301}V",
+            "\u{6e9}\u{200d}\u{a9}b",
             "\u{644}\u{627} \u{202d}\u{628}\t\u{64e}\u{644}\u{627}\u{202c} \u{644}\u{627}",
         ] {
             let length = utf16(text).len() as u32;
