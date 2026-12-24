@@ -23,16 +23,17 @@ function runHook() {
     );
   }
 
-  // A staged file the formatter ignores (an LFS fixture, say) is not a failure: it has nothing to format.
+  // A staged file that the formatter or the linter ignores (a fixture, a generated file) is not a failure.
   if (fixable.length > 0) runPnpm(['exec', 'oxfmt', '--write', '--no-error-on-unmatched-pattern', ...fixable]);
 
   let lintStatus = 0;
   if (lintable.length > 0) {
     lintStatus =
-      spawnSync(pnpmExecutable(), ['exec', 'oxlint', '--fix', '--deny-warnings', ...lintable], {
-        cwd: repositoryRoot,
-        stdio: 'inherit',
-      }).status ?? 1;
+      spawnSync(
+        pnpmExecutable(),
+        ['exec', 'oxlint', '--fix', '--deny-warnings', '--no-error-on-unmatched-pattern', ...lintable],
+        { cwd: repositoryRoot, stdio: 'inherit' },
+      ).status ?? 1;
   }
 
   if (fixable.length > 0) git(['add', '--', ...fixable]);
