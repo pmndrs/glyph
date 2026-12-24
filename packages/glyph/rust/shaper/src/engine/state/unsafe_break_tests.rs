@@ -83,7 +83,7 @@ fn a_chain_of_unsafe_boundaries_longer_than_the_cap_is_never_shaped() {
     let shaper = RefCell::new(&mut registry);
     let mut corrections = ShapedBreakCorrections {
         shaper: &shaper,
-        text: &[],
+        text: &[u16::from(b'n'); 10 * ISLAND_CAP],
         runs: &[],
         styles: &styles,
         clusters: &clusters,

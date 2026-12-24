@@ -48,14 +48,11 @@ impl ShapedBreakCorrections<'_, '_> {
     /// The clusters around `boundary` that a line edge there reshapes, up to a tab: that has the
     /// direction of the paragraph, so the text on its two sides need not stand side by side.
     fn island(&self, boundary: usize) -> Option<(usize, usize)> {
-        let (start, end) = self.clusters.reshapable_island(boundary)?;
-        let before = (start + 1..boundary).rfind(|index| self.is_tab(index - 1));
-        let after = (boundary..end).find(|index| self.is_tab(*index));
+        let (c, text) = (self.clusters, self.text);
+        let (start, end) = c.reshapable_island(boundary)?;
+        let before = (start + 1..boundary).rfind(|index| c.is_tab(text, index - 1));
+        let after = (boundary..end).find(|index| c.is_tab(text, *index));
         Some((before.unwrap_or(start), after.unwrap_or(end)))
-    }
-
-    fn is_tab(&self, cluster: usize) -> bool {
-        self.clusters.is_tab(self.text, cluster)
     }
 
     /// Shapes clusters `[start, end)` and hands the glyphs to `consume`. `lead`/`trail` say the
@@ -228,7 +225,7 @@ impl ShapedBreakCorrections<'_, '_> {
             // What hangs at the end of the line or before a tab keeps the paragraph's glyphs: in a
             // line of two directions it stands apart from the word before it.
             let at = |index: usize| (c.flags[index], c.advance_units[index]);
-            let end = if end == line_end || self.is_tab(end) {
+            let end = if end == line_end || c.is_tab(self.text, end) {
                 crate::engine::line_composition::hanging_run(at, start, end)
                     .0
                     .max(start + 1)
@@ -348,11 +345,16 @@ impl BreakCorrections for ShapedBreakCorrections<'_, '_> {
         }
     }
 
-    /// A corrected break not after a space that the font shapes as one unit, or whose island is too long to
-    /// tell: `left` found the paragraph's glyphs there differ from those the island draws as a line end.
+    /// A corrected break that the font shapes as one unit, or whose island is too long to tell: `left` found the
+    /// paragraph's glyphs there differ from those the island draws as a line end. Behind a space or an invisible
+    /// character nothing drawn is parted.
     fn refused(&self, boundary: usize) -> bool {
-        let c = self.clusters;
-        c.flags[boundary - 1] & CLUSTER_HANGS == 0
-            && c.break_corrections[boundary - 1][2].get().is_some()
+        let (c, before) = (self.clusters, boundary - 1);
+        c.break_corrections[before][2].get().is_some()
+            && c.flags[before] & (CLUSTER_HANGS | CLUSTER_NO_LETTER_SPACING) == 0
+            && !matches!(
+                self.text[c.starts[before] as usize],
+                0x1680 | 0x2000..=0x200a | 0x205f
+            )
     }
 }
