@@ -664,12 +664,8 @@ jobs:
           "$chromium_executable" --version
           printf 'PMNDRS_GLYPH_CHROMIUM_EXECUTABLE_PATH=%s\n' "$chromium_executable" >> "$GITHUB_ENV"
 
-      # Against the Build job's `dist`. `benches build` run from a shell rebuilds the core package, Wasm included.
       - name: Build benchmark application
-        working-directory: benches
-        run: |
-          pnpm exec vite build
-          node scripts/check-font-notices.mts
+        run: pnpm --dir benches build -- --runtime-packages-ready
 
       - name: Check Three and React Three Fiber examples
         run: pnpm scripts run benchmark:with-browser -- pnpm --filter @pmndrs/glyph-examples check
