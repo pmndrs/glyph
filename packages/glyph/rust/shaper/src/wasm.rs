@@ -21,7 +21,6 @@ use crate::{
         frame_wire::parse_update_request,
         layout_borrow::{BORROWED_GLYPH_CAPACITY, BorrowedLayoutDescriptor},
         render_plan_compiler::RenderPlanCompilerError,
-        render_plan_wire::{publication_layout, query_layout},
         transport::{FailureInfo, FrameTransport, UpdateBatchResult, UpdateBatchTransport},
     },
 };
@@ -553,50 +552,19 @@ fn update(
             );
         }
     };
-    let layout = match publication_layout(plan, semantic_views) {
-        Ok(layout) => layout,
-        Err(status) => {
-            return publish_prepared_failure(
-                state,
-                prepared,
-                revision,
-                status,
-                FrameFault::default(),
-                0,
-                0,
-            );
-        }
-    };
-    let required_output = layout.byte_length;
     let max_output_bytes = request.limits.max_output_bytes;
     let Some(transport) = state.frames.get_mut(&root_id) else {
         let _ = state.engine.invalidate_after_publication_failure(prepared);
         return 0;
     };
-    let capacity = transport.reserve_result(required_output, max_output_bytes);
-    if let Err(status) = capacity {
-        return publish_prepared_failure(
-            state,
-            prepared,
-            revision,
-            status,
-            FrameFault::default(),
-            0,
-            required_output,
-        );
-    }
-    let staged = match state.frames.get_mut(&root_id).and_then(|transport| {
-        transport
-            .stage_publication(plan, semantic_views, layout)
-            .ok()
-    }) {
-        Some(staged) => staged,
-        None => {
+    let staged = match transport.stage_publication(plan, semantic_views, max_output_bytes) {
+        Ok(staged) => staged,
+        Err((status, required_output)) => {
             return publish_prepared_failure(
                 state,
                 prepared,
                 revision,
-                STATUS_RESULT_TOO_LARGE,
+                status,
                 FrameFault::default(),
                 0,
                 required_output,
@@ -693,19 +661,14 @@ pub unsafe extern "C" fn pmndrs_glyph_engine_copy_glyphs(
                 );
             }
         };
-        let layout = match publication_layout(view, &[]) {
-            Ok(layout) => layout,
-            Err(status) => return publish_failure(state, root_id, revision, status, 0, 0),
-        };
         let Some(transport) = state.frames.get_mut(&root_id) else {
             return 0;
         };
-        match transport
-            .reserve_result(layout.byte_length, max_output_bytes)
-            .and_then(|()| transport.stage_detached_plan(root_id, revision, view, layout))
-        {
+        match transport.stage_detached_plan(root_id, revision, view, max_output_bytes) {
             Ok(pointer) => u32::try_from(pointer).unwrap_or(0),
-            Err(status) => publish_failure(state, root_id, revision, status, 0, layout.byte_length),
+            Err((status, required)) => {
+                publish_failure(state, root_id, revision, status, 0, required)
+            }
         }
     })
 }
@@ -758,19 +721,14 @@ pub unsafe extern "C" fn pmndrs_glyph_engine_copy_decorations(
                 );
             }
         };
-        let layout = match publication_layout(view, &[]) {
-            Ok(layout) => layout,
-            Err(status) => return publish_failure(state, root_id, revision, status, 0, 0),
-        };
         let Some(transport) = state.frames.get_mut(&root_id) else {
             return 0;
         };
-        match transport
-            .reserve_result(layout.byte_length, max_output_bytes)
-            .and_then(|()| transport.stage_detached_plan(root_id, revision, view, layout))
-        {
+        match transport.stage_detached_plan(root_id, revision, view, max_output_bytes) {
             Ok(pointer) => u32::try_from(pointer).unwrap_or(0),
-            Err(status) => publish_failure(state, root_id, revision, status, 0, layout.byte_length),
+            Err((status, required)) => {
+                publish_failure(state, root_id, revision, status, 0, required)
+            }
         }
     })
 }
@@ -920,18 +878,14 @@ fn prepare(
     }
     let max_output_bytes = request.limits.max_output_bytes;
     let staged = match state.engine.measured_semantic_views(measured) {
-        Ok(semantic_views) => match query_layout(semantic_views) {
-            Ok(layout) => state
-                .frames
-                .get_mut(&root_id)
-                .ok_or(STATUS_ROOT_MISSING)
-                .and_then(|transport| {
-                    transport.reserve_result(layout.byte_length, max_output_bytes)?;
-                    transport.stage_query(root_id, revision, semantic_views)
-                })
-                .map_err(|status| (status, FrameFault::default(), layout.byte_length)),
-            Err(status) => Err((status, FrameFault::default(), 0)),
-        },
+        Ok(semantic_views) => state
+            .frames
+            .get_mut(&root_id)
+            .ok_or((STATUS_ROOT_MISSING, 0))
+            .and_then(|transport| {
+                transport.stage_query(root_id, revision, semantic_views, max_output_bytes)
+            })
+            .map_err(|(status, required)| (status, FrameFault::default(), required)),
         Err(error) => Err((engine_status(error), error.fault(), 0)),
     };
     match staged {
@@ -940,8 +894,7 @@ fn prepare(
             Err(error) => publish_engine_failure(state, root_id, revision, error),
         },
         Err((status, fault, required_result_capacity)) => {
-            // The output was not delivered, so discard the derived root. The caller
-            // sees this failure and can make an explicit next request after reserving.
+            // The output was not delivered, so discard the derived root.
             let _ = state.engine.invalidate_after_measure_failure(measured);
             publish_attributed_failure(
                 state,

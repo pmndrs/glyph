@@ -177,9 +177,9 @@ pub(crate) fn query_layout(semantic_views: &[SemanticRecord]) -> Result<EncodedP
 /// Encodes a query result under [`query_layout`].
 pub(crate) fn encode_query(
     semantic_views: &[SemanticRecord],
+    layout: EncodedPlanLayout,
     output: &mut [u8],
-) -> Result<EncodedPlanLayout, u32> {
-    let layout = query_layout(semantic_views)?;
+) -> Result<(), u32> {
     let byte_length = usize::try_from(layout.byte_length).map_err(|_| STATUS_RESULT_TOO_LARGE)?;
     let bytes = output
         .get_mut(..byte_length)
@@ -197,7 +197,7 @@ pub(crate) fn encode_query(
         work.query_serialized_records += semantic_views.len();
         work.query_serialized_bytes += byte_length;
     });
-    Ok(layout)
+    Ok(())
 }
 
 pub(crate) fn publication_layout(

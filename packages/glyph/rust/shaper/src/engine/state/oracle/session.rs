@@ -38,7 +38,6 @@ use crate::{
             BufferRecord, DrawRecord, PATCH_ALLOCATE_OR_RESIZE, PATCH_COPY, PATCH_FILL,
             PATCH_RETIRE, PATCH_WRITE, PatchRecord, PrimitiveRecord, RETIRE_BUFFER, RenderPlanView,
         },
-        render_plan_wire::{publication_layout, query_layout},
         semantic_view::SemanticRecord,
         transport::FrameTransport,
     },
@@ -495,15 +494,11 @@ impl Session {
                 .engine
                 .prepared_semantic_views(prepared)
                 .map_err(debug)?;
-            let layout = publication_layout(plan, views).map_err(status)?;
-            self.transport
-                .reserve_result(layout.byte_length, u32::MAX)
-                .map_err(status)?;
             output.published_views = views.to_vec();
             self.host_buffers.apply(plan, replace_bindings)?;
             self.transport
-                .stage_publication(plan, views, layout)
-                .map_err(status)
+                .stage_publication(plan, views, u32::MAX)
+                .map_err(|(code, _)| status(code))
         })();
         let staged = match staged {
             Ok(staged) => staged,
@@ -557,13 +552,9 @@ impl Session {
                 .engine
                 .measured_semantic_views(measured)
                 .map_err(debug)?;
-            let layout = query_layout(views).map_err(status)?;
             self.transport
-                .reserve_result(layout.byte_length, u32::MAX)
-                .map_err(status)?;
-            self.transport
-                .stage_query(ROOT_ID, revision, views)
-                .map_err(status)?;
+                .stage_query(ROOT_ID, revision, views, u32::MAX)
+                .map_err(|(code, _)| status(code))?;
             Ok::<_, String>(views.to_vec())
         })();
         match staged {
