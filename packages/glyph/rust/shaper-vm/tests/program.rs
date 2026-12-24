@@ -1045,28 +1045,60 @@ fn cuts_that_hold(program: &program::Program, r: &Request) -> usize {
     held
 }
 
-/// Text asked for against the direction of its script is shaped from its end, and what is around
-/// it stays where it was: the letter at one end joins what is around the other.
+/// Text beside words of a script the font lacks counts as that script, and runs its way.
 #[test]
-fn letters_against_their_direction_are_not_cut() {
+fn scripts_a_font_lacks_run_their_way() {
+    let devanagari = "noto-sans-devanagari/NotoSansDevanagari.ttf";
+    for name in [devanagari, "inter-v4.1/Inter-Regular.ttf"] {
+        let data = fs::read(repository(&format!("benches/fixtures/fonts/{name}"))).unwrap();
+        let program = load_program(&FontRef::new(&data).unwrap()).unwrap();
+        let reference = oracle::Font::new(&data, 0).unwrap();
+        // Hebrew positions come only from what a font says of Hebrew.
+        for script in [
+            b"Arab", b"Thaa", b"Adlm", b"Hung", b"Tfng", b"Cher", b"Zyyy",
+        ] {
+            for text in [" ", "\u{5D0}\u{940}", "$9.99", "(T.", "\".", ") - \u{201C}"] {
+                for direction in 0..4 {
+                    let r = Request::new(text, direction, script);
+                    let plan = program_plan(&program, &r);
+                    let Some(plan) = plan else { continue };
+                    let mut run = program::Run::default();
+                    let text = program_text(&r, &[], 0);
+                    program::shape(&program, &plan, &text, &mut run).unwrap();
+                    let actual = program_shaped(&run);
+                    let expected = harfbuzz(&reference, &r, &actual);
+                    assert_eq!(shortfall(&expected, &actual), None, "{r:?} {name}");
+                    let places =
+                        |glyphs: &[Glyph]| glyphs.iter().filter(|g| g.flags & 1 != 0).count();
+                    let most = places(&expected.glyphs);
+                    assert!(places(&actual.glyphs) <= most, "{r:?} {name}");
+                }
+            }
+        }
+    }
+}
+
+/// Text asked for against the direction of its script is shaped from its end, and what is around
+/// it goes with it.
+#[test]
+fn letters_against_their_direction_are_cut_as_others() {
     let amiri = fs::read(repository(
         "benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf",
     ));
     let program = load_program(&FontRef::new(&amiri.unwrap()).unwrap()).unwrap();
+    let mut held = 0;
     for text in ["بو", "لو حأ", "سلام عليكم", "بـب ب"] {
         for direction in [0, 3] {
-            cuts_that_hold(&program, &Request::new(text, direction, b"Arab"));
+            held += cuts_that_hold(&program, &Request::new(text, direction, b"Arab"));
         }
     }
-    // The way it is written, it can be cut as before.
-    let words = Request::new("سلام عليكم", 1, b"Arab");
-    assert!(cuts_that_hold(&program, &words) > 0);
+    assert!(held > 0);
 }
 
 /// Clusters descend in text shaped from its end, so a ligature meets the text before at its last
 /// part.
 #[test]
-fn text_against_its_direction_is_not_joined() {
+fn text_against_its_direction_joins_as_other_text() {
     let font = fs::read(repository(
         "benches/fixtures/fonts/noto-sans-devanagari/NotoSansDevanagari.ttf",
     ));

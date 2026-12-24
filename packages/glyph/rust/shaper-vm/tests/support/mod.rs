@@ -1002,7 +1002,7 @@ pub fn program_plan(font: &vm::program::Program, r: &Request) -> Option<vm::prog
     vm::program::Plan::new(
         font,
         direction,
-        u32::from_be_bytes(r.script),
+        vm::compiler::program::scripts::for_plans(r.script),
         &languages,
         &features,
     )

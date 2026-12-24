@@ -215,6 +215,12 @@ struct Wanted {
     default: u32,
 }
 
+/// Goes with a script's tag in `Plan::new` where the script is written from right to left. A font
+/// says so only of scripts it has.
+pub const RUNS_BACKWARD: u32 = 1 << 31;
+/// The same for one that is written either way.
+pub const RUNS_EITHER: u32 = 1 << 23;
+
 impl Plan {
     /// The lowest mask bit of a feature, given one more than its place, or zero.
     pub(super) fn lowest(&self, slot: u32) -> u32 {
@@ -246,6 +252,8 @@ impl Plan {
             return None;
         }
         // The first stands for those that are not listed.
+        let runs = (script >> 31) | (script >> 22 & EITHER);
+        let script = script & !(RUNS_BACKWARD | RUNS_EITHER);
         let script = scripts.column(0).iter().position(|name| *name == script);
         let script = |column: usize| scripts.at(script.unwrap_or(0), column);
         let way = match direction {
@@ -538,7 +546,7 @@ impl Plan {
             unmirrored: first(b"rtlm"),
             ranged,
             style: Style {
-                way: style(0),
+                way: style(0) | runs,
                 steps: [2, 3, 4, 5].map(style),
                 splits: style(6),
                 joins_pairs: style(7),

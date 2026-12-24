@@ -3,6 +3,7 @@
 
 use super::tag;
 use crate::program::wire::*;
+use crate::program::{RUNS_BACKWARD, RUNS_EITHER};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -96,6 +97,12 @@ pub fn all() -> impl Iterator<Item = Script> {
             way: *way,
         })
     })
+}
+
+/// What `Plan::new` takes for a script: its tag and the way it runs.
+pub fn for_plans(name: [u8; 4]) -> u32 {
+    let way = all().find(|script| script.name == name).map(|s| s.way);
+    tag(&name) | [0, RUNS_BACKWARD, RUNS_EITHER][way.unwrap_or(FORWARD) as usize]
 }
 
 // What steps are told of a script, as bits.

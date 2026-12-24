@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_uint, c_void, CStr, CString};
 use std::marker::PhantomData;
+use std::ops::Range;
 use std::ptr::{null, null_mut};
 use std::sync::{Mutex, OnceLock};
 
@@ -63,6 +64,11 @@ library! {
     hb_buffer_destroy: fn(Ptr);
     hb_buffer_reset: fn(Ptr);
     hb_buffer_add_utf16: fn(Ptr, *const u16, c_int, c_uint, c_int);
+    hb_buffer_add: fn(Ptr, u32, c_uint);
+    hb_unicode_funcs_get_default: fn() -> Ptr;
+    hb_unicode_general_category: fn(Ptr, u32) -> c_int;
+    hb_font_get_nominal_glyph: fn(Ptr, u32, *mut u32) -> c_int;
+    hb_script_get_horizontal_direction: fn(u32) -> c_int;
     hb_buffer_set_direction: fn(Ptr, c_int);
     hb_buffer_set_script: fn(Ptr, u32);
     hb_buffer_set_language: fn(Ptr, Ptr);
@@ -303,8 +309,7 @@ impl<'a> Font<'a> {
     pub fn extents(&self, glyph: u32) -> Option<[i32; 4]> {
         let mut extents = [0; 4];
         // SAFETY: the structure is these four numbers.
-        let found =
-            unsafe { (self.hb.hb_font_get_glyph_extents)(self.font, glyph, &mut extents) };
+        let found = unsafe { (self.hb.hb_font_get_glyph_extents)(self.font, glyph, &mut extents) };
         (found != 0).then_some(extents)
     }
 
@@ -419,13 +424,55 @@ impl<'a> Font<'a> {
                 (hb.hb_buffer_reset)(buffer);
                 (hb.hb_buffer_set_flags)(buffer, r.flags & Request::HARFBUZZ_FLAGS);
                 (hb.hb_buffer_set_cluster_level)(buffer, r.level as c_uint);
-                (hb.hb_buffer_add_utf16)(
-                    buffer,
-                    r.text.as_ptr(),
-                    r.text.len() as c_int,
-                    r.item.start as c_uint,
-                    r.item.len() as c_int,
-                );
+                let add = |text: &[u16], item: Range<usize>| {
+                    let (start, length) = (item.start as c_uint, item.len() as c_int);
+                    let whole = text.len() as c_int;
+                    (hb.hb_buffer_add_utf16)(buffer, text.as_ptr(), whole, start, length);
+                };
+                let native = (hb.hb_script_get_horizontal_direction)(u32::from_be_bytes(r.script));
+                if r.direction == 3
+                    || r.direction < 2 && ![0, 4 + r.direction as c_int].contains(&native)
+                {
+                    // HarfBuzz turns such text around but not what is before and after it, so that
+                    // the last letter joins what is before the first. Here it goes with the text.
+                    let text = |part: Range<usize>| {
+                        char::decode_utf16(r.text[part].iter().copied())
+                            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+                    };
+                    let turned = |part: Range<usize>| -> Vec<u16> {
+                        text(part)
+                            .collect::<Vec<_>>()
+                            .iter()
+                            .rev()
+                            .flat_map(|c| c.encode_utf16(&mut [0; 2]).to_vec())
+                            .collect()
+                    };
+                    let after = turned(r.item.end..r.text.len());
+                    add(&after, after.len()..after.len());
+                    let mut cluster = r.item.start;
+                    // Whether a mark gets a circle still goes by what is before the text.
+                    let first = text(r.item.clone()).next().map_or(0, |c| c as u32);
+                    let category = (hb.hb_unicode_general_category)(
+                        (hb.hb_unicode_funcs_get_default)(),
+                        first,
+                    );
+                    let has_circle = (hb.hb_font_get_nominal_glyph)(self.font, 0x25CC, &mut 0) != 0;
+                    (hb.hb_buffer_set_flags)(buffer, r.flags & Request::HARFBUZZ_FLAGS & !1);
+                    if cluster == 0
+                        && r.flags & 0x11 == 1
+                        && (10..=12).contains(&category)
+                        && has_circle
+                    {
+                        (hb.hb_buffer_add)(buffer, 0x25CC, 0);
+                    }
+                    for c in text(r.item.clone()) {
+                        (hb.hb_buffer_add)(buffer, c as u32, cluster as c_uint);
+                        cluster += c.len_utf16();
+                    }
+                    add(&turned(0..r.item.start), 0..0);
+                } else {
+                    add(&r.text, r.item.clone());
+                }
                 (hb.hb_buffer_set_direction)(buffer, 4 + r.direction as c_int);
                 (hb.hb_buffer_set_script)(buffer, u32::from_be_bytes(r.script));
                 if let Some(language) = &language {

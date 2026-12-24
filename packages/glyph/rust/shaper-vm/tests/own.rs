@@ -6,8 +6,9 @@
 
 mod support;
 
+use pmndrs_glyph_shaper_vm::compiler::program::scripts::for_plans;
 use pmndrs_glyph_shaper_vm::compiler::{compile, program::own::Own, program::scripts_of, Options};
-use pmndrs_glyph_shaper_vm::program::{self, Program};
+use pmndrs_glyph_shaper_vm::program::{self, Program, RUNS_BACKWARD, RUNS_EITHER};
 use read_fonts::FontRef;
 use std::collections::BTreeMap;
 use support::*;
@@ -105,9 +106,10 @@ fn own_scripts_are_whole() {
             let mut request = inventory.request(&mut rng);
             let gap = rng.below(request.text.len() + 1);
             if !scripts.has(&request.script) {
-                // Another script is common characters.
+                // Another script is common characters, but runs its own way.
                 let mut common = request.clone();
-                common.script = *b"Zyyy";
+                let way = for_plans(request.script) & (RUNS_BACKWARD | RUNS_EITHER);
+                common.script = (u32::from_be_bytes(*b"Zyyy") | way).to_be_bytes();
                 others += 1;
                 assert_eq!(
                     shaped(&own, &request, gap),

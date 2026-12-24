@@ -29,7 +29,7 @@ pub use design::Axis;
 #[cfg(feature = "compiler")]
 pub(crate) use design::{combine, round, sin_cos};
 pub use load::{Facts, Program};
-pub use plan::{Direction, Feature, Plan};
+pub use plan::{Direction, Feature, Plan, RUNS_BACKWARD, RUNS_EITHER};
 pub use record::{Glyph, Position, Run};
 
 /// Why a program is refused, or does not finish.
