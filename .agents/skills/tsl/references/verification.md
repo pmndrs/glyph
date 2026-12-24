@@ -29,6 +29,9 @@ node scripts/browser-check.mjs check.js --dir <projectDir> --backend both
 script initialises a real `WebGPURenderer` in headless Chrome for each backend, asserts the backend that ran, collects
 three's errors and warnings, `onError` and device loss, and exits non-zero on any of them or on `ok: false`. It needs
 `playwright-core` (resolved from the project, or `--playwright <dir>`) and an installed Chrome; it opens no window.
+Imports resolve as in a bundler: `three` is the classic build, so a check can also create a `WebGLRenderer` on the
+provided `referenceCanvas` and compare both pictures with `readPixels(points, referenceCanvas)`. Relative imports,
+including `.ts` files, are served from the check's directory.
 
 For a project's own test suite, the same checks in one function:
 

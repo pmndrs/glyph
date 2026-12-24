@@ -36,7 +36,17 @@ export function cloneCameraFor<T extends THREE.Camera>(camera: T): T {
 ```
 
 Compare with the same canvas size and pixel ratio 1, fixed time, and probe pixels away from antialiased edges first.
-Fix differences in this order: backend, colour, order, depth, antialiasing.
+Fix differences in this order: backend, canvas alpha, colour, order, depth, antialiasing.
+`node scripts/browser-check.mjs` gives a check both renderers in one page: `import { WebGLRenderer } from 'three'`,
+draw the old scene into `referenceCanvas`, the new one with the provided `renderer`, and compare `readPixels` of both.
+
+## The canvas is transparent by default
+
+`WebGPURenderer` defaults to `alpha: true` with a clear alpha of 0; `WebGLRenderer` defaults to `alpha: false`.
+Measured: where nothing is drawn or a fragment is discarded, the canvas reads `0, 0, 0, 0` on WebGPURenderer and
+`0, 0, 0, 255` on WebGLRenderer, so the page shows through. Construct with `alpha: false` or set an opaque clear
+colour to get the old result. A screenshot over a black page hides this difference; compare alpha, or use a coloured
+page background.
 
 ## Blending happens on linear values
 

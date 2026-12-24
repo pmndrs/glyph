@@ -100,7 +100,8 @@ Each of these was reproduced in Chrome. The linked reference has the measurement
 - **`select` is not branchless.** It is emitted as `if`/`else` when a side has work in it. Read the shader before
   making a cost claim. → [verification](references/verification.md)
 - **Blending and the MSAA resolve happen in linear space.** 50% white over black is 188 on WebGPURenderer and 127 on
-  WebGLRenderer. Opaque draw order, fractional polygon offset, render-target row order and camera reuse differ too.
+  WebGLRenderer. Canvas alpha, opaque draw order, fractional polygon offset, render-target row order and camera reuse
+  differ too.
   → [renderer-parity](references/renderer-parity.md)
 - **Pipelines are created in the frame that first needs them.** `renderer.compileAsync(scene, camera)` prepares the
   current render target only; a scene drawn through `pass()` needs `scenePass.compileAsync(renderer)`.

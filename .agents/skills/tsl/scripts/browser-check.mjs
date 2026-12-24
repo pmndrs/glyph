@@ -10,13 +10,15 @@
 // from 'three/webgpu', 'three/tsl', 'three/addons/...' and relative files. Its
 // default export is called once per backend:
 //
-//   export default async ({ THREE, renderer, canvas, backend, readPixels }) => {
+//   export default async ({ THREE, renderer, canvas, backend, readPixels, referenceCanvas }) => {
 //     renderer.render(scene, camera);
 //     const { centre } = readPixels({ centre: [32, 32] }); // canvas RGBA, top-left origin; call right after render
 //     return { ok: centre[0] > 200, centre };             // `ok: false` fails the run
 //   };
 //
-// `renderer` is initialised and its backend already asserted. The run fails
+// `renderer` is initialised and its backend already asserted. For a comparison
+// with the classic renderer, import { WebGLRenderer } from 'three', draw into
+// `referenceCanvas` and read it with readPixels(points, referenceCanvas). The run fails
 // (exit code 1) when: the backend that ran is not the one requested, three
 // logged an error or a warning, renderer.onError or onDeviceLost fired, the
 // module threw, or it returned { ok: false }. The result is printed as JSON.
@@ -57,10 +59,11 @@ async function run({ entryUrl, requested, allowWarnings }) {
 
   const copy = document.createElement('canvas');
   const context = copy.getContext('2d', { willReadFrequently: true });
-  const readPixels = (points) => {
-    copy.width = canvas.width;
-    copy.height = canvas.height;
-    context.drawImage(canvas, 0, 0);
+  const readPixels = (points, source = canvas) => {
+    copy.width = source.width;
+    copy.height = source.height;
+    context.clearRect(0, 0, copy.width, copy.height);
+    context.drawImage(source, 0, 0);
     const out = {};
     for (const [name, [x, y]] of Object.entries(points)) out[name] = Array.from(context.getImageData(x, y, 1, 1).data);
     return out;
@@ -70,7 +73,8 @@ async function run({ entryUrl, requested, allowWarnings }) {
   try {
     const module = await import(entryUrl);
     if (typeof module.default !== 'function') throw new Error('the check module needs a default export function');
-    result = (await module.default({ THREE, renderer, canvas, backend, readPixels })) ?? null;
+    const referenceCanvas = document.getElementById('reference');
+    result = (await module.default({ THREE, renderer, canvas, backend, readPixels, referenceCanvas })) ?? null;
   } catch (error) {
     problems.push(`threw: ${error?.message ?? error}`);
   }

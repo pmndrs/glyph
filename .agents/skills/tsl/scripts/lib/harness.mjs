@@ -75,13 +75,16 @@ const mime = {
 
 const pageHtml = (size) => `<!doctype html><meta charset="utf-8">
 <canvas id="c" width="${size}" height="${size}" style="width:${size}px;height:${size}px"></canvas>
+<canvas id="reference" width="${size}" height="${size}" style="width:${size}px;height:${size}px"></canvas>
 <script type="importmap">{"imports":{
-"three":"/three/build/three.webgpu.js",
+"three":"/three/build/three.module.js",
 "three/webgpu":"/three/build/three.webgpu.js",
 "three/tsl":"/three/build/three.tsl.js",
 "three/addons/":"/three/examples/jsm/",
 "three/examples/jsm/":"/three/examples/jsm/"}}</script>`;
 
+// Specifiers resolve as a bundler resolves them: 'three' is the classic build with WebGLRenderer, 'three/webgpu'
+// the node build; both share three.core.js, so core classes are the same objects.
 // Serves "/" (a canvas and the import map), "/three/**" (the project's three)
 // and "/entry/**" (the entry's directory; .ts files have their types stripped).
 export async function serve({ threeRoot, entryDir, size = 64 }) {
