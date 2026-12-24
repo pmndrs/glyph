@@ -576,7 +576,6 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
     let lowered = passes.lower(first, marks, &mut low, &mut kerning, &mut ops)?;
     triggers.extend((0..passes.count()).map(|_| Vec::new()));
     let mut legacy = Vec::new();
-    let mut crossed = BTreeSet::new();
     for kern in &kerns {
         ops.num(match kern.work {
             KernWork::Pairs(_) => KERN,
@@ -595,8 +594,12 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
                 entries,
             } => {
                 let machine = passes::legacy(glyphs, *classes, entries);
-                let crossed = kern.crosses.then_some(&mut crossed);
-                first = Set::of(aat::starts_of(&machine, crossed));
+                let starts = Set::of(aat::starts_of(&machine));
+                // Machines that move glyphs across the line undo what others do, and the first to
+                // run hangs all glyphs on each other, so any glyph the font lists as a start will
+                // do. Only one along the line stands alone.
+                let others = kern.crosses.then_some(&first);
+                first = Set::union(others.into_iter().chain([&starts]));
                 legacy.push(machine);
             }
         }

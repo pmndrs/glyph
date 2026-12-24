@@ -1,6 +1,7 @@
 //! Character maps: every mapping HarfBuzz would return, enumerated.
 
 use super::arabic_symbols::{Run, SIMPLIFIED, TRADITIONAL};
+use super::lookups::nameable;
 use super::macroman::UNICODE_TO_MACROMAN;
 use super::out::{push_d, Out};
 use super::{refuse, Result};
@@ -163,10 +164,11 @@ pub(super) fn write(out: &mut Out, font: &FontRef) -> Result<(u32, u32)> {
                 if (c, glyph) == (0xFFFF, MISS as u32) {
                     continue;
                 }
-                if glyph >= MISS as u32 {
+                let glyph = nameable(glyph, out.glyphs);
+                if glyph == MISS {
                     return refuse(format!("U+{c:04X} maps to glyph {glyph}"));
                 }
-                chars.insert(c, glyph as u16);
+                chars.insert(c, glyph);
             }
         }
     }
@@ -278,10 +280,13 @@ fn variants(out: &mut Out, cmap: &Cmap) -> Result<u32> {
                 Some(MapVariant::UseDefault) => {
                     defaults.insert(c);
                 }
-                Some(MapVariant::Variant(g)) if g.to_u32() < MISS as u32 => {
-                    glyphs.insert(c, g.to_u32() as u16);
+                Some(MapVariant::Variant(g)) => {
+                    let glyph = nameable(g.to_u32(), out.glyphs);
+                    if glyph == MISS {
+                        return refuse("a variation sequence glyph above 0xFFFE");
+                    }
+                    glyphs.insert(c, glyph);
                 }
-                Some(_) => return refuse("a variation sequence glyph above 0xFFFE"),
                 None => {}
             }
         }

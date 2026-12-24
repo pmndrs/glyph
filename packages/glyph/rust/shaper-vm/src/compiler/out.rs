@@ -10,6 +10,8 @@ pub(super) type Map = BTreeMap<u16, u16>;
 /// Append-only words. Equal blobs are stored once.
 pub(super) struct Out {
     pub words: Vec<u16>,
+    /// How many glyphs the font has.
+    pub glyphs: u32,
     interned: HashMap<Vec<u16>, u32>,
 }
 
@@ -18,9 +20,10 @@ pub(super) fn push_d(words: &mut Vec<u16>, value: u32) {
 }
 
 impl Out {
-    pub fn new() -> Self {
+    pub fn new(glyphs: u32) -> Self {
         Self {
             words: vec![0; HEADER_WORDS],
+            glyphs,
             interned: HashMap::new(),
         }
     }

@@ -367,3 +367,14 @@ cargo run --release --features compiler --example compile-font ../../../../bench
 cargo run --release --features compiler --example compile-font ../../../../benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf /tmp/amiri.bin /tmp/amiri.program
 WINDOWS=8,16,32,512 ROUNDS=40 ARMS=harfrust,vm,program node bench/time.mjs /tmp/inter.bin /tmp/amiri.bin /tmp/inter.program /tmp/amiri.program
 ```
+
+**Instructions in Wasm.** Two harnesses count them, and their numbers must never stand in one table. Quote the first.
+Name the Node version with every count.
+
+| Harness                                                              | What one unit's count includes                                                                                                | Use it for                                                                  |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| The labs harness, `benches/labs-engine/harness` in the labs checkout | Shaping with a plan made once, and copying the result into lanes. Start-up is taken out by the difference of two run lengths. | Any figure about speed that is quoted                                       |
+| The checks' module, `checks` in the checks checkout                  | The above, and for each run: reading the request number by number, making the plan, and writing the answer as numbers         | Comparing two commits with each other, over fonts the first has no text for |
+
+Neither includes loading a program or unpacking the shared Unicode table. On commit eabc6ebc5 with Node 26.5, in runs
+of 512, Inter takes 925.8 instructions a unit in the first and 1,760.2 in the second.

@@ -7,7 +7,7 @@ mod judge;
 mod support;
 
 use pmndrs_glyph_harfbuzz_oracle as oracle;
-use pmndrs_glyph_shaper_vm::program;
+use pmndrs_glyph_shaper_vm::{compiler::program::compile, program};
 use read_fonts::tables::gdef::CaretValue;
 use read_fonts::tables::glyf::Glyph as Outline;
 use read_fonts::types::{GlyphId, Tag};
@@ -935,17 +935,57 @@ const HEAD: [u16; 22] = [
 fn lookups_of_unreadable_subtables_are_left_out() {
     let data = inter_file();
     let font = FontRef::new(&data).unwrap();
-    // Of two glyphs the first has a rule that names the second lookup, the other a rule nowhere.
-    #[rustfmt::skip]
-    let lookups = [
-        2, 6, 48,
-        5, 0, 1, 8, 1, 10, 2, 18, 30, 1, 2, 1, 2, 1, 4, 1, 1, 0, 1, 1, 0,
-        // It would make its glyph 65535, which no program can.
-        1, 0, 1, 8, 1, 6, 0xFFFE, 1, 1, 1,
-    ];
-    let gsub = big_endian(&[&HEAD[..], &lookups].concat());
+    let program = |added| {
+        // Of two glyphs the first has a rule that names the second lookup, the other a rule nowhere.
+        #[rustfmt::skip]
+        let lookups = [
+            2, 6, 48,
+            5, 0, 1, 8, 1, 10, 2, 18, 30, 1, 2, 1, 2, 1, 4, 1, 1, 0, 1, 1, 0,
+            1, 0, 1, 8, 1, 6, added, 1, 1, 1,
+        ];
+        let gsub = big_endian(&[&HEAD[..], &lookups].concat());
+        let changed = with_tables(&font, &[(*b"GSUB", &gsub)]);
+        compile(&FontRef::new(&changed).unwrap(), PROGRAM_OPTIONS).unwrap()
+    };
+    assert!(program(1) == program(2));
+}
+
+/// Glyph 65535, which some fonts name for one they lost, is as empty as the one before it.
+#[test]
+fn the_last_glyph_there_can_be_is_empty() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let a = font.cmap().unwrap().map_codepoint('a').unwrap().to_u32() as u16;
+    let of = 0xFFFF - a;
+    let lookup = [1, 4, 1, 0, 1, 8, 1, 6, of, 1, 1, a];
+    let gsub = big_endian(&[&HEAD[..], &lookup].concat());
     let changed = with_tables(&font, &[(*b"GSUB", &gsub)]);
-    assert_eq!(load_program(&FontRef::new(&changed).unwrap()).err(), None);
+    let compiled = load_program(&FontRef::new(&changed).unwrap()).unwrap();
+    let reference = oracle::Font::new(&changed, 0).unwrap();
+    let r = Request::new("bab", 0, b"Latn");
+    let plan = program_plan(&compiled, &r).unwrap();
+    let mut run = program::Run::default();
+    program::shape(&compiled, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+    let mut actual = program_shaped(&run);
+    assert_eq!(actual.glyphs[1].id, 0xFFFE);
+    actual.glyphs[1].id = 0xFFFF;
+    let expected = harfbuzz(&reference, &r, &actual);
+    assert_eq!(shortfall(&expected, &actual), None, "{:?}", actual.glyphs);
+
+    // In a font with every glyph there can be the one before it is a real one.
+    let mut maxp = font
+        .table_data(Tag::new(b"maxp"))
+        .unwrap()
+        .as_bytes()
+        .to_vec();
+    maxp[4..6].fill(0xFF);
+    let named = |gsub| {
+        let full = with_tables(&font, &[(*b"GSUB", gsub), (*b"maxp", &maxp)]);
+        load_program(&FontRef::new(&full).unwrap()).err()
+    };
+    let reason = named(&gsub).expect("it stands for another glyph");
+    assert!(reason.contains("glyph 65535"), "{reason}");
+    assert_eq!(named(&[]), None);
 }
 
 /// Rules and ligatures of 64 glyphs apply, and those of more never do.

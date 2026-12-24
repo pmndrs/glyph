@@ -113,7 +113,7 @@ fn definitions<'a>(font: &FontRef<'a>) -> Option<Gdef<'a>> {
 
 /// Reads a font. `program` reads metrics that vary, and vertical ones, on its own.
 fn front(font: &FontRef, options: Options, with_metrics: bool) -> Result<(Vec<u16>, Sizes)> {
-    let mut out = Out::new();
+    let mut out = Out::new(base::glyph_count(font));
     let mut sizes = Sizes::new();
     let mut sections = [0; SECTION_COUNT];
     let mut at = out.words.len();

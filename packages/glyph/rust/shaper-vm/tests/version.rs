@@ -2,7 +2,7 @@
 //! version has to rise whenever the compiler writes something else.
 
 use pmndrs_glyph_shaper_vm::compiler::{program::compile, FontRef, Options};
-use pmndrs_glyph_shaper_vm::program::VERSION;
+use pmndrs_glyph_shaper_vm::program::{Error, Program, VERSION};
 
 const FONTS: [&str; 9] = [
     "benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf",
@@ -19,7 +19,7 @@ const FONTS: [&str; 9] = [
 /// Each version with the hash of the programs of `FONTS`, which had not the last two before
 /// version 33. Only add to it: changing a line lets font
 /// files with other programs pass for current ones.
-const WRITTEN: [(u32, u64); 8] = [
+const WRITTEN: [(u32, u64); 9] = [
     (29, 9001509413925109248),
     (30, 8861191359172848106),
     (31, 17982865057540321129),
@@ -28,6 +28,7 @@ const WRITTEN: [(u32, u64); 8] = [
     (34, 13520097394695647010),
     (35, 8969530108398671736),
     (36, 12235403454264040851),
+    (37, 16971611820612856166),
 ];
 
 /// FNV-1a.
@@ -55,4 +56,15 @@ fn the_version_rises_when_the_compiler_writes_something_else() {
         (VERSION, written),
         "raise VERSION and add a line for it"
     );
+}
+
+#[test]
+fn programs_of_another_version_are_refused() {
+    let bytes = std::fs::read(format!("../../../../{}", FONTS[1])).unwrap();
+    let mut program = compile(&FontRef::new(&bytes).unwrap(), Options::default()).unwrap();
+    assert!(Program::new(&program).is_ok());
+    // It comes first, and is one byte while it is below 128.
+    assert_eq!(u32::from(program[0]), VERSION);
+    program[0] -= 1;
+    assert_eq!(Program::new(&program).err(), Some(Error::Version));
 }
