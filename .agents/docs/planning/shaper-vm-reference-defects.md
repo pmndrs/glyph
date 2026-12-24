@@ -188,6 +188,41 @@ Glyphs that a merge gives another cluster get their flags again, from the first 
 deletes thousands of letters beside one long cluster, in turned text, makes that work grow with the square: 4,000 letters
 beside 4,000 marks take 0.29 s where they took 0.08 s. Only a made font does this.
 
+## What is left for version 39
+
+In this order. None of it needs fonts baked again, unless it says so. Fonts are named by file; those with a long name are
+from HarfBuzz's own tests.
+
+Marks against joining and cutting, each asked again on the last build of this list:
+
+1. An emoji with a skin tone, right to left, level 0, says nothing at its end, but joins with a joiner after it:
+   U+1F469 U+1F3FD in `3cf6f8ac6d647473a43a3100e7494b202b2cfafe.ttf`. Level 1 says it. Mend only if it costs nothing.
+2. An emoji and a joiner at the end of a text, before an emoji, in a font with `trak`, level 1: U+2640 U+200D before U+2640
+   in `e4c033dd26392a35b91c82f6cde82f3ea4323a1f.ttf`. Level 0 says it.
+3. Text picked by chance (`rand`) in `5bb74492f5e0ffa1fbb72e4c881be035120b6513.ttf`: not asked yet with letters that the
+   feature replaces.
+4. Turned text that ends in two U+200C and a mark gets a dotted circle, as in HarfBuzz: U+1A3D U+200C U+200C U+1A59 before
+   U+1A3D, `Lana`, `3cc01fede4debd4b7794ccb1b16cdb9987ea7571.ttf`. The same in `074a5ae6…`, `23406a60…` (`Gran`) and
+   `373e67bf…` (`Saur`).
+5. More places are marked against cutting than in the HarfRust runtime where digits decide the direction, `Hebr`
+   "? 100%". HarfBuzz marks no cut there.
+6. Needless marks, which cost a reshape and never a wrong join: 44 clusters at level 0 and 57 at level 1 of 152 short
+   Balinese texts in `fbb6c84c9e1fe0c39e152fbe845e51fd81f6748e.ttf`, 11 and 26 in Noto Sans Balinese. Marks that start a
+   text are marked again where they are placed, so a made font has more of them than version 38.
+
+Then, each a change of its own:
+
+7. The checks of a program move out of the runtime and run where the font is baked, on the bytes it writes. Written on
+   6305c0cdc, not built or tested since its last change, not committed. `Error::Malformed` goes with it, which the checks
+   and the runtime that uses the program have to know. A test has to show that a damaged program fails at the bake.
+8. Empty offsets, as HarfBuzz reads them: a pair set, a sequence, a script, a feature. The compiler then repairs or leaves
+   out what it cannot read and warns, and no longer refuses the font. **Needs a new bake** for fonts that have such rules.
+9. The budget inside steps, out if a test of very long syllables shows no step whose work grows with the square.
+10. The budget elsewhere stays. To show: it ends with HarfBuzz's result where there is one.
+
+Still to run on this version: a scan of all fonts against version 38, accents in Arial Unicode (1,059 wrong joins at
+a4d442fb5), joins of Thai, Lao, flags, joiners, skin tones and halfwidth letters over the system's fonts.
+
 ## Held for the next version of programs
 
 Each of these changes what the compiler writes, so fonts are baked again once for all of them.
@@ -199,3 +234,7 @@ Each of these changes what the compiler writes, so fonts are baked again once fo
 - The check of variation sequences for glyphs above 65534 in `charmap.rs`, which `last_glyph` makes needless.
 - One rule for the glyphs that start a machine any glyph starts.
 - Scripts a font lists under other tags than four small letters, if they are ever asked for.
+- Loading: what can be written so that it is used where it lies. All of it in final form costs 45 to 77 % more bytes after
+  Brotli, so only a part of it can be.
+- Each distinct column of a plan's tables once, with a number per class, and like classes written by the compiler. First
+  count the extra read for every glyph; no more than 1 % in Latin and Japanese.
