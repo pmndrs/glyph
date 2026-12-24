@@ -561,7 +561,7 @@ pub fn is_rtl(script: &[u8; 4]) -> bool {
     RTL.iter().any(|t| script.tag() == Tag::new(t))
 }
 
-fn read_fonts_charmap(font: &FontRef) -> Vec<char> {
+pub fn read_fonts_charmap(font: &FontRef) -> Vec<char> {
     let data = harfrust::ShaperData::new(font);
     let _ = &data;
     use read_fonts::tables::cmap::CmapSubtable;
@@ -1017,7 +1017,7 @@ pub fn refusal(font: &FontRef, r: &Request) -> String {
 }
 
 /// The same, or an error for a request that should have been shaped.
-pub fn refusal_of(font: &FontRef, r: &Request) -> Result<String, String> {
+pub fn refusal_of(_font: &FontRef, r: &Request) -> Result<String, String> {
     let script = String::from_utf8_lossy(&r.script);
     let way = ["to the right", "to the left", "down", "up"][r.direction as usize];
     if UNFINISHED.contains(&&r.script) {
@@ -1029,14 +1029,7 @@ pub fn refusal_of(font: &FontRef, r: &Request) -> Result<String, String> {
 
 /// How the compiler begins to say why it refuses a font that it may refuse for now. No font of the
 /// repository is one of these.
-const REFUSED_FONTS: &[&str] = &[
-    "U+",
-    "a font without head or hhea",
-    "a glyph map value of 0xFFFF",
-    "a lookup with too many subtable combinations",
-    "an unreadable ligature",
-    "rules nested more than six deep",
-];
+const REFUSED_FONTS: &[&str] = &["U+", "a glyph map value of 0xFFFF"];
 
 /// Whether a font may be refused for a reason.
 pub fn may_refuse(why: &str) -> bool {

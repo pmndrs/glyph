@@ -1,5 +1,3 @@
-#[cfg(feature = "aat")]
-use super::aat::map::*;
 use super::buffer::*;
 use super::font_funcs::FontFuncsDispatch;
 use super::ot_layout::*;
@@ -10,8 +8,6 @@ use super::ot_shaper::*;
 use super::unicode::CharExt;
 use super::*;
 use super::{hb_font_t, hb_tag_t};
-#[cfg(feature = "aat")]
-use crate::vm::aat;
 use crate::vm::algs::{rb_flag, rb_flag_unsafe};
 use crate::vm::buffer::GlyphFlags;
 use crate::vm::unicode::hb_gc::{
@@ -30,8 +26,6 @@ pub struct hb_ot_shape_planner_t<'a> {
     pub script: Option<Script>,
     pub language: Option<Language>,
     pub ot_map: hb_ot_map_builder_t<'a>,
-    #[cfg(feature = "aat")]
-    pub aat_map: AatMapBuilder,
     pub apply_morx: bool,
     pub script_zero_marks: bool,
     pub script_fallback_position: bool,
@@ -47,8 +41,6 @@ impl<'a> hb_ot_shape_planner_t<'a> {
         language_tags: Option<&[hb_tag_t]>,
     ) -> Option<Self> {
         let ot_map = hb_ot_map_builder_t::new(face, script, language, language_tags);
-        #[cfg(feature = "aat")]
-        let aat_map = AatMapBuilder::default();
 
         let mut shaper = match script {
             Some(script) => hb_ot_shape_complex_categorize(
@@ -63,10 +55,6 @@ impl<'a> hb_ot_shape_planner_t<'a> {
         let script_fallback_position = shaper.fallback_position;
 
         // https://github.com/harfbuzz/harfbuzz/issues/2124
-        #[cfg(feature = "aat")]
-        let apply_morx = face.aat_tables.morx.is_some()
-            && (direction.is_horizontal() || !face.layout[0].present);
-        #[cfg(not(feature = "aat"))]
         let apply_morx = false;
 
         // https://github.com/harfbuzz/harfbuzz/issues/1528
@@ -80,8 +68,6 @@ impl<'a> hb_ot_shape_planner_t<'a> {
             script,
             language: language.cloned(),
             ot_map,
-            #[cfg(feature = "aat")]
-            aat_map,
             apply_morx,
             script_zero_marks,
             script_fallback_position,
@@ -192,12 +178,6 @@ impl<'a> hb_ot_shape_planner_t<'a> {
 
     pub fn compile(mut self, features: &[Feature]) -> hb_ot_shape_plan_t {
         let ot_map = self.ot_map.compile();
-        #[cfg(feature = "aat")]
-        let mut aat_map = AatMap::default();
-        #[cfg(feature = "aat")]
-        if self.apply_morx {
-            self.aat_map.compile(self.face, &mut aat_map);
-        }
 
         let frac_mask = ot_map.get_1_mask(hb_tag_t::new(b"frac"));
         let numr_mask = ot_map.get_1_mask(hb_tag_t::new(b"numr"));
@@ -233,9 +213,6 @@ impl<'a> hb_ot_shape_planner_t<'a> {
         let mut apply_kern = false;
 
         // Decide who does positioning. GPOS, kerx, kern, or fallback.
-        #[cfg(feature = "aat")]
-        let has_kerx = self.face.aat_tables.kerx.is_some();
-        #[cfg(not(feature = "aat"))]
         let has_kerx = false;
         let has_gsub = !apply_morx && self.face.layout[0].present;
         let has_gpos = !disable_gpos && self.face.layout[1].present;
@@ -279,7 +256,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
 
         // According to Ned, trak is applied by default for "modern fonts", as detected by presence of STAT table.
         // https://github.com/googlefonts/fontations/issues/1492
-        let apply_trak = cfg!(feature = "aat") && self.face.has_trak();
+        let apply_trak = false;
 
         let mut plan = hb_ot_shape_plan_t {
             direction: self.direction,
@@ -287,8 +264,6 @@ impl<'a> hb_ot_shape_planner_t<'a> {
             language: self.language,
             shaper: self.shaper,
             ot_map,
-            #[cfg(feature = "aat")]
-            aat_map,
             data: None,
             frac_mask,
             numr_mask,
@@ -328,7 +303,7 @@ pub(crate) struct OtShapeContext<'a> {
     pub features: &'a [Feature],
     // Transient stuff
     pub target_direction: Direction,
-    #[cfg_attr(not(feature = "aat"), allow(dead_code))]
+    #[allow(dead_code)]
     pub point_size: Option<f32>,
     pub font_funcs: &'a mut FontFuncsDispatch<'a>,
 }
@@ -375,20 +350,10 @@ impl OtShapeContext<'_> {
         self.buffer.allocate_gsubgpos_vars();
 
         self.substitute_plan();
-
-        #[cfg(feature = "aat")]
-        if self.plan.apply_morx && self.plan.apply_gpos {
-            aat::layout::remove_deleted_glyphs(self.buffer);
-        }
     }
 
     // hb_ot_substitute_post: <https://github.com/harfbuzz/harfbuzz/blob/22ea52f42fa4fc168be91ef4e56aee3affda6e28/src/hb-ot-shape.cc#L951>
     fn substitute_post(&mut self) {
-        #[cfg(feature = "aat")]
-        if self.plan.apply_morx && !self.plan.apply_gpos {
-            aat::layout::remove_deleted_glyphs(self.buffer);
-        }
-
         deal_with_variation_selectors(self.buffer);
         hide_default_ignorables(self.buffer, self.font_funcs);
 
@@ -436,12 +401,6 @@ impl OtShapeContext<'_> {
             hb_synthesize_glyph_classes(self.buffer);
         }
 
-        #[cfg(feature = "aat")]
-        if self.plan.apply_morx {
-            aat::layout::substitute(self.plan, self.face, self.buffer, self.features);
-            self.buffer.update_digest();
-            return;
-        }
         self.buffer.update_digest();
         apply_layout_table(
             TableIndex::GSUB,
@@ -550,19 +509,10 @@ impl OtShapeContext<'_> {
         if plan.apply_gpos {
             apply_layout_table(TableIndex::GPOS, plan, face, self.font_funcs, buffer);
         }
-        #[cfg(feature = "aat")]
-        if !plan.apply_gpos && plan.apply_kerx {
-            aat::layout::position(plan, face, buffer);
-        }
         if plan.apply_kern {
             kerning::hb_ot_layout_kern(plan, face, buffer);
         } else if plan.apply_fallback_kern {
             ot_shape_fallback::_hb_ot_shape_fallback_kern(plan, face, buffer);
-        }
-
-        #[cfg(feature = "aat")]
-        if plan.apply_trak {
-            aat::layout::track(plan, face, self.point_size, buffer);
         }
     }
 
