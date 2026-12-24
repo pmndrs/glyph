@@ -95,6 +95,7 @@ struct RegisteredFont {
     extents: Vec<u8>,
     availability: Vec<u8>,
     metrics: FontMetrics,
+    retained_bytes: usize,
 }
 
 impl RegisteredFont {
@@ -200,31 +201,20 @@ impl ShaperRegistry {
             strikeout_size,
             ..shaping.metrics()
         };
-        match self.font_handles.binary_search(&handle) {
-            Ok(index) => {
-                let existing = &self.fonts[index];
-                return if existing.shaping.bytes() == program
-                    && existing.extents == extents
-                    && existing.availability == availability
-                {
-                    STATUS_OK
-                } else {
-                    STATUS_HANDLE_CONFLICT
-                };
-            }
-            Err(index) => {
-                self.font_handles.insert(index, handle);
-                self.fonts.insert(
-                    index,
-                    RegisteredFont {
-                        shaping,
-                        extents: extents.to_vec(),
-                        availability: availability.to_vec(),
-                        metrics,
-                    },
-                );
-            }
-        }
+        let Err(index) = self.font_handles.binary_search(&handle) else {
+            return STATUS_HANDLE_CONFLICT;
+        };
+        self.font_handles.insert(index, handle);
+        self.fonts.insert(
+            index,
+            RegisteredFont {
+                shaping,
+                extents: extents.to_vec(),
+                availability: availability.to_vec(),
+                metrics,
+                retained_bytes: program.len() + extents.len() + availability.len(),
+            },
+        );
         STATUS_OK
     }
 
@@ -355,7 +345,7 @@ impl ShaperRegistry {
     pub fn retained_font_bytes(&self) -> u32 {
         self.fonts
             .iter()
-            .map(|font| font.shaping.bytes().len() + font.extents.len() + font.availability.len())
+            .map(|font| font.retained_bytes)
             .try_fold(0_u32, |total, bytes| {
                 total.checked_add(bytes.try_into().unwrap_or(u32::MAX))
             })
@@ -527,9 +517,15 @@ mod tests {
         let mut font =
             include_bytes!("../../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf")
                 .to_vec();
-        let record = font.windows(4).position(|tag| tag == b"maxp").unwrap();
-        let maxp = u32::from_be_bytes(font[record + 8..record + 12].try_into().unwrap()) as usize;
-        font[maxp + 4..maxp + 6].copy_from_slice(&1500u16.to_be_bytes());
+        // Every table that counts glyphs has 1500, and the rules go on past them.
+        for (tag, at) in [(b"maxp", 4), (b"hhea", 34)] {
+            let record = font.windows(4).position(|own| own == tag).unwrap();
+            let start = u32::from_be_bytes(font[record + 8..record + 12].try_into().unwrap());
+            let at = start as usize + at;
+            font[at..at + 2].copy_from_slice(&1500u16.to_be_bytes());
+        }
+        let hmtx = font.windows(4).position(|tag| tag == b"hmtx").unwrap();
+        font[hmtx + 12..hmtx + 16].copy_from_slice(&6000u32.to_be_bytes());
         let (extents, availability) = ([0; 1500 * 8], [0; 1500_usize.div_ceil(8)]);
         let mut registry = ShaperRegistry::default();
         assert_eq!(

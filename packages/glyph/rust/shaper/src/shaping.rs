@@ -125,7 +125,6 @@ impl Lanes {
 
 /// A font as the core holds it, with the plans made for it.
 pub(crate) struct Font {
-    bytes: Vec<u8>,
     program: Program,
     plans: Vec<CachedPlan>,
 }
@@ -141,15 +140,9 @@ struct CachedPlan {
 impl Font {
     pub(crate) fn new(bytes: &[u8]) -> Option<Self> {
         Some(Self {
-            bytes: bytes.to_vec(),
             program: load(bytes)?,
             plans: Vec::new(),
         })
-    }
-
-    /// What it was made from.
-    pub(crate) fn bytes(&self) -> &[u8] {
-        &self.bytes
     }
 
     pub(crate) fn program(&self) -> &Program {

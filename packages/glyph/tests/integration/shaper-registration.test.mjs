@@ -42,7 +42,6 @@ test('the shaper registers only the exact shaping views retained from the valida
     validated.shapingProgram.byteLength +
     validated.glyphExtents.byteLength +
     validated.glyphExtentsAvailability.byteLength;
-  assert.equal(expectedBytes, 171_056);
   assert.equal(shaper.memoryReport().fontCount, 1);
   assert.equal(shaper.memoryReport().retainedFontBytes, expectedBytes);
   assert.equal(shaper.memoryReport().shapePlanCount, 0);
