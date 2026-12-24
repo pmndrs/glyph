@@ -2335,6 +2335,14 @@ mod tests {
         );
         assert_matches_flat(&unique, &values);
 
+        // An unshared tree is updated in place, down either side of every branch.
+        let mut updated = values.clone();
+        for (index, value) in updated.iter_mut().enumerate() {
+            value.fragments += 1;
+            assert!(unique.update(index, |record| record.fragments += 1).unwrap());
+        }
+        assert_matches_flat(&unique, &updated);
+
         let committed = RetainedRope::from(values.clone());
         let mut pending = committed.clone();
         assert_eq!(
