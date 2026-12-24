@@ -272,7 +272,7 @@ test('warns about slowdowns beyond the limit and exits zero', () => {
   assert.deepEqual(labsVerdict(comparison, 10), {
     commands:
       '::warning::slow is 54.0%25 slower (limit 10%25)\n' +
-      '::warning::predates was not measured: failed: baseline ✦ unsupported\n',
+      '::notice::No answer for 2 of 5 benches: noisy (±1.0%25), predates (failed on the baseline)\n',
     exitCode: 0,
   });
   assert.doesNotMatch(labsVerdict(comparison).commands, /slower/u);
@@ -292,7 +292,7 @@ test('fails a run that left something unmeasured, and says so', () => {
     { name: 'broken', verdict: 'failed', reason: 'candidate ✦ threw' },
   ]);
   assert.deepEqual(labsVerdict(broken, 10), {
-    commands: '::error::broken was not measured: failed: candidate ✦ threw\n',
+    commands: '::error::broken was not measured: candidate ✦ threw\n',
     exitCode: 1,
   });
   const empty = gateComparison([], ['lost']);
@@ -301,6 +301,62 @@ test('fails a run that left something unmeasured, and says so', () => {
   const summary = renderLabsSummary({ suite: 'full', baseline: 'a', candidate: 'b', comparison: empty });
   assert.match(summary, /\*\*Not measured:\*\* no bench could be compared/u);
   assert.doesNotMatch(summary, /neutral\.$/mu);
+});
+
+// The shape of the first report on Labs 0.16: nothing slower, and two benches it could not resolve.
+const unresolved = (change: number, ...extra: LabsRow[]): LabsComparison => ({
+  outcome: 'incomplete',
+  failures: [],
+  warnings: [],
+  benches: [
+    ...['a', 'b', 'c', 'd'].map((name) => gateRow(name, 'neutral', 0)),
+    { ...gateRow('measure 100 unchanged labels', 'inconclusive', change), minDetectableChange: 0.059 },
+    { ...gateRow('publish after text change', 'inconclusive', 0.01), minDetectableChange: 0.055 },
+    ...extra,
+  ],
+});
+const noAnswer =
+  'No answer for 2 of 6 benches: measure 100 unchanged labels (±5.9%), publish after text change (±5.5%)';
+
+test('names inconclusive benches in one notice, never as a slowdown or as neutral', () => {
+  for (const change of [0.02, 0.25]) {
+    assert.deepEqual(labsVerdict(unresolved(change), 10), {
+      commands: workflowCommand('notice', noAnswer),
+      exitCode: 0,
+    });
+    const summary = renderLabsSummary({
+      suite: 'smoke',
+      baseline: 'a',
+      candidate: 'b',
+      comparison: unresolved(change),
+      warnSlowerPercent: 10,
+    });
+    assert.ok(summary.split('\n').includes(`> ⚠ ${noAnswer}`), summary);
+    assert.doesNotMatch(summary, /limit 10%|compared benches are neutral/u);
+  }
+});
+
+test('still names inconclusive benches beside a slow one, in the summary and the joined report', async (context) => {
+  const comparison = unresolved(0.02, gateRow('slow', 'slower', 0.54));
+  const answer = noAnswer.replace('of 6', 'of 7');
+  assert.deepEqual(labsVerdict(comparison, 10), {
+    commands: workflowCommand('warning', 'slow is 54.0% slower (limit 10%)') + workflowCommand('notice', answer),
+    exitCode: 0,
+  });
+  const input = { suite: 'smoke', baseline: 'a', candidate: 'b', comparison, warnSlowerPercent: 10 };
+  assert.ok(renderLabsSummary(input).includes(`> ⚠ ${answer}\n`));
+
+  const directory = mkdtempSync(join(tmpdir(), 'glyph-labs-unanswered-'));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  mkdirSync(join(directory, 'smoke'));
+  writeFileSync(join(directory, 'smoke', 'comparison.json'), JSON.stringify(comparison));
+  const report = await renderShardReports({
+    shards: [{ name: 'smoke', files: '' }],
+    directory,
+    warnSlowerPercent: 10,
+  });
+  assert.equal(report.markdown, `> ⚠ slow is 54.0% slower (limit 10%)\n> ⚠ shard smoke: ${answer}\n`);
+  assert.equal(report.commands, '');
 });
 
 test('escapes what a workflow command cannot carry', () => {
@@ -345,7 +401,7 @@ test('names a planned shard that has no comparison ahead of the other reports', 
     [
       '> ⚠ **Not measured:** shard full-2 has no comparison: b.bench.ts, c.bench.ts',
       '> ⚠ **Not measured:** shard full-3 has no comparison',
-      '> ⚠ **Not measured:** shard full-4: broken was not measured: failed: candidate ✦ threw',
+      '> ⚠ **Not measured:** shard full-4: broken was not measured: candidate ✦ threw',
       '> ⚠ slow is 54.0% slower (limit 10%)',
       '',
       'first shard report',

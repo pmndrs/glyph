@@ -46,9 +46,11 @@ export function renderLabsSummary(input: LabsSummaryInput): string {
   const [slower, faster] = [ranked('slower'), ranked('faster')];
   const [inconclusive, neutral] = [ranked('inconclusive'), ranked('neutral')];
   const changed = [...slower, ...faster];
+  const unanswered = labsUnanswered(comparison);
   const warnings = [
     ...(warnSlowerPercent === undefined ? [] : labsSlowdowns(comparison, warnSlowerPercent)),
     ...labsNotMeasured(comparison).errors,
+    ...(unanswered === undefined ? [] : [unanswered]),
     ...comparison.failures.map((failure) => `Not compared: ${failure}`),
     ...comparison.warnings,
   ];
@@ -67,10 +69,13 @@ export function renderLabsSummary(input: LabsSummaryInput): string {
   if (rows.length === 0) lines.push('**Not measured:** no bench could be compared.', '');
   else if (changed.length > 0) {
     lines.push(...table(changed.map((row) => cells(row, row.verdict === 'slower' ? '🔴 slower' : '🟢 faster'))), '');
-  } else if (inconclusive.length > 0) {
-    lines.push(`No bench is faster or slower, but ${inconclusive.length} of ${rows.length} are inconclusive.`, '');
-  } else {
+  } else if (neutral.length === comparison.benches.length && comparison.failures.length === 0) {
     lines.push(`All ${rows.length} compared benches are neutral.`, '');
+  } else {
+    lines.push(
+      `No bench with a verdict is faster or slower; ${neutral.length} of ${comparison.benches.length} are neutral.`,
+      '',
+    );
   }
   const rest = [
     ...inconclusive.map((row) => cells(row, `inconclusive, resolves ±${percent(row.minDetectableChange)}`)),
@@ -106,29 +111,44 @@ export function labsSlowdowns({ benches }: LabsComparison, limit: number): reado
 }
 
 /**
- * What has no speed verdict. `errors` fail the run: nothing was compared, or the candidate failed a case. `gaps` are
- * cases Labs could not judge, such as one the baseline predates.
+ * What left the comparison incomplete beyond single benches. `errors` fail the run: nothing was compared, or the
+ * candidate failed a case. `gaps` are what Labs says it did not compare.
  */
 export function labsNotMeasured({ benches, failures, warnings }: LabsComparison): {
   readonly errors: readonly string[];
   readonly gaps: readonly string[];
 } {
-  const errors: string[] = [];
-  const gaps = failures.map((failure) => `Not compared: ${failure}`);
+  const errors = benches.flatMap((bench) =>
+    'reason' in bench && failedCandidate(bench) ? [`${bench.name} was not measured: ${bench.reason}`] : [],
+  );
   if (!benches.some((bench) => 'change' in bench)) {
     const notes = [...failures, ...warnings];
-    errors.push(`Not measured: nothing was compared${notes.length === 0 ? '' : `: ${notes.join('; ')}`}`);
+    errors.unshift(`Not measured: nothing was compared${notes.length === 0 ? '' : `: ${notes.join('; ')}`}`);
   }
-  for (const bench of benches) {
-    if ('change' in bench) continue;
-    const message = `${bench.name} was not measured: ${bench.verdict}: ${bench.reason}`;
-    (bench.verdict === 'failed' && bench.reason.includes('candidate ✦') ? errors : gaps).push(message);
-  }
-  return { errors, gaps };
+  return { errors, gaps: failures.map((failure) => `Not compared: ${failure}`) };
+}
+
+/**
+ * Names every bench without an answer on its speed, whether inconclusive, skipped, missing, changed or failed on the
+ * baseline. None of these is a slowdown, and none of them may read as its absence.
+ */
+export function labsUnanswered({ benches }: LabsComparison): string | undefined {
+  const named = benches.flatMap((bench) => {
+    if (bench.verdict === 'inconclusive') return [`${bench.name} (±${percent(bench.minDetectableChange)})`];
+    if ('change' in bench || failedCandidate(bench)) return [];
+    return [`${bench.name} (${bench.verdict === 'failed' ? 'failed on the baseline' : bench.verdict})`];
+  });
+  return named.length === 0
+    ? undefined
+    : `No answer for ${named.length} of ${benches.length} benches: ${named.join(', ')}`;
+}
+
+function failedCandidate(bench: LabsRow | LabsUntimed): boolean {
+  return 'reason' in bench && bench.verdict === 'failed' && bench.reason.includes('candidate ✦');
 }
 
 /** One workflow command line; its data may not carry `%`, CR or LF unescaped. */
-export function workflowCommand(command: 'error' | 'warning', message: string): string {
+export function workflowCommand(command: 'error' | 'notice' | 'warning', message: string): string {
   return `::${command}::${message.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')}\n`;
 }
 
@@ -139,11 +159,13 @@ export function labsVerdict(
 ): { readonly commands: string; readonly exitCode: 0 | 1 } {
   const slowdowns = warnSlowerPercent === undefined ? [] : labsSlowdowns(comparison, warnSlowerPercent);
   const { errors, gaps } = labsNotMeasured(comparison);
+  const unanswered = labsUnanswered(comparison);
   return {
     // Slowdowns first: GitHub annotates only the first few warnings of a step.
     commands: [
       ...[...slowdowns, ...gaps].map((message) => workflowCommand('warning', message)),
       ...errors.map((message) => workflowCommand('error', message)),
+      ...(unanswered === undefined ? [] : [workflowCommand('notice', unanswered)]),
     ].join(''),
     exitCode: errors.length === 0 ? 0 : 1,
   };
@@ -170,6 +192,7 @@ export async function renderShardReports(input: {
   const missing: string[] = [];
   const unmeasured: string[] = [];
   const slowdowns: string[] = [];
+  const unanswered: string[] = [];
   const summaries: string[] = [];
   for (const { name, files } of input.shards) {
     const comparison = await read(`${name}/comparison.json`);
@@ -180,10 +203,16 @@ export async function renderShardReports(input: {
       const compared = JSON.parse(comparison) as LabsComparison;
       unmeasured.push(...labsNotMeasured(compared).errors.map((error) => `shard ${name}: ${error}`));
       if (warnSlowerPercent !== undefined) slowdowns.push(...labsSlowdowns(compared, warnSlowerPercent));
+      const open = labsUnanswered(compared);
+      if (open !== undefined) unanswered.push(`shard ${name}: ${open}`);
     }
     if (summary !== undefined) summaries.push(summary);
   }
-  const notes = [...[...missing, ...unmeasured].map((note) => `**Not measured:** ${note}`), ...slowdowns];
+  const notes = [
+    ...[...missing, ...unmeasured].map((note) => `**Not measured:** ${note}`),
+    ...slowdowns,
+    ...unanswered,
+  ];
   return {
     markdown: [...notes.map((note) => `> ⚠ ${note}`), ...(notes.length === 0 ? [] : ['']), ...summaries].join('\n'),
     commands: missing.map((note) => workflowCommand('error', `Not measured: ${note}`)).join(''),

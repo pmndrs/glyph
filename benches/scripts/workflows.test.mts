@@ -482,7 +482,8 @@ test('orders slower first, draws intervals, and never calls inconclusive benches
   const neutral = labsRow('neutral', 'same', 0, [-0.01, 0.01]);
   assert.ok(summarize([neutral]).includes('All 1 compared benches are neutral.'));
   const unresolved = summarize([neutral, labsRow('inconclusive', 'noisy', 0.02, [-0.2, 0.3])]);
-  assert.ok(unresolved.includes('No bench is faster or slower, but 1 of 2 are inconclusive.'));
+  assert.ok(unresolved.includes('No bench with a verdict is faster or slower; 1 of 2 are neutral.'));
+  assert.ok(unresolved.includes('No answer for 1 of 2 benches: noisy (±3.0%)'));
   assert.ok(!unresolved.includes('compared benches are neutral'));
   assert.ok(summarize([]).includes('no bench could be compared.'));
 });
