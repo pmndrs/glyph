@@ -22,3 +22,7 @@ not protect.
 
 The first report on Labs 0.16 ended `incomplete`, with nothing slower and two of six benches unable to resolve less than
 ±5.5%. A bench without an answer is therefore named, and neither warns as a slowdown nor counts as neutral.
+
+The first full run on Labs 0.16 (51651556550) measured every file but `adapters` at far above the Labs 0.9.0 table: a
+full comparison takes about 98 minutes at its longest shard, on a release and with `benchmark:full`. Releases now use the
+4 blocks pull requests use, the job limit is 150 minutes, and a test ties that limit to the measured estimates.

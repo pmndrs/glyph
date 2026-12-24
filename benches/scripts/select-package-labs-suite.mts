@@ -13,7 +13,7 @@ import { affectedBenchmarks, benchmarkSources } from './support/package-labs-aff
 import {
   isReleaseEvent,
   packageLabsBaseline,
-  packageLabsBlocks,
+  PACKAGE_LABS_BLOCKS,
   planPackageLabs,
   previousStableRelease,
   selectPackageLabsSuite,
@@ -56,7 +56,7 @@ if (reportPath !== undefined) await writeFile(resolve(reportPath), report);
 if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${report}\n`);
 await appendFile(
   outputPath,
-  `shards=${JSON.stringify(plan.shards)}\nbaseline=${baseline}\nblocks=${packageLabsBlocks(release)}\n`,
+  `shards=${JSON.stringify(plan.shards)}\nbaseline=${baseline}\nblocks=${PACKAGE_LABS_BLOCKS}\n`,
 );
 process.stdout.write(report);
 

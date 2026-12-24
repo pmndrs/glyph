@@ -26,6 +26,7 @@ import {
   planPackageLabs,
   previousStableRelease,
   selectPackageLabsSuite,
+  shardMinutes,
 } from './support/package-labs-suite.mts';
 import { affectedBenchmarks, benchmarkSources } from './support/package-labs-affected.mts';
 import { packedArchiveDependency } from './support/packed-archive.mts';
@@ -275,11 +276,29 @@ test('runs affected files within the pull-request budget and names what it defer
   assert.match(broad.report, /\| package\/edit-sized\.bench\.ts \| deferred \| `packages\/glyph\/src\/x\.ts` \|/u);
 });
 
-test('splits full into shards that measure every file once, and adds adapters to a release', async () => {
+async function labsBenchFiles(): Promise<string[]> {
   const labs = fileURLToPath(new URL('../labs/', import.meta.url));
-  const benchFiles = (await readdir(labs, { recursive: true }))
+  return (await readdir(labs, { recursive: true }))
     .filter((label) => label.endsWith('.bench.ts'))
     .map((label) => label.replaceAll('\\', '/'));
+}
+
+test('gives every release shard a job limit with a quarter to spare over its estimate', async () => {
+  const workflow = await readFile(new URL('../../.github/workflows/package-performance.yml', import.meta.url), 'utf8');
+  const limit = Number(/^ {2}measure:$[\s\S]*?^ {4}timeout-minutes: (\d+)$/mu.exec(workflow)?.[1]);
+  const setupMinutes = 1;
+  const benchFiles = await labsBenchFiles();
+  const shards = planPackageLabs({ suite: 'full', benchFiles, release: true }).shards;
+
+  assert.equal(shards.at(-1)?.suite, 'adapters');
+  for (const shard of shards) {
+    const needed = shardMinutes(shard) * 1.25 + setupMinutes;
+    assert.ok(needed <= limit, `${shard.name} needs ${needed.toFixed(1)} min of a ${limit} min limit`);
+  }
+});
+
+test('splits full into shards that measure every file once, and adds adapters to a release', async () => {
+  const benchFiles = await labsBenchFiles();
   const release = planPackageLabs({ suite: 'full', benchFiles, release: true }).shards;
 
   assert.deepEqual(

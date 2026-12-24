@@ -1088,9 +1088,12 @@ declared version changed. Lockfile, toolchain, build-script, comment and type-on
 they change what ships. A change to a bench's own files or fixtures selects it; a runner change that selects nothing
 runs `smoke`; when the packages cannot be compared, every bench is selected. Both arms install the same pinned peers.
 Every benchmark loads the core engine, so a core change affects all of them and a pull request measures `smoke`; the
-release run is what covers the rest. Pull requests and labelled runs measure 4 blocks per side and releases 8, and the
-20-minute budget is computed for 4. The minute table behind it was measured on Labs 0.9.0, not on 0.16.0. The job summary and the pull-request comment list each bench file as run, deferred
-or skipped, with what selected it.
+release run is what covers the rest. Every CI comparison, on a pull request or a release, measures 4 blocks per side.
+The minute table in `support/package-labs-suite.mts` holds each file's time at that count and names the run it came
+from; `adapters` was never measured. A full comparison takes about 98 minutes at its longest shard, `edit-sized` alone,
+on a release and with `benchmark:full`. A pull request's budget is 20 minutes, so one that affects `lifecycle` (about 47) measures `smoke`. The job limit in `package-performance.yml` leaves a quarter over every release shard's estimate,
+which `benchmark:workflow-check` checks against the table. The job summary and the pull-request comment list each bench
+file as run, deferred or skipped, with what selected it.
 
 This relies on a build being byte-identical for the same source: CI builds and published canaries differ only in the
 manifest version. A macOS build differs from them in the Wasm, so a local plan over-selects. The graph cannot see a
@@ -1116,7 +1119,7 @@ Markdown from preserved results without rerunning timings or changing their mani
 Raw comparison artifacts are preserved for inspection.
 
 Locally, use `pnpm scripts run benchmark:labs-package -- --baseline @pmndrs/glyph@0.1.0 --candidate <exact-package.tgz>
---suite full --blocks 8 --output <report-directory>`. This runs the same harness against both installed packages; it
+--suite full --blocks 4 --output <report-directory>`. This runs the same harness against both installed packages; it
 does not build workspace source. Report individual workloads and absolute changes rather than averaging unrelated
 benchmark percentages into one overall speedup. This routing changes only the installed-package timing report;
 correctness, browser, payload, and conformance lanes retain their own workflows.
