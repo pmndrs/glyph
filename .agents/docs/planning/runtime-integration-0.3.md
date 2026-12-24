@@ -495,12 +495,34 @@ instructions of the whole Node process, median of 100 steps:
 | `replace`, `measure()`, publish |                120.3 |  93.9 |
 | `replace`, publish              |                120.3 |  92.2 |
 
-With the text set anew, and no measurement, 0.2.0 takes 82.6 million at this length and flat 6.5; at 1,350 letters 7.9 and 2.9. `replace` does not work on
-flat yet: it asks the engine for the bounds of the edit through the call that measures.
+**The bar is real English with the letters spread over the whole text**, at the middle value with the 90 % value beside it. The
+text is set anew each time, without a measurement; 22,000 letters, 100 places, million instructions of the whole process:
+
+| Text                                                | Flat, 50 % | Flat, 90 % | 0.2.0, 50 % | 0.2.0, 90 % |
+| --------------------------------------------------- | ---------: | ---------: | ----------: | ----------: |
+| **Real English, Inter**                             |        8.4 |       13.8 |       117.2 |       135.3 |
+| The same without any quote or apostrophe            |       12.3 |       23.3 |       113.9 |       127.8 |
+| Real English, Source Serif                          |        5.2 |        7.2 |       117.3 |       181.8 |
+| Many hard lines, Inter                              |        6.1 |        8.1 |        95.2 |       136.6 |
+| One sentence again and again, Inter: the worst case |       79.9 |       82.3 |       106.9 |           – |
+
+What decides is how far the next place is where a shaped window may end. In Inter those are mostly marks such as a full stop
+beside a quote; the repeated sentence has none, so all of the text is shaped again. Real Arabic, Hindi, Urdu and Japanese are
+counted by the flat engine's own harness.
 
 An edit of the flat engine must cost the same in a short and in a long text. It does not yet: through the raw engine it
 takes 0.32 million instructions at 1,000 glyphs, 1.30 at 22,000 and 6.40 at 200,000. Every lane moves what stands behind
 the edit (`regap`, `splice`), and a loop in `publish` grows too.
+
+### Moving by word: what is open
+
+- **Flat has no movement by word yet.** It answers like the retained engine once it implements `LayoutSource`, the source that
+  `Editing` reads, so the cursor in flat is that and not code of its own.
+- **Thai, Kanji and Hiragana** need a dictionary, and there is none here: every character is a word, as in 0.2.0. An idea for
+  after the missing features: the host asks `Intl.Segmenter` with `granularity: 'word'` for the piece around the caret, only
+  when a key asks for a word and only where the text holds such a script. That costs no bytes. The dictionaries differ,
+  though: in `ภาษาไทย ๑๒` the browsers stop at 4 and macOS does not, in `日本語 テスト` macOS stops at 2 and the browsers do not.
+  So the same text would stop in different places on different machines.
 
 ### What goes away when flat takes text and styles itself
 
