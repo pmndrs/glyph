@@ -103,7 +103,7 @@ const PARAGRAPH_END = /[\n\r\u0085\u2029]/u;
 const STRONG = /[\p{L}\p{Mc}\p{Nl}\p{Co}\p{RI}\u0964\u0965\u061c\u200e\u200f]/u;
 
 /** Whether the paragraph of a place in a text runs right to left: by its style, or else as rules P2 and P3 of UAX 9 say. */
-export function startsAtRight(text: string, { style }: TextModel, at: number): boolean {
+function startsAtRight(text: string, { style }: TextModel, at: number): boolean {
   if (style.direction === 'ltr' || style.direction === 'rtl') return style.direction === 'rtl';
   const start = Math.max(
     0,
@@ -872,7 +872,7 @@ function lineStarts(all: Lines): string | null {
 }
 
 /** Whether some of a text may run against its paragraph. */
-export const turned = ({ text, model }: Lines): boolean => model.style.direction === 'rtl' || RIGHT_TO_LEFT.test(text);
+const turned = ({ text, model }: Lines): boolean => model.style.direction === 'rtl' || RIGHT_TO_LEFT.test(text);
 /** Letters of scripts that run left to right, and of those that run right to left, but for their digits. A
     mark without a letter takes its direction from what stands before it. */
 const FORWARD =

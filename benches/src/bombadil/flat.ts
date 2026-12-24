@@ -6,7 +6,7 @@ import type { GlyphLayoutInspection } from '@pmndrs/glyph';
 
 import type { FontOrder, TextModel } from './contract';
 import type { KnownFault } from './known-faults';
-import { ask, leavesOutBreak, linesOf, ownAdvance, QUESTIONS, startsAtRight, turned, type Select } from './lines';
+import { ask, leavesOutBreak, linesOf, ownAdvance, QUESTIONS, type Select } from './lines';
 import { boundaries, editSpans } from './model';
 import { FLAT_WIDTH } from './stage';
 
@@ -19,7 +19,6 @@ type Reason =
   | 'letter-spacing'
   | 'tab-stops'
   | 'marked-space-hangs'
-  | 'rtl-space-side'
   | 'paint-order'
   | 'icon-font'
   | 'fits-by-rounding'
@@ -184,14 +183,6 @@ export function judge(
       if (name === 'kerned-word-never-breaks') suspect = true;
       return avoids(name);
     });
-  // The engine under the flat one is older than 35817ae11 and 3f886e524: in text that runs from right to left it left out
-  // breaks at spaces, and set a tab or the last space of a line on the wrong side. Goes when that branch has both.
-  suspect ||=
-    turned(lines) &&
-    lines.lines.some(({ clusters }) => clusters.some(({ start, safe }) => !safe && text[start - 1] === ' '));
-  const atRight = (at: number): boolean => startsAtRight(text, model, at);
-  if (Array.from(text.matchAll(/\t/gu)).some(({ index }) => atRight(index))) return no('rtl-space-side');
-
   // Where spacing makes an advance negative, the line gets shorter with more letters, and no answer is the right one.
   const backward = lines.lines.some(({ clusters }) => clusters.some((one) => ownAdvance(lines, one) < 0));
   if (suspect && backward) return no('negative-advance');
@@ -238,14 +229,8 @@ export function judge(
       ? model
       : broken(model, moved ? starts.map((at) => boundaries(text.slice(0, at)).at(-2)!) : starts);
   const cuts = [0, ...(starts ?? lines.lines.slice(1).map(({ start }) => start)), text.length];
-  const parts = cuts.slice(1).map((end, index) => ({ start: cuts[index]!, line: text.slice(cuts[index], end) }));
-  if (parts.some(({ line }) => new RegExp(`${MARKED.source}+\\s*$`, 'u').test(line))) return no('marked-space-hangs');
-  // A space of a fixed width takes room, and moves the line where it stands at the wrong side.
-  const fixed = /[\u1680\u2000-\u2006\u2008-\u200a\u205f]\s*$/u;
-  if (parts.some(({ start, line }) => fixed.test(line) && atRight(start))) return no('rtl-space-side');
-  const underlined = styles(model).some(({ decoration }) => decoration !== undefined);
-  if (underlined && parts.some(({ start, line }) => /[ \t]\s*$/u.test(line) && atRight(start)))
-    return no('rtl-space-side');
+  const parts = cuts.slice(1).map((end, index) => text.slice(cuts[index], end));
+  if (parts.some((line) => new RegExp(`${MARKED.source}+\\s*$`, 'u').test(line))) return no('marked-space-hangs');
   const asked = suspect || backward || signs || apart || tabs || layout.missingGlyphCount > 0 ? starts : ends();
   if (asked !== undefined) {
     const { style, spans, order, width, layout: wrapped } = model;
@@ -257,21 +242,14 @@ export function judge(
   return { expected, byChromium: starts !== undefined };
 }
 
-const bare = ({ decoration: _, ...style }: TextModel['style']): TextModel['style'] => style;
-
 /** What makes a text one that today's engine lays out without a known fault: whole words, wide enough lines, bare spaces. */
 export function plain(model: TextModel, narrowest: number): Partial<TextModel> | undefined {
-  // Tabs and lines under letters: only until the flat engine stands on 3f886e524.
-  const text = model.text.replace(/\s(?=[\p{M}\u200d])/gu, 'x').replace(/\t/gu, 'x');
-  const underlined = styles(model).some(({ decoration }) => decoration !== undefined);
+  const text = model.text.replace(/\s(?=[\p{M}\u200d])/gu, 'x');
   const wraps = model.layout.wrap === 'character';
   const wide = model.width !== null && model.width < narrowest;
-  if (text === model.text && !wraps && !wide && !underlined) return undefined;
+  if (text === model.text && !wraps && !wide) return undefined;
   return {
-    ...(text === model.text && !underlined
-      ? {}
-      : { text, spans: model.spans.map((span) => ({ ...span, style: bare(span.style) })) }),
-    ...(underlined ? { style: bare(model.style) } : {}),
+    ...(text === model.text ? {} : { text }),
     ...(wraps ? { layout: { ...model.layout, wrap: 'word' } } : {}),
     ...(wide ? { width: Math.ceil(narrowest) } : {}),
   };

@@ -246,12 +246,12 @@ Missing before flat can pass the whole suite:
 - Renderers: only Three.js draws it. TypeGPU and PixiJS 3D do not.
 - The comparison with today's engine (`src/bombadil/flat.ts`) goes where flat answers `glyphs()` itself. Until then:
   - Every other text is kept free of the known faults of today's engine: no space with a mark, no word wider than its
-    box, no wrap between any two characters. While flat stands on an engine without `35817ae11` and `3f886e524`, also no
-    tab and no line under its letters.
+    box, no wrap between any two characters.
   - Where today's engine may break a line at another place than it should, Chromium says where the lines end, with the
     same fonts, text and width. Today's engine draws the text with hard breaks there, and flat must draw the same pixels.
   - Left out are texts where a mark on a space hangs, where a shadow lies over letters of another font (today's engine
-    draws font by font), where spacing makes an advance negative, and where Chromium has no source font to judge with.
+    draws font by font), where spacing makes an advance negative, and where Chromium has no source font to judge with,
+    as for icons. So are lines that Chromium lets be up to 1/32 px too wide: Glyph does not, like Firefox.
     Also what is not decided: joined letters parted by a line end, letter spacing beside other scripts than Latin, tab stops, and a
     break between a space and a sign as in "aaa ، b", which UAX 14 forbids and Chromium, Firefox and WebKit allow.
   - Chromium is asked for the line ends of the other compared texts too. Where they differ from today's engine without a
