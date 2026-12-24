@@ -28,6 +28,8 @@ const artifact = baker.bake({
   source,
   descriptor: { formatVersion: 0, fontFaceIndex: 0 },
 }).artifacts[0].bytes;
+const repeat = `mise exec -- pnpm scripts run font-baker:fuzz-validator -- --seed ${seed} --runs ${runs}`;
+process.stdout.write(`seed ${seed}; repeat with: ${repeat}\n`);
 let accepted = 0;
 let rejected = 0;
 for (const [index, damage] of (await fc.sample(damageOf(artifact), { numRuns: runs, seed })).entries()) {
@@ -36,7 +38,7 @@ for (const [index, damage] of (await fc.sample(damageOf(artifact), { numRuns: ru
     accepted += 1;
   } catch (error) {
     if (!(error instanceof FontArtifactValidationError) || error.issues.length === 0) {
-      throw new Error(`damage ${index} of seed ${seed} escaped structured validation`, {
+      throw new Error(`damage ${index} of seed ${seed} escaped structured validation; repeat with: ${repeat}`, {
         cause: error,
       });
     }
