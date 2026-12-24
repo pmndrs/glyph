@@ -27,6 +27,7 @@ pub use vm::face::{hb_font_t as Font, HostExtents};
 #[cfg(feature = "variations")]
 pub use vm::instance::Instance;
 pub use vm::ot_shape_plan::hb_ot_shape_plan_t as Plan;
+pub use vm::unicode::{decompose, CharExt};
 
 bitflags::bitflags! {
     /// Flags for buffers.

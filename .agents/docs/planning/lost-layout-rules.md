@@ -40,6 +40,13 @@ the copy refuses none of them for its rules. The list is what the changes from 0
 reproduced here. It is no proof that nothing else is lost. The two faults that did occur in a real font, Noto Sans CJK,
 are corrected in the vendored copy, with a third found by reading: see `vendor/skera/GLYPH-FORK.md`.
 
+## A later step: no subset of rules
+
+Not decided. The program compiler could read the source font and tell which glyphs the program can reach from the
+characters asked for. The bake would then keep these outlines and drop the font's own GSUB, GPOS and GDEF. That would
+replace the subsetting of rules, and with it this page's faults, and the rule for what shaping takes apart or puts together
+(`keep_what_shaping_draws` in the font baker's `source_font.rs`), which keeps a few glyphs too many.
+
 ## The lost warning
 
 A bake that keeps a font it could not prepare says `LAYOUT_FEATURES_KEPT`. The Node host reports it. In a browser the
