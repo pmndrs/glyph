@@ -296,6 +296,7 @@
   },
   "devDependencies": {
     "@cto.af/linebreak": "4.0.3",
+    "@oxc-project/types": "0.150.0",
     "@pixi/3d": "catalog:pixi3d",
     "@pixi/react": "catalog:pixi3d",
     "@react-three/fiber": "catalog:renderer",
