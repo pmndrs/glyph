@@ -7,6 +7,7 @@
     "bake": "node scripts/bake-fonts.mts",
     "build": "vite build",
     "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm knowledge && pnpm build",
+    "check:bake": "node scripts/check-bake.mts",
     "check:boards": "node scripts/check-boards.mts",
     "check:samples": "tsx scripts/check-samples.mts",
     "dev": "vite --port ${PORT:-5190}",

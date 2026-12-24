@@ -75,9 +75,9 @@ const report = await bakeFont({
     {
       slug: 'worker',
       title: 'Bake in the page',
-      summary: 'Turn a plain TTF into a Glyph font in a worker, while the page runs.',
+      summary: 'Bake a font here and download the file to ship, or bake in a worker while your page runs.',
       use: 'Fonts people upload, or a prototype with no build step.',
-      note: 'It costs a moment of processor time. Ship baked fonts when you can.',
+      note: 'Baking before you ship is best. Load only font files you baked yourself.',
       params: [],
       code: `import { bakeFontInWorker } from
   '@pmndrs/glyph/runtime-bake';
@@ -88,10 +88,26 @@ const baked = await bakeFontInWorker({
   onProgress: ({ stage, completed, total }) =>
     show(stage, completed / total),
 });`,
-      demo: `const part = (time * 0.35) % 1.3;
-<Shape path={path((pen) => pen.rect(0, 0, 13, 1, 0.5))} position={[0, -3, 0]} fill={null} stroke={silver} strokeWidth={0.08} />
-<Shape path={path('M0.5 0.5H12.5')} position={[0, -3, 0]} fill={null} stroke={gold} strokeWidth={0.6} strokeCap="round" strokeEnd={Math.min(1, part)} />
-<Text font={inter} position={[0, -5, 0]} style={{ fontSize: 1.1 }}>{part < 1 ? 'Baking ' + Math.floor(part * 100) + '%' : 'Ready'}</Text>`,
+      demo: `const count = baked.fonts.length;
+const room = 9.6 / Math.max(1, count);
+{count > 0 ? null : <Shape path={path((pen) => pen.rect(0, 0, 13, 1, 0.5))} position={[0, -3, 0]} fill={null} stroke={silver} strokeWidth={0.08} />}
+{baked.part > 0 && count === 0 ? <Shape path={path('M0.5 0.5H12.5')} position={[0, -3, 0]} fill={null} stroke={gold} strokeWidth={0.6} strokeCap="round" strokeEnd={baked.part} /> : null}
+{count > 0 ? null : <Text font={inter} position={[0, -5, 0]} style={{ fontSize: 1.1 }}>{baked.said}</Text>}
+{baked.fonts.map((font, i) => (
+  <Text key={'name' + i} font={mono} position={[0, 0.4 - i * room, 0]} style={{ fontSize: 0.5, color: gold }}>{baked.names[i]}</Text>
+))}
+{baked.fonts.map((font, i) => (
+  <Text
+    key={baked.names[i]}
+    font={font}
+    position={[0, -0.3 - i * room, 0]}
+    constraints={{ width: { mode: 'exact', size: 14 } }}
+    layout={{ maxLines: count === 1 ? 3 : 2, overflow: 'clip' }}
+    style={{ fontSize: count === 1 ? 2.2 : 3.4 / count, lineHeight: 1.25 }}
+  >
+    {baked.text}
+  </Text>
+))}`,
       covers: 'runtime-bake#bakeFontInWorker',
     },
     {

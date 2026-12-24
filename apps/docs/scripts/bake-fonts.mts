@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 // node scripts/bake-fonts.mts [--check] [name]...
-// The two .ttf files, which the browser itself sets the contents and the meter in, need HarfBuzz's hb-subset.
+// The .ttf files, two of which the browser itself sets the contents and the meter in, need HarfBuzz's hb-subset.
 // Every font of the site, baked ahead of time into assets/ and cut to the characters it is there for. `FONTS` names the
 // folder with the sources that are not among the benchmark fixtures.
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -83,7 +83,7 @@ const args = process.argv.slice(2);
 const check = args.includes('--check');
 const asked = args.filter((one) => !one.startsWith('--'));
 const run = promisify(execFile);
-const wanted = asked.length > 0 ? asked : [...Object.keys(FONTS), ...Object.keys(PAGE)];
+const wanted = asked.length > 0 ? asked : [...Object.keys(FONTS), ...Object.keys(PAGE), 'one-letter'];
 const names = wanted.filter((name) => name in FONTS);
 for (const name of check ? [] : wanted.filter((one) => one in PAGE)) {
   const output = join(app, 'assets', `${name}.ttf`);
@@ -91,6 +91,18 @@ for (const name of check ? [] : wanted.filter((one) => one in PAGE)) {
   const kept = name === 'page-text' ? ['--layout-features=kern'] : [tables];
   await run('hb-subset', [PAGE[name]!, `--unicodes=${EFIGS}`, '--no-hinting', ...kept, `--output-file=${output}`]);
   console.log(name, (await stat(output)).size);
+}
+// A font of one full stop, the smallest there is to bake: src/bake.ts asks Glyph with it what a format is called.
+if (!check && wanted.includes('one-letter')) {
+  const output = join(app, 'assets/one-letter.ttf');
+  await run('hb-subset', [
+    FONTS.inter!.from,
+    '--unicodes=U+002E',
+    '--no-hinting',
+    '--drop-tables+=GPOS,GSUB,GDEF,DSIG,MVAR,STAT,name,post',
+    `--output-file=${output}`,
+  ]);
+  console.log('one-letter', (await stat(output)).size);
 }
 await Promise.all(
   Array.from({ length: 3 }, async () => {

@@ -1,3 +1,4 @@
+import { baked, BAKER } from '../baked.js';
 import { describe } from '../describe.js';
 import { HOME } from '../home.js';
 import { ISLANDS, STOPS } from '../islands/index.js';
@@ -185,6 +186,9 @@ function body(id: string | null): string[] {
   return [
     `${one.title}: ${one.summary}`,
     params(one),
+    ...(id === BAKER
+      ? [`baker: ${baked().said}. Only the person can choose a font: the panel is on their screen.`]
+      : []),
     fault === undefined
       ? board
       : `${board} · NOT RUNNING, line ${spot(told(id, 'three').code, fault.at).line}: ${fault.message}`,

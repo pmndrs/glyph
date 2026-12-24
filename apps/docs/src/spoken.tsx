@@ -1,7 +1,8 @@
-import { Fragment, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import { Fragment, lazy, Suspense, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useSearch } from 'wouter';
 
 import pictures from '../knowledge/pictures.json' with { type: 'json' };
+import { BAKER } from './baked.js';
 import { HOME } from './home.js';
 import { ISLANDS, STOPS } from './islands/index.js';
 import { addressOf, apply, go, idOf, record } from './router.js';
@@ -118,6 +119,8 @@ function Value({ id, param, now, onTurn }: { id: string; param: Param; now: numb
 }
 
 const typing = document.querySelector<HTMLTextAreaElement>('#typing')!;
+/** Bakes a font of the visitor's. Only the place it stands at sends for it. */
+const Baker = lazy(() => import('./baker.js'));
 /** Asks the page to open the code of the place in view for typing. */
 export const OPEN = 'glyph:open';
 
@@ -301,6 +304,11 @@ function Exhibit(props: {
     <>
       <p>Good for: {set(exhibit.use)}</p>
       <p>Know first: {set(exhibit.note)}</p>
+      {id === BAKER && (
+        <Suspense>
+          <Baker plain={plain} />
+        </Suspense>
+      )}
       {exhibit.params.length > 0 && code === undefined && (
         <section aria-label="Values">
           <h2>Values</h2>

@@ -588,7 +588,7 @@ class Parser {
     if (name === 'true' || name === 'false') return () => name === 'true';
     if (name === 'null') return () => null;
     if (name === 'undefined') return () => undefined;
-    if (name === 'time' || name === 'pointer') this.usesTime = true;
+    if (name === 'time' || name === 'pointer' || name === 'baked') this.usesTime = true;
     return (scope) => {
       if (!(name in scope)) throw new SnippetError(`${name} is not defined`, at);
       return scope[name];

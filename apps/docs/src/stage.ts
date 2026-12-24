@@ -6,6 +6,7 @@ import { Shape, ShapeGroup, Svg, type ShapeProperties } from '@pmndrs/glyph/thre
 import { _roots } from '@react-three/fiber';
 import { DirectionalLight, Group, Matrix4, Object3D, Quaternion, Vector3, type Camera } from 'three/webgpu';
 
+import { baked } from './baked.js';
 import { faces, fetchFont, GOLD, handle, rare, RARE_FONTS, shape, SILVER, WHITE } from './lib.js';
 import { foil, matte, wave } from './materials.js';
 import { Shades } from './shade.js';
@@ -230,6 +231,10 @@ export class Stage {
     for (const name of RARE_FONTS)
       if (rare[name] === undefined) onceFetched(scope, name);
       else opaque.add((scope[name] = rare[name]!));
+    // The name of the visitor's file is not for code an agent may have written.
+    const { part, said, fonts, names, text } = baked();
+    scope['baked'] = { part, said, fonts, names, text };
+    for (const font of fonts) opaque.add(font);
     this.#shades.start();
     try {
       const program = this.#program;

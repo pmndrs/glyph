@@ -141,7 +141,7 @@
   "fonts/load": "The name “Inter” set large in Inter, with capitals and figures in gold below.",
   "fonts/command": "The file name Inter-Regular.ttf, a gold arrow pointing down, and the file it becomes: Inter.font.glb.",
   "fonts/bake": "Four words stepping down like a stair: shape, curves, bands, pack. Each one lights up gold in turn.",
-  "fonts/worker": "A progress bar that fills with gold. The words below count up in percent and end at Ready.",
+  "fonts/worker": "An empty bar that fills with gold while a font of yours is baked. Then your own text stands in its place, set in that font, once for each format.",
   "fonts/bakers": "Three ways to keep a letter: a block of grey squares, a white a, and a gold a.",
   "fonts/inspect": "The letters A and g, very large, with a gold line along the baseline they stand on.",
   "fonts/fresh": "A long run of letters and figures in gold: the fingerprint of a font file.",

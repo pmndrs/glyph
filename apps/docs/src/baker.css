@@ -1,0 +1,159 @@
+/* The one part of the article that is seen by everyone: a font can only be handed to a page through its own controls. */
+main.spoken > section.baker {
+  top: auto;
+  right: max(32px, env(safe-area-inset-right));
+  bottom: 64px;
+  left: auto;
+  z-index: 3;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  align-content: start;
+  width: 440px;
+  height: auto;
+  max-height: 46vh;
+  padding: 16px 20px 18px;
+  overflow-y: auto;
+  clip-path: none;
+  pointer-events: auto;
+  background: #0d0d0d;
+  border: 1px solid #6b6862;
+  transform: none;
+}
+main.spoken > section.baker[data-over] {
+  border-color: #ffc043;
+}
+.baker > :is(h2, p) {
+  margin: 0;
+}
+/* What is said here is heard only if its place was there before, so the place stays and takes no room. */
+.baker p:empty {
+  position: absolute;
+}
+.baker .file {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.baker .file span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.baker progress {
+  flex: 1;
+  accent-color: #e8b64c;
+}
+.baker :is(.quiet, ul, details) {
+  font-size: 13px;
+  color: #bdb7af;
+}
+.baker pre {
+  padding: 10px 12px;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  background: #1a1a1a;
+}
+.baker .warn {
+  color: #f0c96f;
+}
+.baker [role='alert'] {
+  color: #ff9db6;
+}
+.baker .take,
+.baker form > button {
+  justify-self: start;
+  display: inline-block;
+  min-height: 36px;
+  padding: 0 14px;
+  font-weight: 600;
+  line-height: 36px;
+  color: #0d0d0d;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  background: #e8b64c;
+  border: 0;
+}
+.baker ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+}
+.baker li {
+  padding: 0;
+}
+.baker summary {
+  cursor: pointer;
+}
+.baker details p {
+  margin: 6px 0 0;
+}
+.baker form {
+  margin-top: 6px;
+  font-size: 14px;
+  color: #d8d3cc;
+}
+.baker button {
+  cursor: pointer;
+}
+.baker fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.baker legend {
+  float: left;
+  width: 7em;
+  padding: 0;
+}
+.baker fieldset label {
+  display: flex;
+  gap: 8px;
+}
+.baker label:has([type='text']) {
+  grid-template-columns: 7em minmax(0, 1fr);
+  gap: 0;
+}
+.baker [type='text'] {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  font: inherit;
+  color: #fef8f4;
+  background: #0d0d0d;
+  border: 1px solid #6b6862;
+}
+.baker form > button {
+  margin-top: 8px;
+}
+@media (width <= 760px) {
+  main.spoken > section.baker {
+    right: 12px;
+    bottom: calc(112px + env(safe-area-inset-bottom));
+    width: calc(100vw - 24px);
+    max-height: 40vh;
+  }
+  .baker [type='text'] {
+    font-size: 16px;
+  }
+  .baker legend {
+    width: 5em;
+  }
+  .baker label:has([type='text']) {
+    grid-template-columns: 5.5em minmax(0, 1fr);
+  }
+  .baker fieldset {
+    column-gap: 10px;
+  }
+}
