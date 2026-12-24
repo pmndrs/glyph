@@ -16,3 +16,8 @@ Fonts can ask for their typographic line metrics with the `USE_TYPO_METRICS` bit
 ignored it and used the ascender, descender and line gap of `hhea`. It now does what the font asks, as HarfBuzz does and as
 the metrics in the font file already said. Only fonts that set the bit and have other numbers in the two tables lay out
 differently: their baselines and natural line heights move. A `lineHeight` you set stays as it is.
+
+## Moving by word passes over emoji
+
+`move()` with `unit: 'word'` stops at words that hold a letter or a digit, as the text fields of macOS do. It used to stop at
+most emoji too, as Chrome and Firefox do: in "a 😀 b" the caret now goes from "a" straight to "b".

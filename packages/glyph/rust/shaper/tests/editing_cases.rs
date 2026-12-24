@@ -1011,27 +1011,44 @@ fn word_and_sentence_movement_stop_at_words_and_sentences() {
     );
 }
 
+/// The stops of Option and an arrow in macOS's own text view, forward from the start and back from
+/// the end. Safari agrees. Chrome stops at every sign too, and Firefox at some.
 #[test]
-fn word_movement_stops_at_pictographs_and_flags_but_not_at_ornaments() {
-    // A watch outside the blocks of emoji, a flag, and a bracket among the dingbats.
-    for (sign, is_word) in [
-        ("\u{231a}", true),
-        ("\u{1f1e9}\u{1f1ea}", true),
-        ("\u{2768}", false),
+fn word_movement_stops_where_the_text_fields_of_macos_do() {
+    for (text, ends, starts) in [
+        ("Wow\u{203c} yes", &[3, 8][..], &[5, 0][..]),
+        ("a \u{a9} b", &[1, 5], &[4, 0]),
+        ("a \u{1f600} b", &[1, 6], &[5, 0]),
+        ("a \u{1f600}\u{1f600} b", &[1, 8], &[7, 0]),
+        ("\u{1f600}b", &[3], &[2, 0]),
+        ("a \u{2764}\u{fe0f} b", &[1, 6], &[5, 0]),
+        ("a \u{2764} b", &[1, 5], &[4, 0]),
+        (
+            "a \u{1f1e9}\u{1f1ea}\u{1f1eb}\u{1f1f7} b",
+            &[1, 12],
+            &[11, 0],
+        ),
+        ("1\u{fe0f}\u{20e3} x", &[3, 5], &[4, 0]),
+        ("\u{2192} x", &[3], &[2, 0]),
+        // Marks belong to their letter, and a danda is no letter. Thai and Chinese characters need a
+        // dictionary, which we have not: every one of them is a word here.
+        ("हिन्दी क्षेत्र", &[6, 14], &[7, 0]),
+        ("की। ॐ", &[2, 5], &[4, 0]),
+        ("か゛ ー", &[1, 4], &[3, 0]),
     ] {
-        let session = lay_out(&["inter"], &model(&format!("a {sign} b")));
-        let after = 2 + sign.encode_utf16().count() as u32;
-        let next = step(
-            &editing(&session),
-            down(1),
-            TextDirection::Forward,
-            TextUnit::Word,
-        );
-        assert_eq!(
-            next.offset,
-            if is_word { after } else { after + 2 },
-            "{sign:?}"
-        );
+        let session = lay_out(&["inter"], &model(text));
+        let queries = editing(&session);
+        let length = text.encode_utf16().count() as u32;
+        for (from, direction, stops) in [
+            (0, TextDirection::Forward, ends),
+            (length, TextDirection::Backward, starts),
+        ] {
+            let mut at = down(from);
+            for stop in stops {
+                at = step(&queries, at, direction, TextUnit::Word);
+                assert_eq!(at.offset, *stop, "{text:?} {direction:?}");
+            }
+        }
     }
 }
 

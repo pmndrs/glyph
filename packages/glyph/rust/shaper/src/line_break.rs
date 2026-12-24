@@ -591,10 +591,10 @@ impl<'a> BreakState<'a> {
     }
 }
 
-/// Whether a character makes the text around it a word to a reader: a letter, a digit, a pictograph or half a flag.
-pub(crate) fn is_of_word(character: char) -> bool {
-    let line = unicode().row(character as u32).line;
-    line & (classes::ALPHANUMERIC | classes::PICTOGRAPH) != 0 || line as u8 == classes::RI
+/// `char::is_alphanumeric` at Unicode 17, so the module does not link `core`'s own Alphabetic and N
+/// tables.
+pub(crate) fn is_alphanumeric(character: char) -> bool {
+    unicode().row(character as u32).line & classes::ALPHANUMERIC != 0
 }
 
 fn is_one_of(class: i16, values: &[u8]) -> bool {
@@ -640,7 +640,7 @@ mod tests {
         assert_eq!(char::UNICODE_VERSION, (17, 0, 0));
         for character in (0..=0x10_ffff).filter_map(char::from_u32) {
             assert_eq!(
-                unicode().row(character as u32).line & classes::ALPHANUMERIC != 0,
+                is_alphanumeric(character),
                 character.is_alphanumeric(),
                 "U+{:04X}",
                 character as u32
