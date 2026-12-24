@@ -20,7 +20,13 @@ interface OutlineDecoderExports {
   readonly glyphOutline: (sfntPointer: number, sfntLength: number, glyphId: number) => number;
   readonly glyphOutlinePointer: () => number;
   readonly glyphOutlineLength: () => number;
-  readonly checkProgram: (pointer: number, length: number) => number;
+  readonly checkProgram: (
+    pointer: number,
+    length: number,
+    ascender: number,
+    descender: number,
+    lineGap: number,
+  ) => number;
 }
 
 /** The font baker module, compiled once per realm; runtime raster source preparation shares it. */
@@ -76,10 +82,13 @@ async function decoderHolding(bytes: Uint8Array) {
   return { exports, pointer, length };
 }
 
-/** @internal Whether the runtime's shaper would accept `bytes` as a font. */
-export async function isShapingProgram(bytes: Uint8Array): Promise<boolean> {
+/** @internal Whether the runtime's shaper would accept `bytes` as a font with these line metrics. */
+export async function isShapingProgram(
+  bytes: Uint8Array,
+  { ascender, descender, lineGap }: { ascender: number; descender: number; lineGap: number },
+): Promise<boolean> {
   const { exports, pointer, length } = await decoderHolding(bytes);
-  return exports.checkProgram(pointer, length) === 1;
+  return exports.checkProgram(pointer, length, ascender, descender, lineGap) === 1;
 }
 
 /**

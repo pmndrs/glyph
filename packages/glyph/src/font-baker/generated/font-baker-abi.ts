@@ -23,7 +23,10 @@ export const fontBakerAbi = {
       "export": "pmndrs_font_baker_check_program",
       "parameters": [
         "programPointer",
-        "programByteLength"
+        "programByteLength",
+        "ascender",
+        "descender",
+        "lineGap"
       ],
       "result": "accepted"
     },

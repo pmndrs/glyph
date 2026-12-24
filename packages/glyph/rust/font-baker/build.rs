@@ -71,7 +71,7 @@ fn main() {
             },
             "checkProgram": {
                 "export": abi_contract::CHECK_PROGRAM_EXPORT,
-                "parameters": ["programPointer", "programByteLength"],
+                "parameters": ["programPointer", "programByteLength", "ascender", "descender", "lineGap"],
                 "result": "accepted",
             },
             "glyphOutline": {

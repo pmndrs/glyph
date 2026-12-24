@@ -375,7 +375,7 @@ async function validateFontSemantics(
   const shapingProgram = sliceView(bin, shapingView);
   const glyphExtents = sliceView(bin, extentsView);
   const glyphExtentsAvailability = sliceView(bin, availabilityView);
-  await validateShapingProgram(shapingProgram);
+  await validateShapingProgram(shapingProgram, metrics);
   validateExtents(glyphExtents, glyphExtentsAvailability, glyphCount);
   if (outlineIndex !== undefined) {
     const outlineSfnt = sliceView(bin, bufferViews[outlineIndex]!);
@@ -530,10 +530,17 @@ function readSfntTables(bytes: Uint8Array, profile: ReadonlySet<string>): Map<st
   return tables;
 }
 
-async function validateShapingProgram(program: Uint8Array): Promise<void> {
+async function validateShapingProgram(program: Uint8Array, metrics: Record<string, unknown>): Promise<void> {
   const { isShapingProgram } = await import('../internal/glyph-outline-decoder.js');
-  if (!(await isShapingProgram(program))) {
-    fail('SHAPING_PROGRAM', 'the shaping program is malformed', '/extensions/PMNDRS_font/shaping/bufferView');
+  const metric = (name: string) =>
+    asInteger(metrics[name], name, `/extensions/PMNDRS_font/metrics/${name}`, -0x8000, 0x7fff);
+  const line = { ascender: metric('ascender'), descender: metric('descender'), lineGap: metric('lineGap') };
+  if (!(await isShapingProgram(program, line))) {
+    fail(
+      'SHAPING_PROGRAM',
+      'the shaping program is malformed or has other line metrics than the file',
+      '/extensions/PMNDRS_font/shaping/bufferView',
+    );
   }
 }
 
