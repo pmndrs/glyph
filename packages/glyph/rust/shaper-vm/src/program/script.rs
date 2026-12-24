@@ -179,7 +179,7 @@ impl Steps<'_> {
             PROPS => glyph.props,
             GLYPH => glyph.id & 0xFFFF,
             PART => component(glyph),
-            WIDTH => return self.program.advance(glyph.glyph()).unwrap_or(0),
+            WIDTH => return self.program.advances[self.program.metric_row(glyph)],
             ADVANCE | OFFSET => {
                 let position = self.run.positions.get(at);
                 let of = |p: &Position| {
@@ -524,7 +524,7 @@ mod tests {
 
     /// Passes leave records of the glyphs they delete, which a step can come across.
     #[test]
-    fn a_deleted_glyph_has_a_width() {
+    fn a_deleted_glyph_is_as_wide_as_it_is_placed() {
         let path = "/../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf";
         let data = std::fs::read([env!("CARGO_MANIFEST_DIR"), path].concat()).unwrap();
         let font = read_fonts::FontRef::new(&data).unwrap();
@@ -532,15 +532,21 @@ mod tests {
         let mut program = Program::new(&bytes).unwrap();
         let script = u32::from_be_bytes(*b"Latn");
         let plan = Plan::new(&program, Direction::LeftToRight, script, b"", &[]).unwrap();
-        // The width of the first record, whose number is that of the step.
+        // The width of the first record, whose number is that of the step, as its character.
         let get = u64::from(GET | 3 << 8 | WIDTH << 16) | (REGISTERS as u64) << 24;
-        let code = [get, u64::from(END)].to_vec();
+        let put = u64::from(PUT | CHARACTER << 8 | (REGISTERS as u32) << 16 | 3 << 24);
+        let code = [get, put, u64::from(END)].to_vec();
         let shared = alloc::sync::Arc::get_mut(&mut program.shared).unwrap();
         shared.steps.push((code, [0].to_vec()));
         let number = shared.steps.len() as u32;
+        // That of the last glyph, which Inter gives none.
+        *program.advances.last_mut().unwrap() = 7;
         let mut run = Run::default();
         run.glyphs.push(Glyph::default());
         run.glyphs[0].vanish();
+        run.lane.push(0);
         assert!(step(&program, &plan, &mut run, number).is_ok());
+        run.place_glyphs(&program, false);
+        assert_eq!([run.lane[0] as i32, run.positions[0].advance[0]], [7; 2]);
     }
 }

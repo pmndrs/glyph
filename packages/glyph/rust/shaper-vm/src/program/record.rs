@@ -680,7 +680,7 @@ impl Run {
     pub(super) fn place_glyphs(&mut self, program: &Program, down: bool) {
         self.positions.clear();
         self.positions.extend(self.glyphs.iter().map(|glyph| {
-            let glyph = (glyph.glyph() as usize).min(program.advances.len() - 1);
+            let glyph = program.metric_row(glyph);
             let advance = program.advances[glyph];
             if !down {
                 return Position {
