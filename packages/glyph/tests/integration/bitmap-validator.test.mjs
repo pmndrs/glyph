@@ -145,6 +145,20 @@ test('rejects reciprocal identity, strike, record, page, KTX2, and budget mutati
   await rejectsWithCode(bytes, 'GPU_BUDGET', { ...context, limits: { maxGpuBytes: 1 } });
 });
 
+test('refuses a context that does not describe the artifact', async () => {
+  for (const [override, code] of [
+    [{ descriptor: { ...descriptor, strikes: [32, 16] } }, 'BITMAP_DESCRIPTOR'],
+    [{ rasterKey: '0'.repeat(32) }, 'RASTER_KEY'],
+    [{ shapingFingerprint: shapingFingerprint.toUpperCase() }, 'SHAPING_FINGERPRINT'],
+    [{ glyphCount: 0 }, 'GLYPH_COUNT'],
+    [{ glyphCount: 65_536 }, 'GLYPH_COUNT'],
+    [{ limits: { maxGpuBytes: 0 } }, 'VALIDATION_LIMIT'],
+    [{ limits: { maxTextureDimension2D: 1.5 } }, 'VALIDATION_LIMIT'],
+  ]) {
+    await rejectsWithCode(embedded.artifacts[0].bytes, code, { ...context, ...override });
+  }
+});
+
 async function rejectsWithCode(bytes, code, validationContext = context) {
   await assert.rejects(
     validateBitmapArtifact(bytes, validationContext),

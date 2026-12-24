@@ -19,7 +19,7 @@ use pmndrs_glyph_shaper::{
             OffsetError, OffsetReason, Rect, TextDirection, TextPosition, TextRange, TextUnit,
             ligature_carets,
         },
-        oracle::{fonts::FontLibrary, matrix},
+        oracle::{fonts::FontLibrary, matrix, model::Exclusion},
     },
 };
 
@@ -1315,6 +1315,143 @@ fn a_box_shorter_than_one_line_clips_every_caret() {
                     (caret.rect, caret.line, caret.secondary),
                     (Rect::default(), 0, None),
                     "{text:?} {offset}"
+                );
+            }
+        }
+    }
+}
+
+/// The text glyphs a line draws for the text before `end`, so hanging spaces are left out, as
+/// `(glyph, pen, advance)`.
+fn shown(queries: &Queries<'_>, line: usize, end: usize) -> Vec<(u16, f64, f64)> {
+    glyphs(queries, line)
+        .into_iter()
+        .filter(|glyph| (glyph.text as usize) < end && glyph.role == GlyphRole::Text)
+        .map(|glyph| (glyph.glyph_id, glyph.pen, glyph.advance))
+        .collect()
+}
+
+/// What a left-aligned line takes of the measure. CSS adds the letter spacing after every
+/// character, the last one too.
+fn width_of(glyphs: &[(u16, f64, f64)], letter_spacing: f32) -> f64 {
+    glyphs.last().map_or(0.0, |(_, pen, advance)| {
+        pen + advance + f64::from(letter_spacing)
+    })
+}
+
+/// Fredoka kerns across a space, so it draws the two sides of a break unlike the paragraph does.
+/// Each line must show what its own text shows alone, fit the measure, and take every word that
+/// fits.
+#[test]
+fn each_line_at_any_measure_is_its_text_shaped_alone() {
+    let text = "AV To Wa. Yo, LT P. A T Y.\tV A W; office Ta Te r, y. F, J. To AT L' Y V";
+    let spaces = [(0.0, 0.0), (1.5, 0.0), (0.0, 4.0)];
+    let mut failures = Vec::new();
+    let library = library(&["fredoka"]);
+    let stacks: [&[&str]; 1] = [&["fredoka"]];
+    for (letter_spacing, word_spacing) in spaces {
+        let mut base = model(text);
+        base.root.letter_spacing = letter_spacing;
+        base.root.word_spacing = word_spacing;
+        let alone = |line: &str| {
+            let mut model = base.clone();
+            model.text = matrix::utf16(line);
+            let session = session(&library, &stacks, &model);
+            shown(&editing(&session), 0, line.len())
+        };
+        let mut width = 14.0_f32;
+        while width < 260.0 {
+            let mut narrow = base.clone();
+            narrow.layout.width = width;
+            let session = session(&library, &stacks, &narrow);
+            let queries = editing(&session);
+            let count = queries.source().line_count();
+            let starts: Vec<usize> = (0..count)
+                .map(|line| glyphs(&queries, line).iter().map(|g| g.text).min().unwrap() as usize)
+                .chain([text.len()])
+                .collect();
+            for line in 0..count {
+                let own = text[starts[line]..starts[line + 1]].trim_end();
+                let drawn = shown(&queries, line, starts[line] + own.len());
+                let wanted = alone(own);
+                let same = drawn.len() == wanted.len()
+                    && drawn.iter().zip(&wanted).all(|(a, b)| {
+                        a.0 == b.0 && (a.1 - b.1).abs() < 0.05 && (a.2 - b.2).abs() < 0.02
+                    });
+                let fits = width_of(&drawn, letter_spacing) <= f64::from(width) + 0.02
+                    || !own.contains(' ');
+                // A line that ends between words took every word that fits.
+                let rest = &text[starts[line + 1]..];
+                let full = rest.is_empty() || !text[..starts[line + 1]].ends_with(' ') || {
+                    let word = rest.split(' ').next().unwrap();
+                    let longer = &text[starts[line]..starts[line + 1] + word.len()];
+                    width_of(&alone(longer), letter_spacing) > f64::from(width) - 0.02
+                };
+                if !(same && fits && full) {
+                    failures.push(format!(
+                        "spacing {letter_spacing}/{word_spacing} width {width} line {line} {own:?}: same {same} fits {fits} full {full}: {drawn:?} alone {wanted:?}"
+                    ));
+                }
+            }
+            width += 1.0;
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} {}",
+        failures.len(),
+        failures[..failures.len().min(6)].join("\n")
+    );
+}
+
+/// Alignment moves a line only into room it has: one that is wider than the measure starts at its
+/// start edge, the left one here.
+#[test]
+fn a_line_wider_than_the_measure_is_not_aligned_out_of_it() {
+    for align in [ALIGN_CENTER, ALIGN_END] {
+        let mut narrow = model("unbreakable");
+        narrow.layout.width = 20.0;
+        narrow.layout.wrap = WRAP_NONE;
+        narrow.layout.align = align;
+        let session = lay_out(&["inter"], &narrow);
+        assert_eq!(x(&editing(&session), down(0)), 0.0, "align {align}");
+    }
+}
+
+/// The first line indent takes its room from the side the paragraph starts on, whichever slots an
+/// exclusion leaves there: a slot the indent fills is passed over, and the rest of the indent
+/// comes out of the next one.
+#[test]
+fn a_first_line_indent_is_at_the_start_side() {
+    let width = 400.0_f32;
+    // A float 40 wide, 60 in from the start side.
+    for (text, direction, float) in [
+        ("one two three", 0, (60.0, 100.0)),
+        ("ابج دهو زحط", DIRECTION_RTL, (300.0, 340.0)),
+    ] {
+        for exclusion in [None, Some(float)] {
+            for indent in [24.0_f32, 100.0, 120.0] {
+                let mut indented = model(text);
+                indented.root.direction = direction;
+                indented.layout.width = width;
+                indented.layout.first_line_indent = indent;
+                indented.layout.exclusion = exclusion.map(|(inline_start, inline_end)| Exclusion {
+                    inline_start,
+                    inline_end,
+                    block_start: 0.0,
+                    block_end: 40.0,
+                    polygon: false,
+                });
+                let session = lay_out(&["inter", "amiri"], &indented);
+                let start = x(&editing(&session), down(0));
+                let from_start = if direction == DIRECTION_RTL {
+                    f64::from(width) - start
+                } else {
+                    start
+                };
+                assert!(
+                    (from_start - f64::from(indent)).abs() < 0.02,
+                    "{text:?} indent {indent} exclusion {exclusion:?} starts {from_start} in"
                 );
             }
         }

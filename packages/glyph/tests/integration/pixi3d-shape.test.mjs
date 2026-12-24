@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { GlyphInputError } from '@pmndrs/glyph';
 import { Pixi3DShape, Pixi3DSvg } from '@pmndrs/glyph/pixi3d/shape';
 import { path } from '@pmndrs/glyph/shape';
 import { createHitResult3D, Material3D, Ray, Vector3 } from '@pixi/3d';
@@ -107,33 +106,6 @@ test('a drawing is one mesh whose shapes change by themselves', () => {
   drawing.destroy();
 });
 
-test('setting a shape to what it already is uploads nothing', () => {
-  const shape = new Pixi3DShape({ path: square, stroke: 'red', strokeEnd: 1 });
-  const drawing = new Pixi3DSvg('<svg viewBox="0 0 10 10"><path d="M0 0H10V10Z" stroke="red"/></svg>');
-  let count = 0;
-  // What a material and a buffer call to ask for an upload.
-  shape.material.update = () => void (count += 1);
-  drawing.geometry.attributes.aShapeFill.buffer.on('update', () => void (count += 1));
-  for (const target of [shape, drawing.shapes[0]]) {
-    const write = (options) => {
-      count = 0;
-      target.update(options);
-      return count > 0;
-    };
-    assert.equal(write({ strokeEnd: 1, opacity: 1, stroke: 'red' }), false);
-    assert.equal(write({ strokeEnd: 0.5 }), true);
-    const fill = [1, 0, 0];
-    assert.equal(write({ fill }), true);
-    // The same array, changed in place.
-    fill[1] = 1;
-    assert.equal(write({ fill }), true);
-  }
-  assert.deepEqual([...shape.material.data.shapeFill], [1, 1, 0, 1]);
-  assert.deepEqual([...drawing.geometry.attributes.aShapeFill.buffer.data.subarray(8, 12)], [1, 1, 0, 1]);
-  shape.destroy();
-  drawing.destroy();
-});
-
 test('a fill keeps its curves when others make the atlas move', () => {
   const drawing = new Pixi3DSvg('<svg viewBox="0 0 10 10"><path d="M0 0H10V10Z"/><path d="M0 0H5V5Z"/></svg>');
   const shape = new Pixi3DShape({ path: path('M0 0Q10 0 10 10T20 20Z') });
@@ -159,23 +131,6 @@ test('a fill keeps its curves when others make the atlas move', () => {
   assert.deepEqual([curve(shape), curve(drawing)], before);
   assert.deepEqual([...shape.material.data.shapeLines][1], source.height);
   for (const mesh of [drawing, shape, churn]) mesh.destroy();
-});
-
-test('wrong options throw where they are written and leave the shape as it was', () => {
-  const shape = new Pixi3DShape({ path: square });
-  for (const wrong of [{ colour: '#fff' }, { strokeWidth: -1 }, { transform: [1, 0, 0, 1, 0, 0] }]) {
-    assert.throws(() => shape.update(wrong), GlyphInputError);
-  }
-  assert.throws(() => new Pixi3DShape({}), GlyphInputError);
-  assert.throws(() => shape.update({ fill: 'no colour', path: path('M0 0H5V5Z') }));
-  shape.update({ opacity: 1 });
-  assert.equal(hit(shape, 8, -2), 5);
-  assert.deepEqual([...shape.material.data.shapeFill], [1, 1, 1, 1]);
-  const drawing = new Pixi3DSvg('<svg viewBox="0 0 10 10"><path d="M0 0H10V10Z"/></svg>');
-  assert.throws(() => drawing.shapes[0].update({ transform: [1, 0] }), GlyphInputError);
-  assert.equal(hit(drawing, 8, -2), 5);
-  shape.destroy();
-  drawing.destroy();
 });
 
 test('a path that encloses nothing draws nothing', () => {

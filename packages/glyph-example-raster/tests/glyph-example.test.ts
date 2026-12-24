@@ -406,6 +406,8 @@ const threeProgram = {
 };
 
 registerThreeRasterProgram(threeProgram);
+// A consumer module may run its registration again; the same program object is accepted.
+registerThreeRasterProgram(threeProgram);
 registerThreeRasterProgram(suppliedThreeProgram);
 
 function createThreeMaterial(context: ThreeRasterMaterialContext): THREE.NodeMaterial {

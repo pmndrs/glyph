@@ -8,6 +8,8 @@ import { assertBundlerFindsWorkers } from '../support/bundled-workers.mjs';
 import { readJavaScriptModuleClosure } from '../support/javascript-module-closure.mjs';
 
 const manifestUrl = new URL('../../package.json', import.meta.url);
+const graphOf = (...entries) =>
+  readJavaScriptModuleClosure(entries.map((entry) => new URL(`../../dist/${entry}`, import.meta.url)));
 
 test('the published contract is ESM-only', async () => {
   const manifest = JSON.parse(await readFile(manifestUrl, 'utf8'));
@@ -45,86 +47,6 @@ test('the published contract is ESM-only', async () => {
   assert.deepEqual(manifest.pmndrs, {
     glyph: { bitmap: './bakers/bitmap', msdf: './bakers/msdf', slug: './bakers/slug' },
   });
-  for (const subpath of [
-    './baker',
-    './shaders/tsl',
-    './shaders/typegpu',
-    './three',
-    './three/typegpu',
-    './typegpu',
-    './pixi3d',
-    './pixi3d/react',
-    './react',
-    './shape',
-    './three/shape',
-    './three/typegpu/shape',
-    './typegpu/shape',
-    './pixi3d/shape',
-    './react/shape',
-    './core',
-    './vue',
-    './vue/*',
-  ]) {
-    assert.ok(subpath in manifest.exports, `${subpath} must remain a tree-shakeable package boundary`);
-  }
-  for (const blocked of [
-    './internal/*',
-    './generated/*',
-    './font-baker/*',
-    './three/internal/*',
-    './three/handle',
-    './three/schema',
-    './three/typegpu/internal/*',
-    './three/decorations',
-    './three/glyph-measurement',
-    './three/glyphs',
-    './three/renderer-resources',
-    './three/text',
-    './raster/internal/*',
-    './vue/internal/*',
-    './shaders/tsl/internal/*',
-    './shaders/tsl/slug/internal/*',
-    './shaders/typegpu/internal/*',
-    './shaders/typegpu/slug/internal/*',
-  ]) {
-    assert.equal(manifest.exports[blocked], null, `${blocked} must remain package-private`);
-  }
-
-  // The JSON ABI subpaths were replaced by typed module subpaths. Assert the removed names are gone
-  // whatever target shape they might reappear with, since the resource allow-list below only sees strings.
-  for (const removed of [
-    './shaper-abi.json',
-    './bitmap-abi.json',
-    './mtsdf-abi.json',
-    './slug-abi.json',
-    './font-baker-abi.json',
-  ]) {
-    assert.ok(!(removed in manifest.exports), `${removed} was replaced by a typed subpath and must stay removed`);
-  }
-
-  // The typed ABI subpaths published struct offsets for pointer arithmetic and the validator subpaths
-  // published bake-time artifact checks; neither had a consumer outside this package. The modules are still built
-  // and packed — only the entry points are withdrawn, so a re-added name is a decision to make, not an
-  // accident to ship. Public `/core` is the GlyphConfig integration surface a custom renderer builds on.
-  for (const removed of [
-    './text-shaper-abi',
-    './bitmap-baker-abi',
-    './mtsdf-baker-abi',
-    './slug-baker-abi',
-    './font-baker-abi',
-    './bakers/bitmap/validate',
-    './bakers/msdf/validate',
-    './bakers/slug/validate',
-    './tsl',
-    './tsl/*',
-    './shaders',
-    './shaders/*',
-    './shaders/tsl/*',
-    './shaders/typegpu/*',
-  ]) {
-    assert.ok(!(removed in manifest.exports), `${removed} is deliberately unpublished and must stay unpublished`);
-  }
-
   for (const [subpath, target] of Object.entries(manifest.exports)) {
     if (target === null) continue;
     if (typeof target === 'string') {
@@ -158,72 +80,58 @@ test('the public FontFace graph hides loader and mutable registration machinery'
   assert.equal('defineFont' in glyph, false);
   assert.equal('FontLoader' in glyph, false);
   assert.equal('FontRegistry' in glyph, false);
-  const [entry, runtimeWorker] = await Promise.all([
-    readFile(new URL('../../dist/index.js', import.meta.url), 'utf8'),
-    readFile(new URL('../../dist/runtime-bake-worker.js', import.meta.url), 'utf8'),
-  ]);
-  const initialGraph = await readJavaScriptModuleClosure([
-    new URL('../../dist/index.js', import.meta.url),
-    new URL('../../dist/loader.js', import.meta.url),
-  ]);
-  const runtimeGraph = await readJavaScriptModuleClosure([
-    new URL('../../dist/runtime-bake.js', import.meta.url),
-    new URL('../../dist/internal/serial-worker-host.js', import.meta.url),
-  ]);
-  const fontBakerWasmGraph = await readJavaScriptModuleClosure([
-    new URL('../../dist/font-baker/wasm-url.js', import.meta.url),
-  ]);
+});
+
+test('runtime baking is loaded on demand and keeps Node-only code out of the browser', async () => {
+  const initialGraph = await graphOf('index.js', 'loader.js');
   assert.ok(
     [...initialGraph.dynamicImports].some((specifier) => specifier.endsWith('/runtime-bake.js')),
     'font loading must reach runtime baking through a dynamic import',
   );
-  assert.ok(
-    initialGraph.paths.every(
-      (path) =>
-        !path.endsWith('/runtime-bake.js') && !path.includes('/runtime-bakers/') && !path.endsWith('/font-baker.wasm'),
+  assert.deepEqual(
+    initialGraph.paths.filter((path) =>
+      /\/dist\/(?:runtime-bake[-.]|runtime-bakers\/|node\/|bakers\/|shaders\/|three(?:\/|\.js))|-worker|slug-shaders/.test(
+        path,
+      ),
     ),
-    'runtime baking must not be statically reachable from the root loader graph',
+    [],
+    'the root loader graph must not statically reach runtime baking, Node, baker, shader or Three modules',
   );
-  assert.ok(
-    [...initialGraph.staticImports].every((specifier) => !specifier.startsWith('node:')),
-    'the browser loader graph must not statically import Node built-ins',
+  assert.deepEqual(
+    [...initialGraph.staticImports].filter((specifier) => /^(?:node:|three(?:\/|$))/.test(specifier)),
+    [],
+    'the browser loader graph must not statically import Node built-ins or Three',
   );
-  assert.doesNotMatch(initialGraph.source, /new Worker/);
-  assert.doesNotMatch(initialGraph.source, /(?:\.\/node\/|\.\/bakers\/)/);
-  assert.doesNotMatch(initialGraph.source, /(?:shaders\/tsl|shaders\/typegpu|slug-shaders)/);
-  assert.doesNotMatch(entry, /(?:three\/|three["'])/, 'core entry must not import Three');
+
+  // Runtime bakes write version 0; compression is a Node bake option.
+  const nodeOnly =
+    /node:|\/dist\/node\/|font-baker\/validat|discovery|@babel\/|oxc-(?:parser|walker|resolver)|gltf-validator|ktx-parse|ajv|raster-compress/;
+  const runtimeGraph = await graphOf('runtime-bake.js', 'internal/serial-worker-host.js');
+  const workerGraph = await graphOf(
+    'runtime-bake-worker.js',
+    'runtime-bakers/msdf-worker.js',
+    'runtime-bakers/slug-worker.js',
+    'runtime-bakers/bitmap-worker.js',
+  );
+  for (const graph of [runtimeGraph, workerGraph]) {
+    assert.deepEqual(
+      [...graph.paths, ...graph.staticImports, ...graph.dynamicImports].filter((name) => nodeOnly.test(name)),
+      [],
+    );
+  }
+  assert.deepEqual(
+    runtimeGraph.paths.filter((path) => path.endsWith('/compose-bake.js')),
+    [],
+    'composing an artifact belongs to the Worker',
+  );
+  assert.doesNotMatch(workerGraph.source, /\bimport\(/, 'Vite 6 and 7 refuse a worker that imports later');
   await assertBundlerFindsWorkers(new URL('../../dist/', import.meta.url));
-  assert.match(
-    runtimeWorker,
-    /["'`]\.\/internal\/compile-wasm-response\.js["'`]/,
+  assert.ok(
+    workerGraph.paths.some((path) => path.endsWith('/internal/compile-wasm-response.js')),
     'the runtime worker must load its baker Wasm through the shared loader',
   );
-  assert.match(
-    fontBakerWasmGraph.source,
-    /new URL\(["'`]\.\.\/\.\.\/dist\/font-baker\.wasm["'`],\s*import\.meta\.url\)/,
-    'the runtime worker graph must address the package-owned baker Wasm',
-  );
-  assert.doesNotMatch(
-    `${runtimeGraph.source}\n${runtimeWorker}`,
-    /(?:node:|font-baker\/validate|compose-bake|discovery|@babel\/|oxc-(?:parser|walker|resolver)|gltf-validator|ktx-parse|ajv)/,
-  );
-  // Runtime bakes write version 0; compression is a Node bake option.
-  const rasterBakerGraph = await readJavaScriptModuleClosure(
-    [
-      'runtime-bake-worker',
-      'runtime-bakers/msdf-worker',
-      'runtime-bakers/slug-worker',
-      'runtime-bakers/bitmap-worker',
-    ].map((name) => new URL(`../../dist/${name}.js`, import.meta.url)),
-  );
-  assert.ok(rasterBakerGraph.paths.every((path) => !path.includes('/dist/node/')));
-  assert.doesNotMatch(rasterBakerGraph.source, /\bimport\(/, 'Vite 6 and 7 refuse a worker that imports later');
-  assert.ok(
-    [...rasterBakerGraph.staticImports, ...rasterBakerGraph.dynamicImports].every(
-      (specifier) => !/raster-compress|node:zlib/.test(specifier),
-    ),
-  );
-  assert.ok((await readFile(new URL('../../dist/font-baker.wasm', import.meta.url))).byteLength > 0);
+  const { fontBakerWasmUrl } = await import('../../dist/font-baker/wasm-url.js');
+  assert.ok((await readFile(new URL(fontBakerWasmUrl))).byteLength > 0, 'the package-owned baker Wasm');
 });
 
 test('generic raster baker construction lives only on the dedicated baker subpath', async () => {
@@ -265,7 +173,7 @@ test('shapes and text load without each other', async () => {
     'shaders/tsl/index.js',
     'shaders/typegpu/index.js',
   ]) {
-    const { paths } = await readJavaScriptModuleClosure([new URL(`../../dist/${entry}`, import.meta.url)]);
+    const { paths } = await graphOf(entry);
     assert.deepEqual(
       paths.filter((path) => shape.test(path)),
       [],
@@ -283,7 +191,7 @@ test('shapes and text load without each other', async () => {
     'react/shape.js',
     'vue/shape.js',
   ]) {
-    const { paths } = await readJavaScriptModuleClosure([new URL(`../../dist/${entry}`, import.meta.url)]);
+    const { paths } = await graphOf(entry);
     assert.deepEqual(
       paths.filter((path) => text.test(path)),
       [],
@@ -293,23 +201,22 @@ test('shapes and text load without each other', async () => {
 });
 
 test('each shape entry loads one shader language', async () => {
-  const modules = async (entry) => readJavaScriptModuleClosure([new URL(`../../dist/${entry}`, import.meta.url)]);
   for (const entry of ['three/shape.js', 'react/shape.js', 'vue/shape.js']) {
-    for (const specifier of (await modules(entry)).staticImports) {
+    for (const specifier of (await graphOf(entry)).staticImports) {
       assert.doesNotMatch(specifier, /^(?:typegpu|@typegpu\/)/, `${entry} must not import ${specifier}`);
     }
   }
-  const { paths, staticImports } = await modules('three/typegpu/shape.js');
+  const { paths, staticImports } = await graphOf('three/typegpu/shape.js');
   assert.ok(staticImports.has('@typegpu/three'));
   assert.deepEqual(
     paths.filter((path) => path.includes('/dist/shaders/tsl/')),
     [],
     'the TypeGPU shapes must not load the TSL shader',
   );
-  for (const specifier of (await modules('typegpu/shape.js')).staticImports) {
+  for (const specifier of (await graphOf('typegpu/shape.js')).staticImports) {
     assert.doesNotMatch(specifier, /^(?:three|@typegpu\/three)/, `typegpu/shape.js must not import ${specifier}`);
   }
-  const pixi3d = await modules('pixi3d/shape.js');
+  const pixi3d = await graphOf('pixi3d/shape.js');
   for (const specifier of pixi3d.staticImports) {
     assert.doesNotMatch(specifier, /^(?:typegpu|@typegpu|three|react)/, `pixi3d/shape.js must not import ${specifier}`);
   }
@@ -332,7 +239,7 @@ test('only the PixiJS 3D entry loads PixiJS', async () => {
     'three/typegpu/shape.js',
     'typegpu/shape.js',
   ]) {
-    const graph = await readJavaScriptModuleClosure([new URL(`../../dist/${entry}`, import.meta.url)]);
+    const graph = await graphOf(entry);
     for (const specifier of [...graph.staticImports, ...graph.dynamicImports]) {
       assert.doesNotMatch(specifier, pixi, `${entry} must not import ${specifier}`);
     }

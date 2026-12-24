@@ -29,6 +29,11 @@ if (code !== 0) {
   process.exit(code);
 }
 
+if (/^\[(error|assert|page error)\]/m.test(output)) {
+  process.stderr.write('the page reported an error\n');
+  process.exit(1);
+}
+
 if (!output.includes(probe.marker)) {
   process.stderr.write(
     `live probe did not report ${probe.marker}; it threw or exited early, and vitexec reported success anyway\n`,

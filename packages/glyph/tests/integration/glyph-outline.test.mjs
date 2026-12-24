@@ -22,10 +22,13 @@ const bakes = {};
 before(async () => {
   root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-outline-'));
   const bitmapPlan = { baker: bitmapBaker, packaging: { artifact: 'embedded' }, options: { strikes: [16] } };
-  const bake = async (name, font, outlines, rasters = [bitmapPlan]) => {
+  // The cases name printable ASCII and one icon, so the fonts hold only those.
+  const ascii = [{ start: 0x20, end: 0x7e }];
+  const globe = [{ start: 0xf0ac, end: 0xf0ac }];
+  const bake = async (name, font, outlines, rasters = [bitmapPlan], unicodeRanges = ascii) => {
     const output = join(root, `${name}.font.glb`);
     const input = new URL(`../../../../benches/fixtures/fonts/${font}`, import.meta.url);
-    await bakeFont({ input, output, font: { fontFaceIndex: 0, outlines }, rasters });
+    await bakeFont({ input, output, font: { fontFaceIndex: 0, outlines }, rasters, unicodeRanges });
     bakes[name] = await readFile(output);
   };
   await Promise.all([
@@ -35,7 +38,7 @@ before(async () => {
     ]),
     bake('interPlain', 'inter-v4.1/Inter-Regular.ttf', false),
     bake('dancingScript', 'dancing-script-3.000/DancingScript-Regular.otf', true),
-    bake('icons', 'font-awesome-free-6.7.2/fa-solid-900.ttf', true),
+    bake('icons', 'font-awesome-free-6.7.2/fa-solid-900.ttf', true, [bitmapPlan], globe),
   ]);
 });
 
@@ -136,7 +139,7 @@ function assertNear(actual, expected, tolerance, label) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: ${actual} vs ${expected}`);
 }
 
-test('every TrueType glyph, placed at its pen position and size, outlines exactly its ink box', async (t) => {
+test('each drawn glyph of a mixed Latin string, placed at its pen position and size, outlines its ink box', async (t) => {
   const three = await createHandle(t);
   const font = await load(bakes.inter);
   const text = three.createText({ font, text: 'Outlines Oxfij 1234, quick & bold!' });
@@ -328,9 +331,21 @@ test('every CFF curve ends inside the glyph ink box', async (t) => {
     if (record.inkWidth === 0) continue;
     assertClosed(outline);
     const tolerance = record.fontSize * 1e-5;
-    for (const curve of placed(outline, record).flat()) {
+    const curves = placed(outline, record).flat();
+    for (const curve of curves) {
       assert.ok(curve[4] >= record.inkX - tolerance && curve[4] <= record.inkX + record.inkWidth + tolerance);
       assert.ok(curve[5] >= record.inkY - tolerance && curve[5] <= record.inkY + record.inkHeight + tolerance);
+    }
+    // The curves also fill the box: none of the outline is missing. An endpoint can fall short of a curve's
+    // extreme by a little.
+    const slack = record.fontSize * 0.02;
+    for (const [at, start, size] of [
+      [4, record.inkX, record.inkWidth],
+      [5, record.inkY, record.inkHeight],
+    ]) {
+      const values = curves.map((curve) => curve[at]);
+      assert.ok(Math.min(...values) <= start + slack, `glyph ${record.glyphId} stops short of its ink box`);
+      assert.ok(Math.max(...values) >= start + size - slack, `glyph ${record.glyphId} stops short of its ink box`);
     }
     drawn += 1;
   }

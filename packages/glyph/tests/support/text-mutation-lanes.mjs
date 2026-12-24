@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
+import * as fc from 'fast-check';
+
 import { glyph, span, txt } from '@pmndrs/glyph';
 import { slugSchema } from '@pmndrs/glyph/core';
 import { loadFont } from '../../dist/loader.js';
@@ -292,6 +294,29 @@ export function assertShaped(mounted, context, { minimumGlyphs = 1 } = {}) {
       `${context}: paragraph ${index} shaped ${measured.glyphCount} glyphs, expected at least ${minimumGlyphs}`,
     );
   }
+}
+
+/**
+ * Edit histories for `paragraphs` paragraphs: at every step each takes one splice, which cuts a range between two of the
+ * caller's offsets and puts up to three units there. Unbiased, so a passing run spreads edits over the whole text.
+ */
+export function spliceHistories(units, paragraphs) {
+  const splice = fc.noBias(
+    fc.record({ at: fc.nat(), cut: fc.nat(), insert: fc.array(fc.constantFrom(...units), { maxLength: 3 }) }),
+  );
+  return fc.array(fc.tuple(...Array.from({ length: paragraphs }, () => splice)), {
+    minLength: 6,
+    maxLength: 12,
+    size: 'max',
+  });
+}
+
+/** `text` after one splice between `offsets`. An edit that changes nothing exercises no path, so it deletes instead. */
+export function spliced(text, offsets, { at, cut, insert }) {
+  const start = offsets[at % offsets.length];
+  const reachable = offsets.filter((offset) => offset >= start);
+  const next = text.slice(0, start) + insert.join('') + text.slice(reachable[cut % reachable.length]);
+  return next === text ? text.slice(0, Math.max(0, text.length - 1)) : next;
 }
 
 /** Deterministic 32-bit PRNG (mulberry32). Seeded sequences make a failure exactly reproducible. */

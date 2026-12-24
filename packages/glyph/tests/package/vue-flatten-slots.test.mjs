@@ -19,6 +19,23 @@ test('fragments and nested arrays flatten while comments are skipped', () => {
   assert.equal(result.text, 'abc');
 });
 
+test('numbers are text, and the values a conditional leaves behind are nothing', () => {
+  assert.equal(flattenVueText(['a', 1, null, undefined, false, true, 'b'], options).text, 'a1b');
+});
+
+test('a nested Text passes its font and material to the Text inside it', () => {
+  const material = () => undefined;
+  const result = flattenVueText(
+    [h(TextComponent, { font: 'Inter', material }, { default: () => [h(TextComponent, null, 'x')] })],
+    options,
+  );
+  assert.equal(result.spans.length, 2);
+  for (const span of result.spans) {
+    assert.equal(span.font, fontFaceSelection);
+    assert.equal(span.material, material);
+  }
+});
+
 test('a nested Text without style, font, or material contributes text but no span', () => {
   const result = flattenVueText([h(TextComponent, null, ['plain'])], options);
   assert.equal(result.text, 'plain');
@@ -61,9 +78,11 @@ test('a box property on a nested Text throws and names the camel-cased property'
   );
 });
 
-test('a foreign component child throws', () => {
-  assert.throws(
-    () => flattenVueText([h(Foreign, null, 'x')], options),
-    /Vue Text children must be text, numbers, arrays, or nested Text components/,
-  );
+test('a foreign component or a plain object child throws', () => {
+  for (const child of [h(Foreign, null, 'x'), {}]) {
+    assert.throws(
+      () => flattenVueText([child], options),
+      /Vue Text children must be text, numbers, arrays, or nested Text components/,
+    );
+  }
 });

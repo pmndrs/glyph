@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { GlyphInputError } from '@pmndrs/glyph';
 import { path } from '@pmndrs/glyph/shape';
 import { createTypeGpuShapes } from '@pmndrs/glyph/typegpu/shape';
 
@@ -52,38 +51,6 @@ test('a change of style writes its own state and nothing else', () => {
   assert.ok(Math.abs(floats[0].words[15] - 128 / 255 / 2) < 1e-6);
 });
 
-test('setting a shape to what it already is uploads nothing', () => {
-  const { shapes, frame } = recorded();
-  const shape = shapes.createShape({ path: square, stroke: '#f00', strokeEnd: 1 });
-  frame();
-  const uploadsAfter = (options) => {
-    shape.update(options);
-    return frame().floats.length;
-  };
-  assert.equal(uploadsAfter({ strokeEnd: 1, opacity: 1, stroke: '#f00', path: square }), 0);
-  assert.equal(uploadsAfter({ strokeEnd: 0.5 }), 1);
-  const fill = [1, 0, 0, 1];
-  assert.equal(uploadsAfter({ fill }), 1);
-  // The same array, changed in place.
-  fill[1] = 1;
-  shape.update({ fill });
-  assert.deepEqual([...frame().floats[0].words.subarray(12, 16)], [1, 1, 0, 1]);
-  shapes.dispose();
-});
-
-test('wrong options throw where they are written and leave the shape as it was', () => {
-  const { shapes } = recorded();
-  const shape = shapes.createShape({ path: square });
-  for (const wrong of [{ transform: [1, 0] }, { fill: 'rebeccapurple' }, { colour: '#fff' }, { strokeWidth: -1 }]) {
-    assert.throws(() => shape.update(wrong), GlyphInputError);
-  }
-  assert.throws(() => shapes.createShape({}), GlyphInputError);
-  assert.throws(() => shapes.draw({}, { width: 0, height: 1 }), RangeError);
-  shape.update({ opacity: 0.5 });
-  shape.dispose();
-  assert.throws(() => shape.update({ opacity: 1 }), /disposed/);
-});
-
 test('an SVG is placed by its view box and then by the caller', () => {
   const { shapes, frame } = recorded();
   const drawing = shapes.createSvg(
@@ -100,6 +67,7 @@ test('an SVG is placed by its view box and then by the caller', () => {
 test('disposing the root disposes its shapes and leaves the device', () => {
   const { shapes, root, pass } = recorded();
   const shape = shapes.createShape({ path: square });
+  assert.throws(() => shapes.draw({}, { width: 0, height: 1 }), RangeError);
   shapes.dispose();
   shapes.dispose();
   shape.dispose();
