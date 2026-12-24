@@ -1302,12 +1302,18 @@ impl Renderer {
         let context = own.flat_context().unwrap();
         let mut first = FlatPublisher::default();
         first
-            .publish(&context, &mut [(0, &mut *flat)], true, false)
+            .publish(&context, &mut [(0, &mut *flat)], None, true, false)
             .map_err(|error| format!("checkpoint: {error:?}"))?;
         let mut fresh = HostBuffers::default();
         fresh.receive(&first)?;
         self.publisher
-            .publish(&context, &mut [(0, &mut *flat)], step % 40 == 39, false)
+            .publish(
+                &context,
+                &mut [(0, &mut *flat)],
+                None,
+                step % 40 == 39,
+                false,
+            )
             .map_err(|error| format!("publish: {error:?}"))?;
         self.host.receive(&self.publisher)?;
         self.publisher.published();
@@ -2712,7 +2718,8 @@ fn sorted(mut rows: Rows) -> Rows {
 }
 
 /// Texts that come, go, grow and shrink, drawn from buffers they share: every publication leaves the
-/// renderer with the rows and placements of each text, and with nothing else.
+/// renderer with the rows and placements of each text, and with nothing else. A publisher that is told
+/// which texts changed says what one says that looks at all of them.
 #[test]
 fn texts_that_share_buffers_draw_what_each_of_them_holds() {
     let library = library(&["inter", "amiri"]);
@@ -2722,6 +2729,9 @@ fn texts_that_share_buffers_draw_what_each_of_them_holds() {
         let mut texts: BTreeMap<u32, FlatParagraph> = BTreeMap::new();
         let mut publisher = FlatPublisher::default();
         let mut host = HostBuffers::default();
+        let (mut thorough, mut its_host) = (FlatPublisher::default(), HostBuffers::default());
+        let (mut published, mut changed) = (Vec::new(), BTreeSet::new());
+        let mut told = 0;
         let mut gone = BTreeSet::new();
         let words = ["lorem ", "ipsum\n", "سلام ", "of ", "consectetur "];
         for step in 0..setting("FLAT_STEPS", 150) {
@@ -2733,9 +2743,15 @@ fn texts_that_share_buffers_draw_what_each_of_them_holds() {
                 gone.insert(one);
             }
             for _ in 0..if step % 3 == 1 { 0 } else { 1 + rng.below(4) } {
-                let id = 1 + rng.below(60) as u32;
+                let mut id = 1 + rng.below(60) as u32;
+                // Mostly nothing but the texts there are changes.
+                if step % 6 > 2 && !texts.is_empty() {
+                    id = *texts.keys().nth(rng.below(texts.len())).unwrap();
+                }
                 let context = &mut own.flat_context().unwrap();
-                if texts.len() > most || texts.contains_key(&id) && rng.below(6) == 0 {
+                if texts.len() > most
+                    || step % 6 <= 2 && texts.contains_key(&id) && rng.below(6) == 0
+                {
                     let one = *texts.keys().nth(rng.below(texts.len())).unwrap();
                     texts.remove(&one);
                     gone.insert(one);
@@ -2749,11 +2765,15 @@ fn texts_that_share_buffers_draw_what_each_of_them_holds() {
                 let units = text.text().len();
                 let length = if rng.below(8) == 0 { 200 } else { rng.below(6) };
                 let inserted: String = (0..length).map(|_| words[rng.below(words.len())]).collect();
-                let at = rng.below(units + 1);
-                let removed = rng.below(units - at + 1);
+                let mut at = rng.below(units + 1);
+                let mut removed = rng.below(units - at + 1);
+                let mut inserted = utf16(&inserted);
+                // Another letter in place of the first moves nothing but the ink.
+                if units != 0 && rng.below(3) == 0 {
+                    (at, removed, inserted) = (0, 1, utf16(if step % 2 == 0 { "i" } else { "W" }));
+                }
                 let context = &mut own.flat_context().unwrap();
-                text.replace(context, at, removed, &utf16(&inserted))
-                    .unwrap();
+                text.replace(context, at, removed, &inserted).unwrap();
                 let owner = FlatOwner {
                     // The codec draws transforms apart, so only texts without one share a draw.
                     paragraph_id: if seed % 2 == 0 { id } else { 0 },
@@ -2762,16 +2782,33 @@ fn texts_that_share_buffers_draw_what_each_of_them_holds() {
                     ..text.owner()
                 };
                 text.set_owner(context, owner).unwrap();
+                changed.insert(id);
             }
             if step % 5 == 3 {
                 continue;
             }
             let context = own.flat_context().unwrap();
             let mut all: Vec<_> = texts.iter_mut().map(|(id, text)| (*id, text)).collect();
-            publisher
-                .publish(&context, &mut all, step % 40 == 39, false)
-                .unwrap();
-            host.receive(&publisher).unwrap();
+            let checkpoint = step % 40 == 39;
+            let ids: Vec<u32> = all.iter().map(|(id, _)| *id).collect();
+            let places: Vec<usize> = (0..ids.len())
+                .filter(|at| changed.contains(&ids[*at]))
+                .collect();
+            let places = (ids == published).then_some(&places[..]);
+            told += u32::from(places.is_some());
+            for (publisher, host, places) in [
+                (&mut publisher, &mut host, places),
+                (&mut thorough, &mut its_host, None),
+            ] {
+                publisher
+                    .publish(&context, &mut all, places, checkpoint, false)
+                    .unwrap();
+                host.receive(publisher).unwrap();
+            }
+            assert_eq!(host.draws(), its_host.draws(), "seed {seed} step {step}");
+            assert_eq!(host.primitives(), its_host.primitives());
+            assert_eq!(host.bindings(), its_host.bindings());
+            (published, changed) = (ids, BTreeSet::new());
             assert_eq!(rows_drawn(&host), rows_of(&all), "seed {seed} step {step}");
             let bases: Vec<u32> = all.iter().map(|(_, text)| text.owner().slot_base).collect();
             let placements = host
@@ -2811,11 +2848,13 @@ fn texts_that_share_buffers_draw_what_each_of_them_holds() {
                 }
             }
             publisher.published();
+            thorough.published();
             gone.clear();
             for (_, text) in &mut all {
                 text.clear_dirty();
             }
         }
+        assert!(told > 20, "{told}");
     }
 }
 
@@ -2847,7 +2886,11 @@ fn labels_are_one_draw_and_one_of_them_changes_alone() {
                 .unwrap();
         }
         let mut all: Vec<_> = (0..).zip(&mut labels).collect();
-        publisher.publish(context, &mut all, false, false).unwrap();
+        let places = at.map(|at| [at]);
+        let places = places.as_ref().map(|places| &places[..]);
+        publisher
+            .publish(context, &mut all, places, false, false)
+            .unwrap();
         sizes.push(host.receive(&publisher).unwrap());
         assert_eq!(host.draws().len(), 1);
         assert_eq!(rows_drawn(&host), rows_of(&all));

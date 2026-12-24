@@ -28,6 +28,8 @@ pub(crate) struct FlatRoot {
     codec: Option<(u32, u32)>,
     codec_fingerprint: u64,
     texts: IdMap<Text>,
+    /// Whether there are other texts than at the last publication.
+    has_others: bool,
     publisher: FlatPublisher,
 }
 
@@ -37,6 +39,8 @@ struct Text {
     paragraph: Box<FlatParagraph>,
     /// Whether its host removed it, which the renderer is still to be told.
     is_gone: bool,
+    /// Whether its host spoke of it since the last publication.
+    is_changed: bool,
 }
 
 /// The records of one text in a request: its edits, styles, constraints and inline objects.
@@ -280,9 +284,12 @@ impl FlatRoot {
         let (ids, parts) = self.parts(request)?;
         self.codec = Some(codec);
         self.codec_fingerprint = context.codec.fingerprint();
-        self.name(&context, request, &ids)?;
+        if let Some(ids) = ids {
+            self.name(&context, request, &ids)?;
+        }
         for (id, spans) in parts {
             let text = self.texts.get_mut(&id).ok_or(EngineError::InvalidRequest)?;
+            text.is_changed = true;
             let paragraph = &mut *text.paragraph;
             lay_out(paragraph, &mut context, request, spans).map_err(|error| {
                 paragraph.empty();
@@ -295,14 +302,18 @@ impl FlatRoot {
         Ok(())
     }
 
-    /// The texts there are after `request`, and what it says of each, both by ascending id. Changes
-    /// nothing, so that a request that contradicts itself leaves the root as it was.
-    fn parts(&self, request: UpdateRequest<'_>) -> Result<(Vec<u32>, Vec<Part>), Refusal> {
+    /// The texts there are after `request` if it makes or removes any, and what it says of each, both
+    /// by ascending id. Changes nothing, so that a request that contradicts itself leaves the root as
+    /// it was.
+    fn parts(&self, request: UpdateRequest<'_>) -> Result<(Option<Vec<u32>>, Vec<Part>), Refusal> {
         let mut ids = Vec::new();
         let mutations = request.paragraph_mutations;
-        grow(&mut ids, self.texts.len() + mutations.len() + 1)?;
-        let here = self.texts.iter().filter(|(_, text)| !text.is_gone);
-        ids.extend(here.map(|(id, _)| id));
+        let mut names_texts = mutations.len() != 0;
+        if names_texts {
+            grow(&mut ids, self.texts.len() + mutations.len())?;
+            let here = self.texts.iter().filter(|(_, text)| !text.is_gone);
+            ids.extend(here.map(|(id, _)| id));
+        }
         // A host says what it removes first.
         for index in 0..mutations.len() {
             match mutations.get(index).ok_or(EngineError::InvalidRequest)? {
@@ -345,14 +356,20 @@ impl FlatRoot {
                 next = next.min(id_at(kind, at[kind]).ok_or(EngineError::InvalidRequest)?);
             }
             if at == ends {
-                return Ok((ids, parts));
+                return Ok((names_texts.then_some(ids), parts));
             }
             // A request that declares nothing is about the only text there is.
-            if ids.is_empty() && mutations.len() == 0 {
+            if !names_texts && self.texts.values().all(|text| text.is_gone) {
+                names_texts = true;
                 ids.push(next);
             }
+            let is_there = if names_texts {
+                ids.binary_search(&next).is_ok()
+            } else {
+                self.texts.get(&next).is_some_and(|text| !text.is_gone)
+            };
             let is_sorted = parts.last().is_none_or(|(last, _)| *last < next);
-            if next == 0 || !is_sorted || ids.binary_search(&next).is_err() {
+            if next == 0 || !is_sorted || !is_there {
                 return Err(Refusal::of(next, EngineError::InvalidRequest));
             }
             let spans = core::array::from_fn(|kind| {
@@ -377,6 +394,7 @@ impl FlatRoot {
         request: UpdateRequest<'_>,
         ids: &[u32],
     ) -> Flat<()> {
+        self.has_others = true;
         let mutations = request.paragraph_mutations;
         for index in 0..mutations.len() {
             if let Some(ParagraphMutation::Remove { paragraph_id }) = mutations.get(index)
@@ -431,12 +449,18 @@ impl FlatRoot {
         let checkpoint = self.revision.root == 0 || request.consumed_revision != self.revision.root;
         let bindings = request.publish_bindings;
         let made = {
-            let mut texts = Vec::new();
+            let (mut texts, mut changed) = (Vec::new(), Vec::new());
             grow(&mut texts, self.texts.len())?;
-            let here = self.texts.iter_mut().filter(|(_, text)| !text.is_gone);
-            texts.extend(here.map(|(id, text)| (id, &mut *text.paragraph)));
+            for (id, text) in self.texts.iter_mut().filter(|(_, text)| !text.is_gone) {
+                if text.is_changed {
+                    grow(&mut changed, 1)?;
+                    changed.push(texts.len());
+                }
+                texts.push((id, &mut *text.paragraph));
+            }
+            let changed = (!self.has_others).then_some(&changed[..]);
             self.publisher
-                .publish(&context, &mut texts, checkpoint, bindings)
+                .publish(&context, &mut texts, changed, checkpoint, bindings)
         };
         made.map_err(|error| self.refuse(error))
     }
@@ -457,13 +481,17 @@ impl FlatRoot {
         let checkpoint = self.publisher.is_checkpoint();
         let required_base_revision = if checkpoint { 0 } else { self.revision.root };
         self.publisher.published();
-        let gone = self.texts.iter().filter(|(_, text)| text.is_gone);
-        let gone: Vec<u32> = gone.map(|(id, _)| id).collect();
-        for id in gone {
-            self.texts.remove(&id);
+        if core::mem::take(&mut self.has_others) {
+            let gone = self.texts.iter().filter(|(_, text)| text.is_gone);
+            let gone: Vec<u32> = gone.map(|(id, _)| id).collect();
+            for id in gone {
+                self.texts.remove(&id);
+            }
         }
         for (_, text) in self.texts.iter_mut() {
-            text.paragraph.clear_dirty();
+            if core::mem::take(&mut text.is_changed) {
+                text.paragraph.clear_dirty();
+            }
         }
         self.is_lost = false;
         self.revision.engine += 1;

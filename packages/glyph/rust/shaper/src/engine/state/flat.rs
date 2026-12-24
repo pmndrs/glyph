@@ -424,6 +424,8 @@ pub struct FlatParagraph {
     visual: Vec<VisualRun>,
     drawn_up: Vec<(Segment, [f32; 2])>,
     fresh_draws: Vec<FlatDraw>,
+    /// What the last publication was told.
+    seen: publisher::Seen,
     columns_f32: Vec<Vec<f32>>,
     columns_u32: Vec<Vec<u32>>,
 }
