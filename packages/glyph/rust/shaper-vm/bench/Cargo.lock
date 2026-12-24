@@ -105,8 +105,13 @@ version = "0.0.0"
 dependencies = [
  "bitflags",
  "bytemuck",
+ "pmndrs-glyph-unicode",
  "smallvec",
 ]
+
+[[package]]
+name = "pmndrs-glyph-unicode"
+version = "0.0.0"
 
 [[package]]
 name = "proc-macro2"
