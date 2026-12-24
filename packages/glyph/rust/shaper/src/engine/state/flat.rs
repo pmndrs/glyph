@@ -672,7 +672,7 @@ impl FlatParagraph {
 
     /// Fits every line again, after other settings.
     fn refit(&mut self, context: &mut FlatContext<'_>, old: FlatSettings) -> Flat<()> {
-        self.islands.compact(self.flags.len());
+        self.forget_islands();
         self.loosen(old);
         self.fit_lines(context, 0, 0, 0)?;
         let lines = self.lines.len();
@@ -736,8 +736,8 @@ impl FlatParagraph {
             delta,
             units,
         );
-        let compacted = self.islands.compact(self.flags.len());
-        self.move_segments(&change, compacted);
+        let compacted = self.forget_islands();
+        self.move_segments(&change);
         self.loosen(old);
 
         // The break of the cluster before the window depends on the window's first cluster, and a
@@ -770,16 +770,26 @@ impl FlatParagraph {
         self.write_decorations(context)
     }
 
-    /// Follows the glyphs an edit moved, and forgets which glyphs the segments drew that it
-    /// rebuilt, or that drew islands which moved.
-    fn move_segments(&mut self, change: &ClusterChange, islands_moved: bool) {
+    /// Forgets the islands if there are too many, and which of their glyphs the segments drew: the
+    /// next ones take the same places. Every line then has to be placed.
+    fn forget_islands(&mut self) -> bool {
+        let is_full = self.islands.compact(self.flags.len());
+        if is_full {
+            for segment in &mut self.segments {
+                segment.glyph_count *= u32::from(!segment.is_island());
+            }
+        }
+        is_full
+    }
+
+    /// Follows the glyphs an edit moved, and forgets which glyphs the segments drew that it rebuilt.
+    fn move_segments(&mut self, change: &ClusterChange) {
         let by = change.glyph_end.wrapping_sub(change.old_glyph_end);
         for segment in &mut self.segments {
             if segment.is_island() {
-                if islands_moved {
-                    segment.glyph_count = 0;
-                }
-            } else if segment.first_glyph() >= change.old_glyph_end {
+                continue;
+            }
+            if segment.first_glyph() >= change.old_glyph_end {
                 segment.glyph_start = segment.glyph_start.wrapping_add(by);
             } else if segment.first_glyph() >= change.glyph_start {
                 segment.glyph_count = 0;

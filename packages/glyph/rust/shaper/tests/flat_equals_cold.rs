@@ -2487,12 +2487,32 @@ fn resizes_and_edits_keep_no_more_edges_than_a_few_layouts_need() {
         .unwrap();
     let first = flat.edge_clusters();
     let mut most = first;
-    for step in 0..3000_u32 {
-        let width = 30.0 + (step * 7 % 3001) as f32 * 0.05;
-        flat.resize(&mut own.flat_context().unwrap(), width)
-            .unwrap();
+    let (mut cleared, mut oldest) = (0, config.width);
+    let mut rng = Rng::new(setting("FLAT_SEED", 1));
+    for step in 0..3000 {
+        // Every other width breaks the first line where the oldest kept edges are.
+        let width = if step % 2 == 0 {
+            30.0 + rng.below(3001) as f32 * 0.05
+        } else {
+            oldest + rng.below(100) as f32 * 0.05
+        };
+        let kept = flat.edge_clusters();
+        let mut context = own.flat_context().unwrap();
+        flat.resize(&mut context, width).unwrap();
         most = most.max(flat.edge_clusters());
+        // New edges take the places of the ones that are gone, and must not pass for them.
+        if flat.edge_clusters() < kept {
+            (cleared, oldest) = (cleared + 1, width);
+            let config = FlatConfig { width, ..config };
+            let mut cold = FlatParagraph::new(&mut context, config).unwrap();
+            cold.set_text(&mut context, &text).unwrap();
+            assert!(
+                Drawn::of(&flat).unwrap() == Drawn::of(&cold).unwrap(),
+                "step {step}, cleared {cleared} times"
+            );
+        }
     }
+    assert!(cleared > 0);
     let resized = most;
     for step in 0..3000 {
         let (removed, inserted) = [(0, "V"), (1, "")][step / 40 % 2];
@@ -2505,12 +2525,14 @@ fn resizes_and_edits_keep_no_more_edges_than_a_few_layouts_need() {
         .unwrap();
         most = most.max(flat.edge_clusters());
     }
-    println!("first {first} resized {resized} most {most}");
+    println!("first {first} resized {resized} most {most} cleared {cleared}");
     assert!(
         first > 0 && resized < text.len() * 6,
         "{first}, then {most}"
     );
     // Going back and forth between widths that share few breaks shapes nothing.
+    flat.set_text(&mut own.flat_context().unwrap(), &text)
+        .unwrap();
     for step in 0..40 {
         let width = [37.0, 95.0, 151.0][step % 3];
         flat.resize(&mut own.flat_context().unwrap(), width)
