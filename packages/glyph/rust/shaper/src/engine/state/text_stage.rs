@@ -229,15 +229,19 @@ impl ParagraphState {
         }
         let text = self.text.active().units.as_slice();
         let text_length = u32::try_from(text.len()).map_err(|_| EngineError::InvalidRequest)?;
-        if let Err(error) = self.styles.pending_mut().arena.validate(
-            text_length,
-            |offset| valid_utf16_boundary(text, offset),
-            font_stack_exists,
-            &mut self.style_order_scratch,
-            &mut self.style_nesting_scratch,
-            &mut self.sort_pair_scratch,
-            &mut self.style_sort_pair_scratch,
-        ) {
+        let arena = &self.styles.pending_mut().arena;
+        let is_boundary = |offset| valid_utf16_boundary(text, offset);
+        if let Err(error) = arena
+            .validate_text(text_length, is_boundary, font_stack_exists)
+            .and_then(|()| {
+                arena.validate_nesting(
+                    &mut self.style_order_scratch,
+                    &mut self.style_nesting_scratch,
+                    &mut self.sort_pair_scratch,
+                    &mut self.style_sort_pair_scratch,
+                )
+            })
+        {
             self.discard_style_candidate();
             return Err(error);
         }

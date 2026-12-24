@@ -74,7 +74,7 @@ use islands::{Islands, Lanes, Part, Pricing};
 use levels::{Levels, VisualRun};
 use names::{Kept, Names};
 pub use publisher::FlatPublisher;
-#[cfg_attr(not(target_arch = "wasm32"), expect(unused_imports))]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use root::FlatRoot;
 pub use styles::{FlatStyle, FlatStyles};
 use styles::{Restyle, Styles, join};

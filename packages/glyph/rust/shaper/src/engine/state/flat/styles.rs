@@ -73,15 +73,10 @@ impl FlatStyles {
         let (mut pairs, mut pass) = (Vec::new(), Vec::new());
         // Their ends move to graphemes when the paragraph adopts them.
         arena.prepare_from(held, changes, &[], &mut Vec::new(), &mut pairs)?;
-        arena.validate(
-            units,
-            is_boundary,
-            |handle| find_font_stack(stacks, handle).is_ok(),
-            &mut order,
-            &mut Vec::new(),
-            &mut pairs,
-            &mut pass,
-        )?;
+        arena.validate_text(units, is_boundary, |handle| {
+            find_font_stack(stacks, handle).is_ok()
+        })?;
+        arena.validate_nesting(&mut order, &mut Vec::new(), &mut pairs, &mut pass)?;
         arena.resolve(&order, &mut resolved, &mut Vec::new())?;
         let segments = resolved.segments().to_vec();
         Ok(Self { arena, segments })
