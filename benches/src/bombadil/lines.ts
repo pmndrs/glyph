@@ -694,6 +694,11 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
 export const turnsTab = (model: TextModel): boolean =>
   Array.from(model.text.matchAll(/\t/gu)).some(({ index }) => startsAtRight(model.text, model, index));
 
+/** Whether a line under or through letters shows on which side the space at the end of a line hangs (`rtl-space-side`). */
+export const underlinesTurnedSpace = ({ text, model, lines }: Lines): boolean =>
+  [model.style, ...model.spans.map(({ style }) => style)].some(({ decoration }) => decoration !== undefined) &&
+  lines.some(({ start, end }) => /[ \t]\s*$/u.test(text.slice(start, end)) && startsAtRight(text, model, start));
+
 /** Whether a text has a space with a mark on it, which `marked-space-hangs` is about. */
 export const marksSpace = (text: string): boolean => /\s[\p{M}\u200d]/u.test(text);
 

@@ -31,7 +31,17 @@ import type { Backend, Format, Op, PageState, RendererName, Resources, TextModel
 import { FAULTS_OF_LINES, plantedFault } from './faults';
 import { loadStacks } from './fonts';
 import type { KnownFault } from './known-faults';
-import { ask, leavesOutBreak, linesOf, marksSpace, QUESTIONS, turnsTab, spoil, type Select } from './lines';
+import {
+  ask,
+  leavesOutBreak,
+  linesOf,
+  marksSpace,
+  QUESTIONS,
+  turnsTab,
+  underlinesTurnedSpace,
+  spoil,
+  type Select,
+} from './lines';
 import { boundaries, editSpans, random, textModel } from './model';
 import {
   FLAT_WIDTH,
@@ -507,10 +517,13 @@ function comparable(): TextModel[] {
     .filter(({ model, text }) => {
       if (marksSpace(model.text) && avoids('marked-space-hangs')) return false;
       if (turnsTab(model) && avoids('rtl-space-side')) return false;
-      const wide = { ...model, width: model.width ?? FLAT_WIDTH };
+      // The flat engine lays these texts out without regions, indents and drop caps, so that is what is asked about.
+      const { flow: _, ...rest } = model;
+      const wide = { ...rest, layout: { wrap: model.layout.wrap ?? 'word' }, width: model.width ?? FLAT_WIDTH };
       const read = linesOf(wide, text.object.glyphs(), (start, end) => text.object.rangeRects(start, end));
       if (read === undefined) return true;
       if (leavesOutBreak(read) && avoids('kerned-word-never-breaks')) return false;
+      if (underlinesTurnedSpace(read) && avoids('rtl-space-side')) return false;
       let met = false;
       for (const question of QUESTIONS) ask(question, read, (name) => avoids(name) && (met = true));
       return !met;
