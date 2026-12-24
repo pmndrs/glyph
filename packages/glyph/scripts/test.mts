@@ -1,3 +1,5 @@
+import { readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { isMainModule, runNativeCargo, runNode, runNodeTests } from './support/command.mts';
@@ -9,7 +11,8 @@ const completeRustTargets = [
   // The oracle feature enables the integration tests that hold incremental layout, caret and hit testing, font
   // fallback and ellipsis width against a cold layout.
   { manifest: 'rust/shaper/Cargo.toml', features: 'std,oracle,flat' },
-  { manifest: 'rust/shaper-vm/Cargo.toml', features: 'oracle-aat' },
+  // `differential` compares the old port in this crate with the HarfRust fork, and leaves with the port.
+  { manifest: 'rust/shaper-vm/Cargo.toml', features: 'oracle-aat', leftOut: 'differential' },
   { manifest: 'rust/shaper-vm/oracle/Cargo.toml' },
 ] as const;
 
@@ -57,14 +60,17 @@ async function runGlyphBuildTests(): Promise<void> {
 /** The native Rust tests. Every crate builds into one shared target directory, so common dependencies build once. */
 async function runGlyphRustTests(): Promise<void> {
   for (const target of completeRustTargets) {
+    // Cargo leaves out a target whose features are missing without a word, unless it is named.
+    const files = readdirSync(join(dirname(target.manifest), 'tests'), { withFileTypes: true });
+    const names = files.filter((file) => file.isFile()).map((file) => file.name.replace(/\.rs$/u, ''));
+    const tests = names.filter((name) => !('leftOut' in target) || name !== target.leftOut);
     await runNativeCargo([
       'test',
       '--manifest-path',
       target.manifest,
       '--locked',
       ...('features' in target ? ['--features', target.features] : []),
-      // Cargo leaves out a target whose features are missing without a word, unless a pattern names it.
-      ...['--lib', '--bins', '--test', '*'],
+      ...['--lib', '--bins', ...tests.flatMap((name) => ['--test', name])],
     ]);
   }
   for (const manifest of libraryRustManifests) {
