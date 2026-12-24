@@ -213,7 +213,8 @@ fn joined_wrong(
 }
 
 /// The first two places wrong to join at of some, or of all, with the shape of the text and what
-/// joining gives. Where only `BEYOND` is not set, the two glyphs that meet can move.
+/// joining gives. Where only `BEYOND` is not set, the clusters beside the two places have to be the
+/// same, and the flag clear in them and in what the text is afterwards.
 #[allow(clippy::type_complexity)]
 fn wrong_join(
     program: &program::Program,
@@ -239,17 +240,42 @@ fn wrong_join(
             glyphs[*i].cluster != glyphs[i - 1].cluster && glyphs[*i].flags & unsafe_flags == 0
         })
         .collect();
-    let n = safe.len();
-    let all = (0..n * n).map(|at| (safe[at / n], safe[at % n]));
-    let some = chance.map_or((0, n * n), |chance| (chance * 7, 6));
-    for (a, b) in all.skip(some.0 % (n * n).max(1)).take(some.1) {
+    // The clusters before and after a place, when the flag is clear in both.
+    let beside = |glyphs: &[Glyph], at: usize| {
+        let clusters: Vec<_> = glyphs.chunk_by(|a, b| a.cluster == b.cluster).collect();
+        let here = clusters
+            .iter()
+            .position(|c| c[0].cluster == glyphs[at].cluster)?;
+        let both = clusters.get(here - 1..=here)?;
+        let is_clear = |c: &&[Glyph]| c.iter().all(|g| g.flags & BEYOND == 0);
+        let after = clusters.get(here + 1);
+        both.iter().chain(after).all(is_clear).then_some(())?;
+        let end = after.map(|c| c[0].cluster as usize);
+        Some((both[0][0].cluster as usize, end))
+    };
+    let around = |at: usize| {
+        let (start, end) = beside(&glyphs, at)?;
+        let (before, after) = r.text.split_at(glyphs[at].cluster as usize);
+        let after = &r.text[r.text.len() - after.len()..end.unwrap_or(r.text.len())];
+        Some((&before[start..], after))
+    };
+    let is_beyond = unsafe_flags == BEYOND;
+    let all = safe.iter().flat_map(|a| safe.iter().map(move |b| (*a, *b)));
+    let all = all.filter(|(a, b)| a != b);
+    let is_same = |(a, b): &(usize, usize)| {
+        !is_beyond || around(*a).is_some_and(|text| Some(text) == around(*b))
+    };
+    let all: Vec<_> = all.filter(is_same).collect();
+    let some = chance.map_or((0, all.len()), |chance| (chance * 7, 6));
+    for (a, b) in all
+        .iter()
+        .copied()
+        .skip(some.0 % all.len().max(1))
+        .take(some.1)
+    {
         let [i, j] = [a, b].map(|at| glyphs[at].cluster as usize);
         let cut = |unit: &u16| (0xD800..0xDC00).contains(unit);
-        // HarfBuzz numbers syllables from 1 to 15 over and over, and a broken one that has the
-        // number of the broken one before it gets no dotted circle. No flag can say that.
-        let is_indic = r.text.iter().any(|c| (0x900..0xD80).contains(c));
-        let is_long = is_indic && i + r.text.len() - j > 14;
-        if i == j || is_long || cut(&r.text[i - 1]) {
+        if i == j || cut(&r.text[i - 1]) {
             continue;
         }
         let text = [&r.text[..i], &r.text[j..]].concat();
@@ -261,6 +287,10 @@ fn wrong_join(
         let mut run = program::Run::default();
         program::shape(program, plan, &program_text(&request, &[], 0), &mut run).expect("shapes");
         let mut expected = in_order(&program_shaped(&run));
+        let place = expected.iter().position(|g| g.cluster as usize == i);
+        if is_beyond && place.and_then(|at| beside(&expected, at)).is_none() {
+            continue;
+        }
         let moved = glyphs[b..].iter().map(|g| Glyph {
             cluster: g.cluster + i as u32 - j as u32,
             ..*g
@@ -270,13 +300,6 @@ fn wrong_join(
             .iter_mut()
             .chain(&mut actual)
             .for_each(|g| g.flags = 8);
-        if unsafe_flags == BEYOND && expected.len() == actual.len() {
-            for at in [a - 1, a] {
-                if let (Some(e), Some(a)) = (expected.get(at), actual.get_mut(at)) {
-                    (a.advance, a.offset) = (e.advance, e.offset);
-                }
-            }
-        }
         if expected != actual {
             let shaped = |glyphs| Shaped {
                 glyphs,
@@ -1978,4 +2001,330 @@ fn forms_that_are_not_read_are_named() {
         assert!(refused.contains(&expected), "{expected}: {refused}");
     }
     assert!(refusal(*b"MAXP", &[1]).contains("the table MAXP"));
+}
+
+/// What a neighbour alone keeps from happening does not reach past it, or one letter typed would
+/// have a whole paragraph shaped again.
+#[test]
+fn a_refusal_by_the_neighbour_reaches_no_farther() {
+    for (font, direction, script, text) in [
+        (
+            "inter-v4.1/Inter-Regular.ttf",
+            0,
+            b"Latn",
+            "the quick brown fox",
+        ),
+        (
+            "amiri-1.002/Amiri-Regular.ttf",
+            1,
+            b"Arab",
+            "\u{627}\u{644}\u{633}\u{644}\u{627}\u{645} \u{639}\u{644}\u{64A}\u{643}\u{645}",
+        ),
+    ] {
+        let data = fs::read(repository(&format!("benches/fixtures/fonts/{font}"))).unwrap();
+        let program = load_program(&FontRef::new(&data).unwrap()).unwrap();
+        let text: Vec<u16> = text.encode_utf16().collect();
+        let r = Request {
+            item: 0..text.len(),
+            direction,
+            script: *script,
+            language: None,
+            features: Vec::new(),
+            level: 1,
+            flags: ENGINE_FLAGS,
+            text,
+        };
+        let mut run = program::Run::default();
+        let plan = program_plan(&program, &r).unwrap();
+        program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+        let glyphs = program_shaped(&run).glyphs;
+        let space = |g: &&Glyph| r.text[g.cluster as usize] == 32;
+        assert!(glyphs.iter().any(|g| space(&g)));
+        assert!(glyphs.iter().filter(space).all(|g| g.flags & BEYOND == 0));
+    }
+}
+
+/// A table whose only feature, of a name, runs the first lookups there are, as many as wanted.
+fn with_lookups(feature: &[u8; 4], runs: u16, lookups: &[Vec<u16>]) -> Vec<u8> {
+    let mut words = HEAD[..15].to_vec();
+    words[4] += runs * 2 - 2;
+    let name = [0, 2].map(|at| u16::from_be_bytes([feature[at], feature[at + 1]]));
+    words.extend([1, name[0], name[1], 8, 0, runs]);
+    words.extend(0..runs);
+    words.push(lookups.len() as u16);
+    let mut place = 2 + 2 * lookups.len() as u16;
+    for lookup in lookups {
+        words.push(place);
+        place += 2 * lookup.len() as u16;
+    }
+    words.extend(lookups.concat());
+    big_endian(&words)
+}
+
+/// A lookup that runs another at a glyph between others.
+fn between(back: &[u16], glyph: u16, ahead: &[u16], runs: u16) -> Vec<u16> {
+    let glyphs = [back, &[glyph], ahead];
+    let mut words = vec![6, 0, 1, 8, 3];
+    let mut place = 16 + 2 * (back.len() + ahead.len()) as u16;
+    for part in glyphs {
+        words.push(part.len() as u16);
+        for _ in part {
+            words.push(place);
+            place += 6;
+        }
+    }
+    words.extend([1, 0, runs]);
+    words.extend(glyphs.concat().iter().flat_map(|glyph| [1, 1, *glyph]));
+    words
+}
+
+/// What `BEYOND` promises of two shapes needs it clear in the cluster after the two at the boundary
+/// as well: that alone says that nothing farther on had a say in the last of them, even where they
+/// are the same glyphs in both.
+#[test]
+fn shapes_are_exchanged_between_clusters_that_stand_alone() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let charmap = font.cmap().unwrap();
+    let [a, b, c, w, x, y] =
+        ['a', 'b', 'c', 'w', 'x', 'y'].map(|c| charmap.map_codepoint(c).unwrap().to_u32() as u16);
+    let single = |from: u16, to: u16| vec![1, 0, 1, 8, 1, 6, to.wrapping_sub(from), 1, 1, from];
+    // `a` before `b` is wider.
+    let pairs = vec![2, 0, 1, 8, 1, 12, 4, 0, 1, 18, 1, 1, a, 1, b, 500];
+    let kern = with_lookups(b"kern", 1, &[pairs]);
+    let none: &[u8] = &[];
+    // Rules, their positions, the two texts and the letter their boundary is before, and whether
+    // the glyphs beside it are the same in both.
+    let cases = [
+        // What follows has changed the second glyph.
+        (
+            with_lookups(b"calt", 1, &[between(&[], b, &[c], 1), single(b, y)]),
+            &kern[..],
+            ["abc", "abd"],
+            'b',
+            false,
+        ),
+        // The same, and what would change it otherwise is a rule that ends where a text starts.
+        (
+            with_lookups(
+                b"calt",
+                2,
+                &[
+                    between(&[], a, &[c], 2),
+                    between(&[x, w], a, &[], 3),
+                    single(a, b),
+                    single(a, y),
+                ],
+            ),
+            none,
+            ["wxac", "xad"],
+            'a',
+            false,
+        ),
+        // It is changed back, and has kept the first one from changing in between.
+        (
+            with_lookups(
+                b"calt",
+                3,
+                &[
+                    between(&[], b, &[c], 3),
+                    between(&[w], a, &[b], 4),
+                    single(y, b),
+                    single(b, y),
+                    single(a, x),
+                ],
+            ),
+            none,
+            ["wabc", "abd"],
+            'b',
+            true,
+        ),
+    ];
+    for (rules, positions, texts, at, are_same) in cases {
+        let changed = with_tables(
+            &font,
+            &[(*b"GSUB", &rules), (*b"GPOS", positions), (*b"kern", none)],
+        );
+        let program = load_program(&FontRef::new(&changed).unwrap()).unwrap();
+        let mut run = program::Run::default();
+        let mut shape = |text: &str| {
+            let mut r = Request::new(text, 0, b"Latn");
+            (r.level, r.flags) = (1, ENGINE_FLAGS);
+            let plan = program_plan(&program, &r).unwrap();
+            program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+            program_shaped(&run).glyphs
+        };
+        let places = texts.map(|text| text.find(at).unwrap());
+        let [one, other] = texts.map(|text| shape(text));
+        let drawn = |glyphs: &[Glyph]| -> Vec<_> {
+            glyphs.iter().map(|g| (g.id, g.advance, g.offset)).collect()
+        };
+        let joined = [&one[..places[0]], &other[places[1]..]].concat();
+        let whole = shape(&[&texts[0][..places[0]], &texts[1][places[1]..]].concat());
+        assert_ne!(drawn(&joined), drawn(&whole), "{texts:?}");
+        let ids = |glyphs: &[Glyph], at: usize| [glyphs[at - 1].id, glyphs[at].id];
+        assert_eq!(ids(&one, places[0]) == ids(&other, places[1]), are_same);
+        // Whether the flag is clear in so many clusters from the one before the boundary.
+        let clear = |count: usize| {
+            let from = |glyphs: &[Glyph], at: usize| {
+                let some = &glyphs[at - 1..at - 1 + count];
+                some.iter().all(|g| g.flags & BEYOND == 0)
+            };
+            from(&one, places[0]) && from(&other, places[1])
+        };
+        assert!(clear(2), "{texts:?}: {one:?} {other:?}");
+        assert!(!clear(3), "{texts:?}: {one:?} {other:?}");
+    }
+}
+
+/// The same for rules drawn at random, that change what others need, with a mark and joiners in
+/// between, in either direction.
+#[test]
+fn shapes_of_chained_rules_are_exchanged() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let charmap = font.cmap().unwrap();
+    let letters = ['a', 'b', 'c', '\u{301}', '\u{200D}', '\u{200C}'];
+    let ids = [0, 1, 2, 3].map(|at| charmap.map_codepoint(letters[at]).unwrap().to_u32() as u16);
+    let fonts = number("GLYPH_VM_CHAINS", 300);
+    // With all that is promised, and without one of it: the text, then a cluster of a shape.
+    let mut wrong = [0; 8];
+    let mut exchanged = 0;
+    for seed in 0..fonts {
+        let mut rng = Rng(seed * 2 + 1);
+        let runs = 2 + rng.below(4);
+        let singles = 3;
+        // Mostly letters, which rules turn into each other.
+        let mut lookups: Vec<Vec<u16>> = (0..runs)
+            .map(|_| {
+                let mut some = |most: usize| -> Vec<u16> {
+                    let count = rng.below(most + 1);
+                    (0..count).map(|_| ids[rng.below(4)]).collect()
+                };
+                let (back, ahead) = (some(2), some(2));
+                let glyph = ids[rng.below(3)];
+                let mut lookup = match rng.below(6) {
+                    0 => vec![
+                        1,
+                        0,
+                        1,
+                        8,
+                        1,
+                        6,
+                        ids[rng.below(3)].wrapping_sub(glyph),
+                        1,
+                        1,
+                        glyph,
+                    ],
+                    1 => {
+                        let [to, with] = [0; 2].map(|_| ids[rng.below(3)]);
+                        vec![4, 0, 1, 8, 1, 8, 1, 14, 1, 1, glyph, 1, 4, to, 2, with]
+                    }
+                    _ => between(&back, glyph, &ahead, (runs + rng.below(singles)) as u16),
+                };
+                // Marks count, or are passed over.
+                lookup[1] = 8 * rng.below(2) as u16;
+                lookup
+            })
+            .collect();
+        // Each makes one letter of all.
+        for to in &ids[..singles] {
+            let mut all = ids[..singles].to_vec();
+            all.sort();
+            let mut lookup = vec![1, 0, 1, 8, 2, 12, 3, *to, *to, *to, 1, 3];
+            lookup.extend(all);
+            lookups.push(lookup);
+        }
+        let rules = with_lookups(b"calt", runs as u16, &lookups);
+        let pair = [0; 2].map(|_| ids[rng.below(3)]);
+        let pairs = vec![
+            2, 0, 1, 8, 1, 12, 4, 0, 1, 18, 1, 1, pair[0], 1, pair[1], 500,
+        ];
+        let positions = with_lookups(b"kern", 1, &[pairs]);
+        let none: &[u8] = &[];
+        let changed = with_tables(
+            &font,
+            &[(*b"GSUB", &rules), (*b"GPOS", &positions), (*b"kern", none)],
+        );
+        let program = load_program(&FontRef::new(&changed).unwrap()).unwrap();
+        let mut run = program::Run::default();
+        for _ in 0..number("GLYPH_VM_CHAIN_TEXTS", 400) {
+            let direction = rng.below(2) as u8;
+            let is_same = rng.chance(75);
+            let mut text = |least: usize, most: usize| -> Vec<u16> {
+                let count = least + rng.below(most - least + 1);
+                let one = |_| {
+                    let most = if rng.chance(75) { 3 } else { 6 };
+                    letters[rng.below(most)] as u16
+                };
+                (0..count).map(one).collect()
+            };
+            let middle = text(2, 2);
+            let other = if is_same { middle.clone() } else { text(2, 2) };
+            let middles = [middle, other];
+            let sides = [0; 2].map(|_| [text(0, 3), text(0, 3)]);
+            let mut shape = |text: Vec<u16>| {
+                let mut r = Request::new("", direction, b"Latn");
+                (r.level, r.flags) = (1, ENGINE_FLAGS);
+                (r.item, r.text) = (0..text.len(), text);
+                let plan = program_plan(&program, &r).unwrap();
+                program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+                let mut glyphs = program_shaped(&run).glyphs;
+                if direction == 1 {
+                    glyphs.reverse();
+                }
+                glyphs
+            };
+            let whole = |n: usize, m: usize| {
+                let [before, after] = [&middles[n][..1], &middles[m][1..]];
+                [&sides[n][0][..], before, after, &sides[m][1]].concat()
+            };
+            let [one, other] = [0, 1].map(|n| shape(whole(n, n)));
+            // The two clusters and the one after them, or the end.
+            let places = |glyphs: &[Glyph], n: usize| {
+                let first = sides[n][0].len();
+                let end = first + 2 + sides[n][1].len();
+                let at = |cluster: usize| match cluster == end {
+                    true => Some(glyphs.len()),
+                    false => glyphs.iter().position(|g| g.cluster as usize == cluster),
+                };
+                Some([at(first)?, at(first + 1)?, at(first + 2)?])
+            };
+            let (Some(from), Some(to)) = (places(&one, 0), places(&other, 1)) else {
+                continue;
+            };
+            let clear = |(glyphs, at): (&[Glyph], usize)| {
+                let cluster = glyphs.get(at).map(|g| g.cluster);
+                let mut own = glyphs.iter().filter(|g| Some(g.cluster) == cluster);
+                own.all(|g| g.flags & BEYOND == 0)
+            };
+            let clusters = from.map(|at| (&one[..], at)).into_iter();
+            let clusters = clusters.chain(to.map(|at| (&other[..], at))).map(clear);
+            let promised = std::iter::once(middles[0] == middles[1]).chain(clusters);
+            let missing: Vec<usize> = (1..).zip(promised).filter(|p| !p.1).map(|p| p.0).collect();
+            let missing = match missing[..] {
+                [] => 0,
+                [one] => one,
+                _ => continue,
+            };
+            let drawn = |glyphs: &[Glyph]| -> Vec<_> {
+                glyphs.iter().map(|g| (g.id, g.advance, g.offset)).collect()
+            };
+            let joined = [&one[..from[1]], &other[to[1]..]].concat();
+            let is_wrong = drawn(&joined) != drawn(&shape(whole(0, 1)));
+            exchanged += (missing == 0) as usize;
+            wrong[missing] += is_wrong as usize;
+            assert!(
+                missing != 0 || !is_wrong || fonts > 1000,
+                "font {seed}, {direction}: {:?} and {:?}",
+                String::from_utf16_lossy(&whole(0, 0)),
+                String::from_utf16_lossy(&whole(1, 1)),
+            );
+        }
+    }
+    println!("{exchanged} exchanged; wrong {wrong:?}");
+    assert!(exchanged > 0 && wrong[0] == 0);
+    // The text, the cluster before the boundary and the ones after the two all count alone. An attempt
+    // that marks another one of them marks its neighbor too.
+    assert!([1, 2, 4, 7].iter().all(|at| wrong[*at] > 0), "{wrong:?}");
 }

@@ -41,6 +41,11 @@ pub(crate) const LIGATURE_SHIFT: u32 = 24;
 // Flags of a record's mask; the other bits select features.
 pub(crate) const BREAK: u32 = 1;
 pub(crate) const CONCAT: u32 = 2;
+/// The part of one shape before a boundary and the part of another after it are the shape of their
+/// text, if both have the same settings and surroundings, the two clusters that meet there have the
+/// same text in both, and this is clear in those two and in the cluster after them, in both. Those
+/// three are enough because an attempt marks all it read but the first: what tells the shapes apart
+/// beyond the pair has marked one.
 pub(crate) const BEYOND: u32 = 4;
 pub(crate) const FLAGS: u32 = 7;
 
@@ -67,7 +72,7 @@ impl Glyph {
     pub fn glyph(&self) -> u16 {
         self.id as u16
     }
-    /// Unsafe to break 1, unsafe to concatenate 2, unsafe beyond pairs 4.
+    /// Unsafe to break 1, unsafe to concatenate 2, and 4 for what `BEYOND` says.
     pub fn flags(&self) -> u8 {
         (self.mask & FLAGS) as u8
     }
@@ -532,7 +537,7 @@ impl Run {
         self.mark_inside(start, end, BREAK | CONCAT | self.beyond());
     }
 
-    /// Marks a range some rule beyond pairs of neighbours looked at.
+    /// Marks a range that more than a pair of neighbours had a say in: see `BEYOND`.
     pub(super) fn beyond_pairs(&mut self, start: usize, end: usize) {
         let bits = self.beyond();
         if bits != 0 {
@@ -540,17 +545,18 @@ impl Run {
         }
     }
 
-    /// Marks every record of `start..end` unsafe to concatenate, when that is asked for.
+    /// Marks every record of `start..end` unsafe to concatenate, when that is asked for: some
+    /// attempt looked at them and changed nothing. Two are no more than `BEYOND` lets meet.
     pub(super) fn unsafe_to_concat(&mut self, start: usize, end: usize) {
         if self.flags & WANT_CONCAT == 0 {
             return;
         }
-        for half in self.halves(start, end) {
-            self.glyphs[half].iter_mut().for_each(|g| g.mask |= CONCAT);
+        let halves = self.halves(start, end);
+        if halves.iter().map(|half| half.len()).sum::<usize>() > 2 {
+            self.beyond_pairs(start, end);
         }
-        let beyond = self.beyond();
-        if beyond != 0 {
-            self.mark_inside(start, end, beyond);
+        for half in halves {
+            self.glyphs[half].iter_mut().for_each(|g| g.mask |= CONCAT);
         }
     }
 
@@ -560,8 +566,11 @@ impl Run {
         if self.flags & WANT_CONCAT == 0 {
             return;
         }
-        let inside = CONCAT | self.beyond();
         let halves = self.halves(start, end);
+        let inside = match halves.iter().map(|half| half.len()).sum::<usize>() {
+            ..=2 => CONCAT,
+            _ => CONCAT | self.beyond(),
+        };
         let first = halves
             .iter()
             .find(|half| !half.is_empty())
