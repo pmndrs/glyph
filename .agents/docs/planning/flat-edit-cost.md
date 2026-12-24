@@ -2,7 +2,7 @@
 type: Plan
 title: What an edit in justified columns has to cost
 description: The cost of each stage of an edit, what 0.2.0 and flat do today, the least work the result allows, and the structure and order of building that follow from it.
-status: approved
+status: draft
 sources:
   - id: convergence
     resource: ../../../packages/glyph/rust/shaper/src/engine/flow_composition/convergence.rs
@@ -16,6 +16,9 @@ sources:
   - id: lines
     resource: flat-line-plan.md
     title: Slots, lines, placement and cuts
+generated:
+  by: process:flat-engine-lane
+  at: '2026-12-23T00:00:00Z'
 ---
 
 # What an edit in justified columns has to cost

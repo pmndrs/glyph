@@ -4,6 +4,7 @@
 
 - [Flat record contract for renderers](flat-record-contract.md) — what the flat paragraph engine publishes for 0.3.0, how each renderer treats empty rows, and partial lane uploads on WebGL2.
 - [Flat engine lines, slots and cuts](flat-line-plan.md) — the four general parts that carry widths, measurement, alignment, cuts, columns, drop caps and exclusions in the flat engine, and their order.
+- [What an edit in justified columns has to cost](flat-edit-cost.md) — the cost of each stage of an edit, the least work the result allows, and the order of building.
 - [Publication frontier checklist](publication-frontier.md) — history of the held rope publication wave, merged with the [dense-stage layout refactor](segment-indexed-layout.md) in #325.
 - [Release 0.2.0 runbook](release-0.2.0-runbook.md) — the remaining steps to tag and publish 0.2.0.
 - [Project brief](project-brief.md) — product intent, merged v0, target v1, and later horizon.
