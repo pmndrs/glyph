@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import { compileCodec, id } from '../../dist/config/codec.js';
@@ -336,7 +337,7 @@ test('preflight follows first-match decoration selection order', () => {
   assert.doesNotThrow(() => compileCodec({ capabilitySets: [narrow, wide], programs: [narrowProgram, wildcard] }));
 });
 
-/** Each case mirrors one CodecError from the shaper's Rust validators. */
+/** The engine checks none of this again: a case missing here is a codec that traps in the engine. */
 const semanticRejections = [
   ['empty capability sets', (d) => (d.capabilitySets = []), /declares no capability sets/],
   [
@@ -513,6 +514,11 @@ const semanticRejections = [
     (d) => (d.programs[1].operations[0].operand0 = 1),
     /loads a u32 input beyond the declared count/,
   ],
+  [
+    'an operand that its opcode does not use',
+    (d) => (d.programs[0].operations[0].operand1 = 1),
+    /sets operand1, which its opcode does not use/,
+  ],
   ['a NaN f32 constant', (d) => (d.programs[0].operations[2].immediate0 = 0x7fc0_0000), /not a finite f32/],
   ['an infinite f32 constant', (d) => (d.programs[0].operations[2].immediate0 = 0x7f80_0000), /not a finite f32/],
   [
@@ -549,3 +555,61 @@ for (const [name, mutate, pattern] of semanticRejections) {
     assert.throws(() => compileCodec(descriptor), pattern);
   });
 }
+
+/** Every place in a descriptor, as [holder, key]. */
+function places(value, found = []) {
+  if (value === null || typeof value !== 'object') return found;
+  for (const key of Object.keys(value)) {
+    found.push([value, key]);
+    places(value[key], found);
+  }
+  return found;
+}
+
+test('the engine takes every damaged descriptor that the compiler lets through', async () => {
+  const wasm = await readFile(new URL('../../dist/text-shaper.wasm', import.meta.url));
+  const { exports } = (await WebAssembly.instantiate(wasm, {})).instance;
+  const call = (name, ...values) => exports[textShaperAbi.functions[name]](...values);
+  assert.equal(call('initialize'), textShaperAbi.status.ok);
+  let state = 0x504f_4c59;
+  const random = (limit) => {
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+    return Math.floor((state / 2 ** 32) * limit);
+  };
+  const numbers = [0, 1, 2, 3, 4, 15, 16, 17, 31, 32, 33, 128, 255, 256, 65535, 0x7fc0_0000, 0xffff_ffff];
+  let taken = 0;
+  for (let run = 0; run < 20_000; run += 1) {
+    const descriptor = fullDescriptor();
+    for (let left = 1 + random(3); left > 0; left -= 1) {
+      const all = places(descriptor);
+      const [holder, key] = all[random(all.length)];
+      if (Array.isArray(holder) && random(3) === 0) {
+        if (random(2) === 0) holder.splice(key, 1);
+        else holder.splice(key, 0, structuredClone(holder[random(holder.length)]));
+      } else if (typeof holder[key] === 'number') {
+        holder[key] = random(2) === 0 ? numbers[random(numbers.length)] : Math.max(0, holder[key] + random(3) - 1);
+      } else if (typeof holder[key] === 'string') {
+        holder[key] = ['f32', 'u32', 'u16', 'glyph', 'decoration', 'semantic', 'strike', 'resource'][random(8)];
+      } else if (random(2) === 0) {
+        delete holder[key];
+      }
+    }
+    let bytes;
+    try {
+      bytes = compileCodec(descriptor);
+    } catch {
+      continue;
+    }
+    taken += 1;
+    const pointer = call('allocate', bytes.byteLength);
+    new Uint8Array(exports[textShaperAbi.memory].buffer, pointer, bytes.byteLength).set(bytes);
+    assert.equal(
+      call('registerCodec', 1, pointer, bytes.byteLength),
+      textShaperAbi.status.ok,
+      JSON.stringify(descriptor),
+    );
+    call('deallocate', pointer, bytes.byteLength);
+    assert.equal(call('disposeCodec', 1), textShaperAbi.status.ok);
+  }
+  assert.ok(taken > 1000, `only ${taken} descriptors passed the compiler`);
+});
