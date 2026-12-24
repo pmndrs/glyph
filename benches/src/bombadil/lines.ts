@@ -482,7 +482,8 @@ function tornWords(all: Lines, avoids: Avoids): string | null {
     const sooner = used > width + ROUNDING && taken.length > 1 && taken[0]! + kerned <= width;
     if ((letter || sooner) && !avoids('kerned-word-never-breaks'))
       return `${what} is ${used.toFixed(2)} px wide in a column of ${width.toFixed(2)} px, and ${following[0]!.toFixed(2)} px come next`;
-    if (model.layout.wrap === 'character') continue;
+    // Where spacing makes an advance negative, the line gets shorter with more letters, and no answer is the right one.
+    if (model.layout.wrap === 'character' || !forward) continue;
     const start = next.start - /[A-Za-z]*$/u.exec(text.slice(0, next.start))![0].length;
     const end = next.start + /^[A-Za-z]*/u.exec(text.slice(next.start))![0].length;
     // Only between spaces is it sure that nothing else belongs to the word.

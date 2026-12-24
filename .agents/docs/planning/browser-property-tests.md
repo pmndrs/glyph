@@ -114,6 +114,9 @@ letter in a wrong place is found by the HarfBuzz check (`--plant=letter`). A no-
 
 Texts whose letters are set closer than a letter is wide have no left edge, width or order of letters. The questions about
 those leave them out; `tornWordsFillLines` and the comparison with a fresh text do not.
+`tornWordsFillLines` does not ask whether a word would fit where spacing makes an advance negative: such a line gets shorter
+as letters are added. Example: "wow egq", 24 px wide, with -20 px behind the space and the "e". Chromium 149 with
+`overflow-wrap: break-word` tears "egq" before the "g", as this engine does.
 
 Polygons and drop caps are left out everywhere, and a line may end below its column. `sizesAreTrue` compares numbers; it does
 not look at the picture.
