@@ -217,12 +217,18 @@ impl Styles {
         self.note();
     }
 
-    /// Takes the styles of the same text over. Returns what differs.
-    pub fn adopt(&mut self, next: FlatStyles) -> Flat<Restyle> {
+    /// Takes the styles of the same text over, their ends at graphemes. Returns what differs.
+    pub fn adopt(&mut self, next: FlatStyles, bounds: &[u32]) -> Flat<Restyle> {
         let end = |segments: &[StyleSegment]| segments.last().map(|segment| segment.text_end);
         if end(&self.segments) != end(&next.segments) {
             return Err(EngineError::InvalidRequest.into());
         }
+        let mut next = Self {
+            arena: next.arena,
+            segments: next.segments,
+            ..Self::default()
+        };
+        next.align(bounds);
         let mut restyle = Restyle::default();
         let (mut old, mut new, mut cursor) = (0, 0, 0);
         while let (Some(before), Some(after)) = (self.segments.get(old), next.segments.get(new)) {

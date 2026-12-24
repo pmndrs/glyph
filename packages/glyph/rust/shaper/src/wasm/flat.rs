@@ -7,8 +7,6 @@ use crate::engine::{
     render_plan_wire::publication_layout,
 };
 
-const UNSUPPORTED: u32 = 0xffff;
-
 /// One paragraph and the words `flat_report` returns.
 #[derive(Default)]
 pub(super) struct FlatHost {
@@ -27,7 +25,7 @@ pub(super) struct FlatHost {
 pub(super) fn status(result: Result<(), FlatError>) -> u32 {
     match result {
         Ok(()) => STATUS_OK,
-        Err(FlatError::Unsupported(_)) => UNSUPPORTED,
+        Err(FlatError::Unsupported(_)) => engine_status(EngineError::Unsupported("cluster order")),
         Err(FlatError::Engine(error)) => engine_status(error),
     }
 }
@@ -163,10 +161,16 @@ pub extern "C" fn pmndrs_glyph_flat_publish_status() -> u32 {
     with_state(|state| state.flat.status)
 }
 
-/// Turns on or off that the flat engine alone answers updates, for engines without a root.
+/// Turns on or off that the flat engine alone answers updates. Refused while there is a root.
 #[unsafe(no_mangle)]
-pub extern "C" fn pmndrs_glyph_flat_stand_in(on: u32) {
-    with_state(|state| state.engine.inputs_only = on != 0);
+pub extern "C" fn pmndrs_glyph_flat_stand_in(on: u32) -> u32 {
+    with_state(|state| {
+        if state.engine.root_count() != 0 {
+            return STATUS_ROOT_CONFLICT;
+        }
+        state.engine.inputs_only = on != 0;
+        STATUS_OK
+    })
 }
 
 /// How many publications the flat engine made for updates.

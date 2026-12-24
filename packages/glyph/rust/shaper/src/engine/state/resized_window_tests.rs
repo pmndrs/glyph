@@ -611,7 +611,7 @@ fn assert_default_latn_lookup_map(sfnt: &[u8]) {
 #[test]
 fn an_update_for_the_flat_engine_only_takes_its_inputs() {
     let (mut engine, mut shaper) = single_font_engine(KERNED_SFNT, &"before".encode_utf16().collect::<Vec<_>>(), false);
-    engine.inputs_only = true;
+    engine.planners.get_mut(&4).unwrap().inputs_only = true;
     let text: Vec<u16> = "after it".encode_utf16().collect();
     let bytes = text_mutation_bytes(&[(0, 6, &text)]);
     let style = window_style(text.len());

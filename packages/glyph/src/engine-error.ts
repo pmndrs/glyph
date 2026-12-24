@@ -32,6 +32,7 @@ export type GlyphEngineStatusCode =
   | 'style-root-invalid'
   | 'font-metrics-missing'
   | 'registration-in-use'
+  | 'unsupported'
   | 'unknown';
 
 const GLYPH_ENGINE_STATUS_CODES: ReadonlyMap<number, GlyphEngineStatusCode> = new Map([
@@ -63,9 +64,12 @@ export class GlyphEngineStatusError extends GlyphError<'engine-failed'> {
   readonly status: number;
 
   constructor(operation: string, status: number) {
-    super('engine-failed', `${operation} failed with glyph-engine status ${status}`);
+    const unsupported = textShaperAbi.unsupported[status - textShaperAbi.status.unsupported];
+    const reason = unsupported === undefined ? `glyph-engine status ${status}` : `${unsupported}: not supported yet`;
+    super('engine-failed', `${operation} failed with ${reason}`);
     this.name = 'GlyphEngineStatusError';
-    this.statusCode = GLYPH_ENGINE_STATUS_CODES.get(status) ?? 'unknown';
+    this.statusCode =
+      unsupported === undefined ? (GLYPH_ENGINE_STATUS_CODES.get(status) ?? 'unknown') : 'unsupported';
     this.status = status;
   }
 }

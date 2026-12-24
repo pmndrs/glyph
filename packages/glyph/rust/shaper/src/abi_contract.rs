@@ -3038,8 +3038,10 @@ pub fn json() -> String {
             "fontMetricsMissing": 19,
             "registrationInUse": 20,
             "textOffsetInvalid": 21,
-            "textQueryInvalid": 22
-        }
+            "textQueryInvalid": 22,
+            "unsupported": crate::STATUS_UNSUPPORTED
+        },
+        "unsupported": crate::UNSUPPORTED
     })
     .to_string()
 }

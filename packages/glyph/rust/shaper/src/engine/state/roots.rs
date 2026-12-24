@@ -32,13 +32,17 @@ impl TextEngine {
         if self.planners.contains_key(&handle) {
             return Err(EngineError::RootConflict);
         }
-        let planner = Self::new_planner(high_water)?;
+        let planner = self.new_planner(high_water)?;
         self.planners.insert(handle, planner);
         Ok(())
     }
 
-    pub(super) fn new_planner(high_water: RootHighWater) -> Result<PlannerState, EngineError> {
+    pub(super) fn new_planner(
+        &self,
+        high_water: RootHighWater,
+    ) -> Result<PlannerState, EngineError> {
         let mut planner = PlannerState {
+            inputs_only: self.inputs_only,
             next_glyph_id: high_water.next_glyph_id,
             next_content_revision: high_water.next_content_revision,
             acknowledged_publication_generation: high_water.acknowledged_publication_generation,
@@ -72,7 +76,7 @@ impl TextEngine {
                 })
             })
             .ok_or(EngineError::RootMissing)?;
-        let mut replacement = Self::new_planner(high_water)?;
+        let mut replacement = self.new_planner(high_water)?;
         // The renderer may have accepted a generation that the invalidated planner never
         // observed. Its replacement placement arena starts empty, so the next renderer
         // acknowledgement must be treated as a fence from the previous arena.

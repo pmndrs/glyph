@@ -110,7 +110,6 @@ impl TextEngine {
             preparation_changed,
             gather_current: cached_gather == Some(current_gather_key),
             next_content_revision,
-            inputs_only: self.inputs_only,
         };
         planner.semantic_records.clear();
         let preparation = planner
@@ -188,8 +187,6 @@ struct UpdatePass<'u> {
     /// The gather workspace holds this root's last publication under this codec.
     gather_current: bool,
     next_content_revision: u32,
-    /// The flat engine lays out and publishes what this update holds.
-    inputs_only: bool,
 }
 
 /// The engine's one gather workspace and the caches that say whose output it holds.
@@ -261,8 +258,7 @@ fn prepare_root_update(
     if let Some(shaper) = shaper.as_deref() {
         planner.settle_owed_positioning(shaper)?;
     }
-    if !pass.inputs_only
-        && reorder_only(planner, pass)
+    if reorder_only(planner, pass)
         && try_prepare_reorder_only(planner, target, pass, *next_glyph_id)?
     {
         return Ok(false);
@@ -280,12 +276,17 @@ fn prepare_root_update(
             preflight_edit_scratch,
         )?;
     }
-    let positioned_changed = !pass.inputs_only && prepare_update_placement(planner, pass)?;
-    let gather_output_matches_next = if pass.inputs_only {
+    planner.pending_next_glyph_id = *next_glyph_id;
+    planner.pending_next_content_revision = pass.next_content_revision;
+    planner.pending_compositing_independent = request.compositing_independent;
+    if planner.inputs_only {
+        planner.semantic_input_spans.clear();
         reuse_placement(planner, pass)?;
         planner.plan.prepare_reuse().map_err(plan_error)?;
-        false
-    } else if !pass.checkpoint
+        return Ok(false);
+    }
+    let positioned_changed = prepare_update_placement(planner, pass)?;
+    let gather_output_matches_next = if !pass.checkpoint
         && !positioned_changed
         && !request.publish_bindings
         && request.compositing_independent == planner.compositing_independent
@@ -298,20 +299,16 @@ fn prepare_root_update(
         prepare_gathered_plan(planner, target, pass)?;
         true
     };
-    if !pass.inputs_only {
-        append_update_measurements(planner, shaper, pass)?;
-    }
+    append_update_measurements(planner, shaper, pass)?;
     planner.semantic_input_spans.clear();
-    planner.pending_next_glyph_id = *next_glyph_id;
-    planner.pending_next_content_revision = pass.next_content_revision;
-    planner.pending_compositing_independent = request.compositing_independent;
     Ok(gather_output_matches_next)
 }
 
 /// Whether the update only reorders unchanged paragraphs of a published root.
 #[inline(always)]
 fn reorder_only(planner: &PlannerState, pass: UpdatePass<'_>) -> bool {
-    !pass.checkpoint
+    !planner.inputs_only
+        && !pass.checkpoint
         && !pass.preparation_changed
         && planner.lifecycle_changed
         && !pass.request.publish_bindings
@@ -475,6 +472,7 @@ fn prepare_dirty_paragraph(
     preflight_edit_scratch: &[TextEdit],
 ) -> Result<(), EngineError> {
     let request = pass.request;
+    let inputs_only = planner.inputs_only;
     let spans = planner.semantic_input_spans(paragraph_id);
     let text = request
         .text_mutations
@@ -517,7 +515,7 @@ fn prepare_dirty_paragraph(
             next_glyph_id,
             preflight_candidate,
             preflight_edit_scratch,
-            match pass.inputs_only {
+            match inputs_only {
                 true => deferred_positioning::PositioningDemand::Inputs,
                 false => deferred_positioning::PositioningDemand::Now,
             },

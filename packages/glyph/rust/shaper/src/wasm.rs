@@ -1105,6 +1105,9 @@ fn text_query(
 ) -> u32 {
     with_state(|state| {
         state.text_query = TextQueryResult::default();
+        if state.engine.inputs_only {
+            return engine_status(EngineError::Unsupported("glyph and caret queries"));
+        }
         if state
             .engine
             .settle_paragraph_positioning(&state.registry, root_id, paragraph_id)
@@ -1307,6 +1310,10 @@ fn engine_status(error: EngineError) -> u32 {
         EngineError::StyleNestingInvalid(_) => crate::STATUS_STYLE_NESTING_INVALID,
         EngineError::StyleRootInvalid(_) => crate::STATUS_STYLE_ROOT_INVALID,
         EngineError::FontMetricsMissing(_) => crate::STATUS_FONT_METRICS_MISSING,
+        EngineError::Unsupported(name) => {
+            let at = crate::UNSUPPORTED.iter().position(|own| *own == name);
+            crate::STATUS_UNSUPPORTED + at.unwrap_or(crate::UNSUPPORTED.len()) as u32
+        }
     }
 }
 

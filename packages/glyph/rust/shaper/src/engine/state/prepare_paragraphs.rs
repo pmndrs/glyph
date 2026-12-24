@@ -183,10 +183,7 @@ impl TextEngine {
             != 0;
         // A read that asks for no glyph, ink or inspection answers from flow layout; positioning
         // is owed until something reads positions (`deferred_positioning`).
-        let positioning = if self.inputs_only {
-            if measured {
-                return Err(EngineError::InvalidRequest);
-            }
+        let positioning = if planner.inputs_only {
             PositioningDemand::Inputs
         } else if request.semantic_view_mask
             & (super::super::frame::SEMANTIC_VIEW_LAYOUT_INSPECTION

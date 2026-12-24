@@ -92,8 +92,6 @@ const RECORD_BATCH: usize = 256;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unsupported {
     ClusterOrder,
-    /// A layout setting this engine does not have yet, by its public name.
-    Setting(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -918,7 +916,7 @@ impl FlatParagraph {
         for stack in next.font_stacks() {
             self.fonts.learn(context, stack)?;
         }
-        let restyle = self.styles.adopt(next)?;
+        let restyle = self.styles.adopt(next, &self.bounds)?;
         // The runs hold their styles. One whose layout changed is no longer like any new run.
         let (start, end) = (start as u32, (start + removed) as u32);
         let by = (inserted as u32).wrapping_sub(removed as u32);

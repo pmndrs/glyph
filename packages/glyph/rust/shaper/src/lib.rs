@@ -63,6 +63,27 @@ pub const STATUS_REGISTRATION_IN_USE: u32 = 20;
 pub const STATUS_TEXT_OFFSET_INVALID: u32 = 21;
 /// An editing query was given a point, goal, unit, direction or affinity it cannot use.
 pub const STATUS_TEXT_QUERY_INVALID: u32 = 22;
+/// The status of the first of `UNSUPPORTED`; the others follow it.
+pub const STATUS_UNSUPPORTED: u32 = 256;
+/// What the flat engine does not have yet, by its public name. Goes when the list is empty.
+pub const UNSUPPORTED: [&str; 16] = [
+    "several texts in a root",
+    "width",
+    "height",
+    "maxLines",
+    "overflow",
+    "align",
+    "firstLineIndent",
+    "spaceBefore",
+    "spaceAfter",
+    "dropCap",
+    "exclusions",
+    "columns",
+    "flow",
+    "measure()",
+    "glyph and caret queries",
+    "cluster order",
+];
 
 pub struct ShaperRegistry {
     /// Registered fonts in ascending handle order as dense parallel arrays. The

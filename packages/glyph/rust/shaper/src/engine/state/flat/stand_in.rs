@@ -7,10 +7,10 @@ use super::*;
 use crate::engine::{
     flow_geometry::FlowGeometryArena,
     frame::{
-        ALIGN_START, AXIS_EXACT, AXIS_UNCONSTRAINED, OVERFLOW_VISIBLE, PreparedUpdate,
-        SHAPE_RECTANGLE, WRITING_HORIZONTAL_TB,
+        ALIGN_START, AXIS_EXACT, AXIS_UNCONSTRAINED, BLOCK_ALIGN_START, ORIENTATION_MIXED,
+        OVERFLOW_VISIBLE, PreparedUpdate, SHAPE_RECTANGLE, WRITING_HORIZONTAL_TB,
     },
-    semantic_wire::FlowConstraint,
+    semantic_wire::{FlowConstraint, FlowRegion},
 };
 
 struct Root {
@@ -35,7 +35,11 @@ struct Source<'a> {
     owner: FlatOwner,
 }
 
-/// A setting of the paragraph that the flat engine would lay out as if it were not there.
+/// The block end of a region without one, as `engine-encoding.ts` writes it.
+const UNBOUNDED: f32 = 16_777_216.0;
+
+/// A setting of the paragraph that the flat engine would lay out as if it were not there. Both
+/// records are taken apart whole, so that a new field has to be answered for here.
 fn missing_setting(geometry: &FlowGeometryArena) -> Option<&'static str> {
     let [constraint] = &geometry.constraints[..] else {
         return Some("flow");
@@ -43,24 +47,93 @@ fn missing_setting(geometry: &FlowGeometryArena) -> Option<&'static str> {
     let [region] = &geometry.regions[..] else {
         return Some("columns");
     };
-    let region = &region.record;
+    let FlowConstraint {
+        paragraph_id: _,
+        flow_thread_id: _,
+        width,
+        // Only of a height mode that is refused.
+        height: _,
+        viewport_block_start,
+        viewport_block_end,
+        resume_block_offset,
+        max_lines,
+        region_start: _,
+        resume_cluster,
+        region_count: _,
+        resume_region,
+        width_mode,
+        height_mode,
+        wrap: _,
+        align,
+        overflow,
+        block_align,
+        first_line_indent,
+        space_before,
+        space_after,
+        // Only of justified text, which is refused.
+        justify_min_word_space_ratio: _,
+        justify_max_word_space_ratio: _,
+        justify_letter_space_expansion: _,
+        last_line: _,
+        drop_cap_lines,
+        // Only of a drop cap, which is refused.
+        drop_cap_alignment: _,
+        drop_cap_side: _,
+        drop_cap_margin_inline: _,
+        drop_cap_margin_block: _,
+        drop_cap_vertices_offset: _,
+        drop_cap_vertex_count: _,
+    } = *constraint;
+    let FlowRegion {
+        id: _,
+        geometry_revision: _,
+        transform_index: _,
+        // Only of a polygon, which is refused.
+        vertices_offset: _,
+        vertex_count: _,
+        exclusion_start: _,
+        exclusion_count,
+        shape,
+        writing_mode,
+        text_orientation,
+        inline_start,
+        block_start,
+        inline_end,
+        block_end,
+        clip_inline_start,
+        clip_block_start,
+        clip_inline_end,
+        clip_block_end,
+    } = region.record;
+    let whole = [0.0, 0.0, width, UNBOUNDED];
     let settings = [
-        ("width", constraint.width_mode != AXIS_EXACT),
-        ("height", constraint.height_mode != AXIS_UNCONSTRAINED),
-        ("maxLines", constraint.max_lines != 0),
-        ("overflow", constraint.overflow != OVERFLOW_VISIBLE),
-        ("align", constraint.align != ALIGN_START),
-        ("firstLineIndent", constraint.first_line_indent != 0.0),
-        ("spaceBefore", constraint.space_before != 0.0),
-        ("spaceAfter", constraint.space_after != 0.0),
-        ("dropCap", constraint.drop_cap_lines != 0),
-        ("exclusions", !geometry.exclusions.is_empty()),
+        ("width", width_mode != AXIS_EXACT),
+        ("height", height_mode != AXIS_UNCONSTRAINED),
+        ("maxLines", max_lines != 0),
+        ("overflow", overflow != OVERFLOW_VISIBLE),
+        (
+            "align",
+            [align, block_align] != [ALIGN_START, BLOCK_ALIGN_START],
+        ),
+        ("firstLineIndent", first_line_indent != 0.0),
+        ("spaceBefore", space_before != 0.0),
+        ("spaceAfter", space_after != 0.0),
+        ("dropCap", drop_cap_lines != 0),
+        ("exclusions", exclusion_count != 0),
         (
             "flow",
-            region.shape != SHAPE_RECTANGLE
-                || region.writing_mode != WRITING_HORIZONTAL_TB
-                || [region.inline_start, region.block_start] != [0.0; 2]
-                || constraint.resume_cluster != 0,
+            [shape, writing_mode, text_orientation]
+                != [SHAPE_RECTANGLE, WRITING_HORIZONTAL_TB, ORIENTATION_MIXED]
+                || [inline_start, block_start, inline_end, block_end] != whole
+                || [
+                    clip_inline_start,
+                    clip_block_start,
+                    clip_inline_end,
+                    clip_block_end,
+                ] != whole
+                || [viewport_block_start, viewport_block_end] != [0.0, UNBOUNDED]
+                || resume_block_offset != 0.0
+                || (resume_cluster, resume_region) != (0, 0),
         ),
     ];
     settings
@@ -74,12 +147,12 @@ impl TextEngine {
         let missing = FlatError::Engine(EngineError::InvalidRequest);
         let planner = self.planners.get(&root).ok_or(missing)?;
         let [ordered] = planner.active_order()[..] else {
-            return Err(missing);
+            return Err(EngineError::Unsupported("several texts in a root").into());
         };
         let state = &planner.paragraph(ordered.id).ok_or(missing)?.state;
         let geometry = state.geometry.active();
         if let Some(name) = missing_setting(geometry) {
-            return Err(FlatError::Unsupported(Unsupported::Setting(name)));
+            return Err(EngineError::Unsupported(name).into());
         }
         let ([constraint], [region]) = (&geometry.constraints[..], &geometry.regions[..]) else {
             return Err(missing);
@@ -188,10 +261,9 @@ mod tests {
     use crate::engine::{
         flow_geometry::RetainedRegion,
         frame::{
-            ALIGN_JUSTIFY, AXIS_AT_MOST, BLOCK_ALIGN_START, LAST_LINE_AUTO, OVERFLOW_CLIP,
-            OVERFLOW_ELLIPSIS, WRAP_WORD,
+            ALIGN_JUSTIFY, AXIS_AT_MOST, LAST_LINE_AUTO, OVERFLOW_CLIP, OVERFLOW_ELLIPSIS,
+            WRAP_WORD,
         },
-        semantic_wire::FlowRegion,
     };
 
     fn plain() -> FlowGeometryArena {
@@ -202,7 +274,7 @@ mod tests {
                 width: 100.0,
                 height: 0.0,
                 viewport_block_start: 0.0,
-                viewport_block_end: 1000.0,
+                viewport_block_end: UNBOUNDED,
                 resume_block_offset: 0.0,
                 max_lines: 0,
                 region_start: 0,
@@ -241,15 +313,15 @@ mod tests {
                     exclusion_count: 0,
                     shape: SHAPE_RECTANGLE,
                     writing_mode: WRITING_HORIZONTAL_TB,
-                    text_orientation: 1,
+                    text_orientation: ORIENTATION_MIXED,
                     inline_start: 0.0,
                     block_start: 0.0,
                     inline_end: 100.0,
-                    block_end: 1000.0,
+                    block_end: UNBOUNDED,
                     clip_inline_start: 0.0,
                     clip_block_start: 0.0,
                     clip_inline_end: 100.0,
-                    clip_block_end: 1000.0,
+                    clip_block_end: UNBOUNDED,
                 },
                 vertex_start: 0,
             }],
@@ -261,7 +333,7 @@ mod tests {
     fn a_setting_the_flat_engine_lacks_is_refused_by_name() {
         assert_eq!(missing_setting(&plain()), None);
         type Set = fn(&mut FlowConstraint);
-        let cases: [(&str, Set); 11] = [
+        let cases: [(&str, Set); 12] = [
             ("width", |own| own.width_mode = AXIS_AT_MOST),
             ("width", |own| own.width_mode = AXIS_UNCONSTRAINED),
             ("height", |own| own.height_mode = AXIS_EXACT),
@@ -273,17 +345,28 @@ mod tests {
             ("spaceBefore", |own| own.space_before = 1.0),
             ("spaceAfter", |own| own.space_after = 1.0),
             ("dropCap", |own| own.drop_cap_lines = 2),
+            ("flow", |own| own.resume_block_offset = 1.0),
         ];
         for (name, set) in cases {
             let mut geometry = plain();
             set(&mut geometry.constraints[0]);
             assert_eq!(missing_setting(&geometry), Some(name));
+            assert!(crate::UNSUPPORTED.contains(&name));
         }
         let mut columns = plain();
         columns.regions.push(columns.regions[0]);
         assert_eq!(missing_setting(&columns), Some("columns"));
-        let mut vertical = plain();
-        vertical.regions[0].record.writing_mode = WRITING_HORIZONTAL_TB + 1;
-        assert_eq!(missing_setting(&vertical), Some("flow"));
+        let regions: [fn(&mut FlowRegion); 5] = [
+            |own| own.writing_mode = WRITING_HORIZONTAL_TB + 1,
+            |own| own.block_start = 1.0,
+            |own| own.inline_end = 50.0,
+            |own| own.block_end = 50.0,
+            |own| own.clip_block_end = 50.0,
+        ];
+        for set in regions {
+            let mut geometry = plain();
+            set(&mut geometry.regions[0].record);
+            assert_eq!(missing_setting(&geometry), Some("flow"));
+        }
     }
 }

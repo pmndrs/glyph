@@ -942,7 +942,8 @@ export const textShaperAbi = {
     "styleRootInvalid": 18,
     "styleSplitsCluster": 16,
     "textOffsetInvalid": 21,
-    "textQueryInvalid": 22
+    "textQueryInvalid": 22,
+    "unsupported": 256
   },
   "textQuery": {
     "affinity": {
@@ -981,6 +982,24 @@ export const textShaperAbi = {
       "word": 1
     }
   },
+  "unsupported": [
+    "several texts in a root",
+    "width",
+    "height",
+    "maxLines",
+    "overflow",
+    "align",
+    "firstLineIndent",
+    "spaceBefore",
+    "spaceAfter",
+    "dropCap",
+    "exclusions",
+    "columns",
+    "flow",
+    "measure()",
+    "glyph and caret queries",
+    "cluster order"
+  ],
   "version": 2,
   "versions": {
     "fontFormat": 0,
