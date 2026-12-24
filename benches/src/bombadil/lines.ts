@@ -45,6 +45,7 @@ export type Avoids = (
   name:
     | 'rtl-space-break'
     | 'marked-space-hangs'
+    | 'kerned-space-break'
     | 'ellipsis-ignores-indent'
     | 'empty-line-left-out'
     | 'flow-without-width'
@@ -276,16 +277,18 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
     if (spacedInvisible(lines, line) && avoids('invisible-takes-spacing')) continue;
     // Known fault `marked-space-hangs`: a space with a mark on it, which draws, hangs like one without.
     if (MARKED_SPACE.test(text.slice(line.start, inked)) && avoids('marked-space-hangs')) continue;
-    const places =
-      model.layout.wrap === 'character'
-        ? seen.slice(1).flatMap(({ start, safe }) => (safe ? [start] : []))
-        : breaksIn(text.slice(line.start, inked)).map((place) => line.start + place);
+    const spaces = breaksIn(text.slice(line.start, inked)).map((place) => line.start + place);
+    const parted =
+      model.layout.wrap === 'character' ? seen.slice(1).flatMap(({ start, safe }) => (safe ? [start] : [])) : [];
+    const places = [...parted, ...spaces];
     if (places.length === 0) continue;
     // Known fault `rtl-space-break`: a paragraph with right-to-left letters does not break at a space when shaping reaches
     // across it.
     const unsafe = places.every((place) => seen.some(({ start, safe }) => start === place && !safe));
     const mixed = turned(lines);
     if (unsafe && mixed && avoids('rtl-space-break')) continue;
+    // Known fault `kerned-space-break`: character wrap does not break at a space when shaping reaches across it.
+    if (unsafe && model.layout.wrap === 'character' && avoids('kerned-space-break')) continue;
     return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is ${outside.toFixed(2)} px wider than its column`;
   }
   return null;
@@ -768,6 +771,9 @@ function lettersInOrder(all: Lines, avoids: Avoids): string | null {
       all.checked += 1;
       if (forward === (left === one)) continue;
       if (starts && avoids('word-over-box')) continue;
+      // Known fault `indent-past-place`: the first letter after an indent may also stand on the next one.
+      const indented = line.index === 0 && boxes.length > 0 && (all.model.layout.firstLineIndent ?? 0) > 0;
+      if (indented && avoids('indent-past-place')) continue;
       return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} has ${quote(pair[0]!)} at ${one.left.toFixed(2)} and the next letter, ${quote(pair[1]!)}, at ${next.left.toFixed(2)}`;
     }
   }

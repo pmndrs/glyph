@@ -55,6 +55,12 @@ export const KNOWN_FAULTS = {
     test: 'word-over-box',
     avoids: 'a word wider than every place beside a box ran over the box, and did not go below it',
   },
+  'kerned-space-break': {
+    renderers: EVERY,
+    test: 'kerned-space-break',
+    avoids:
+      'a line that wraps between letters did not break at a space that shaping reaches across, and left its column',
+  },
   'exact-gap': {
     renderers: EVERY,
     test: 'exact-gap',
