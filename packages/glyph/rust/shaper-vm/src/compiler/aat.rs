@@ -79,7 +79,8 @@ pub enum Action {
 }
 
 impl Action {
-    /// Whether it can change or move a glyph. One that puts glyphs back on the line cannot alone.
+    /// Whether it can change or move a glyph. One that puts glyphs back on the line cannot without
+    /// another that moves them across it, before or after.
     fn happens(&self) -> bool {
         match self {
             Self::NeedsMark | Self::Mark | Self::Close | Self::Push(_) | Self::Clear => false,
@@ -829,8 +830,9 @@ impl Lower<BigEndian<u16>> for Anchors<'_> {
 /// The glyphs a machine is run for: all that start it, or where any does, listed ones that start it
 /// and those where something happens. Text without either stays as it is, and so do its parts, and
 /// breaks would be forbidden there for nothing. One that moves glyphs across the line may also put
-/// back what one before it `crossed`.
-pub fn starts_of(machine: &Machine, crossed: Option<&mut BTreeSet<u16>>) -> BTreeSet<u16> {
+/// back what another `crossed`, and a glyph put back is not moved by those after it. So all of them
+/// are asked before the answers hold.
+pub fn starts_of(machine: &Machine, crossed: &BTreeSet<u16>) -> BTreeSet<u16> {
     let happens = |column: usize| {
         let edges = machine.table.iter().map(|row| &machine.edges[row[column]]);
         edges.flat_map(|edge| &edge.actions).any(Action::happens)
@@ -842,11 +844,8 @@ pub fn starts_of(machine: &Machine, crossed: Option<&mut BTreeSet<u16>>) -> BTre
         is_listed && machine.starts_at(*glyph) || any_starts && happens[machine.column(*glyph)]
     };
     let mut starts: BTreeSet<u16> = (0..=DELETED).filter(is_wanted).collect();
-    if let Some(crossed) = crossed {
-        if any_starts {
-            starts.extend(&*crossed);
-        }
-        crossed.extend(&starts);
+    if any_starts {
+        starts.extend(crossed);
     }
     starts
 }
@@ -973,7 +972,7 @@ fn rewrite<'a>(kind: &'a morx::SubtableKind<'a>, glyphs: u32) -> Result<(Machine
             machine(&table.state_table, glyphs, &mut lower)?
         }
     };
-    let starts = starts_of(&machine, None);
+    let starts = starts_of(&machine, &BTreeSet::new());
     Ok((machine, starts))
 }
 
@@ -1020,8 +1019,11 @@ pub fn placements(font: &FontRef) -> Result<Vec<Placement>> {
         let crosses = subtable.is_cross_stream();
         let starts = match &kerning {
             Kerning::Pairs(pairs) => pairs.rows.keys().copied().collect(),
-            Kerning::Machine(machine) => starts_of(machine, crosses.then_some(&mut crossed)),
+            Kerning::Machine(machine) => starts_of(machine, &BTreeSet::new()),
         };
+        if crosses {
+            crossed.extend(&starts);
+        }
         all.push(Placement {
             horizontal: subtable.is_horizontal(),
             crosses,
@@ -1030,6 +1032,11 @@ pub fn placements(font: &FontRef) -> Result<Vec<Placement>> {
             kerning,
             starts,
         });
+    }
+    for placement in all.iter_mut().filter(|placement| placement.crosses) {
+        if let Kerning::Machine(machine) = &placement.kerning {
+            placement.starts = starts_of(machine, &crossed);
+        }
     }
     Ok(all)
 }

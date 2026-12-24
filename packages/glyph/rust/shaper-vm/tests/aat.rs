@@ -996,11 +996,12 @@ fn wrong_break(font: &program::Program, r: &Request, whole: &Shaped) -> Option<(
 #[test]
 fn older_kerning_says_where_its_places_reach() {
     const PUSH: u16 = 0x8000;
-    // Where the list of distances is, and the state after the first.
-    let kern = |letters: &[(char, u16)], states: &[&[(u16, u16)]]| {
-        let path = repository("benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
-        let data = std::fs::read(path).unwrap();
-        let base = FontRef::new(&data).unwrap();
+    const ALONG: (u16, i16) = (1, -200);
+    let path = repository("benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
+    let data = std::fs::read(path).unwrap();
+    let base = FontRef::new(&data).unwrap();
+    // How it moves glyphs, and by how much.
+    let machine = |way: (u16, i16), letters: &[(char, u16)], states: &[&[(u16, u16)]]| {
         let glyph = |c: char| base.cmap().unwrap().map_codepoint(c).unwrap().to_u32() as u16;
         let of: BTreeMap<u16, u16> = letters.iter().map(|(c, of)| (glyph(*c), *of)).collect();
         let (first, last) = (*of.keys().next().unwrap(), *of.keys().last().unwrap());
@@ -1020,10 +1021,13 @@ fn older_kerning_says_where_its_places_reach() {
             let list = if flags & 1 != 0 { distances } else { 0 };
             body.extend(two(&[array_at + next * width, flags & 0xC000 | list]));
         }
-        body.extend(two(&[-200i16 as u16 | 1]));
+        body.extend(two(&[way.1 as u16 | 1]));
         body.resize(body.len().next_multiple_of(4), 0);
-        let length = body.len() as u16 + 8;
-        let table = [two(&[1, 0, 0, 1, 0, length, 1, 0]), body].concat();
+        [two(&[0, body.len() as u16 + 8, way.0, 0]), body].concat()
+    };
+    let font_with = |machines: &[Vec<u8>]| {
+        let head = [0, 1, 0, 0, 0, 0, 0, machines.len() as u8];
+        let table = [&head[..], &machines.concat()].concat();
         let made = with_tables(
             &base,
             &[(*b"GPOS", &[]), (*b"GSUB", &[]), (*b"kern", &table)],
@@ -1056,12 +1060,14 @@ fn older_kerning_says_where_its_places_reach() {
     };
     let nothing = (0, 0);
     // The ninth place it remembers makes it forget all of them.
-    let forgets = kern(
+    let forgets = machine(
+        ALONG,
         &[('a', 4), ('b', 5)],
         &[&[nothing, nothing, nothing, nothing, (0, PUSH), (0, 1)]],
     );
     // A letter with the class of the end leads on, and without it the last does nothing.
-    let leads = kern(
+    let leads = machine(
+        ALONG,
         &[('a', 4), ('b', 5), ('c', 0), ('d', 6)],
         &[
             &[nothing, nothing, nothing, nothing, (1, 0), nothing, nothing],
@@ -1079,13 +1085,14 @@ fn older_kerning_says_where_its_places_reach() {
         ],
     );
     let both = [
-        holds("forgets", forgets, "aaaaaaaaab"),
-        holds("leads", leads, "acbd"),
+        holds("forgets", font_with(&[forgets]), "aaaaaaaaab"),
+        holds("leads", font_with(&[leads]), "acbd"),
     ];
     assert_eq!(both, [true; 2]);
 
     // Any glyph leads on, but only this one is moved. Without it each break is right.
-    let counts = kern(
+    let counts = machine(
+        ALONG,
         &[('b', 4)],
         &[
             &[nothing, (1, PUSH), nothing, nothing, nothing],
@@ -1093,7 +1100,7 @@ fn older_kerning_says_where_its_places_reach() {
             &[nothing, (0, 0), nothing, nothing, (0, 1)],
         ],
     );
-    let compiled = program::Program::new(&counts.1).unwrap();
+    let compiled = program::Program::new(&font_with(&[counts]).1).unwrap();
     let breaks = |text: &str| {
         let r = Request::new(text, 0, b"Latn");
         let plan = program_plan(&compiled, &r).unwrap();
@@ -1103,6 +1110,23 @@ fn older_kerning_says_where_its_places_reach() {
         glyphs.iter().filter(|g| g.flags & 1 != 0).count()
     };
     assert_eq!([breaks("xyzxyz"), breaks("xyb")], [0, 2]);
+
+    // A glyph put back on the line stays there, whatever a later machine moves across it.
+    const ACROSS: u16 = 0x4001;
+    let puts_back = machine(
+        (ACROSS, i16::MIN),
+        &[('c', 4), ('e', 4)],
+        &[
+            &[nothing, (1, 0), nothing, nothing, nothing],
+            &[nothing, (1, PUSH), nothing, nothing, (0, 1)],
+        ],
+    );
+    let moves = machine(
+        (ACROSS, -200),
+        &[('a', 4)],
+        &[&[nothing, nothing, nothing, nothing, (0, PUSH | 1)]],
+    );
+    assert!(holds("stays", font_with(&[puts_back, moves]), "dac"));
 }
 
 #[test]
