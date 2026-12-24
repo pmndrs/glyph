@@ -32,8 +32,8 @@ std::thread_local! {
     pub(crate) static SPARSE_BOUNDARY_VISITS: Cell<usize> = const { Cell::new(0) };
 }
 use harfrust::{
-    BufferFlags, Direction, Feature, FontRef, GlyphExtents, Language, ShapeOptions, ShapePlan,
-    ShaperData, SimpleTextPlan, Tag, UnicodeBuffer,
+    BufferClusterLevel, BufferFlags, Direction, Feature, FontRef, GlyphExtents, Language,
+    ShapeOptions, ShapePlan, ShaperData, SimpleTextPlan, Tag, UnicodeBuffer,
     font::{BuiltinFontFuncs, FontFuncs},
 };
 use read_fonts::TableProvider;
@@ -686,6 +686,8 @@ fn shape_segment_inner(
         buffer.set_language(language);
     }
     buffer.set_flags(BufferFlags::from_bits(range.flags).ok_or(STATUS_INVALID_REQUEST)?);
+    // The clusters are the graphemes of the text already; the shaper must not join them further.
+    buffer.set_cluster_level(BufferClusterLevel::MonotoneCharacters);
 
     Ok(())
 }
