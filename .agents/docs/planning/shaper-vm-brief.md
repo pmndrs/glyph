@@ -377,4 +377,4 @@ Name the Node version with every count.
 | The checks' module, `checks` in the checks checkout                  | The above, and for each run: reading the request number by number, making the plan, and writing the answer as numbers         | Comparing two commits with each other, over fonts the first has no text for |
 
 Neither includes loading a program or unpacking the shared Unicode table. On commit eabc6ebc5 with Node 26.5, in runs
-of 512, Inter takes 925.8 instructions a unit in the first and 1,760.2 in the second.
+of 512, Inter takes about 930 instructions a unit in the first and 1,760 in the second. Take the median of five long runs of each commit, in turn: one short run can be 4 % off.
