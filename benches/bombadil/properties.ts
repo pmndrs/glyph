@@ -39,6 +39,7 @@ export const RULES = {
   narrow: ({ lines }) => lines.narrow.problem,
   boxes: ({ lines }) => lines.boxes.problem,
   words: ({ lines }) => lines.words.problem,
+  torn: ({ lines }) => lines.torn.problem,
   high: ({ lines }) => lines.high.problem,
   aligned: ({ lines }) => lines.aligned.problem,
   sizes: ({ lines }) => lines.sizes.problem,

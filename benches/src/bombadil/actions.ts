@@ -6,6 +6,8 @@ import {
   flowing,
   moveBoxes,
   hasSizes,
+  isTight,
+  tight,
   hasStrays,
   isColumn,
   ORDERS,
@@ -133,6 +135,11 @@ const ON_TEXT = {
     isColumn(model) && model.text.length <= LONGEST_TEXT
       ? edit('replace')(world, model)
       : { op: 'set', id: model.id, patch: column(world.choose, model.style) },
+  /** Edits long words in a narrow column, or makes a text of them. */
+  tight: (world: World, model: TextModel): Op =>
+    isTight(model) && model.text.length <= LONGEST_TEXT
+      ? editWord(world, model)
+      : { op: 'set', id: model.id, patch: tight(world.choose) },
   retext: set((choose) => ({ text: paste(choose), spans: [] })),
   style: set((choose, model) => ({ style: textStyle(choose, model.format) })),
   span: set((choose, model) => {
@@ -164,6 +171,7 @@ const PLAIN = [
   'sizes',
   'flowing',
   'column',
+  'tight',
   'retext',
   'style',
   'span',
@@ -179,6 +187,7 @@ const OWN: Partial<Record<string, (model: TextModel) => boolean>> = {
   sizes: hasSizes,
   flowing: ({ flow }) => flow !== undefined,
   column: isColumn,
+  tight: isTight,
 };
 const onText =
   (action: (world: World, model: TextModel) => Op, isOwn?: (model: TextModel) => boolean): Action =>

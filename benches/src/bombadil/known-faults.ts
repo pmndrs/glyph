@@ -55,11 +55,6 @@ export const KNOWN_FAULTS = {
     test: 'word-over-box',
     avoids: 'a word wider than every place beside a box ran over the box, and did not go below it',
   },
-  'tab-starts-line': {
-    renderers: EVERY,
-    test: 'tab-starts-line',
-    avoids: 'a line started with a tab or an ideographic space that follows a space',
-  },
   'exact-gap': {
     renderers: EVERY,
     test: 'exact-gap',

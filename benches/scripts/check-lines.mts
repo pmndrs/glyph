@@ -10,7 +10,7 @@ import { ThreeConfig } from '@pmndrs/glyph/three';
 
 import type { FontOrder, TextModel } from '../src/bombadil/contract.ts';
 import { ask, linesOf, QUESTIONS, spoil, type Lines, type Question } from '../src/bombadil/lines.ts';
-import { column, flowing, random, sizes, textModel } from '../src/bombadil/model.ts';
+import { column, flowing, random, sizes, textModel, tight } from '../src/bombadil/model.ts';
 import { properties } from '../src/bombadil/stage.ts';
 import { requireKnownFaults } from './support/known-faults.mts';
 
@@ -22,7 +22,7 @@ const { values: options } = parseArgs({
     known: {
       type: 'string',
       default:
-        'rtl-space-break,marked-space-hangs,tab-starts-line,ellipsis-ignores-indent,empty-line-left-out,flow-without-width,invisible-takes-spacing,exact-gap,indent-past-place,word-over-box',
+        'rtl-space-break,marked-space-hangs,ellipsis-ignores-indent,empty-line-left-out,flow-without-width,invisible-takes-spacing,exact-gap,indent-past-place,word-over-box',
     },
     strict: { type: 'boolean', default: false },
     plant: { type: 'string' },
@@ -133,7 +133,15 @@ function shrink(question: Question, model: TextModel): TextModel {
 }
 for (let id = 1; id <= Number(options.texts); id += 1) {
   const made = textModel(choose, id, ['bitmap']);
-  const change = choose.pick([undefined, flowing, flowing, column, (one: typeof choose) => sizes(one, 'bitmap')]);
+  const change = choose.pick([
+    undefined,
+    flowing,
+    flowing,
+    column,
+    tight,
+    tight,
+    (one: typeof choose) => sizes(one, 'bitmap'),
+  ]);
   const changed: TextModel = { ...made, ...change?.(choose, made) };
   // Regions have a width of their own, so a flow needs none.
   const model = changed.flow !== undefined && choose.chance(0.2) ? { ...changed, width: null } : changed;

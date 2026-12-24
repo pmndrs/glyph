@@ -79,6 +79,7 @@ const SPECIFIED = {
   narrow: 'linesFitTheirColumn',
   boxes: 'lettersStayOutOfBoxes',
   words: 'wordsStayWhole',
+  torn: 'tornWordsFillLines',
   high: 'linesStandAsHighAsTheyFit',
   aligned: 'linesAreAligned',
   sizes: 'sizesAreTrue',

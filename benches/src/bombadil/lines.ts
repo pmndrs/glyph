@@ -45,7 +45,6 @@ export type Avoids = (
   name:
     | 'rtl-space-break'
     | 'marked-space-hangs'
-    | 'tab-starts-line'
     | 'ellipsis-ignores-indent'
     | 'empty-line-left-out'
     | 'flow-without-width'
@@ -356,6 +355,66 @@ function wholeWords(lines: Lines, avoids: Avoids): string | null {
   return null;
 }
 
+/** What a word of plain letters may consist of, so that every cluster is one letter with one glyph. */
+const PLAIN = /^[A-Za-z]$/u;
+
+/**
+ * 12. Where a word is torn, the line has no room for what comes next, up to the next place that shaping can part; it is
+ * itself no wider than its column if it has such a place; and in word wrap the word is wider than a line. The pen says so
+ * without a tolerance, but for letters set so close that the pen goes back: then a line may be full and have room later.
+ */
+function tornWords(all: Lines): string | null {
+  const width = lineWidth(all);
+  const { text, model, layout, lines } = all;
+  if (width === undefined || model.layout.wrap === 'none' || model.layout.align === 'justify') return null;
+  if (layout.overflowed || turned(all) || (model.layout.firstLineIndent ?? 0) !== 0) return null;
+  const spacingAt = (at: number): number =>
+    model.spans.findLast(({ start, end, style }) => start <= at && at < end && style.letterSpacing !== undefined)?.style
+      .letterSpacing ??
+    model.style.letterSpacing ??
+    0;
+  /** How far the pen goes for each cluster of a line. */
+  const steps = ({ clusters }: Line): readonly number[] =>
+    clusters.map(({ left, glyph, start }, index) => {
+      const next = clusters[index + 1];
+      return next === undefined ? layout.glyphAdvances[glyph]! + spacingAt(start) : next.left - left;
+    });
+  const total = (values: readonly number[]): number => values.reduce((one, other) => one + other, 0);
+  for (const [index, line] of lines.entries()) {
+    const next = lines[index + 1];
+    const [last, first] = [line.clusters.at(-1), next?.clusters[0]];
+    if (next === undefined || last === undefined || first === undefined || first.start !== next.start) continue;
+    if (!PLAIN.test(text.slice(last.start, next.start)) || !PLAIN.test(text[next.start] ?? '')) continue;
+    const [taken, following] = [steps(line), steps(next)];
+    const forward = [...taken, ...following].every((step) => step >= 0);
+    const used = total(taken);
+    const what = `line ${String(line.index)} ${quote(text.slice(line.start, line.end))}`;
+    const parts = next.clusters.findIndex(({ safe }, at) => at > 0 && safe);
+    const piece = total(following.slice(0, parts === -1 ? undefined : parts));
+    const whole = parts !== -1 || (lines[index + 2]?.start ?? text.length) === text.length;
+    all.checked += 1;
+    if (forward && whole && used + piece <= width - ROUNDING)
+      return `${what} is torn ${(width - used).toFixed(2)} px before its end, and ${piece.toFixed(2)} px come next`;
+    if (
+      used > width + ROUNDING &&
+      line.clusters.some(({ safe }, at) => at > 0 && safe && total(taken.slice(0, at)) <= width)
+    )
+      return `${what} is ${(used - width).toFixed(2)} px too wide, and could be torn before`;
+    if (model.layout.wrap === 'character') continue;
+    const start = next.start - /[A-Za-z]*$/u.exec(text.slice(0, next.start))![0].length;
+    const end = next.start + /^[A-Za-z]*/u.exec(text.slice(next.start))![0].length;
+    // Only between spaces is it sure that nothing else belongs to the word.
+    if (/[^ ]$/u.test(text.slice(0, start)) || /^[^ ]/u.test(text.slice(end))) continue;
+    const word = lines.flatMap((one) => {
+      const own = steps(one);
+      return one.clusters.flatMap((cluster, at) => (cluster.start >= start && cluster.start < end ? [own[at]!] : []));
+    });
+    if (word.length === end - start && total(word) <= width - ROUNDING)
+      return `${quote(text.slice(start, end))} is torn after line ${String(line.index)} and is ${total(word).toFixed(2)} px wide, which fits`;
+  }
+  return null;
+}
+
 /** The widest room of a column between two heights, or 0 where boxes leave none. Undefined for boxes side by side. */
 function widestRoom({ bounds, boxes }: Column, top: number, bottom: number): number | undefined {
   const cutting = boxes.filter(({ rect }) => rect[1] < bottom && rect[3] > top);
@@ -537,8 +596,6 @@ function trueSizes(all: Lines, avoids: Avoids): string | null {
       : `${what} is ${found.map((edge) => edge.toFixed(2)).join(', ')}, its glyphs give ${ink.map((edge) => edge.toFixed(2)).join(', ')}`;
   };
   const cut = leftOut(all) !== '';
-  // Known fault `tab-starts-line`: beyond the limit there is a line for the tab.
-  const tabLine = !cut && lines.at(-1)!.end < all.text.length && avoids('tab-starts-line');
   return (
     differ('firstBaseline', layout.firstBaseline, layout.lines[0]!.baseline) ??
     differ('lastBaseline', layout.lastBaseline, layout.lines.at(-1)!.baseline) ??
@@ -546,7 +603,7 @@ function trueSizes(all: Lines, avoids: Avoids): string | null {
     (cut
       ? null
       : differ('contentWidth', layout.contentWidth, Math.max(...layout.lines.map(({ advance }) => advance)))) ??
-    (model.flow === undefined && model.layout.columns === undefined && !cut && !tabLine
+    (model.flow === undefined && model.layout.columns === undefined && !cut
       ? differ('contentHeight', layout.contentHeight, lines.at(-1)!.bottom)
       : null) ??
     inkOf('inkBounds', layout.inkBounds, inks(0, layout.glyphCount)) ??
@@ -664,15 +721,13 @@ function linesWithinLimit(all: Lines, avoids: Avoids): string | null {
 }
 
 /** 9. No line starts with a space but the first of a paragraph: the space hangs after the line above (LB7, D-257). */
-function lineStarts(all: Lines, avoids: Avoids): string | null {
+function lineStarts(all: Lines): string | null {
   const { text, lines } = all;
   for (const [index, line] of lines.entries()) {
     const above = lines[index - 1];
     if (above === undefined || HARD_BREAK.test(text.slice(above.start, line.start))) continue;
     all.checked += 1;
     if (!/[ \t\u3000]/u.test(text[line.start] ?? '')) continue;
-    // Known fault `tab-starts-line`: where the line has no other place to break.
-    if (/[ \t\u3000][\t\u3000]$/u.test(text.slice(0, line.start + 1)) && avoids('tab-starts-line')) continue;
     return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} starts with a space`;
   }
   return null;
@@ -724,6 +779,7 @@ const ASK = {
   narrow: narrowLines,
   boxes: lettersOutsideBoxes,
   words: wholeWords,
+  torn: tornWords,
   high: highLines,
   aligned: alignedLines,
   sizes: trueSizes,
@@ -738,6 +794,12 @@ export const QUESTIONS = Object.keys(ASK) as Question[];
 /** Those that ask where lines stand in their column. */
 const PLACED: ReadonlySet<Question> = new Set(['narrow', 'boxes', 'high', 'aligned', 'selected', 'ordered']);
 
+/** Whether letters are set closer than a letter is wide. Then a line has no first or last letter, and no width. */
+const penGoesBack = ({ model, lines, layout }: Lines): boolean =>
+  lines.some(({ clusters }) =>
+    clusters.some(({ glyph }) => layout.glyphAdvances[glyph]! > 0 && layout.glyphAdvances[glyph]! < closerBy(model)),
+  );
+
 export function ask(
   question: Question,
   lines: Lines,
@@ -745,6 +807,7 @@ export function ask(
 ): { readonly checked: number; readonly problem: string | null } {
   lines.checked = 0;
   if (freeFlow(lines) && PLACED.has(question) && avoids('flow-without-width')) return { checked: 0, problem: null };
+  if ((PLACED.has(question) || question === 'sizes') && penGoesBack(lines)) return { checked: 0, problem: null };
   const problem = ASK[question](lines, avoids);
   return { checked: lines.checked, problem };
 }
@@ -765,6 +828,15 @@ export function spoil(
     case 'full':
     case 'words':
       return [{ ...layout, glyphAdvances: layout.glyphAdvances.map((advance) => advance / 10) }, select];
+    case 'torn':
+      return [
+        {
+          ...layout,
+          x: layout.x.map((x) => x / 10),
+          glyphAdvances: layout.glyphAdvances.map((advance) => advance / 10),
+        },
+        select,
+      ];
     case 'narrow':
     case 'aligned':
       return [{ ...layout, x: layout.x.map((x) => x - 1) }, select];

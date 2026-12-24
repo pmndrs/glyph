@@ -22,6 +22,8 @@ export const FAULTS = {
   /** `lines.ts`: letters look narrower than they are, so every line and every line-broken word seems to have room. */
   'early-break': 'full',
   'broken-word': 'words',
+  /** `lines.ts`: the same, and the letters stand closer too. */
+  'early-tear': 'torn',
   /** `lines.ts`: every letter is a pixel too far left; every line reaches half into what is below; or stands low. */
   'shifted-line': 'narrow',
   'line-in-box': 'boxes',
@@ -58,6 +60,7 @@ export type Fault = keyof typeof FAULTS;
 export const FAULTS_OF_LINES = {
   full: 'early-break',
   words: 'broken-word',
+  torn: 'early-tear',
   narrow: 'shifted-line',
   boxes: 'line-in-box',
   high: 'low-line',

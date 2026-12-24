@@ -316,6 +316,34 @@ export function column(
   };
 }
 
+/** Whether a text is one that `tight` makes, or was one before an edit. */
+export const isTight = (model: TextModel): boolean =>
+  model.width !== null && model.width <= 150 && /[A-Za-z]{8}/u.test(model.text);
+
+/**
+ * One to three long words without a place to break in a narrow column, some with a first letter wider than the column. In
+ * a part of them the letters stand closer, down to where one letter takes less than no room, or wider.
+ */
+export function tight(choose: Random): Pick<TextModel, 'text' | 'spans' | 'width' | 'layout' | 'order'> {
+  const word = (): string =>
+    choose.pick(['', '', 'W', 'M']) +
+    Array.from({ length: 8 + choose.below(20) }, () => choose.pick([...'abdeghnopquWMw'])).join('');
+  const text = Array.from({ length: 1 + choose.below(3) }, word).join(' ');
+  const spans: SpanModel[] = [];
+  if (choose.chance(0.8)) {
+    const start = choose.below(text.length);
+    const end = start + 1 + choose.below(Math.min(20, text.length - start));
+    spans.push({ start, end, style: { letterSpacing: choose.pick([-3, -3, -8, -20, 5]) } });
+  }
+  return {
+    text,
+    spans,
+    order: 'latin',
+    width: choose.pick([10, 24, 40, 60, 90, 150]),
+    layout: { wrap: choose.pick(['word', 'character']) },
+  };
+}
+
 export function paste(choose: Random): string {
   // A paste of one script is one long run for the shaper, where an edit can reach far.
   const script = choose.chance(0.4) ? choose.pick(SCRIPTS) : undefined;

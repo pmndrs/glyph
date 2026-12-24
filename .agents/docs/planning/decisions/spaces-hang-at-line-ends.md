@@ -51,6 +51,5 @@ Chromium and WebKit and starts the next line in Firefox. U+3000 hangs in Chromiu
 line. For U+3000 Glyph goes against the majority there on purpose: the closing mark would otherwise stand indented by a gap
 that belongs to the line above.
 
-The engine follows since `7fd0e2bc4`, but for a tab or an ideographic space right after a space where the line has no other
-place to break. The browser property tests list that as the known fault `tab-starts-line`; both reduced tests,
-`ideographic-space.test.mjs` and `tab-starts-line.test.mjs`, are in `benches/bombadil/faults`.
+The engine follows since `7fd0e2bc4`, and for a tab or an ideographic space right after a space since `ed8c1c508`. The reduced
+tests `ideographic-space.test.mjs` and `tab-starts-line.test.mjs` are in `benches/bombadil/faults`.
