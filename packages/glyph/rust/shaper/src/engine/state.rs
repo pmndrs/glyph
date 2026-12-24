@@ -13,8 +13,8 @@ use crate::{
 
 use super::{
     cluster_state::{
-        CLUSTER_ALLOWED_BREAK, CLUSTER_BREAK_CORRECTION, CLUSTER_HANGS, CLUSTER_SPACE,
-        CanonicalClusterView, ClusterArena, ClusterBuildInput, LayoutDirtyRanges,
+        CLUSTER_ALLOWED_BREAK, CLUSTER_BREAK_CORRECTION, CLUSTER_HANGS, CLUSTER_NO_LETTER_SPACING,
+        CLUSTER_SPACE, CanonicalClusterView, ClusterArena, ClusterBuildInput, LayoutDirtyRanges,
         LayoutRunSourceKind, NO_SOURCE_RUN, RunCanonicalInput, RunWindow, SHAPING_CONTEXT,
         SourceRunSplice,
     },

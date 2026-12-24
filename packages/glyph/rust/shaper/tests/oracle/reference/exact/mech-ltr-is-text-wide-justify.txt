@@ -12,7 +12,7 @@ stage shape value 14 50dabfdc472ae039
 stage cluster value 29 112b0d6567e2d67c
 stage cluster identity 4 bd8ea23122705fa1
 stage cluster repr 11 843a65be51f6481d
-stage cluster cache 5 8aa735c8a2972aa1
+stage cluster cache 5 adae7fdb2a19cde8
 stage run_local repr 16 45f8e9f187bab39e
 stage flow value 35 1ec5fd5b3807b746
 stage boundary value 28 439c24358d100111
@@ -33,11 +33,11 @@ step 01 one Arabic letter in paragraph two
 class value 265 3cae94b2a8284794
 class identity 24 a23669aff40cf191
 class repr 63 5daf5fb978261b37
-class cache 5 0aa7acb8b23771eb
+class cache 5 8776d07c96643f6a
 class wire 1 6780852c6af9374a
 step 02 restore
 class value 265 a30dfc74e47f7a63
 class identity 24 5b2cd9456cd47f00
 class repr 63 524eb6d11a6289c1
-class cache 5 8aa735c8a2972aa1
+class cache 5 adae7fdb2a19cde8
 class wire 1 7920afc859100402

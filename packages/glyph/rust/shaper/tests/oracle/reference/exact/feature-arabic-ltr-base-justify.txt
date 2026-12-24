@@ -31,17 +31,17 @@ step 01 metrics size 16 spacing 2 line 1.2 word 0 + metrics size 16 spacing 0.5 
 class value 265 798aa07ae45a2292
 class identity 24 83afa383f35bb0f5
 class repr 63 a7317aafcf9af5b3
-class cache 5 95ddd5d1ebbf6a77
+class cache 5 a1fc40797c9e829d
 class wire 1 f505fff4104e9302
 step 02 max lines 0
 class value 245 15d923e760d1b1dc
 class identity 22 ef410ab96eb45df1
 class repr 63 a7317aafcf9af5b3
-class cache 5 95ddd5d1ebbf6a77
+class cache 5 a1fc40797c9e829d
 class wire 1 4491494458fb9676
 step 03 replace 3 at 138 + width 599
 class value 265 b47f6502f3fdc842
 class identity 24 7a1b892382e6ed8a
 class repr 63 7e0cca49e20412cc
-class cache 5 95ddd5d1ebbf6a77
+class cache 5 a1fc40797c9e829d
 class wire 1 e0e9712be1f66f26

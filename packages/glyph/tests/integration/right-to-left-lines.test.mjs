@@ -132,6 +132,43 @@ test('Latin words run from right to left around a tab, and their last space stan
   assert.ok(space < first && first < second, `the space at ${space}, the letters at ${first} and ${second}`);
 });
 
+// Amiri gives these letters another form where a line begins or ends beside them.
+test('a line is as wide as the letters it draws, whatever stands at its end', async (t) => {
+  const lay = await layout(t);
+  for (const text of ['ة\tكة\tكة', 'كة\tكبة\tكة', 'كبة\tمن\tلا\tكبة\tكبة', 'كة كبة كة', 'To\t(12) f)\tAV'])
+    for (const direction of ['ltr', 'rtl'])
+      for (let width = 30; width <= 150; width += 10) {
+        const style = { fontSize: 27.5, direction };
+        const glyphs = lay(text, { style, constraints: { width: { mode: 'exact', size: width } } }).glyphs();
+        glyphs.lineTextEnds.forEach((end, line) => {
+          const drawn = [...glyphs.clusters.keys()].filter((index) => {
+            const cluster = glyphs.clusters[index];
+            return cluster >= glyphs.lineTextStarts[line] && cluster < end && text[cluster].trim() !== '';
+          });
+          const left = Math.min(...drawn.map((index) => glyphs.x[index]));
+          const right = Math.max(...drawn.map((index) => glyphs.x[index] + glyphs.glyphAdvances[index]));
+          const label = `${JSON.stringify(text)}, ${direction}, width ${width}, line ${line}`;
+          assert.ok(Math.abs(glyphs.lineAdvances[line] - (right - left)) < 0.05, label);
+        });
+      }
+});
+
+// Amiri shapes all these words as one piece, too long to shape anew at a line's end.
+test('a line breaks behind the same spaces when the text is laid out again', async (t) => {
+  const lay = await layout(t);
+  const exact = (size) => ({ width: { mode: 'exact', size } });
+  const text = 'كلة كلة كلة كلة كة كتاب كتاب كلة كة كلة كلة كلة كلة كة كلة كلة كلة كة';
+  for (const direction of ['ltr', 'rtl']) {
+    const style = { fontSize: 27.5, direction };
+    const node = lay(text, { style, constraints: exact(58) });
+    for (const size of [58, 218, 58, 120]) {
+      node.set({ constraints: exact(size) });
+      const fresh = lay(text, { style, constraints: exact(size) }).glyphs();
+      assert.deepEqual([...node.glyphs().lineTextEnds], [...fresh.lineTextEnds], `${direction}, width ${size}`);
+    }
+  }
+});
+
 // The first font has no space, so it draws nothing for the two direction marks, and they are in no block of glyphs.
 test('a line with invisible characters is laid out again after a change of wrapping', async (t) => {
   const three = await createThreeTestHandle(t);

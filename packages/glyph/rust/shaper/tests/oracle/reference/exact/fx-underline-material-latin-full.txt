@@ -12,7 +12,7 @@ stage shape value 14 da305f304ef2f60f
 stage cluster value 29 25f6888a6365ae75
 stage cluster identity 4 7709950db8e94e35
 stage cluster repr 11 2109efcaa09696a2
-stage cluster cache 5 ab968f21cb7a4012
+stage cluster cache 5 22e64c248bd4bcf2
 stage run_local repr 16 400061383a76cd67
 stage flow value 35 63c3af90ba3d6a98
 stage boundary value 28 d3dcb213712895b8
@@ -35,53 +35,53 @@ step 01 material on
 class value 300 14e73cb2ffc3f1ff
 class identity 31 17fcc71fdd6ce0c7
 class repr 63 73714a579c9345a0
-class cache 5 ab968f21cb7a4012
+class cache 5 22e64c248bd4bcf2
 class wire 1 6c89a6d2475626f2
 step 02 material swapped
 class value 300 effd97947d12ddc4
 class identity 31 03b2ad1051835559
 class repr 63 73714a579c9345a0
-class cache 5 ab968f21cb7a4012
+class cache 5 22e64c248bd4bcf2
 class wire 1 d78b9daa894fed5f
 step 03 material and width
 class value 300 99c82fbc56137fc8
 class identity 31 4f4678908e86acb4
 class repr 63 ff364e80197e655b
-class cache 5 06ed371bbb5668ae
+class cache 5 097ecfbe7e6ad066
 class wire 1 7e02bdc6ddf4ef35
 step 04 material and edit
 class value 300 5bb22fd7485211f8
 class identity 31 88b82ebea7fef8c6
 class repr 63 0b7901d05e5a8b86
-class cache 5 8939a825104bb0bb
+class cache 5 72c5812a42bf3b6b
 class wire 1 499d5393d0d355cb
 step 05 material and same-length edit
 class value 300 d176e3522783fcf9
 class identity 31 c0b4415deaa44f0a
 class repr 63 8c3d52422cb410e5
-class cache 5 8939a825104bb0bb
+class cache 5 72c5812a42bf3b6b
 class wire 1 009d78337a7add44
 step 06 material off
 class value 300 f8c392d6165bc10d
 class identity 31 6ed800afee44b4a2
 class repr 63 8c3d52422cb410e5
-class cache 5 8939a825104bb0bb
+class cache 5 72c5812a42bf3b6b
 class wire 1 cc4516373fcb49f9
 step 07 insert Bidi (1 units) at 87 + add span 218..231 + delete 2 at 231 + material of the root
 class value 300 fbcfb3ca57d61027
 class identity 31 3f570e422bfe8a39
 class repr 63 d5f40d0fa8f0ff18
-class cache 5 0365f3ff8cf6c2c4
+class cache 5 8205040ed165a350
 class wire 1 21b5a93bdc6a3cc1
 step 08 material of span 2
 class value 300 fbcfb3ca57d61027
 class identity 31 3f570e422bfe8a39
 class repr 63 d5f40d0fa8f0ff18
-class cache 5 0365f3ff8cf6c2c4
+class cache 5 8205040ed165a350
 class wire 1 806f8935b9e6689c
 step 09 insert HardBreak (1 units) at 0 + width 300.01563 + insert SpacedWord (6 units) at 232
 class value 300 7fc15161dabe5f57
 class identity 31 57ee5e5d767bfd17
 class repr 63 1efd71264761c58b
-class cache 5 d3182c0bdee93692
+class cache 5 1b3d30b491aae11e
 class wire 1 b37aa7db5cf6a8cf

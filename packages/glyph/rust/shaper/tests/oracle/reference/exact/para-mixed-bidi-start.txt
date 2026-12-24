@@ -12,7 +12,7 @@ stage shape value 14 f11c55b9781c1967
 stage cluster value 29 adb7fcb806f83774
 stage cluster identity 4 cd945b1c630d9ea7
 stage cluster repr 11 1e126dd49cb732be
-stage cluster cache 5 895e03733dc25efc
+stage cluster cache 5 11269fab0a8dbca6
 stage run_local repr 16 ad97798dd341638b
 stage flow value 35 cddf019352295274
 stage boundary value 28 8078d3a8c15bf90e
@@ -33,41 +33,41 @@ step 01 width 417
 class value 265 e7a78ece695e8e0b
 class identity 24 8a9ec3437fd7ad7c
 class repr 63 666dd9db7cfeb3d7
-class cache 5 5da28f72a0d994a5
+class cache 5 f42699087f3522cc
 class wire 1 6da27ce5eebf2e3e
 step 02 width 418
 class value 265 25ac111ba1373a58
 class identity 24 5b0bbff90c3aa155
 class repr 63 81edc8f9651c5f87
-class cache 5 6344d5ca38cc073f
+class cache 5 d57c5fc4e5c327c2
 class wire 1 9c63a02cbae72a2a
 step 03 width 233.5
 class value 265 a3005e6e5bf37f24
 class identity 24 a218b204eda611a9
 class repr 63 83a53e99d6359b30
-class cache 5 5296960532a9015a
+class cache 5 e1d9012bb95221e7
 class wire 1 8a1f23f648f70dda
 step 04 width 600
 class value 265 af42d235a68742da
 class identity 24 c5b15da0250a224c
 class repr 63 8fd0764b31232835
-class cache 5 5296960532a9015a
+class cache 5 e1d9012bb95221e7
 class wire 1 bd4b945068d70c8d
 step 05 direction 0 + width 600.0156 + flip case at 1124
 class value 265 ef04774f2f2dccf8
 class identity 24 c1add977a7879ab5
 class repr 63 de96d5853b640c49
-class cache 5 06d24b58f5d7680e
+class cache 5 32bc98c570669711
 class wire 1 a0c7050aa6ce4ef2
 step 06 add span 2278..2287 + width 600.03125 + metrics size 16 spacing 0 line 1.2 word 3 + width 807.75
 class value 265 0f3e7c920c33058e
 class identity 24 4fad6f59d6f7466d
 class repr 63 ef41441276450348
-class cache 5 7f249e0dcffcf1d9
+class cache 5 9197e4af14c59619
 class wire 1 498417b93a4cb0ad
 step 07 insert Mark (196 units) at 0
 class value 230 fd74e383a6840384
 class identity 22 40566df9944f442b
 class repr 43 5a01b4fd750d9512
-class cache 5 eb84085f4e4fe54e
+class cache 5 fc27f36002c58b44
 class wire 1 7d0de744576cac97

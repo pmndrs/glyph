@@ -45,11 +45,11 @@ step 04 delete 8 at 1 + replace 2 at 0 + insert Space (1 units) at 34 + directio
 class value 230 29e5273817b645fb
 class identity 22 c0e763a830795bb3
 class repr 40 8bd41bff28b6efac
-class cache 5 f4e2a96ea4533e5a
+class cache 3 a236df757f679353
 class wire 1 a3c419458a56bff7
 step 05 width 57
 class value 230 634369b55539f384
 class identity 22 f3e7806ee3046770
 class repr 40 5eadad9a0825ed09
-class cache 5 f4e2a96ea4533e5a
+class cache 3 a236df757f679353
 class wire 1 bc6e7e3795169dcc

@@ -31,7 +31,7 @@ step 01 insert Word (7 units) at 0 + delete 45 at 38 + metrics size 24 spacing 0
 class value 265 72599de4afb254d9
 class identity 24 3c72fe76c4000264
 class repr 60 3343321b97102965
-class cache 5 15e4dd9696df054b
+class cache 5 857d0ce4d22833fd
 class wire 1 a4021220c21f3946
 step 02 width 260.01563 + metrics size 24 spacing 0 line 1.2 word 3 + width 0 + delete 1 at 3
 class value 230 8088ab358dd1c4a4
