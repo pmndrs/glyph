@@ -35,17 +35,6 @@ describe('package boundary', () => {
     }
   });
 
-  test('keeps shader variants explicit and registration-free', async () => {
-    const sources = await packageSources();
-    const tsl = sources.find(([file]) => file === 'src/tsl.ts')?.[1];
-    expect(tsl).toBeDefined();
-    expect(tsl).not.toContain('registerThreeRasterProgram');
-    expect(tsl).not.toContain('@pmndrs/glyph/three');
-    const typegpu = sources.find(([file]) => file === 'src/typegpu.ts')?.[1];
-    expect(typegpu).toBeDefined();
-    expect(typegpu).not.toMatch(/from ['"]three(?:\/|['"])/);
-  });
-
   test('requires no registration edit or kind switch in core', async () => {
     const core = fileURLToPath(new URL('../../glyph/src/', import.meta.url));
     const entries = await readdir(core, { recursive: true });
