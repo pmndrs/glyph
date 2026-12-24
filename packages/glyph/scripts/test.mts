@@ -21,6 +21,7 @@ const libraryRustManifests = [
   'rust/mtsdf-core/Cargo.toml',
   'rust/mtsdf-baker/Cargo.toml',
   'rust/mtsdf-admission/Cargo.toml',
+  'rust/mtsdf-fontations/Cargo.toml',
   'rust/slug-core/Cargo.toml',
   'rust/slug-fontations/Cargo.toml',
   'rust/wasm-abi/Cargo.toml',
