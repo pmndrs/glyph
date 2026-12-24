@@ -4,7 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { KNOWN_FAULTS, type KnownFault } from '../../src/bombadil/known-faults.ts';
 
 /** The tests of faults that only the check against HarfBuzz avoids. */
-const OTHERS: Readonly<Record<string, string>> = { 'unsafe-line-end': 'unsafe-line-end' };
+const OTHERS: Readonly<Record<string, string>> = {
+  'unsafe-line-end': 'unsafe-line-end',
+  'fixed-space-break': 'fixed-space-break',
+};
 
 function testOf(name: string): string | undefined {
   const fault = name in KNOWN_FAULTS ? KNOWN_FAULTS[name as KnownFault] : undefined;

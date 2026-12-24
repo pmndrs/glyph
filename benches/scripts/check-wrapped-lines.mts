@@ -38,9 +38,11 @@ const { values: options } = parseArgs({
 
 /** Without `--strict`, known faults are counted, and do not fail the check. */
 const strict = options.strict;
-if (!strict) await requireKnownFaults(['rtl-space-break', 'unsafe-line-end', 'kerned-word-never-breaks']);
+if (!strict)
+  await requireKnownFaults(['rtl-space-break', 'unsafe-line-end', 'kerned-word-never-breaks', 'fixed-space-break']);
 let knownEdges = 0;
 let knownSpaces = 0;
+let knownFixed = 0;
 let knownWords = 0;
 let moreCircles = 0;
 /** How far a place may be from HarfBuzz's, in pixels: the layout is in 32-bit floats. */
@@ -453,6 +455,15 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
           knownSpaces += 1;
           continue;
         }
+        // Known fault `fixed-space-break`: the same in any line, behind a space of a fixed width.
+        const fixed = spaces.every(
+          (space) =>
+            /[\u2002-\u2006\u2008-\u200a\u205f]$/u.test(space[0]) && parted.has(lead + space.index + space[0].length),
+        );
+        if (!strict && !open && fixed) {
+          knownFixed += 1;
+          continue;
+        }
         const worst = outside.map(
           (index) =>
             `${String(view.glyphIds[index])} at ${view.x[index]!.toFixed(2)}+${view.glyphAdvances[index]!.toFixed(2)}`,
@@ -742,6 +753,11 @@ for (const [name, cases] of sets) {
 }
 process.stdout.write(`${String(shaped.size)} runs shaped by HarfBuzz in ${String(processes)} processes\n`);
 handle.dispose();
+if (knownFixed > 0) {
+  process.stdout.write(
+    `known fault fixed-space-break, ${String(knownFixed)} times: a line did not break behind a space of a fixed width, because shaping reaches across it\n`,
+  );
+}
 if (knownSpaces > 0) {
   process.stdout.write(
     `known fault rtl-space-break, ${String(knownSpaces)} times: a right-to-left line did not break at its space and left the column\n`,

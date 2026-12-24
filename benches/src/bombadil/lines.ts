@@ -453,7 +453,11 @@ function tornWords(all: Lines, avoids: Avoids): string | null {
   const steps = ({ clusters }: Line): readonly number[] =>
     clusters.map(({ left, glyph, start }, index) => {
       const next = clusters[index + 1];
-      return next === undefined ? layout.glyphAdvances[glyph]! + spacingAt(start) : next.left - left;
+      if (next !== undefined) return next.left - left;
+      // Of several glyphs, as a letter with its marks, each takes room.
+      let room = spacingAt(start);
+      for (let one = glyph; layout.clusters[one] === start; one += 1) room += layout.glyphAdvances[one]!;
+      return room;
     });
   const total = (values: readonly number[]): number => values.reduce((one, other) => one + other, 0);
   for (const [index, line] of lines.entries()) {
