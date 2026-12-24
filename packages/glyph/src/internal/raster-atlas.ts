@@ -10,16 +10,17 @@ export interface RasterAtlasPage {
   readonly bytes: Uint8Array;
 }
 
-export interface LosslessAtlasFormat extends NativeKtx2Format {
-  readonly gpuFormat: string;
+interface EmbeddedAtlasPage extends RasterAtlasPage {
+  /** Absent for a filtered `payloadEncoding`. */
+  readonly container: string | undefined;
 }
 
-export function decodeEmbeddedLosslessAtlasPage(
+export function readEmbeddedLosslessAtlasPage(
   raster: RasterDecodeArtifact,
   value: JsonValue,
   path: string,
-  format: LosslessAtlasFormat,
-): RasterAtlasPage {
+  gpuFormat: string,
+): EmbeddedAtlasPage {
   const page = jsonObject(value, path);
   const width = positiveSafeInteger(page.width, `${path} width`);
   const height = positiveSafeInteger(page.height, `${path} height`);
@@ -31,23 +32,32 @@ export function decodeEmbeddedLosslessAtlasPage(
   }
   const baseline = jsonArray(page.variants, `${path} variants`).find((variantValue) => {
     const variant = jsonObject(variantValue, `${path} variant`);
-    return variant.gpuFormat === format.gpuFormat;
+    return variant.gpuFormat === gpuFormat;
   });
   if (baseline === undefined) {
-    throw new TypeError(`${path} has no lossless ${format.gpuFormat} variant`);
+    throw new TypeError(`${path} has no lossless ${gpuFormat} variant`);
   }
-  const variant = jsonObject(baseline, `${path} ${format.gpuFormat} variant`);
-  if (variant.container !== 'ktx2' || variant.quality !== 'lossless') {
-    throw new TypeError(`${path} ${format.gpuFormat} variant is not the lossless KTX2 baseline`);
+  const variant = jsonObject(baseline, `${path} ${gpuFormat} variant`);
+  if (!['string', 'undefined'].includes(typeof variant.container) || variant.quality !== 'lossless') {
+    throw new TypeError(`${path} ${gpuFormat} variant must be lossless`);
   }
   if (variant.requiredFeature !== undefined) {
     throw new TypeError(`${path} lossless baseline must not require an optional GPU feature`);
   }
-  const source = jsonObject(variant.source, `${path} ${format.gpuFormat} source`);
+  const source = jsonObject(variant.source, `${path} ${gpuFormat} source`);
   if (source.type !== 'bufferView') {
     throw new TypeError(`${path} uses an external page; lazy page residency is not available yet`);
   }
   const bytes = raster.view(nonnegativeSafeInteger(source.bufferView, `${path} bufferView`));
+  return { width, height, bytes, container: variant.container as string | undefined };
+}
+
+export function decodeNativeAtlasPage(
+  { width, height, bytes, container }: EmbeddedAtlasPage,
+  path: string,
+  format: NativeKtx2Format,
+): RasterAtlasPage {
+  if (container !== 'ktx2') throw new TypeError(`${path} requires a lossless KTX2 baseline`);
   let levelData: Uint8Array;
   try {
     levelData = validateNativeKtx2(bytes, width, height, format);

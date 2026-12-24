@@ -1,7 +1,6 @@
 /** Differential harness: an edited node must be semantically indistinguishable from one built fresh from the same content. Geometry lanes remain bit-exact; lifecycle-local identity and placement-slot numbers are validated by their own authorities. */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { gunzipSync } from 'node:zlib';
 
 import { glyph, span, txt } from '@pmndrs/glyph';
 import { slugSchema } from '@pmndrs/glyph/core';
@@ -40,7 +39,7 @@ export function createFontCache(specs) {
       const bytes = await readFile(new URL(spec.file, fixtures));
       const font = await loadFont(
         {
-          baked: { bytes: spec.file.endsWith('.gz') ? gunzipSync(bytes) : bytes, ownership: 'copy' },
+          baked: { bytes: bytes, ownership: 'copy' },
         },
         spec.raster,
       );

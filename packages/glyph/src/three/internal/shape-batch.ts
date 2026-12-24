@@ -4,6 +4,7 @@ import * as THREE from 'three/webgpu';
 import { ShapeAtlas, SHAPE_ATLAS_WIDTH, type AtlasGrid } from '../../shape/atlas.js';
 import { STROKE_RECORD_TEXELS } from '../../shape/encode.js';
 import { SHAPE_STATE_TEXELS } from '../../shape/state.js';
+import { reportUncaught } from '../../render-failures.js';
 import type { TslShapeInstance, TslShapeResources, TslShapeShaderOutput } from '../../shaders/shared/shape-tsl.js';
 import type { ShapeMaterial } from '../shape-material.js';
 import type { SceneShape } from '../shape-scene.js';
@@ -387,8 +388,23 @@ function materialOf(definition: ShapeMaterial | undefined, shader: ShapeShader):
   let defined = definedMaterials.get(shader);
   if (defined === undefined) definedMaterials.set(shader, (defined = new WeakMap()));
   let made = defined.get(definition);
-  if (made === undefined) defined.set(definition, (made = createMaterial(definition, shader)));
+  if (made === undefined) defined.set(definition, (made = createDefinedMaterial(definition, shader)));
   return made;
+}
+
+/**
+ * A definition whose `create` throws draws nothing. Batches are built inside the Scene's traversal, where a throw would
+ * leave Three's renderer drawing into its internal output target, so the exception is reported once instead.
+ */
+function createDefinedMaterial(definition: ShapeMaterial, shader: ShapeShader): THREE.NodeMaterial {
+  try {
+    return createMaterial(definition, shader);
+  } catch (error) {
+    reportUncaught(error);
+    const nothing = new THREE.NodeMaterial();
+    nothing.visible = false;
+    return nothing;
+  }
 }
 
 /** What the states of a draw are read through until the first draw is met. */

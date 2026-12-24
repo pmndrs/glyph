@@ -9,19 +9,19 @@ stage bidi value 8 29c5cdaf3ea9f587
 stage style value 26 ba13c5c6cb9c549a
 stage shaping_run value 5 c7bf0d2877dba0d1
 stage shape value 14 10b65f881c74956b
-stage cluster value 29 9e5e3a2577a709c2
+stage cluster value 29 8b6c4363f94d0fb7
 stage cluster identity 4 ee33e0566e267ff4
-stage cluster repr 11 bdd4311f9a20761c
+stage cluster repr 11 98646f71a09161a7
 stage run_local repr 16 cd37f99ac10fc32c
 stage flow value 35 8884b6899fd77e80
 stage positioned identity 3 4d4842675b4b514a
 stage positioned value 25 0e77343db99bdb84
-stage positioned repr 17 a6c14b4ca4465c3c
+stage positioned repr 16 0a116956a1b86ec5
 stage public value 13 8d745db684648007
 stage public identity 1 9f58ac2691d9d2e1
 stage view identity 4 b7b7f58c55341768
-stage view value 40 0cc031ab06df0421
-stage wire wire 1 c2f5b1a7d8b744f8
+stage view value 40 fd86c28b09143367
+stage wire wire 1 67efebef69042bba
 stage gather identity 7 c2c572bffa9b1d93
 stage gather value 36 b291ba1f7ae0483c
 stage gpu identity 2 11f6365e1b348138
@@ -29,32 +29,32 @@ stage gpu value 3 4ea2dcdc921d40a8
 stage plan value 23 bf342c97bf9cc38c
 stage plan identity 7 c0abddf879e48152
 step 01 material on
-class value 245 8b0e26e405584000
+class value 245 b3703fb814e19394
 class identity 27 14e205e1a4e70aea
-class repr 44 f1d759e2cd755ef7
+class repr 43 f1b5698fb85758d3
 class wire 1 94644a64afc43f2a
 step 02 material swapped
-class value 245 b6ea55baa86bbaf6
+class value 245 a2d10f2a10fe448a
 class identity 27 5e0840e748fb709d
-class repr 44 f1d759e2cd755ef7
+class repr 43 f1b5698fb85758d3
 class wire 1 6889dcc9c8c868ab
 step 03 material and width
-class value 245 f2fff10e53c217ef
+class value 245 b1a47206a14df284
 class identity 27 5afd459ce0306145
-class repr 44 f83cd430a6fa1552
+class repr 43 848adb3dc662ba30
 class wire 1 1db106ff42b75b8a
 step 04 material and edit
-class value 245 61739c80b7359cbb
+class value 245 62d7783a729c8081
 class identity 27 1b59295814305f65
-class repr 44 b2d2221769eb5cad
+class repr 43 6788790e8a951518
 class wire 1 7dc97318ddfdf34e
 step 05 material and same-length edit
-class value 245 a3e52b80ffb99f5c
+class value 245 bc6fe148ae3c3c2f
 class identity 27 1feb5cdb3393f4dd
-class repr 44 a775e8401d3e65c2
+class repr 43 64bd8bd853cad624
 class wire 1 a7a27f09c875aac4
 step 06 material off
-class value 245 396a63bc390eef86
+class value 245 ff7b1fddc64f097e
 class identity 27 7f4149b110a7ab51
-class repr 44 a775e8401d3e65c2
+class repr 43 64bd8bd853cad624
 class wire 1 092cd7f4e719d47e

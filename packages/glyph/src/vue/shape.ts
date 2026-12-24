@@ -2,6 +2,7 @@
 import { catalogue, extend, useTresContext } from '@tresjs/core';
 import type { Object3D } from 'three/webgpu';
 import {
+  computed,
   defineComponent,
   Fragment,
   getCurrentInstance,
@@ -13,6 +14,7 @@ import {
   onUpdated,
   provide,
   shallowRef,
+  watch,
   type ComponentPublicInstance,
   type InjectionKey,
   type PropType,
@@ -29,7 +31,14 @@ import {
   type ShapeProperties,
   type SvgOptions,
 } from '../three/shape.js';
-import { changedProperties, givenProperties, SHAPE_PROPERTY_NAMES } from '../three/shape-props.js';
+import {
+  changedProperties,
+  givenProperties,
+  SHAPE_PROPERTY_NAMES,
+  shapeArguments,
+  svgArguments,
+  type GivenShapeProperties,
+} from '../three/shape-props.js';
 
 // Private catalogue tags so Tres can construct and dispose the Three classes; applications use the components.
 const TAGS = { PmndrsGlyphShape: ThreeShape, PmndrsGlyphShapeGroup: ThreeShapeGroup, PmndrsGlyphSvg: ThreeSvg };
@@ -78,23 +87,33 @@ export const Shape: Component<VueShapeProps, ThreeShape> = defineComponent({
   setup(props, { slots, attrs, expose }) {
     const { invalidate } = useTresContext().renderer;
     const instance = shallowRef<ThreeShape | undefined>();
-    // Read in every render, so that a change to any of them renders again, which is what applies it.
-    let given = givenProperties(props);
-    let applied = given;
-    const args = [given];
-    expose({ instance });
-    onMounted(inject(ARRANGE, nothing));
-    onUpdated(() => {
-      const changed = changedProperties(applied, given);
-      if (instance.value === undefined || changed === undefined) return;
-      applied = given;
-      instance.value.set(changed);
-      invalidate();
+    // An array written in a template is another one in every render, so equal properties stay the ones there were.
+    const given = computed<GivenShapeProperties>((previous) => {
+      const next = givenProperties(props);
+      return previous === undefined || changedProperties(previous, next) !== undefined ? next : previous;
     });
-    return () => {
-      given = givenProperties(props);
-      return h('TresPmndrsGlyphShape', { ...attrs, args, ref: keep(instance, ThreeShape) }, slots.default?.());
-    };
+    // A shape refused when it mounts is made from the properties that correct it.
+    const args = shallowRef<ReturnType<typeof shapeArguments>>();
+    let applied = given.value;
+    watch(
+      [given, instance],
+      ([next]) => {
+        if (args.value === undefined) args.value = shapeArguments(next);
+        else {
+          const changed = changedProperties(applied, next);
+          if (instance.value === undefined || changed === undefined) return;
+          instance.value.set(changed);
+          invalidate();
+        }
+        applied = next;
+      },
+      { immediate: true },
+    );
+    watch(instance, inject(ARRANGE, nothing));
+    expose({ instance });
+    return () =>
+      args.value &&
+      h('TresPmndrsGlyphShape', { ...attrs, args: args.value, ref: keep(instance, ThreeShape) }, slots.default?.());
   },
 }) as unknown as Component<VueShapeProps, ThreeShape>;
 
@@ -137,28 +156,22 @@ export const Svg: Component<VueSvgProps, ThreeSvg> = defineComponent({
   slots: Object as DefaultSlot,
   setup(props, { slots, attrs, expose }) {
     const instance = shallowRef<ThreeSvg | undefined>();
-    let revision = 0;
-    let made: readonly unknown[] = [];
+    // The key replaces the drawing when what it is made of changes. What cannot be drawn leaves the one there is.
+    const drawing = shallowRef<{ readonly key: number; readonly args: ReturnType<typeof svgArguments> }>();
+    watch(
+      [() => props.source, () => props.currentColor, () => props.material],
+      ([source, currentColor, material]) => {
+        drawing.value = { key: (drawing.value?.key ?? 0) + 1, args: svgArguments(source, currentColor, material) };
+      },
+      { immediate: true },
+    );
     const arrange = inject(ARRANGE, nothing);
     onMounted(arrange);
     onUpdated(arrange);
     expose({ instance });
-    return () => {
-      const { source, currentColor, material } = props;
-      const next = [source, currentColor, material];
-      if (next.some((value, index) => value !== made[index])) revision += 1;
-      made = next;
-      const options = {
-        ...(currentColor === undefined ? {} : { currentColor }),
-        ...(material === undefined ? {} : { material }),
-      };
-      // The key replaces the drawing when what it is made of changes.
-      return h(
-        'TresPmndrsGlyphSvg',
-        { ...attrs, key: revision, args: [source, options], ref: keep(instance, ThreeSvg) },
-        slots.default?.(),
-      );
-    };
+    return () =>
+      drawing.value &&
+      h('TresPmndrsGlyphSvg', { ...attrs, ...drawing.value, ref: keep(instance, ThreeSvg) }, slots.default?.());
   },
 }) as unknown as Component<VueSvgProps, ThreeSvg>;
 

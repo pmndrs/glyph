@@ -86,6 +86,57 @@ A face not loaded on the handle throws `GlyphFontError`. A stack that names one 
 A bake keeps the common OpenType features only. Text that enables a feature the bake dropped throws
 `GlyphInputError`, and the message names the flag to add. Run `npx glyph bake --help` for every option.
 
+`glyph bake`, `bakeFont` and `bakeProject` compress the MSDF, Slug, and Bitmap rasters losslessly by default; a
+third-party raster is left as it is. The file stays a valid GLB that works on any host with no CDN setup, and the loader
+decompresses it with the browser's `DecompressionStream` (Chrome 80, Firefox 113, Safari 16.4) into the same data, so
+GPU memory use does not change. Fonts baked by 0.2 need 0.2 to load.
+
+| `--compression`, or `compression` | What it does                                                               |
+| --------------------------------- | -------------------------------------------------------------------------- |
+| `deflate`                         | The default. Nothing extra to download.                                    |
+| `zstd`                            | A smaller file. The first such font on a page also fetches a 4 kB decoder. |
+| `none`                            | Uncompressed.                                                              |
+
+Use `zstd` for large MSDF fonts: at 9 Mbps, Inter draws its first text after 3.1 s instead of 3.7 s. Slug files and small
+fonts save less than the extra request costs, so they load no sooner. Baking with `zstd` needs Node 22.15, or 23.8 on
+Node 23; loading works wherever Glyph does.
+
+## Serve fonts
+
+A baked font needs no CDN setup. If your host can also compress `.glb` files, downloads get a little smaller. Inter, in
+MB, baked with `deflate` / `zstd`:
+
+| Host sends                   |        MSDF |        Slug | Bitmap 16,32,64 |
+| ---------------------------- | ----------: | ----------: | --------------: |
+| the file as it is            | 3.83 / 3.09 | 0.54 / 0.48 |     1.28 / 1.10 |
+| gzip                         | 3.68 / 2.99 | 0.45 / 0.39 |     1.17 / 1.00 |
+| Brotli, level 5              | 3.71 / 2.98 | 0.44 / 0.38 |     1.17 / 1.00 |
+| Brotli, level 11             | 3.64 / 2.97 | 0.43 / 0.37 |     1.15 / 0.98 |
+| Brotli 11, uncompressed bake |        4.18 |        0.40 |            0.89 |
+
+The last row is a font baked with `--compression=none`: worth it for Bitmap when you know that every download is served
+with Brotli, and 10.56 MB when it is not.
+
+Most hosts choose what to compress by content type, and `model/gltf-binary` is rarely on the list:
+
+- **Cloudflare** does not compress it by default. Add a
+  [Compression Rule](https://developers.cloudflare.com/rules/compression-rules/) with the expression
+  `http.request.uri.path.extension eq "glb"` and choose Brotli and Gzip.
+- **CloudFront** compresses only
+  [its own list of types](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/ServingCompressedFiles.html),
+  and `.glb` is not one of them. Compress the file yourself and store it with its encoding:
+
+  ```sh
+  brotli -q 11 inter.font.glb
+  aws s3 cp inter.font.glb.br s3://my-bucket/inter.font.glb --content-type model/gltf-binary --content-encoding br
+  ```
+
+- **nginx** needs `gzip on;` and `gzip_types model/gltf-binary;`.
+- **GitHub Pages** already sends `.glb` gzipped.
+
+The browser undoes the host's compression before Glyph sees the file. Do not rename a font to `.glb.gz` or `.glb.br`
+without the matching `Content-Encoding` header: the loader reads a GLB, not a gzip file.
+
 ## Measure and edit
 
 Layout runs when you read it, so these work before the first render and after every change:
@@ -105,11 +156,14 @@ undo stay with your application.
 ## Errors
 
 - Invalid input throws `GlyphInputError` from the call that gave it. The previous value stays.
-- A failure found while rendering is thrown from the render: `renderer.render()` in Three, React and Vue, `draw()` in
-  TypeGPU. PixiJS 3D reports it as an uncaught error (the window's `error` event) and keeps rendering, because a throw
-  would end PixiJS's ticker; an explicit `glyph.shape()` throws it to its caller. The failed text draws nothing until
-  its input changes.
-- In React, wrap text in `GlyphErrorBoundary` from `@pmndrs/glyph/react`. In Vue, use `onErrorCaptured`.
+- A failure found while rendering is thrown once from the render you call: `renderer.render()` in Three, `draw()` in
+  TypeGPU. In React, Vue and PixiJS 3D the framework owns the loop, so it is reported as an uncaught error (the
+  window's `error` event) and drawing goes on. An explicit `glyph.shape()` throws to its caller. The failed text draws
+  nothing until its input changes.
+- In React, wrap text in `GlyphErrorBoundary` from `@pmndrs/glyph/react` (`@pmndrs/glyph/pixi3d/react` for `@pixi/react`). In Vue, use `onErrorCaptured`.
+- No failed request retries by itself. After a failed `glyph.init()`, call it again: it also restarts an engine that stopped. In
+  React, `GlyphErrorBoundary`'s `reset` does that and loads failed fonts again. In Vue, mounted text appears once
+  `glyph.init()` succeeds; mount a text again to load its failed font again.
 
 ```ts
 import { GlyphInputError } from '@pmndrs/glyph';
@@ -200,6 +254,8 @@ const heart = path('M12 21C2 14 2 3 8 3C11 3 12 6 12 6C12 6 13 3 16 3C22 3 22 14
   a malformed path is drawn up to its mistake.
 - `shape.inkBounds()` is the box of the ink, to fit a camera before the first frame; `Box3.setFromObject()` finds none
   until then. With on-demand rendering, call `invalidate()` after `shape.set()`.
+- A ray, and so a pointer event in React Three Fiber or TresJS, hits a shape's fill and path-unit stroke, not its box.
+  Where shapes of a group overlap in one plane, the one drawn on top is hit first. A stroke in pixels is not hit.
 - `defineShapeMaterial()` builds a lit or animated material from the shape's nodes. A shape casts a shadow of its own
   outline when `castShadow` is set.
 

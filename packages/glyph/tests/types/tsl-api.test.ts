@@ -15,6 +15,7 @@ import {
 import {
   msdfShader,
   type TslMsdfInstanceNodes,
+  type TslMsdfShaderOptions,
   type TslMsdfShaderOutput,
   type TslMsdfShaderResources,
 } from '@pmndrs/glyph/shaders/tsl';
@@ -37,6 +38,9 @@ void bitmapColor;
 declare const msdfInstance: TslMsdfInstanceNodes;
 declare const msdfResources: TslMsdfShaderResources;
 const msdfOut: TslMsdfShaderOutput = msdfShader(msdfInstance, msdfResources);
+const filter: TslMsdfShaderOptions = { minification: true };
+const filtered: Node<'float'> = msdfShader(msdfInstance, msdfResources, filter).fillCoverage;
+void filtered;
 const fillDistance: Node<'float'> = msdfOut.fillDistance;
 const trueDistance: Node<'float'> = msdfOut.trueDistance;
 const pixelRange: Node<'float'> = msdfOut.pixelRange;

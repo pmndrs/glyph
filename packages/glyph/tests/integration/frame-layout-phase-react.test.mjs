@@ -1,15 +1,22 @@
 // The react-three-fiber side of the two-step frame: the canvas prepares before it renders, an imperative
 // setter asks an on-demand canvas for a frame, and an in-canvas boundary contains an invalid prop.
-import { crossingsOf } from '../support/wasm-crossings.mjs';
+import { crossingsOf, trapNextCall } from '../support/wasm-crossings.mjs';
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createElement, Suspense } from 'react';
+import { createElement, Suspense, use } from 'react';
 import { create } from '@react-three/test-renderer/webgpu';
-import { glyph, GlyphInputError } from '@pmndrs/glyph';
-import { GlyphErrorBoundary, Text as ReactText } from '@pmndrs/glyph/react';
-import { adapterFont } from '../support/adapter-behavior.mjs';
+import { createFontStack, glyph, GlyphInputError } from '@pmndrs/glyph';
+import { ThreeConfig } from '@pmndrs/glyph/three';
+import { GlyphErrorBoundary, GlyphProvider, Text as ReactText, TextGroup } from '@pmndrs/glyph/react';
+import { immutableFontVariantIdentity } from '../../dist/loaded-font.js';
+import { acquireThreeHandleFont, loadThreeHandleFont } from '../../dist/three/internal/handle-access.js';
+import { adapterFont, adapterIconFont } from '../support/adapter-behavior.mjs';
+import { assertFirstMountError } from '../support/first-mount-errors.mjs';
+import { reportsOf } from '../support/reported-failures.mjs';
+import { renderScene } from '../support/three-render.mjs';
+import { assertCanvasReportsRenderFailures } from '../support/framework-render-failures.mjs';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.self ??= globalThis;
@@ -68,6 +75,34 @@ test('React: the canvas prepares before it renders, and a setter asks an on-dema
     adapter.dispose();
   }
 });
+
+test('React: a canvas render reports a failure instead of throwing it into the loop', () =>
+  assertCanvasReportsRenderFailures('react:render-failures', async (handle, face) => {
+    let text;
+    const ref = (value) => {
+      if (value !== null) text = value;
+    };
+    const pending = new Promise(() => undefined);
+    const Suspended = () => use(pending);
+    const tree = (hidden) =>
+      createElement(
+        GlyphProvider,
+        { handle },
+        createElement(
+          Suspense,
+          { fallback: null },
+          createElement(ReactText, { font: face, ref }, 'label'),
+          hidden ? createElement(Suspended) : null,
+        ),
+      );
+    const renderer = await create(tree(false), { frameloop: 'never' });
+    return {
+      text,
+      scene: renderer.scene.instance,
+      hide: () => renderer.update(tree(true)),
+      unmount: () => renderer.unmount(),
+    };
+  }));
 
 test('React: an onLayout prop positions the first frame exactly', async () => {
   const adapter = await adapterFont();
@@ -152,6 +187,45 @@ test('React: GlyphErrorBoundary keeps an invalid Text from unmounting the canvas
   }
 });
 
+test('React: an invalid prop of the first mount reaches a GlyphErrorBoundary that mounts with it', async (context) => {
+  const adapter = await adapterFont();
+  const icons = await adapterIconFont();
+  const invalid = [
+    [ReactText, { font: adapter.face, style: { fontSize: -1 }, children: 'label' }, /^Text style fontSize must be /],
+    [ReactText, { font: adapter.face, onLayout: false, children: 'label' }, /^Text onLayout must be a function$/],
+    [
+      ReactText,
+      { font: createFontStack(adapter.face, icons.face), rasterPixelRatio: 0, children: 'label' },
+      /^Text rasterPixelRatio must be positive/,
+    ],
+    [TextGroup, { batching: 'none' }, /^TextGroup batching must be /],
+    [TextGroup, { renderOrder: Number.NaN }, /^TextGroup renderOrder must be finite$/],
+  ];
+  const handle = glyph.handle('r3f:first-mount', ThreeConfig);
+  const leases = ({ face }) => {
+    const font = acquireThreeHandleFont(handle, face);
+    try {
+      return immutableFontVariantIdentity(font).leases;
+    } finally {
+      font.dispose();
+    }
+  };
+  await Promise.all([adapter, icons].map(({ face }) => loadThreeHandleFont(handle, face)));
+  const idle = [adapter, icons].map(leases);
+  try {
+    for (const [component, props, message] of invalid) {
+      const element = createElement(GlyphProvider, { handle }, createElement(component, props));
+      await assertFirstMountError(context, create, element, message);
+    }
+    assert.equal(handle.textCount, 0);
+    assert.deepEqual([adapter, icons].map(leases), idle, 'no render that threw kept a font');
+  } finally {
+    handle.dispose();
+    adapter.dispose();
+    icons.dispose();
+  }
+});
+
 async function crossingsOfAsync(operation) {
   let pending;
   const crossings = crossingsOf(() => {
@@ -160,3 +234,60 @@ async function crossingsOfAsync(operation) {
   await pending;
   return crossings;
 }
+
+test('React: two canvases of one root leave in the order they came and restore its callback', async () => {
+  const adapter = await adapterFont();
+  const handle = glyph.handle('r3f:two-canvases', ThreeConfig);
+  const applicationCallback = () => undefined;
+  handle.onInvalidate = applicationCallback;
+  const mount = () =>
+    create(createElement(GlyphProvider, { handle }, createElement(ReactText, { font: adapter.face }, 'label')), {
+      frameloop: 'never',
+    });
+  try {
+    const canvases = [await mount(), await mount()];
+    for (const canvas of canvases) await canvas.unmount();
+    assert.equal(handle.onInvalidate, applicationCallback);
+  } finally {
+    handle.dispose();
+    adapter.dispose();
+  }
+});
+
+test('React: a Scene nested in the canvas reports its failures, rendered by the canvas or by itself', async () => {
+  const adapter = await adapterFont();
+  const handle = glyph.handle('r3f:nested-scene', ThreeConfig);
+  let text;
+  let scene;
+  const canvas = await create(
+    createElement(
+      GlyphProvider,
+      { handle },
+      createElement(
+        'scene',
+        { ref: (value) => void (scene = value ?? scene) },
+        createElement(ReactText, { font: adapter.face, ref: (value) => void (text = value ?? text) }, 'label'),
+      ),
+    ),
+    { frameloop: 'never' },
+  );
+  try {
+    for (const rendered of [scene, scene.parent]) {
+      renderScene(rendered);
+      text.text = rendered === scene ? 'changed' : 'changed again';
+      trapNextCall(/engine_prepare_batch/);
+      assert.equal(
+        reportsOf(() => {
+          rendered.updateMatrixWorld();
+          rendered.onBeforeRender();
+          rendered.onAfterRender();
+        }).length,
+        1,
+      );
+    }
+  } finally {
+    await canvas.unmount();
+    handle.dispose();
+    adapter.dispose();
+  }
+});

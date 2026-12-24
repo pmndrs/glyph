@@ -13,16 +13,27 @@ pub(super) fn line_text_start(clusters: &ClusterArena, cursor: LineCursor) -> u3
         .unwrap_or(0)
 }
 
-pub(super) fn wrapping_for_flow_thread(
+/// The region `constraint`'s thread starts in, and the block offset it starts at.
+pub(super) fn thread_start(
     geometry: &FlowGeometryArena,
-    flow_thread_id: u32,
-) -> Result<u8, EngineError> {
-    geometry
-        .constraints
-        .iter()
-        .find(|constraint| constraint.flow_thread_id == flow_thread_id)
-        .map(|constraint| constraint.wrap)
-        .ok_or(EngineError::InvalidRequest)
+    constraint: &FlowConstraint,
+) -> Result<(usize, f64), EngineError> {
+    let region_index = usize::try_from(constraint.region_start)
+        .ok()
+        .and_then(|start| start.checked_add(usize::from(constraint.resume_region)))
+        .ok_or(EngineError::InvalidRequest)?;
+    let region = geometry
+        .regions
+        .get(region_index)
+        .ok_or(EngineError::InvalidRequest)?;
+    let mut block =
+        f64::from(region.record.block_start) + f64::from(constraint.resume_block_offset);
+    // Paragraph space-before applies once, where the thread truly
+    // starts; a resumed thread or a region break swallows it.
+    if constraint.resume_cluster == 0 && constraint.resume_region == 0 {
+        block += f64::from(constraint.space_before);
+    }
+    Ok((region_index, block))
 }
 
 /// How far down region `region_index` (whose own foot is `region_block_end`) a line box of
@@ -47,77 +58,17 @@ pub(super) fn composition_block_end(
     }
 }
 
-/// [`composition_block_end`] for the thread `flow_thread_id`.
-pub(super) fn composition_block_end_for_flow_thread(
-    geometry: &FlowGeometryArena,
-    flow_thread_id: u32,
-    region_index: usize,
-    region_block_end: f32,
-) -> Result<f64, EngineError> {
-    geometry
-        .constraints
-        .iter()
-        .find(|constraint| constraint.flow_thread_id == flow_thread_id)
-        .map(|constraint| composition_block_end(constraint, region_index, region_block_end))
-        .ok_or(EngineError::InvalidRequest)
-}
-
-pub(super) fn flexible_for_flow_thread(
-    geometry: &FlowGeometryArena,
-    flow_thread_id: u32,
-) -> Result<bool, EngineError> {
-    geometry
-        .constraints
-        .iter()
-        .find(|constraint| constraint.flow_thread_id == flow_thread_id)
-        .map(|constraint| constraint.width_mode != AXIS_EXACT)
-        .ok_or(EngineError::InvalidRequest)
-}
-
-pub(super) fn inline_limit_for_flow_thread(
-    geometry: &FlowGeometryArena,
-    flow_thread_id: u32,
-) -> Result<Option<f64>, EngineError> {
-    geometry
-        .constraints
-        .iter()
-        .find(|constraint| constraint.flow_thread_id == flow_thread_id)
-        .map(flexible_inline_limit)
-        .ok_or(EngineError::InvalidRequest)
-}
-
-pub(super) fn indent_for_flow_thread(
-    geometry: &FlowGeometryArena,
-    flow_thread_id: u32,
-) -> Result<f64, EngineError> {
-    geometry
-        .constraints
-        .iter()
-        .find(|constraint| constraint.flow_thread_id == flow_thread_id)
-        .map(|constraint| f64::from(constraint.first_line_indent))
-        .ok_or(EngineError::InvalidRequest)
-}
-
-/// The breaker's shrink fraction: only a justified thread with a declared
-/// minimum word-space ratio may compress spaces to admit one more word.
+/// The breaker's shrink fraction: only a justified thread that wraps, with a declared
+/// minimum word-space ratio, may compress spaces to admit one more word.
 pub(crate) fn constraint_word_space_shrink(constraint: &FlowConstraint) -> f64 {
-    if constraint.align == ALIGN_JUSTIFY && constraint.justify_min_word_space_ratio > 0.0 {
+    if constraint.align == ALIGN_JUSTIFY
+        && constraint.wrap != WRAP_NONE
+        && constraint.justify_min_word_space_ratio > 0.0
+    {
         1.0 - f64::from(constraint.justify_min_word_space_ratio)
     } else {
         0.0
     }
-}
-
-pub(super) fn shrink_for_flow_thread(
-    geometry: &FlowGeometryArena,
-    flow_thread_id: u32,
-) -> Result<f64, EngineError> {
-    geometry
-        .constraints
-        .iter()
-        .find(|constraint| constraint.flow_thread_id == flow_thread_id)
-        .map(constraint_word_space_shrink)
-        .ok_or(EngineError::InvalidRequest)
 }
 
 pub(super) fn cluster_for_offset(

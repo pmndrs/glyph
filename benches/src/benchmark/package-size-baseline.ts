@@ -17,7 +17,9 @@ export function parsePackageSizeBaseline(value: unknown, expectedCommitSha: stri
   if (!isObject(value) || value.schemaVersion !== 1 || value.commitSha !== expectedCommitSha) {
     throw new Error(`package-size baseline does not describe commit ${expectedCommitSha}`);
   }
-  return createPackageSizeBaseline(value.commitSha, value.report);
+  // A base commit may predate a surface the head measures; the comment marks that surface as new.
+  summarizePackageSizes(value.report, { allowMissing: true });
+  return { schemaVersion: 1, commitSha: expectedCommitSha, report: value.report };
 }
 
 function assertCommitSha(value: string): void {

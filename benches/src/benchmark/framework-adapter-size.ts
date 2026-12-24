@@ -30,6 +30,14 @@ const vueAdapter = {
   peers: ['vue', '@tresjs/core', 'three'],
 } as const satisfies FrameworkAdapter;
 
+const pixi3dReactAdapter = {
+  id: 'pixi3d-react-runtime-js',
+  label: '@pixi/react adapter JS',
+  entry: 'pixi3d-react-runtime.ts',
+  packageEntry: 'pixi3d/react',
+  peers: ['react', '@pixi/react', '@pixi/3d', 'pixi.js'],
+} as const satisfies FrameworkAdapter;
+
 export function measurePeerExternalizedReactAdapter(
   workspace = process.cwd(),
   entry = fileURLToPath(new URL('../../size-entries/react-runtime.ts', import.meta.url)),
@@ -42,6 +50,13 @@ export function measurePeerExternalizedVueAdapter(
   entry = fileURLToPath(new URL('../../size-entries/vue-runtime.ts', import.meta.url)),
 ): Promise<ProductionJavaScriptMeasurement> {
   return measurePeerExternalizedFrameworkAdapter(vueAdapter, workspace, entry);
+}
+
+export function measurePeerExternalizedPixi3DReactAdapter(
+  workspace = process.cwd(),
+  entry = fileURLToPath(new URL('../../size-entries/pixi3d-react-runtime.ts', import.meta.url)),
+): Promise<ProductionJavaScriptMeasurement> {
+  return measurePeerExternalizedFrameworkAdapter(pixi3dReactAdapter, workspace, entry);
 }
 
 async function measurePeerExternalizedFrameworkAdapter(

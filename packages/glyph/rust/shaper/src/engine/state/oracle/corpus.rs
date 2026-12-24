@@ -27,6 +27,7 @@ pub enum Script {
     Hangul,
     Emoji,
     MixedBidi,
+    Overrides,
     Code,
 }
 
@@ -415,6 +416,35 @@ const MIXED_BIDI: Vocabulary = Vocabulary {
     ],
 };
 
+/// Text set against the direction of its script, with what is hard to reshape there: a mark that
+/// is no part of the character before it, and letters that join.
+const OVERRIDES: Vocabulary = Vocabulary {
+    words: &[
+        "\u{202e}a\t\u{301}b",
+        "\u{202e}a\t\u{301}b\u{202c}",
+        "AVA",
+        "\u{202d}\u{643}\u{62a}\u{627}\u{628}",
+        "\u{202d}\u{64a} \u{644}\u{627}\u{202c}",
+        "\u{644}\u{627}\u{644}\u{627}",
+        "\u{628}\u{64e}\u{651}",
+        "12",
+    ],
+    punctuation: &[",", ".", "\u{60c}", ")"],
+    separator: " ",
+    marks: &[
+        "\u{202e}",
+        "\u{202d}",
+        "\u{202c}",
+        "\t",
+        "\t\u{301}",
+        "\u{301}",
+        "\u{64a}",
+        "\u{644}",
+        "\u{627}",
+        "b",
+    ],
+};
+
 const CODE: Vocabulary = Vocabulary {
     words: &[
         "=>", "!=", "===", "->", "<=", ">=", "::", "www", "fn", "let", "x", "!==", "<!--", "-->",
@@ -440,6 +470,7 @@ const fn vocabulary(script: Script) -> &'static Vocabulary {
         Script::Hangul => &HANGUL,
         Script::Emoji => &EMOJI,
         Script::MixedBidi => &MIXED_BIDI,
+        Script::Overrides => &OVERRIDES,
         Script::Code => &CODE,
     }
 }

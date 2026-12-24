@@ -1,9 +1,9 @@
-import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import type * as GlyphPackage from '@pmndrs/glyph';
 
+import { bakeBitmapFixture, fixtureSources } from '../bake-fixture.ts';
 import { consumerImportModule } from '../../../scripts/support/package-labs-dependencies.mts';
 
 /** One installed consumer of the artifact under test: its Glyph runtime, ready to load fonts. */
@@ -15,15 +15,17 @@ export interface Consumer {
   loadFont(): Promise<GlyphFont>;
 }
 
-function bitmapFace({ bitmap, glyph }: Pick<typeof GlyphPackage, 'bitmap' | 'glyph'>) {
-  return glyph.fontFace(new Blob([new Uint8Array(fontBytes)], { type: 'model/gltf-binary' }), {
+function bitmapFace(
+  { bitmap, glyph }: Pick<typeof GlyphPackage, 'bitmap' | 'glyph'>,
+  fontBytes: Uint8Array<ArrayBuffer>,
+) {
+  return glyph.fontFace(new Blob([fontBytes], { type: 'model/gltf-binary' }), {
     format: bitmap({ strikes: [16] }),
   });
 }
 
 export type GlyphFont = ReturnType<typeof bitmapFace>;
 
-const fontBytes = await readFile(new URL('../../../fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url));
 const consumers = new Map<string, Promise<Consumer>>();
 
 /**
@@ -57,11 +59,12 @@ async function open(packageRoot: string): Promise<Consumer> {
   const { glyph } = glyphPackage;
   // The Wasm runtime is a process singleton: every timed row runs after it initializes, cold rows included.
   await glyph.init();
+  const fontBytes = await bakeBitmapFixture(packageRoot, fixtureSources.inter);
   return {
     import: load,
     glyph,
     async loadFont() {
-      const face = bitmapFace(glyphPackage);
+      const face = bitmapFace(glyphPackage, fontBytes);
       await face.load();
       return face;
     },

@@ -6,6 +6,7 @@ import { GlyphInputError } from '@pmndrs/glyph';
 import { path } from '@pmndrs/glyph/shape';
 import { defineShapeMaterial, Shape, ShapeGroup, Svg } from '@pmndrs/glyph/three/shape';
 import * as THREE from 'three/webgpu';
+import { reportsOf } from '../support/reported-failures.mjs';
 
 const square = path('M0 0H10V10H0Z');
 const draws = (object) => {
@@ -158,6 +159,36 @@ test('setting a shape to what it already is uploads nothing', () => {
     Object.defineProperty(THREE.Texture.prototype, 'needsUpdate', uploads);
   }
   group.dispose();
+});
+
+test('a material that cannot be made is reported once, and only its own shapes draw nothing', () => {
+  const failure = new Error('material failed');
+  let attempts = 0;
+  const broken = defineShapeMaterial(() => {
+    attempts += 1;
+    throw failure;
+  });
+  const group = groupOf(3);
+  const middle = group.children.filter((child) => child instanceof Shape)[1];
+  middle.set({ material: broken });
+  const lone = new Shape({ path: square, material: broken });
+  const reports = reportsOf(() => {
+    for (let frame = 0; frame < 3; frame += 1) {
+      group.updateMatrixWorld();
+      lone.updateMatrixWorld();
+    }
+  });
+  assert.deepEqual(reports, [failure], 'the traversal of a render never throws it');
+  assert.equal(attempts, 1);
+  assert.deepEqual(
+    draws(group).map((draw) => draw.material.visible),
+    [true, false, true],
+  );
+  middle.set({ material: undefined });
+  group.updateMatrixWorld();
+  assert.ok(draws(group).every((draw) => draw.material.visible));
+  group.dispose();
+  lone.dispose();
 });
 
 test('render order sorts shapes and equal orders keep the scene order', () => {
@@ -388,4 +419,38 @@ test('a scene is taken down as Three users do, materials and all', () => {
 test('a misspelled or unknown value throws', () => {
   assert.throws(() => new Shape({ path: square, strokeCap: 'rounded' }), GlyphInputError);
   assert.throws(() => new Shape({ path: square, strokewidth: 2 }), GlyphInputError);
+});
+
+test('of shapes in one plane, a ray hits the one painted last first', () => {
+  const group = groupOf(300, () => ({}));
+  const shapes = group.children.filter((child) => child instanceof Shape);
+  for (const shape of shapes) shape.position.x = 0;
+  group.position.set(300, -200, 40);
+  group.rotation.set(0.7, 0.4, 0.2);
+  group.scale.setScalar(0.3);
+  // Alone in front of the others, by as little as a real scene would have.
+  shapes[7].position.z = 0.01;
+  group.updateMatrixWorld();
+  const target = group.localToWorld(new THREE.Vector3(5, -5, 0));
+  const origin = new THREE.Vector3(310, -190, 90);
+  const raycaster = new THREE.Raycaster(origin, target.clone().sub(origin).normalize());
+  // React Three Fiber casts at each object by itself and sorts what comes back by distance.
+  const hits = () =>
+    shapes
+      .flatMap((shape) => raycaster.intersectObject(shape))
+      .sort((left, right) => left.distance - right.distance)
+      .map(({ object }) => shapes.indexOf(object));
+  const expected = [7, ...shapes.keys().filter((index) => index !== 7)];
+  assert.deepEqual(hits(), [7, ...expected.slice(1).toReversed()]);
+  assert.deepEqual(
+    raycaster.intersectObject(group).map(({ object }) => shapes.indexOf(object)),
+    hits(),
+  );
+  const [nearest] = raycaster.intersectObject(shapes[299]);
+  assert.ok(Math.abs(nearest.distance - origin.distanceTo(nearest.point)) < 1e-5);
+
+  shapes[0].renderOrder = 1;
+  group.updateMatrixWorld();
+  assert.deepEqual(hits().slice(0, 2), [7, 0]);
+  group.dispose();
 });

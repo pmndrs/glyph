@@ -19,14 +19,17 @@ impl ShapedBreakCorrections<'_, '_> {
     ) -> Result<Correction, EngineError> {
         const CORRECTED: u8 = CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION;
         let c = self.clusters;
-        if boundary == 0 || c.flags[boundary - 1] & CORRECTED != CORRECTED {
+        if boundary == 0
+            || c.flags[boundary - 1] & CORRECTED != CORRECTED
+            || (side == 0 && self.keeps_end(boundary))
+        {
             return Ok(Correction::ZERO);
         }
         let slots = &c.break_corrections[boundary - 1];
         if let Some(correction) = slots[side].get() {
             return Ok(correction);
         }
-        let Some((start, end)) = c.reshapable_island(boundary) else {
+        let Some((start, end)) = self.island(boundary) else {
             // Too long to reshape: uncorrected, and refused as a break.
             slots[2].set(Some(Correction::ZERO));
             return Ok(Correction::ZERO);
@@ -43,6 +46,21 @@ impl ShapedBreakCorrections<'_, '_> {
             slots[2].set(Some(Correction::ZERO));
         }
         Ok(correction)
+    }
+
+    /// As Chromium reshapes line ends, a space ending the line leaves its end as is.
+    fn keeps_end(&self, line_end: usize) -> bool {
+        self.clusters.flags[line_end - 1] & CLUSTER_HANGS != 0
+    }
+
+    /// The clusters around `boundary` that a line edge there reshapes, up to a tab: that has the
+    /// direction of the paragraph, so the text on its two sides need not stand side by side.
+    fn island(&self, boundary: usize) -> Option<(usize, usize)> {
+        let (c, text) = (self.clusters, self.text);
+        let (start, end) = c.reshapable_island(boundary)?;
+        let before = (start + 1..boundary).rfind(|index| c.is_tab(text, index - 1));
+        let after = (boundary..end).find(|index| c.is_tab(text, *index));
+        Some((before.unwrap_or(start), after.unwrap_or(end)))
     }
 
     /// Shapes clusters `[start, end)` and hands the glyphs to `consume`. `lead`/`trail` say the
@@ -70,7 +88,7 @@ impl ShapedBreakCorrections<'_, '_> {
                     language: self.styles.resolved_language(run.style),
                     features: self.styles.resolved_features(run.style),
                     direction: run.direction,
-                    cluster_level: 0,
+                    graphemes: &c.starts,
                     flags: 0x40,
                 },
                 ShapeRangeRef {
@@ -137,8 +155,7 @@ impl ShapedBreakCorrections<'_, '_> {
 
     /// The records shaping the islands a corrected line opens and closes (`NO_BOUNDARY` when that edge is
     /// uncorrected), alone as [`Self::delta`] priced them, so the line draws what it would shaped by itself.
-    /// As Chromium reshapes line ends, a space ending the line leaves its end as is, and islands that meet
-    /// shape the whole line once. An ellipsis keeps only the clusters before its cut.
+    /// Islands that meet shape the whole line once. An ellipsis keeps only the clusters before its cut.
     pub(super) fn line_edge_records(
         &mut self,
         fragment: FlowFragment,
@@ -157,16 +174,14 @@ impl ShapedBreakCorrections<'_, '_> {
         // The island a line edge at `boundary` reshapes, when that boundary is a corrected break.
         let island = |boundary: usize| {
             let corrected = boundary > 0 && c.flags[boundary - 1] & CORRECTED == CORRECTED;
-            corrected.then(|| c.reshapable_island(boundary)).flatten()
+            corrected.then(|| self.island(boundary)).flatten()
         };
         if line_start >= c.starts.len() {
             return Ok((NO_BOUNDARY, NO_BOUNDARY));
         }
         let cut = out.record(fragment.boundary_index);
         let island_end = island(line_start).map(|(_, end)| end);
-        // As Chromium reshapes line ends, a space ends the line as is.
-        let tail_island = island(line_end)
-            .filter(|_| c.flags[line_end - 1] & CLUSTER_SPACE == 0 && cut.is_none());
+        let tail_island = island(line_end).filter(|_| !self.keeps_end(line_end) && cut.is_none());
         let tail_start = tail_island.map(|(start, _)| start.max(line_start));
         let whole = island_end
             .zip(tail_start)
@@ -207,20 +222,27 @@ impl ShapedBreakCorrections<'_, '_> {
                 c.binding_handles[start],
                 c.font_handles[start],
             );
-            let text_end = c.ends[end - 1];
             let mut glyphs = (0, 0);
             self.with_island((start, end), edges, slot, &mut |shaped, run| {
                 glyphs = out.shape.append_from(shaped, run)?;
-                let run = shaped.runs[run];
-                let range = run.glyph_start as usize..(run.glyph_start + run.glyph_count) as usize;
-                append_boundary_source_ids(
-                    &mut out.stable_ids,
-                    &shaped.clusters[range],
-                    (c, previous),
-                    next_glyph_id,
-                )
+                append_boundary_source_ids(out, (c, previous), next_glyph_id)
             })?;
-            let (glyph_start, glyph_count) = glyphs;
+            // What hangs at the end of the line or before a tab keeps the paragraph's glyphs: in a
+            // line of two directions it stands apart from the word before it.
+            let at = |index: usize| (c.flags[index], c.advance_units[index]);
+            let end = if end == line_end || c.is_tab(self.text, end) {
+                crate::engine::line_composition::hanging_run(at, start, end)
+                    .0
+                    .max(start + 1)
+            } else {
+                end
+            };
+            let text_end = c.ends[end - 1];
+            let hangs = |cluster: &&u32| **cluster >= text_end;
+            let (mut glyph_start, mut glyph_count) = glyphs;
+            let shaped = &out.shape.clusters[glyph_start as usize..];
+            glyph_start += shaped.iter().take_while(hangs).count() as u32;
+            glyph_count -= shaped.iter().filter(hangs).count() as u32;
             let record =
                 u32::try_from(out.records.len()).map_err(|_| EngineError::ResultTooLarge)?;
             out.records.push(BoundaryShape {
@@ -256,26 +278,30 @@ impl ShapedBreakCorrections<'_, '_> {
         let c = self.clusters;
         let style = self.runs[c.source_runs[start] as usize].style;
         let scale = f64::from(style.font_size) / c.units_per_em[start];
-        let paragraph = &c.glyph_ids[c.glyph_starts[start] as usize
-            ..(c.glyph_starts[end - 1] + c.glyph_counts[end - 1]) as usize];
-        // Spacing first, then glyphs in order, as the arena sums: unchanged shapes correct by zero.
-        let mut advances: Vec<f64> = (start..end)
-            .map(|i| {
-                let space = c.flags[i] & CLUSTER_SPACE != 0;
-                f64::from(style.letter_spacing + if space { style.word_spacing } else { 0.0 })
-            })
-            .collect();
-        let mut same = true;
+        let mut advances = alloc::vec![0.0; end - start];
+        let (mut same, mut last, mut ordinal) = (true, None, 0);
         self.with_island((start, end), edges, slot, &mut |shaped, run| {
             let run = shaped.runs[run];
             let glyphs = run.glyph_start as usize..(run.glyph_start + run.glyph_count) as usize;
-            let ids = &shaped.glyph_ids[glyphs.clone()];
-            same = same_glyphs(ids.iter().map(|id| u32::from(*id)), paragraph);
-            for (cluster, advance) in shaped.clusters[glyphs.clone()]
+            let drawn: u32 = c.glyph_counts[start..end].iter().sum();
+            same = drawn == run.glyph_count;
+            for ((cluster, advance), id) in shaped.clusters[glyphs.clone()]
                 .iter()
-                .zip(&shaped.x_advances[glyphs])
+                .zip(&shaped.x_advances[glyphs.clone()])
+                .zip(&shaped.glyph_ids[glyphs])
             {
-                let owner = c.starts.partition_point(|s| *s <= *cluster) - 1;
+                let owner = c.index_at[*cluster as usize] as usize;
+                // Spacing first, then glyphs in order, as the arena sums: unchanged shapes correct by zero. A
+                // character whose glyph another one draws takes no spacing, as positioning lays the edge.
+                if last != Some(owner) {
+                    advances[owner - start] = style.spacing(c.flags[owner]);
+                    (last, ordinal) = (Some(owner), 0);
+                }
+                // The paragraph keeps the glyphs of a cluster together, whatever the direction.
+                same = same
+                    && ordinal < c.glyph_counts[owner]
+                    && c.glyph_ids[(c.glyph_starts[owner] + ordinal) as usize] == *id;
+                ordinal += 1;
                 advances[owner - start] += f64::from(advance.unsigned_abs()) * scale;
             }
             Ok(())
@@ -284,7 +310,7 @@ impl ShapedBreakCorrections<'_, '_> {
         let (mut advance, mut space, mut hung) = (0_i64, 0_i64, trail);
         for (i, shaped) in (start..end).zip(&advances).rev() {
             let is_space = c.flags[i] & CLUSTER_SPACE != 0;
-            hung &= is_space;
+            hung &= c.flags[i] & CLUSTER_HANGS != 0;
             let change =
                 crate::engine::layout_units::layout_units_from_scaled(*shaped) - c.advance_units[i];
             advance += change * i64::from(!hung);
@@ -294,7 +320,6 @@ impl ShapedBreakCorrections<'_, '_> {
         let correction = Correction {
             advance: unit(advance)?,
             space: unit(space)?,
-            trailing: 0,
         };
         Ok((correction, same))
     }
@@ -311,13 +336,13 @@ impl BreakCorrections for ShapedBreakCorrections<'_, '_> {
 
     fn whole_line(&mut self, start: usize, end: usize) -> Result<Option<Correction>, EngineError> {
         let c = self.clusters;
-        let tail = if end < c.starts.len() {
-            c.reshapable_island(end)
+        let tail = if end < c.starts.len() && !self.keeps_end(end) {
+            self.island(end)
         } else {
             Some((end, end))
         };
         // Only islands that meet, and each short enough to reshape.
-        match (c.reshapable_island(start), tail) {
+        match (self.island(start), tail) {
             (Some(head), Some(tail)) if head.1 > tail.0 => self
                 .delta((start, end), (true, true), None)
                 .map(|(whole, _)| Some(whole)),
@@ -325,11 +350,16 @@ impl BreakCorrections for ShapedBreakCorrections<'_, '_> {
         }
     }
 
-    /// A corrected break not after a space that the font shapes as one unit, or whose island is too long to
-    /// tell: `left` found the paragraph's glyphs there differ from those the island draws as a line end.
+    /// A corrected break that the font shapes as one unit, or whose island is too long to tell: `left` found the
+    /// paragraph's glyphs there differ from those the island draws as a line end. UAX #14 allows a break
+    /// behind a space or an invisible character whatever the font does there, and no letters are parted.
     fn refused(&self, boundary: usize) -> bool {
-        let c = self.clusters;
-        c.flags[boundary - 1] & CLUSTER_SPACE == 0
-            && c.break_corrections[boundary - 1][2].get().is_some()
+        let (c, before) = (self.clusters, boundary - 1);
+        c.break_corrections[before][2].get().is_some()
+            && c.flags[before] & (CLUSTER_HANGS | CLUSTER_NO_LETTER_SPACING) == 0
+            && !matches!(
+                self.text[c.starts[before] as usize],
+                0x1680 | 0x2000..=0x200a | 0x205f
+            )
     }
 }

@@ -303,8 +303,12 @@ impl InlineSlotArena {
             max_slots,
             None,
         )
+        .map(|(slots, _)| slots)
     }
 
+    /// The slots of a band, and where a line that does not fit them is tried next: the first lower
+    /// edge of the rectangles that cut the band, or the foot of the band when a contour or
+    /// `extra_cut` does. Infinite when nothing cuts it.
     pub(crate) fn resolve_band_with_cut<'a>(
         &'a mut self,
         geometry: &FlowGeometryArena,
@@ -313,7 +317,7 @@ impl InlineSlotArena {
         block_end: f64,
         max_slots: usize,
         extra_cut: Option<InlineCut>,
-    ) -> Result<&'a [InlineSlot], EngineError> {
+    ) -> Result<(&'a [InlineSlot], f64), EngineError> {
         if !block_start.is_finite() || !block_end.is_finite() || block_start >= block_end {
             return Err(EngineError::InvalidRequest);
         }
@@ -328,6 +332,7 @@ impl InlineSlotArena {
         self.scratch.clear();
         reserve(&mut self.slots, max_slots)?;
         reserve(&mut self.scratch, max_slots)?;
+        let mut next_block = f64::INFINITY;
         match region.record.shape {
             SHAPE_RECTANGLE => self.slots.push(InlineSlot {
                 start: f64::from(region.record.inline_start),
@@ -338,6 +343,7 @@ impl InlineSlotArena {
                     start: f64::from(region.record.inline_start),
                     end: f64::from(region.record.inline_end),
                 });
+                next_block = block_end;
                 self.resolve_polygon_region(geometry, region, block_start, block_end, max_slots)?
             }
             _ => return Err(EngineError::InvalidRequest),
@@ -354,10 +360,12 @@ impl InlineSlotArena {
             let record = exclusion.record;
             let margin_block = f64::from(record.margin_block);
             let margin_inline = f64::from(record.margin_inline);
+            let mut lower_edge = block_end;
             let cut = match record.shape {
                 SHAPE_RECTANGLE => {
+                    lower_edge = f64::from(record.block_end) + margin_block;
                     if f64::from(record.block_start) - margin_block >= block_end
-                        || f64::from(record.block_end) + margin_block <= block_start
+                        || lower_edge <= block_start
                     {
                         continue;
                     }
@@ -378,6 +386,7 @@ impl InlineSlotArena {
                 _ => return Err(EngineError::InvalidRequest),
             };
             let Some(cut) = cut else { continue };
+            next_block = next_block.min(lower_edge);
             self.scratch.clear();
             for slot in self.slots.iter().copied() {
                 subtract_slot(
@@ -392,6 +401,7 @@ impl InlineSlotArena {
             core::mem::swap(&mut self.slots, &mut self.scratch);
         }
         if let Some(cut) = extra_cut {
+            next_block = next_block.min(block_end);
             self.scratch.clear();
             for slot in self.slots.iter().copied() {
                 subtract_slot(
@@ -405,7 +415,7 @@ impl InlineSlotArena {
             }
             core::mem::swap(&mut self.slots, &mut self.scratch);
         }
-        Ok(&self.slots)
+        Ok((&self.slots, next_block))
     }
 
     pub(crate) fn resolve_rectangle_band<'a>(

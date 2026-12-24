@@ -31,6 +31,8 @@ generated:
 
 Draft vendor extension, version 0.
 
+The extension declares `payloadEncoding` and `compression`, written as `ktx2` + `none` or `rows-up` with `deflate` or `zstd`. A filtered page variant has no `container`. The [raster data contract](../../raster-data-contract.md#payload-encoding-and-compression) gives the byte order and the reading rules. Statements below about KTX2 resources describe `ktx2` + `none`.
+
 ## Dependencies
 
 glTF 2.0 and a matching `PMNDRS_font` resource, embedded or registered separately.

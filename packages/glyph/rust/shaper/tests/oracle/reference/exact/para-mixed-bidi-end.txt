@@ -9,40 +9,47 @@ stage bidi value 8 59757ab16976f5de
 stage style value 26 059a2838df0c01a5
 stage shaping_run value 5 cec9f8a8c8db940a
 stage shape value 14 f11c55b9781c1967
-stage cluster value 29 17fa4b5a9652e0b1
-stage cluster identity 4 cb45846a9315820c
-stage cluster repr 11 26a26fcc4192dd46
+stage cluster value 29 adb7fcb806f83774
+stage cluster identity 4 cd945b1c630d9ea7
+stage cluster repr 11 1e126dd49cb732be
+stage cluster cache 5 11269fab0a8dbca6
 stage run_local repr 16 ad97798dd341638b
-stage flow value 35 95ad8aa683df1dd2
-stage positioned identity 3 55ec277cfa5929c1
-stage positioned value 13 0cafcefa8ab5d2a8
-stage positioned repr 17 b020496bcf59191a
-stage public value 13 348dc7d4143da6a3
-stage public identity 1 ce085dbd5b591f7e
-stage view identity 4 7d7eae477bbf5f3e
-stage view value 40 d57f93304672b905
-stage wire wire 1 3badb5e160bc2b8d
-stage gather identity 7 9f41d5097440f2ca
-stage gather value 36 dc2a3fb326238e22
-stage gpu identity 2 223cec11a5e47a64
-stage gpu value 3 85ca508eb313a57e
+stage flow value 35 fb31dbc54ff1c1d2
+stage boundary value 28 8078d3a8c15bf90e
+stage boundary identity 1 83395de1fd554ba2
+stage positioned identity 4 b467d1fbee2b9a9a
+stage positioned value 20 a0de5378adc4ec46
+stage positioned repr 36 d99aebc6258542e9
+stage public value 13 e3c8671e47cd3f61
+stage public identity 1 12149de89122504c
+stage view identity 4 bc959db5615da8aa
+stage view value 40 e6abcd63e3c9307d
+stage wire wire 1 dd6eb0b88a5c576f
+stage gather identity 7 db4ce9d9ff5e9293
+stage gather value 36 401a868e2ac50474
+stage gpu identity 2 89b048828ffe5251
+stage gpu value 3 734e18a54ee35267
 step 01 width 417
-class value 230 3ae909793afe8ba4
-class identity 22 a7cb78f12aed2d23
-class repr 44 c7ae5922c1531043
-class wire 1 3bdc5538eacea60a
+class value 265 be8e3a10b3009f3f
+class identity 24 715c599805641114
+class repr 63 0418e79334a4d2ae
+class cache 5 f42699087f3522cc
+class wire 1 c20842c757dea747
 step 02 width 418
-class value 230 55bd34f4e0058263
-class identity 22 2146a90dc85e6c70
-class repr 44 2565d230238e012c
-class wire 1 116266019d4ac51a
+class value 265 f31c3f768141e601
+class identity 24 a8070dbc6b48aa27
+class repr 63 35b385e6de594a5e
+class cache 5 d57c5fc4e5c327c2
+class wire 1 cb7802936947c412
 step 03 width 233.5
-class value 230 a1b8f2c9473d8bf7
-class identity 22 40822f129990a21a
-class repr 44 b53c6d9721620cab
-class wire 1 90925f4c1ed3e890
+class value 265 7e3f2613d86e4b6b
+class identity 24 ac709e1230637b9a
+class repr 63 463ae9147016f514
+class cache 5 e1d9012bb95221e7
+class wire 1 29f6afa5f476ca75
 step 04 width 600
-class value 230 b78feae6db0c8f16
-class identity 22 2271079e4c7e048f
-class repr 44 cd2ec024ecd26649
-class wire 1 8ff51170e4956932
+class value 265 f9418820456fab2d
+class identity 24 0d23b91b6474bade
+class repr 63 8d21513dd75e1024
+class cache 5 e1d9012bb95221e7
+class wire 1 94ffc182fd347056

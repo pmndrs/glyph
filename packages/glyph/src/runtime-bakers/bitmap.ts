@@ -7,7 +7,11 @@ const bitmapRuntimeBaker: RuntimeRasterBakerModule<typeof BITMAP_KIND, BitmapBak
   {
     kind: BITMAP_KIND,
     name: 'pmndrs-glyph-bitmap-baker',
-    workerUrl: new URL('../../dist/runtime-bakers/bitmap-worker.js', import.meta.url),
+    createWorker: () =>
+      new Worker(new URL('../../dist/runtime-bakers/bitmap-worker.js', import.meta.url), {
+        name: 'pmndrs-glyph-bitmap-baker',
+        type: 'module',
+      }),
   },
 );
 

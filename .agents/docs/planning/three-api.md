@@ -415,7 +415,8 @@ restored its render target and drawn the frame; several are one `AggregateError`
 frame finds again is standing and is not rethrown, and the failed text draws nothing until its input changes. Catch it
 around `renderer.render()` or let it reach the application's global error handler. A traversal outside a render (an
 application's own `scene.updateMatrixWorld()`) defers what it finds to the next render of that Scene. An explicit
-`glyph.shape()` keeps throwing a rejected publication itself.
+`glyph.shape()` keeps throwing a rejected publication itself. In a React or Vue canvas the render reports the failure
+as an uncaught error instead of throwing it ([decision](decisions/framework-canvases-report-render-failures.md)).
 
 A publication that the result arena cannot hold (a memory cap) fails that one frame for the root. The largest
 paragraph is then withheld: it keeps the error, is `failed`, draws nothing and cannot be read until its input
@@ -920,7 +921,7 @@ While a `<Text>` is mounted, its root is joined to the canvas: the root is attac
 job registered before `render` prepares dirty text and runs layout callbacks, and a setter that leaves the root
 needing a frame calls the canvas `invalidate()`, so `frameloop="demand"` draws an imperative
 `ref.current.text = …`. `<Text onLayout={(text, layout) => …}>` is the layout callback. There is no `onError` prop: a
-failure found while rendering is thrown from the canvas render, and the scheduler job defers what preparation finds to
+failure found while rendering is reported as an uncaught error, and the scheduler job defers what preparation finds to
 that render.
 
 A prop that is not valid input throws from the Text's setter while React commits. Without a boundary inside the

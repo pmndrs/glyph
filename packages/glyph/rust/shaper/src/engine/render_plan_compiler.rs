@@ -237,11 +237,11 @@ impl RenderPlanCompiler {
             return Ok(());
         }
         let placement = self.session.view();
-        let bounds_changed = bounds_changed
-            || !placement.patches.is_empty()
-            || !placement.buffers.is_empty()
-            || !placement.retirements.is_empty();
-        if publish_bindings {
+        let placement_binding_changed =
+            !placement.buffers.is_empty() || !placement.retirements.is_empty();
+        let bounds_changed =
+            bounds_changed || !placement.patches.is_empty() || placement_binding_changed;
+        if publish_bindings || placement_binding_changed {
             self.ordered.require_bindings();
         }
         self.ordered.prepare_scoped(
@@ -279,8 +279,6 @@ impl RenderPlanCompiler {
                 .map_err(Into::into),
         }?;
         let session = self.session.view();
-        // Session storage is a draw binding too: replacement invalidates captured shader storage.
-        view.retained_host_topology &= session.buffers.is_empty() && session.retirements.is_empty();
         view.session_buffers = session.buffers;
         view.session_patches = session.patches;
         view.session_retirements = session.retirements;
@@ -364,6 +362,52 @@ mod tests {
 
     const CAPABILITY: CapabilitySetId = CapabilitySetId(1);
     const ORDERED: TechniqueId = TechniqueId(1);
+
+    #[test]
+    fn growing_placement_storage_republishes_unchanged_draws() {
+        use crate::engine::session_placement::SessionPlacementRow;
+
+        let codec = codec();
+        let mut compiler = RenderPlanCompiler::default();
+        let glyphs = [glyph(1, ORDERED, 0)];
+        let rows = [SessionPlacementRow {
+            slot: 0,
+            inline: 0.0,
+            block: 0.0,
+        }];
+        let mut capacity = 1;
+        for generation in 1..=2 {
+            let checkpoint = generation == 1;
+            compiler
+                .prepare_session(
+                    SessionPlacementInput {
+                        placement_rows: &rows,
+                        placement_capacity: capacity,
+                    },
+                    &capability(),
+                    generation,
+                    checkpoint,
+                )
+                .unwrap();
+            prepare(
+                &mut compiler,
+                &codec,
+                &glyphs,
+                &[1.0],
+                checkpoint,
+                generation,
+                generation - 1,
+            );
+            let plan = compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap();
+            assert!(!plan.retained_host_topology);
+            assert_eq!(plan.draws.len(), 1);
+            assert_eq!(plan.primitives.len(), 1);
+            capacity = plan.session_buffers[0].capacity_records + 1;
+            compiler.commit().unwrap();
+        }
+    }
 
     #[test]
     fn session_generation_mismatch_does_not_commit_ordered_or_placement_output() {

@@ -1,7 +1,13 @@
 // The frame is two steps: prepare (with layout callbacks) at the front of the traversal, publish at
 // its end. These tests pin what each integration adds around that: which text a mid-traversal setter
 // holds back, what a nested render does, how a canvas is asked for a frame, and where errors surface.
-import { crossingsOf, lastCallArguments, trapCallsWhen } from '../support/wasm-crossings.mjs';
+import {
+  crossingsOf,
+  lastCallArguments,
+  refuseSynchronousInstances,
+  trapCallsWhen,
+  trapNextCall,
+} from '../support/wasm-crossings.mjs';
 import { mountTres, nextTick } from '../support/vue-tres-host.mjs';
 
 import assert from 'node:assert/strict';
@@ -11,12 +17,14 @@ import test from 'node:test';
 import { h, shallowRef } from 'vue';
 import { bitmap, glyph, GlyphInputError, msdf } from '@pmndrs/glyph';
 import { ThreeConfig } from '@pmndrs/glyph/three';
-import { Text as VueText } from '@pmndrs/glyph/vue';
+import { GlyphProvider, Text as VueText, TextGroup as VueTextGroup } from '@pmndrs/glyph/vue';
 import * as THREE from 'three/webgpu';
 import { loadFont } from '../../dist/loader.js';
-import { adapterFont } from '../support/adapter-behavior.mjs';
+import { adapterFont, adapterIconFont } from '../support/adapter-behavior.mjs';
+import { assertCanvasReportsRenderFailures } from '../support/framework-render-failures.mjs';
 import { recordingHost } from '../support/typegpu-recording-host.mjs';
 import { renderScene } from '../support/three-render.mjs';
+import { assertVueFirstMountError, assertVueUpdateError, Guard } from '../support/vue-first-mount-errors.mjs';
 
 const fontUrl = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
 const msdfFontBytes = await readFile(
@@ -178,6 +186,168 @@ for (const [name, abandon] of abandonedRenders) {
   });
 }
 
+/** What `renderer.render(scene)` calls; `renderScene` would throw what is only reported. */
+function renderLikeThree(scene) {
+  scene.updateMatrixWorld();
+  scene.onBeforeRender();
+  scene.onAfterRender();
+}
+
+test('Three: a render throws what a Scene nested in the rendered one found, once', (t) => {
+  const { handle, scene } = threeScene(t);
+  const outer = new THREE.Scene();
+  const middle = new THREE.Scene();
+  outer.add(middle);
+  middle.add(new THREE.Group().add(scene));
+  const text = handle.createText({ font, text: 'label' });
+  scene.add(text);
+  renderLikeThree(outer);
+  t.after(() => trapCallsWhen(undefined));
+  const refuse = () => trapCallsWhen((name) => (name === 'engine_prepare_batch' ? 7 : undefined));
+  // Whichever of the Scenes is rendered.
+  for (const [index, rendered] of [outer, middle, scene, outer].entries()) {
+    refuse();
+    text.text = `refused ${String(index)}`;
+    assert.throws(() => renderLikeThree(rendered), /was not drawn|status 7/);
+    text.text = `refused again ${String(index)}`;
+    renderLikeThree(rendered);
+    trapCallsWhen(undefined);
+    text.text = `accepted ${String(index)}`;
+    renderLikeThree(rendered);
+    assert.equal(text.commitState().status, 'committed');
+  }
+
+  // A Scene moved out of another leaves nothing behind in it.
+  const hooks = [outer.onBeforeRender, outer.onAfterRender];
+  middle.removeFromParent();
+  renderLikeThree(middle);
+  assert.ok(outer.onBeforeRender !== hooks[0] && outer.onAfterRender !== hooks[1]);
+  refuse();
+  text.text = 'refused elsewhere';
+  assert.throws(() => renderLikeThree(middle));
+  renderLikeThree(outer);
+});
+
+test('Three: a render inside another of the outer Scene does not prepare the nested Scene again', (t) => {
+  const { handle, scene } = threeScene(t);
+  const outer = new THREE.Scene();
+  outer.add(scene);
+  const text = handle.createText({ font, text: 'label' });
+  scene.add(text);
+  renderLikeThree(outer);
+  outer.updateMatrixWorld();
+  outer.onBeforeRender();
+  text.text = 'changed by a hook of the render';
+  outer.updateMatrixWorld();
+  outer.onBeforeRender();
+  outer.onAfterRender();
+  assert.equal(text.commitState().status, 'pending', 'a pass inside the render publishes nothing');
+  outer.onAfterRender();
+  renderLikeThree(outer);
+  assert.equal(text.commitState().status, 'committed');
+});
+
+for (const nested of [true, false]) {
+  test(`Three: roots that replace each other ${nested ? 'in nested Scenes' : 'in one Scene'} share its render hooks`, (t) => {
+    const rendered = new THREE.Scene();
+    const application = [() => {}, () => {}];
+    [rendered.onBeforeRender, rendered.onAfterRender] = application;
+    const hooks = () => [rendered.onBeforeRender, rendered.onAfterRender];
+    const mount = () => {
+      const handle = glyph.handle(`three:frame-layout-phase:${String(nextHandle++)}`, ThreeConfig);
+      const scene = nested ? new THREE.Scene() : new THREE.Group();
+      rendered.add(scene);
+      const text = handle.createText({ font, text: 'label' });
+      scene.add(text);
+      renderLikeThree(rendered);
+      return { text, unmount: () => (scene.removeFromParent(), handle.dispose()) };
+    };
+    t.after(() => trapCallsWhen(undefined));
+    let previous = mount();
+    const shared = hooks();
+    for (let index = 0; index < 5; index += 1) {
+      const next = mount();
+      previous.unmount();
+      previous = next;
+      renderLikeThree(rendered);
+      assert.ok(hooks().every((hook, at) => hook === shared[at]));
+    }
+    trapCallsWhen((name) => (name === 'engine_prepare_batch' ? 7 : undefined));
+    previous.text.text = 'refused';
+    assert.throws(() => renderLikeThree(rendered), /was not drawn|status 7/);
+    trapCallsWhen(undefined);
+
+    // An application that wraps the hooks keeps its own, and a root that comes later still counts the renders.
+    let calls = 0;
+    const wrapped = rendered.onAfterRender;
+    const wrapper = function (...parameters) {
+      calls += 1;
+      wrapped.apply(this, parameters);
+    };
+    rendered.onAfterRender = wrapper;
+    const later = mount();
+    previous.unmount();
+    trapCallsWhen((name) => (name === 'engine_prepare_batch' ? 7 : undefined));
+    later.text.text = 'refused';
+    assert.throws(() => renderLikeThree(rendered), /was not drawn|status 7/);
+    trapCallsWhen(undefined);
+    later.unmount();
+    assert.ok(rendered.onAfterRender === wrapper);
+    assert.equal(calls, 2);
+    rendered.onAfterRender = wrapped;
+  });
+
+  test(`Three: the last root to leave ${nested ? 'nested Scenes' : 'a Scene'} gives the application its hooks back`, () => {
+    const rendered = new THREE.Scene();
+    const application = [() => {}, () => {}];
+    [rendered.onBeforeRender, rendered.onAfterRender] = application;
+    const handles = [0, 1, 2].map(() => {
+      const handle = glyph.handle(`three:frame-layout-phase:${String(nextHandle++)}`, ThreeConfig);
+      const scene = nested ? new THREE.Scene() : new THREE.Group();
+      rendered.add(scene);
+      scene.add(handle.createText({ font, text: 'label' }));
+      renderLikeThree(rendered);
+      return handle;
+    });
+    for (const handle of handles) handle.dispose();
+    assert.ok(rendered.onBeforeRender === application[0] && rendered.onAfterRender === application[1]);
+  });
+}
+
+test('Three: a Scene moved while an outer one renders is still inside that render', (t) => {
+  const { handle, scene } = threeScene(t);
+  const outer = new THREE.Scene();
+  const middle = new THREE.Scene();
+  outer.add(middle);
+  middle.add(scene);
+  const text = handle.createText({ font, text: 'label' });
+  scene.add(text);
+  renderLikeThree(outer);
+  outer.updateMatrixWorld();
+  outer.onBeforeRender();
+  text.text = 'changed by a hook of the render';
+  outer.add(scene);
+  renderLikeThree(outer);
+  assert.equal(text.commitState().status, 'pending', 'a pass inside the render publishes nothing');
+  outer.onAfterRender();
+  renderLikeThree(outer);
+  assert.equal(text.commitState().status, 'committed');
+});
+
+test('Three: the first render of a nested Scene nobody attached throws what it found', (t) => {
+  const handle = glyph.handle(`three:frame-layout-phase:${String(nextHandle++)}`, ThreeConfig);
+  const outer = new THREE.Scene();
+  const scene = new THREE.Scene();
+  outer.add(scene);
+  scene.add(handle.createText({ font, text: 'label' }));
+  t.after(() => {
+    trapCallsWhen(undefined);
+    handle.dispose();
+  });
+  trapCallsWhen((name) => (name === 'engine_prepare_batch' ? 7 : undefined));
+  assert.throws(() => renderLikeThree(outer));
+});
+
 test('Three: an invalid value names the property the caller wrote', async (t) => {
   const { add } = threeScene(t);
   const label = add('label');
@@ -249,6 +419,192 @@ test('Vue: layout is an event, observed only when listened to, and an invalid pr
     assert.equal(observed.disposed, false);
   } finally {
     await host.unmount();
+    adapter.dispose();
+  }
+});
+
+test('Vue: an invalid prop of the first mount reaches an onErrorCaptured that mounts with it', async () => {
+  const adapter = await adapterFont();
+  const pending = await adapterFont({ pending: true });
+  try {
+    const text = (face) => (props) => h(VueText, { font: face, ...props }, () => 'label');
+    const group = (props) => h(VueTextGroup, props);
+    await assertVueFirstMountError(
+      text(adapter.face),
+      { textStyle: { fontSize: -1 } },
+      /^Text style fontSize must be /,
+    );
+    await assertVueFirstMountError(
+      text(pending.face),
+      { textStyle: { fontSize: -1 } },
+      /^Text style fontSize must be /,
+      async () => {
+        pending.release();
+        await pending.face.load();
+      },
+    );
+    await assertVueFirstMountError(
+      (props) => h(VueText, { font: adapter.face, ...props }, () => 'label'),
+      { textStyle: 'bold' },
+      /^Text style must be an object or property array$/,
+    );
+    await assertVueFirstMountError(group, { batching: 'none' }, /^TextGroup batching must be /);
+    await assertVueFirstMountError(group, { renderOrder: Number.NaN }, /^TextGroup renderOrder must be finite$/);
+  } finally {
+    adapter.dispose();
+    pending.dispose();
+  }
+});
+
+test('Vue: an invalid value throws once, however often a text or group renders with it', async () => {
+  const adapter = await adapterFont();
+  try {
+    await adapter.face.load();
+    const text = (props) => h(VueText, { font: adapter.face, ...props }, () => ['label ', h(VueText, () => 'run')]);
+    const group = (props) => h(VueTextGroup, props);
+    await assertVueUpdateError(text, { textStyle: { fontSize: -1 } }, /^Text style fontSize must be /);
+    await assertVueUpdateError(text, { textStyle: 'bold' }, /^Text style must be an object or property array$/);
+    await assertVueUpdateError(text, { layout: [{}, 7] }, /^Text layout must be an object or property array$/);
+    await assertVueUpdateError(text, { constraints: 7 }, /^Text constraints must be an object or property array$/);
+    await assertVueUpdateError(text, { rasterPixelRatio: -1 }, /rasterPixelRatio/);
+    await assertVueUpdateError(group, { batching: 'none' }, /^TextGroup batching must be /);
+    await assertVueUpdateError(group, { renderOrder: Number.NaN }, /^TextGroup renderOrder must be finite$/);
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('Vue: an invalid value given with a new pixelSnapping never brings an older text back', async () => {
+  const adapter = await adapterFont();
+  try {
+    await adapter.face.load();
+    const props = shallowRef({ textStyle: { fontSize: 10 } });
+    const caught = [];
+    let component;
+    const host = await mountTres(() =>
+      h(Guard, { onCaught: (error) => caught.push(error) }, () =>
+        h(VueText, { font: adapter.face, ...props.value, ref: (value) => void (component = value) }, () => 'label'),
+      ),
+    );
+    const render = async (next) => {
+      props.value = next;
+      await nextTick();
+      return component?.instance?.style.fontSize;
+    };
+    assert.equal(await render({ textStyle: { fontSize: 20 } }), 20);
+    const invalid = { textStyle: { fontSize: -1 }, pixelSnapping: true };
+    assert.equal(await render(invalid), undefined);
+    assert.equal(await render({ ...invalid, name: 'again' }), undefined);
+    assert.equal(caught.length, 1);
+    assert.equal(await render({ textStyle: { fontSize: 20 }, pixelSnapping: true }), 20);
+    await host.unmount();
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('Vue: an update that a stopped engine refused is applied by the next render after glyph.init()', async (t) => {
+  const adapter = await adapterFont();
+  const icons = await adapterIconFont();
+  const handle = glyph.handle('vue:stopped-engine', ThreeConfig);
+  const instantiate = WebAssembly.instantiate;
+  // The restart that fails in the background is reported.
+  globalThis.reportError = () => undefined;
+  t.after(() => {
+    delete globalThis.reportError;
+    WebAssembly.instantiate = instantiate;
+    refuseSynchronousInstances(false);
+    handle.dispose();
+    adapter.dispose();
+    icons.dispose();
+  });
+  await Promise.all([adapter.face.load(), icons.face.load()]);
+  const props = shallowRef({ font: adapter.face, label: 'a' });
+  const caught = [];
+  let component;
+  const host = await mountTres(() =>
+    h(GlyphProvider, { handle }, () =>
+      h(Guard, { onCaught: (error) => caught.push(error.message) }, () => {
+        const { label, ...rest } = props.value;
+        return h(VueText, { ...rest, ref: (value) => void (component = value) }, () => label);
+      }),
+    ),
+  );
+  const probe = handle.createText({ font: adapter.face, text: 'probe' });
+  WebAssembly.instantiate = () => Promise.reject(new RangeError('out of memory'));
+  refuseSynchronousInstances(true);
+  trapNextCall(/measure_paragraph|prepare_batch/);
+  assert.throws(() => probe.measure());
+  await new Promise((resolve) => setImmediate(resolve));
+  props.value = { font: icons.face, label: 'b' };
+  await nextTick();
+  assert.equal(caught.length, 1);
+  assert.match(caught[0], /await glyph\.init\(\)/);
+  WebAssembly.instantiate = instantiate;
+  await glyph.init();
+  props.value = { ...props.value, name: 'again' };
+  await nextTick();
+  assert.equal(component.instance.text, 'b');
+  await host.unmount();
+});
+
+test('Vue: a canvas render reports a failure instead of throwing it into the loop', () =>
+  assertCanvasReportsRenderFailures('vue:render-failures', async (handle, face) => {
+    let component;
+    const ref = (value) => {
+      if (value !== null) component = value;
+    };
+    const present = shallowRef(true);
+    const host = await mountTres(() =>
+      h(
+        GlyphProvider,
+        { handle },
+        { default: () => (present.value ? h(VueText, { font: face, ref }, () => 'label') : null) },
+      ),
+    );
+    const hide = () => {
+      present.value = false;
+      return nextTick();
+    };
+    return { text: component.instance, scene: host.scene, hide, unmount: host.unmount };
+  }));
+
+test('Vue: each canvas a root is mounted in is asked for its own frames', async () => {
+  const adapter = await adapterFont();
+  const handle = glyph.handle('vue:two-canvases', ThreeConfig);
+  const applicationCallback = () => undefined;
+  handle.onInvalidate = applicationCallback;
+  const mount = async () => {
+    let component;
+    const ref = (value) => {
+      if (value !== null) component = value;
+    };
+    const host = await mountTres(() =>
+      h(GlyphProvider, { handle }, { default: () => h(VueText, { font: adapter.face, ref }, () => 'label') }),
+    );
+    return { host, text: component.instance, asked: () => host.context.renderer.instance.renders };
+  };
+  /** Turns of the frame clock both canvases run on: more than the frames Tres owes after a mount. */
+  const frames = async () => {
+    for (let turn = 0; turn < 6; turn += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
+  };
+  try {
+    const first = await mount();
+    const second = await mount();
+    await first.host.unmount();
+    await frames();
+    const before = second.asked();
+    second.text.text = 'changed';
+    await frames();
+    assert.ok(second.asked() > before, 'the canvas that stayed draws the change');
+    await second.host.unmount();
+    assert.equal(
+      handle.onInvalidate,
+      applicationCallback,
+      'the last canvas to leave puts the application’s callback back',
+    );
+  } finally {
+    handle.dispose();
     adapter.dispose();
   }
 });

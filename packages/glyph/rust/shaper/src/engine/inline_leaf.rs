@@ -11,11 +11,11 @@ use crate::{FontGlyphExtents, FontMetrics, unicode::UnicodeAnalysis};
 
 use super::{
     cluster_state::{
-        CLUSTER_ALLOWED_BREAK, CLUSTER_HARD_BREAK, CLUSTER_REQUIRED_BREAK, CLUSTER_SAFE_BEFORE,
-        CLUSTER_SPACE, CanonicalCluster, CanonicalClusterView, CanonicalGlyph, IntrinsicWidths,
-        LAYOUT_CHUNK, LayoutRun, LayoutRunSourceKind, RunCanonicalInput, RunCanonicalSubject,
+        CLUSTER_ALLOWED_BREAK, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, CanonicalCluster,
+        CanonicalClusterView, CanonicalGlyph, IntrinsicWidths, LAYOUT_CHUNK, LayoutRun,
+        LayoutRunSourceKind, RunCanonicalInput, RunCanonicalSubject,
         assign_stable_glyph_ids_from_view, canonical_revision_for_run, intrinsic_widths_from_facts,
-        prepare_run_revision_index,
+        prepare_run_revision_index, sparse_break_count, starts_line, text_flags,
     },
     codec_gather::LayoutGlyph,
     flow_composition::{
@@ -28,12 +28,11 @@ use super::{
     },
     identity_index::IdentityIndex,
     line_composition::{
-        ClusterLineFacts, LineCursor, NoCorrections, layout_next_line_integer_facts,
+        ClusterLineFacts, LineCursor, NoCorrections, hanging_start, layout_next_line_integer_facts,
     },
     placement_slot_arena::PlacementHandle,
     placement_state::{
-        GlyphSource, LayoutRunOwner, PlacementIdentity, PlacementSegment, PlacementState,
-        SegmentTranslation,
+        GlyphSource, LayoutRunOwner, PlacementSegment, PlacementState, SegmentTranslation,
     },
     positioning::{
         PositionedSemanticGlyph, ProjectedRowOwner, ProjectedSourceRow, SourceLineFacts,
@@ -377,14 +376,15 @@ impl InlineLeaf {
                 return Err(EngineError::StyleSplitsCluster(super::FrameFault::default()));
             }
             let offset = usize::try_from(start).map_err(|_| EngineError::InvalidRequest)?;
-            let unit = *text.get(offset).ok_or(EngineError::InvalidRequest)?;
-            let hard_break = matches!(unit, 0x0a | 0x0b | 0x0c | 0x0d | 0x85 | 0x2028 | 0x2029);
+            let end_offset = usize::try_from(end).map_err(|_| EngineError::InvalidRequest)?;
+            let flags = text_flags(
+                text.get(offset..end_offset)
+                    .ok_or(EngineError::InvalidRequest)?,
+            );
             // The bounded leaf is a single visible line. General owns required and hard breaks.
-            if hard_break {
+            if flags & CLUSTER_HARD_BREAK != 0 {
                 return Ok(false);
             }
-            let space = unit == 0x20;
-            let word_spacing = if space { style.style.word_spacing } else { 0.0 };
             self.clusters.push(LeafCluster {
                 text_start: start,
                 text_end: end,
@@ -393,10 +393,10 @@ impl InlineLeaf {
                     .ok_or(EngineError::InvalidRequest)?,
                 glyph_start: 0,
                 glyph_count: 0,
-                advance: f64::from(style.style.letter_spacing + word_spacing),
+                advance: style.style.spacing(flags),
                 advance_units: 0,
                 units_per_em: upem,
-                flags: if space { CLUSTER_SPACE } else { 0 },
+                flags,
                 style_index: u32::try_from(style_index).map_err(|_| EngineError::ResultTooLarge)?,
                 source_run: 0,
                 binding_handle: run.binding_handle,
@@ -464,21 +464,17 @@ impl InlineLeaf {
                 continue;
             }
             if line_break.required {
-                // Unicode emits a required EOT break for every nonempty paragraph. General
-                // retains that flag on the last cluster; only an interior required break
-                // requires its multi-line path.
+                // Unicode emits a required EOT break for every nonempty paragraph. Only an
+                // interior required break requires General's multi-line path.
                 if line_break.position != text.len() as u32 {
                     return Ok(false);
                 }
-                self.clusters[index].flags |= CLUSTER_REQUIRED_BREAK;
                 continue;
             }
-            let safe = self
-                .clusters
-                .get(index + 1)
-                .is_none_or(|next| next.flags & CLUSTER_SAFE_BEFORE != 0);
-            // Unsafe soft breaks need island reshaping; transfer the captured source shape.
-            if !safe {
+            let next = self.clusters.get(index + 1);
+            // Unsafe soft breaks need island reshaping, and a break before what hangs is none; transfer
+            // the captured source shape.
+            if !next.is_none_or(|next| starts_line(next.flags)) {
                 return Ok(false);
             }
             self.clusters[index].flags |= CLUSTER_ALLOWED_BREAK;
@@ -700,11 +696,10 @@ impl InlineLeaf {
             || region.record.shape != SHAPE_RECTANGLE
             || region.record.writing_mode != WRITING_HORIZONTAL_TB
             || styles[0].style.decoration_flags != 0
-            || self.clusters.iter().enumerate().any(|(index, cluster)| {
-                cluster.flags & CLUSTER_HARD_BREAK != 0
-                    || (index + 1 != self.clusters.len()
-                        && cluster.flags & CLUSTER_REQUIRED_BREAK != 0)
-            })
+            || self
+                .clusters
+                .iter()
+                .any(|cluster| cluster.flags & CLUSTER_HARD_BREAK != 0)
         {
             return Ok(false);
         }
@@ -717,7 +712,7 @@ impl InlineLeaf {
         {
             return Ok(false);
         }
-        let available = slots.resolve_band_with_cut(
+        let (available, _) = slots.resolve_band_with_cut(
             geometry,
             0,
             block,
@@ -763,17 +758,19 @@ impl InlineLeaf {
             baseline: extents.above,
             height: extents.height(),
             typography: extents.typography,
+            read_end: composed.cluster_end,
         };
         self.intrinsics =
             intrinsic_widths_from_facts(self.clusters.len(), constraint.wrap, |index| {
                 let cluster = self.clusters[index];
-                (cluster.advance, cluster.flags)
+                (cluster.advance_units, cluster.flags)
             });
         self.line = Some(line);
         self.fragment = Some(FlowFragment {
             line: composed,
             slot_start: slot.start,
             slot_end: slot.end,
+            indent: f64::from(constraint.first_line_indent),
             flexible_end: false,
             boundary_index: NO_BOUNDARY,
             lead_index: NO_BOUNDARY,
@@ -786,50 +783,27 @@ impl InlineLeaf {
     /// The simple LTR/no-justification line uses the same placement translation formula and
     /// PlacementState segment validation as General. Word anchors, numeric blocks, and the
     /// terminating hung-space run all bound segments independently.
-    pub(crate) fn build_one_line_placement(
-        &mut self,
-        geometry: &FlowGeometryArena,
-    ) -> Result<(), EngineError> {
+    pub(crate) fn build_one_line_placement(&mut self) -> Result<(), EngineError> {
         let line = self.line.ok_or(EngineError::InvalidRequest)?;
         let fragment = self.fragment.ok_or(EngineError::InvalidRequest)?;
-        let constraint = geometry
-            .constraints
-            .first()
-            .ok_or(EngineError::InvalidRequest)?;
         let run = self.layout_run.ok_or(EngineError::InvalidRequest)?;
-        let indent = f64::from(constraint.first_line_indent);
-        let mut cursor = fragment_pen_origin(line, fragment, indent, 0, false, false);
+        let mut cursor = fragment_pen_origin(line, fragment, 0, 0.0, false);
         let baseline = line.block_start + line.baseline;
         self.placement.clear();
         self.placement.prepare_run_resolution(&[run], &[])?;
         let line_start = self.placement.begin_line();
-        let dense_words = self.clusters.len() == LAYOUT_CHUNK
-            && self
-                .clusters
-                .iter()
-                .filter(|cluster| {
-                    cluster.flags
-                        & (CLUSTER_ALLOWED_BREAK | CLUSTER_REQUIRED_BREAK | CLUSTER_HARD_BREAK)
-                        != 0
-                })
-                .count()
-                .saturating_mul(2)
-                >= self.clusters.len();
-        let mut hanging_start = self.clusters.len();
-        if fragment.line.hung_advance != 0.0 {
-            let mut units = 0_i64;
-            while hanging_start > 0 && self.clusters[hanging_start - 1].flags & CLUSTER_SPACE != 0 {
-                hanging_start -= 1;
-                units = units
-                    .checked_add(self.clusters[hanging_start].advance_units)
-                    .ok_or(EngineError::ResultTooLarge)?;
-            }
-            if super::layout_units::scaled_from_layout_units(units).to_bits()
-                != fragment.line.hung_advance.to_bits()
-            {
-                return Err(EngineError::InvalidRequest);
-            }
-        }
+        let dense_words =
+            sparse_break_count(self.clusters.iter().map(|cluster| cluster.flags)).is_none();
+        let hanging_start = hanging_start(
+            |index| {
+                (
+                    self.clusters[index].flags,
+                    self.clusters[index].advance_units,
+                )
+            },
+            (0, self.clusters.len()),
+            fragment.line.hung_advance,
+        )?;
         let run_anchor = self.clusters[0].stable_text_id;
         let mut word_anchor = run_anchor;
         let mut cluster_index = 0usize;
@@ -860,9 +834,7 @@ impl InlineLeaf {
                 let cluster = self.clusters[cluster_index];
                 cluster_index += 1;
                 if !dense_words
-                    && cluster.flags
-                        & (CLUSTER_ALLOWED_BREAK | CLUSTER_REQUIRED_BREAK | CLUSTER_HARD_BREAK)
-                        != 0
+                    && cluster.flags & (CLUSTER_ALLOWED_BREAK | CLUSTER_HARD_BREAK) != 0
                     && cluster_index < self.clusters.len()
                 {
                     word_anchor = self.clusters[cluster_index].stable_text_id;
@@ -894,11 +866,6 @@ impl InlineLeaf {
                     layout_run_index: 0,
                     placement_handle: None,
                     canonical_revision: run.canonical_revision,
-                    identity: if dense_words {
-                        PlacementIdentity::Dense
-                    } else {
-                        PlacementIdentity::StableSource
-                    },
                     segment_anchor,
                     source_anchor: self.clusters[start].stable_text_id,
                     numeric_block_ordinal: block_index
@@ -1108,7 +1075,7 @@ impl InlineShape {
         shaped: &harfrust::GlyphBuffer,
     ) -> Result<bool, u32> {
         self.clear();
-        if shaped.len() > LAYOUT_CHUNK {
+        if shaped.len() > LAYOUT_CHUNK || shaped.turned_direction().is_some() {
             return Ok(false);
         }
         let glyph_count =

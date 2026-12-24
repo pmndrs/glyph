@@ -3,7 +3,6 @@
  * must carry the index `Text.glyphs()` reports its glyph at and that glyph's pen origin, for every raster format.
  */
 import assert from 'node:assert/strict';
-import { gunzipSync } from 'node:zlib';
 import { readFile } from 'node:fs/promises';
 import test, { after } from 'node:test';
 
@@ -23,7 +22,7 @@ import { assertCommitted } from '../support/three-render.mjs';
 const fixtures = new URL('../../../../benches/fixtures/rendering/', import.meta.url);
 const baked = async (file) => {
   const bytes = await readFile(new URL(file, fixtures));
-  return { baked: { bytes: file.endsWith('.gz') ? gunzipSync(bytes) : bytes } };
+  return { baked: { bytes: bytes } };
 };
 /** Amiri shapes Arabic and applies `liga` to Latin f-pairs; Inter is the second font of a mixed text. */
 const SOURCES = {
@@ -32,8 +31,8 @@ const SOURCES = {
     amiri: 'amiri-bitmap-16.font.glb',
     inter: 'inter-bitmap-16.font.glb',
   },
-  'pmndrs.msdf': { raster: msdf, amiri: 'amiri-mtsdf.font.glb.gz', inter: 'inter-mtsdf.font.glb.gz' },
-  'pmndrs.slug': { raster: slug, amiri: 'amiri-slug.font.glb.gz', inter: 'inter-slug.font.glb.gz' },
+  'pmndrs.msdf': { raster: msdf, amiri: 'amiri-mtsdf.font.glb', inter: 'inter-mtsdf.font.glb' },
+  'pmndrs.slug': { raster: slug, amiri: 'amiri-slug.font.glb', inter: 'inter-slug.font.glb' },
 };
 /** One font per fixture for the file's lifetime; the Amiri MSDF artifact is larger than the default loader limit. */
 const library = createFontLibrary({ maxArtifactBytes: 128 * 1024 * 1024 });

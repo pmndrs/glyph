@@ -11,7 +11,13 @@ import {
   type ShapeMaterial,
   type ShapeProperties,
 } from '../three/shape.js';
-import { changedProperties, givenProperties, type GivenShapeProperties } from '../three/shape-props.js';
+import {
+  changedProperties,
+  givenProperties,
+  shapeArguments,
+  svgArguments,
+  type GivenShapeProperties,
+} from '../three/shape-props.js';
 
 extend({
   PmndrsGlyphShape: ThreeShape,
@@ -46,7 +52,7 @@ function split(properties: Omit<R3fShapeProps, 'ref'>): {
 /** A filled and stroked path. Shapes under one {@link ShapeGroup} share a draw. */
 export function Shape({ ref, ...properties }: R3fShapeProps): ReactElement {
   const { shape, object } = split(properties);
-  const [initial] = useState<[ShapeProperties]>(() => [shape as ShapeProperties]);
+  const [initial] = useState(() => shapeArguments(shape));
   const target = useRef<ThreeShape>(null);
   const applied = useRef(shape);
   const invalidate = useThree((state) => state.invalidate);
@@ -78,12 +84,6 @@ export function Svg({ source, currentColor, material, ...properties }: R3fSvgPro
     key += 1;
     setDrawing({ key, source, currentColor, material });
   }
-  const args = useMemo(() => {
-    const options = {
-      ...(currentColor === undefined ? {} : { currentColor }),
-      ...(material === undefined ? {} : { material }),
-    };
-    return [source, options] satisfies ConstructorParameters<typeof ThreeSvg>;
-  }, [source, currentColor, material]);
+  const args = useMemo(() => svgArguments(source, currentColor, material), [source, currentColor, material]);
   return createElement('pmndrsGlyphSvg', { ...properties, key, args });
 }

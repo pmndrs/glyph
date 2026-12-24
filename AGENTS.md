@@ -59,6 +59,20 @@ boundary; trust package-owned output and prove it at the producer. Never justify
 a value no production caller can supply. For TSL typing changes, start from `packages/glyph/tests/types/tsl-*.test.ts`.
 Use Conventional Commit messages.
 
+## Fixing bugs
+
+A fix is not done when its test passes. After every fix, send out a separate agent that did not write it, read-only, with
+one mission: find out whether the fix belongs at a lower level. It answers with evidence:
+
+1. Is the bug an edge case, or is something underneath wrong, such as one fact stored or decided in two places? Which
+   other inputs break for the same reason?
+2. Can one change in the core make it impossible: the font compiler, a VM instruction, a shared method, a deleted state?
+3. Can it be done with no new source lines (tests do not count), no slowdown, no more Wasm bytes, and everything else
+   still working?
+
+Its verdict is keep, replace, or drop. Replace the fix when it finds a smaller or deeper one; a fix that only adds a
+special case needs the maintainer's decision. Report net source lines, Wasm bytes, and speed with every fix.
+
 ## Docs
 
 Start at `.agents/docs/index.md` and never read a whole doc to find something: `scripts run docs:search -- <terms or

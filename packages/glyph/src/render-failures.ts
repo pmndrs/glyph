@@ -1,17 +1,31 @@
 import { GlyphError } from './glyph-error.js';
 
 /**
+ * Reports a failure as uncaught instead of throwing it, for a render whose loop is not the application's: a throw would
+ * end that loop, while this reaches the same console, `error` event and error reporters and drawing goes on.
+ */
+export function reportUncaught(error: unknown): void {
+  if (typeof reportError === 'function') reportError(error);
+  else
+    queueMicrotask(() => {
+      throw error;
+    });
+}
+
+/**
  * Failures a renderer integration found while preparing or publishing a frame, held until the integration's render
  * or draw entry throws them. Each failure is thrown once: one found again by the next frame is still standing (the
- * same refusal, the same dead engine) and is not thrown again; one that stops being found and later returns is new.
+ * same refusal, the same dead engine, an engine that runs out of memory every frame) and is not thrown again; one that
+ * stops being found and later returns is new.
  */
 export class RenderFailures {
   #found: unknown[] = [];
   #standing: ReadonlySet<unknown> = new Set();
 
-  /** Records a failure for the next {@link throwFound}; the same value recorded twice is one failure. */
+  /** Records a failure for the next {@link throwFound}, or each one several roots had; the same value is one failure. */
   defer(error: unknown): void {
-    if (!this.#found.includes(error)) this.#found.push(error);
+    if (error instanceof AggregateError) for (const each of error.errors) this.defer(each);
+    else if (!this.#found.some((found) => found === error || sameEngineFailure(found, error))) this.#found.push(error);
   }
 
   /** Throws what was found since the last call and was not already thrown by it: one value, or an `AggregateError`. */
@@ -21,7 +35,9 @@ export class RenderFailures {
     const standing = this.#standing;
     this.#found = [];
     this.#standing = new Set(found);
-    const fresh = found.filter((error) => !standing.has(error));
+    const fresh = found.filter(
+      (error) => !standing.has(error) && ![...standing].some((old) => sameEngineFailure(old, error)),
+    );
     if (fresh.length === 1) throw fresh[0];
     if (fresh.length > 1) throw new AggregateError(fresh, 'Glyph text failed while rendering');
   }
@@ -31,6 +47,17 @@ export class RenderFailures {
     this.#found = [];
     this.#standing = new Set();
   }
+}
+
+/** An engine that keeps failing makes a new error each time. A text's own refusal is one error, kept with the text. */
+function sameEngineFailure(left: unknown, right: unknown): boolean {
+  return (
+    left instanceof GlyphError &&
+    right instanceof GlyphError &&
+    left.constructor !== GlyphError &&
+    left.constructor === right.constructor &&
+    left.message === right.message
+  );
 }
 
 /** UTF-16 units of a text's content quoted in a failure message: enough to find it, short enough for a log line. */

@@ -1,7 +1,7 @@
 # HarfRust fork carried by pmndrs/glyph
 
 This directory is the published `harfrust` 0.12.0 crate with four cargo features, one constructor,
-three inlining attributes, three keyed plan-compile sorts, a per-property split of the generated Unicode table, one additive module (`SimpleTextPlan`) and one additive glyph flag (`UNSAFE_TO_CONCAT_BEYOND_PAIRS`) added. It is wired into `packages/glyph/rust/shaper` and `packages/glyph/rust/font-baker`
+three inlining attributes, three keyed plan-compile sorts, a per-property split of the generated Unicode table, one additive module (`SimpleTextPlan`) and one additive glyph flag (`UNSAFE_TO_CONCAT_BEYOND_PAIRS`) added, two differences in shaping and two upstream fixes backported. It is wired into `packages/glyph/rust/shaper` and `packages/glyph/rust/font-baker`
 with `[patch.crates-io]`, so both manifests still ask for `harfrust = "0.12.0"`.
 
 ## Base
@@ -17,7 +17,7 @@ with `[patch.crates-io]`, so both manifests still ask for `harfrust = "0.12.0"`.
 
 ## What the fork changes
 
-With default features the fork shapes exactly like the release. The features are on by default so
+With default features the fork shapes exactly like the release, apart from the dotted circles, the clusters of a run turned around, and the backported fixes below. The features are on by default so
 the same patch can be offered upstream; pmndrs/glyph depends on the crate with
 `default-features = false` and turns all four off in the shipped shaper.
 
@@ -86,6 +86,11 @@ as `i-a` resolves to a tag (`I-A `) that a private-use subtag cannot spell.
 
 `tags_from_language` keeps its `#[inline(never)]` from the earlier seam, so with the feature on it
 stays one function in an optimized binary.
+
+### `is_default_ignorable`
+
+`src/hb/unicode.rs` and `src/lib.rs` export this function, so that the shaper asks which characters HarfRust hides,
+and holds no second list.
 
 ### `SimpleTextPlan` (additive, not offered upstream)
 
@@ -234,6 +239,67 @@ never set and every other flag is as upstream sets it.
 | `src/hb/ot/gpos/pair.rs` | `PairPosFormat1` and `PairPosFormat2` call the `_pair` forms for a simple pair (`simple_pair`), and for a first glyph with nothing after it yet.                                                                                          |
 | `src/hb/kerning.rs`      | `machine_kern` flags the whole buffer through `unsafe_to_concat_pair` and marks only pairs that are not simple; the cross-stream chain and `apply_state_machine_kerning` call `unsafe_beyond_pairs`; the two scratch flags below are set. |
 | `src/hb/buffer.rs`       | `unsafe_beyond_pairs`, `HB_BUFFER_SCRATCH_FLAG_KERN_TABLE`, `HB_BUFFER_SCRATCH_FLAG_KERN_TABLE_FLAGGED` and `GlyphBuffer::kern_table_flagged`.                                                                                            |
+
+### Dotted circles more than 15 syllables apart
+
+A mark without a letter gets a dotted circle, one per syllable. The release remembers the last _broken_
+syllable by its serial, and serials wrap after 15, so a mark whose distance from the last such mark is a
+multiple of 15 syllables loses its circle, and an edit far away decides whether it has one. The fork compares
+with the syllable before the glyph, which always has another serial. HarfBuzz 15.2.0 behaves like the release,
+so this difference is deliberate. The parity tests allow it, and nothing else.
+
+| File                           | Change                                                          |
+| ------------------------------ | --------------------------------------------------------------- |
+| `src/hb/ot_shaper_syllabic.rs` | `insert_dotted_circles` updates `last_syllable` at every glyph. |
+
+### Clusters of a run that is turned around
+
+A run set against its script's direction, such as Latin under U+202E, is reversed by graphemes before it is
+shaped. At cluster level 1 the release merges the clusters of each of its graphemes there. Our clusters are the
+graphemes of the text already, and the release's are larger: it joins a tab and a mark, and a letter, a joiner
+and an emoji. The fork reverses without merging, so the clusters of such a group may be out of order. The shaper
+puts the glyphs in order when it takes them over (`ShapeArena::order_by_text`) and leaves each where HarfBuzz
+draws it. It still merges clusters for ligatures, reordering and deleted invisible characters.
+
+| File                  | Change                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------ |
+| `src/hb/buffer.rs`    | `reverse_groups` has no `merge_clusters` parameter; `GlyphBuffer::turned_direction`. |
+| `src/hb/ot_layout.rs` | `_hb_ot_layout_reverse_graphemes` passes the group rule only.                        |
+| `src/hb/ot_shape.rs`  | `ensure_native_direction` sets `HB_BUFFER_SCRATCH_FLAG_TURNED`.                      |
+
+### Text beside a run that is turned around (backport)
+
+The release reverses such a run but leaves the text before and after it where it is, so a letter at one end joins
+the text at the other. Upstream swaps the two in [harfrust#732](https://github.com/harfbuzz/harfrust/pull/732),
+ported to HarfBuzz after 15.2.0 in [harfbuzz#7022](https://github.com/harfbuzz/harfbuzz/pull/7022).
+
+| File                 | Change                                            |
+| -------------------- | ------------------------------------------------- |
+| `src/hb/ot_shape.rs` | `ensure_native_direction` swaps the two contexts. |
+
+### `would_apply` of context lookups (backport)
+
+The Indic shaper asks which consonants have a below-base form, and got two wrong answers.
+`SequenceContextFormat3::would_apply` wanted one glyph more than the lookup has coverages and so never
+matched: Noto Sans Bengali drew গ্রহণ and দ্বারা with a visible hasant
+(<https://github.com/harfbuzz/harfrust/issues/482>, fixed in 0.14.0). `zero_context` was true for old-spec
+scripts instead of new-spec ones (<https://github.com/harfbuzz/harfrust/pull/606>). Drop both when the fork moves
+to a release that has them.
+
+| File                        | Change                                                                      |
+| --------------------------- | --------------------------------------------------------------------------- |
+| `src/hb/ot/contextual.rs`   | `SequenceContextFormat3::would_apply` compares glyph `i` with coverage `i`. |
+| `src/hb/ot_shaper_indic.rs` | `zero_context` is `!is_old_spec && script != MALAYALAM`, as in HarfBuzz.    |
+
+### `calt` for Hangul (backport)
+
+The release switches `calt` off for a whole Hangul run. HarfBuzz 15.2.0 and HarfRust's main branch keep it off the
+jamo only, so Noto Sans CJK sets its wider space between two syllables. Drop this when the fork moves to a
+release that has it.
+
+| File                         | Change                                                                                    |
+| ---------------------------- | ----------------------------------------------------------------------------------------- |
+| `src/hb/ot_shaper_hangul.rs` | `calt` stays on, and `setup_masks_hangul` clears it for leading, vowel and trailing jamo. |
 
 ## Checks
 

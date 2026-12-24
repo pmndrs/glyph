@@ -190,14 +190,37 @@ Use `@pmndrs/glyph/pixi3d/react` with [`@pixi/react`](https://react.pixijs.io) 9
 font hooks are the ones `@pmndrs/glyph/react` has, drawn by PixiJS 3D:
 
 ```tsx
-import { GlyphProvider, Text, useSlug } from '@pmndrs/glyph/pixi3d/react';
+import { View3D } from '@pixi/3d';
+import { Application, extend } from '@pixi/react';
+import { GlyphProvider, Text } from '@pmndrs/glyph/pixi3d/react';
 
-useSlug.preload('/fonts/Inter.font.glb');
+extend({ View3D });
 
-<GlyphProvider handle="hud" fontFaces={{ Inter: '/fonts/Inter.font.glb' }}>
-  <Text font="Inter">Hello, HUD</Text>
-</GlyphProvider>;
+const fontFaces = { Inter: '/fonts/Inter.font.glb' };
+
+<Application>
+  <pixiView3D
+    autoResize
+    camera={{ position: { x: 0, y: 0, z: 5 } }}
+    environment={{ skyColor: 0xffffff, groundColor: 0xffffff, intensity: 2 }}
+  >
+    <GlyphProvider fontFaces={fontFaces}>
+      <Text
+        font="Inter"
+        style={{ fontSize: 0.5, color: '#ffffff' }}
+        constraints={{ anchor: { x: 'center', y: 'middle' } }}
+      >
+        Hello, PixiJS React
+      </Text>
+    </GlyphProvider>
+  </pixiView3D>
+</Application>;
 ```
+
+Glyph initializes itself and loads the font. The scene is yours to set up: `extend` names the PixiJS classes used as
+elements, a text draws only inside a `<pixiView3D>`, its default material needs a light (here the view's `environment`),
+and the view's camera starts at the origin and has to stand back from the text. `@pixi/react` reports a missing `extend`
+or view in the console; without a light or a camera position the canvas stays blank and nothing is reported.
 
 A `GlyphProvider` can be used to load and map fonts to a string name allowing you to refer to the font by name anywhere
 under the provider. The provider also acts as an optional Suspense and Error boundary (`fallback`, and `errorFallback`
@@ -226,10 +249,28 @@ function Greeting() {
 ```
 
 `Text` suspends until its font has loaded and is published like any other PixiJS 3D text. Every text option is a prop;
-every other prop goes to the `Container3D` that holds the text, and `ref` receives the `Pixi3DText`. A failed font load
-or invalid prop reaches an error boundary placed inside `<Application>`.
+every other prop goes to the `Container3D` that holds the text, and `ref` receives the `Pixi3DText`.
+
+A failed `glyph.init()`, a failed font load or an invalid prop reaches an error boundary placed inside `<Application>`.
+`GlyphErrorBoundary` is one. Its `fallback` is PixiJS elements or `null`, and `reset` mounts the children again, retries a
+failed `glyph.init()` and loads failed fonts again:
+
+```tsx
+import { GlyphErrorBoundary, GlyphProvider, Text } from '@pmndrs/glyph/pixi3d/react';
+
+<GlyphErrorBoundary onError={report} fallback={(error, reset) => <RetryButton onRetry={reset} />}>
+  <GlyphProvider fontFaces={{ Inter: '/fonts/Inter.font.glb' }}>
+    <Text font="Inter">Hello, PixiJS 3D</Text>
+  </GlyphProvider>
+</GlyphErrorBoundary>;
+```
+
+Until `reset`, rendering again shows the same failure and requests nothing. `@pmndrs/glyph/react` exports the same
+component.
 
 `TextGroup` is not part of this entry: each PixiJS 3D text draws on its own.
+
+See the [PixiJS 3D with React hello world](apps/pixi3d-react-hello-world/README.md) example for a lit, animated scene.
 
 ## TresJS (Vue)
 
@@ -259,7 +300,7 @@ const createRenderer = (context: TresRendererSetupContext) => new WebGPURenderer
 </template>
 ```
 
-A `Text` renders once its fonts load, and load failures arrive through `onErrorCaptured`. To load a font inside a component, use `useSlug`, `useMsdf`, or `useBitmap` from `@pmndrs/glyph/vue/*`. Each returns a `ready` promise you can await under `<Suspense>`.
+A `Text` renders once its fonts load, and load failures arrive through `onErrorCaptured`. After a failed `glyph.init()`, call it again: mounted texts appear once it succeeds. To load a font inside a component, use `useSlug`, `useMsdf`, or `useBitmap` from `@pmndrs/glyph/vue/*`. Each returns a `ready` promise you can await under `<Suspense>`.
 
 See the [TresJS hello world](apps/tres-hello-world/README.md) example for more details, and the [TresJS feature tour](apps/tres-feature-tour/README.md) for rich spans, columns, flow regions, effects, scripts, editing and a per-glyph material on both backends.
 

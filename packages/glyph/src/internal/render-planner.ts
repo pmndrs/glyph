@@ -382,6 +382,38 @@ interface ResolvedSpan {
   readonly style: TextStyle | undefined;
 }
 
+interface ResolvedTransform extends HandleBindingLease<HandleTransformBinding> {
+  readonly recordIndex: number;
+}
+
+/** A binding can be shared by paragraphs and flow regions, but each root owns its renderer table. */
+class TransformRecords {
+  readonly #records = new Map<number, { readonly index: number; references: number }>();
+  readonly #free: number[] = [];
+
+  retain(lease: HandleBindingLease<HandleTransformBinding>): ResolvedTransform {
+    const { handle, binding } = lease;
+    let record = this.#records.get(handle);
+    if (record === undefined) {
+      // Index zero denotes a draw without a transform.
+      record = { index: this.#free.pop() ?? this.#records.size + 1, references: 0 };
+      this.#records.set(handle, record);
+    }
+    record.references += 1;
+    return {
+      handle,
+      binding,
+      recordIndex: record.index,
+      dispose: () => {
+        lease.dispose();
+        if (--record.references !== 0) return;
+        this.#records.delete(handle);
+        this.#free.push(record.index);
+      },
+    };
+  }
+}
+
 interface ResolvedTextOptions {
   readonly source: RetainedTextOptions;
   readonly ownership: ResolvedTextOwnership;
@@ -389,8 +421,8 @@ interface ResolvedTextOptions {
   readonly spans: readonly ResolvedSpan[];
   readonly font: ReturnType<GlyphHandleState['_retainFontStackBinding']>;
   readonly material: HandleBindingLease<HandleMaterialBinding> | undefined;
-  readonly transform: HandleBindingLease<HandleTransformBinding>;
-  readonly flowTransforms: readonly HandleBindingLease<HandleTransformBinding>[];
+  readonly transform: ResolvedTransform;
+  readonly flowTransforms: readonly ResolvedTransform[];
   readonly inlineMaterials: readonly HandleBindingLease<HandleMaterialBinding>[];
   readonly inlineResources: readonly HandleBindingLease<HandleResourceBinding>[];
 }
@@ -691,9 +723,12 @@ class RenderPlannerImpl {
   readonly #pendingTexts = new Set<RetainedTextState>();
   /** Owners whose desired state the engine has not prepared: a setter adds, a read or the batch removes. */
   readonly #unprepared = new Set<RetainedTextState>();
-  /** Paragraphs left out of the engine after a publication that could not hold them, with the error each reports. */
+  /** Paragraphs left out of the engine, which could not publish or prepare them, with the error each reports. */
   readonly #withheld = new WeakMap<RetainedTextState, unknown>();
+  /** Paragraphs whose last read trapped the engine. */
+  readonly #trappedReads = new WeakSet<RetainedTextState>();
   #stagedPreparation: StagedPreparation | undefined;
+  readonly #transformRecords = new TransformRecords();
   #transforms: readonly ResolvedPlanTransform[] | undefined;
   /**
    * The transform table of the publication the renderer last accepted. A renderer learns the table only from a
@@ -816,7 +851,7 @@ class RenderPlannerImpl {
     this.#assertPublicationMutationAllowed();
     const ordinal = this.#nextTextOrdinal;
     const nextOrdinal = checkedNextOrdinal(ordinal);
-    const desired = resolveTextOptions(this.#handleState, options);
+    const desired = resolveTextOptions(this.#handleState, this.#transformRecords, options);
     try {
       this.#assertTextUnits(desired.text);
     } catch (error) {
@@ -922,6 +957,7 @@ class RenderPlannerImpl {
       textOnly === undefined
         ? resolveTextOptions(
             this.#handleState,
+            this.#transformRecords,
             mergeRetainedTextOptions(state.desired.source, state.metrics.order, update),
             state.desired,
           )
@@ -978,13 +1014,14 @@ class RenderPlannerImpl {
     if (transformsChanged) this.#transforms = undefined;
     state.lifecycleDirty ||= previousOrder !== nextOrder;
     if (previousOrder !== nextOrder) this.#baseOrderValidationPending = true;
+    // New input is a new chance: a refused paragraph is restated from nothing by the next preparation.
+    state.refusal = undefined;
+    this.#withheld.delete(state);
+    this.#trappedReads.delete(state);
     if (restoresPrepared) {
       this.#unprepared.delete(state);
       state.geometryDirty = false;
     } else {
-      // New input is a new chance: a refused paragraph is restated from nothing by the next preparation.
-      state.refusal = undefined;
-      this.#withheld.delete(state);
       this.#unprepared.add(state);
       state.geometryDirty ||= updateChangesGeometry(update, previousDesired, next);
     }
@@ -1491,32 +1528,41 @@ class RenderPlannerImpl {
 
   /**
    * Prepares every dirty paragraph by its own request after an engine restart. A paragraph whose request traps
-   * again is the one the engine cannot hold: it is refused, the restart that trap caused forgets the others, and
+   * again is the one the engine cannot hold: it is withheld, the restart that trap caused forgets the others, and
    * the pass starts over without it. Each trap removes one paragraph, so the pass ends.
    */
   #prepareIsolated(measureAll: boolean): void {
-    const trapping = new Map<RetainedTextState, unknown>();
-    for (;;) {
-      let trapped = false;
+    for (let trapped = true; trapped; ) {
+      trapped = false;
       for (const state of [...this.#unprepared]) {
         try {
           this.#prepareAlone(state, measureAll || wantsMeasurement(state));
         } catch (error) {
           if (state.refusal !== undefined) continue;
-          if (!(error instanceof GlyphEngineRestartError) || !error.restarted) throw error;
-          trapping.set(state, textRefusal(state.desired.text, error));
+          if (!(error instanceof GlyphEngineRestartError) || error.restart === undefined) throw error;
+          this.#withholdTrapping(state, error);
+          // The next pass runs once the engine is back.
+          if (error.restart === 'pending') throw error;
           trapped = true;
           break;
         }
       }
-      // The restart a trap caused marked every text unseen again, the earlier culprits included.
-      for (const [state, refusal] of trapping) {
-        state.refusal = refusal;
-        this.#unprepared.delete(state);
-      }
-      if (!trapped) break;
     }
+    this.#handleState._trapSettled();
     this.#isolateNextPreparation = false;
+  }
+
+  /**
+   * Leaves out a paragraph that traps the engine by itself. No restart restates it, so it cannot trap again until its
+   * input changes, whichever root's trap caused the restart.
+   */
+  #withholdTrapping(state: RetainedTextState, error: unknown): void {
+    state.refusal = textRefusal(state.desired.text, error);
+    this.#withheld.set(state, state.refusal);
+    this.#unprepared.delete(state);
+    this.#pendingTexts.delete(state);
+    this.#trappedReads.delete(state);
+    this.#handleState._trapSettled();
   }
 
   /** Queues this root for the next frame once after a failed one, so a transient failure heals without a setter. */
@@ -1775,6 +1821,7 @@ class RenderPlannerImpl {
 
   #adoptParagraphPreparation(preparation: ParagraphPreparation, measurement: ParagraphLayoutSummary | undefined): void {
     const { state } = preparation;
+    if (this.#trappedReads.delete(state)) this.#handleState._trapSettled();
     if (preparation.geometryChanged) commitFlowEntityRevisions(state);
     state.geometryRevision = preparation.geometryRevision;
     const info = measurement === undefined ? undefined : deferredGlyphInfo(measurement);
@@ -2178,30 +2225,18 @@ class RenderPlannerImpl {
       RenderPlanTransformId,
       { readonly binding: HandleTransformBinding; readonly instanceIds: ParagraphId[] }
     >();
-    const retain = (
-      transformIndex: RenderPlanTransformId,
-      binding: HandleTransformBinding,
-      instanceId?: ParagraphId,
-    ): void => {
-      let retained = transforms.get(transformIndex);
+    const retain = ({ handle, recordIndex }: ResolvedTransform, instanceId?: ParagraphId): void => {
+      let retained = transforms.get(recordIndex);
       if (retained === undefined) {
-        retained = { binding, instanceIds: [] };
-        transforms.set(transformIndex, retained);
+        retained = { binding: this.#handleState._resolveOpaqueBinding('transform', handle), instanceIds: [] };
+        transforms.set(recordIndex, retained);
       }
       if (instanceId !== undefined) retained.instanceIds.push(instanceId);
     };
     for (const state of this.#texts) {
       if (state.removed) continue;
-      const rootIndex = state.desired.transform.handle;
-      retain(
-        rootIndex,
-        this.#handleState._resolveOpaqueBinding('transform', state.desired.transform.handle),
-        state.paragraphId,
-      );
-      for (const transform of state.desired.flowTransforms) {
-        const transformIndex = transform.handle;
-        retain(transformIndex, this.#handleState._resolveOpaqueBinding('transform', transform.handle));
-      }
+      retain(state.desired.transform, state.paragraphId);
+      for (const transform of state.desired.flowTransforms) retain(transform);
     }
     const resolved = Object.freeze(
       [...transforms].map(([transformIndex, { binding, instanceIds }]) =>
@@ -2302,22 +2337,24 @@ class RenderPlannerImpl {
 
   /**
    * Prepares the paragraph a read asks about. If the engine traps, it was replaced and knows nothing, so the
-   * read asks once more; a second trap means this paragraph's own input is what the engine cannot hold.
+   * read asks once more; a second trap means this paragraph's own input is what the engine cannot hold. While the
+   * replacement is pending the read throws, and the next one is the second.
    */
   #prepareForRead(state: RetainedTextState, glyphInfo = false): void {
-    try {
-      this.#prepareAlone(state, true, glyphInfo);
-    } catch (error) {
-      if (!(error instanceof GlyphEngineRestartError) || !error.restarted) throw error;
+    for (;;) {
       try {
         this.#prepareAlone(state, true, glyphInfo);
-      } catch (again) {
-        if (again instanceof GlyphEngineRestartError && again.restarted) {
-          state.refusal = textRefusal(state.desired.text, again);
-          this.#unprepared.delete(state);
+      } catch (error) {
+        if (!(error instanceof GlyphEngineRestartError) || error.restart === undefined) throw error;
+        if (this.#trappedReads.has(state)) {
+          this.#withholdTrapping(state, error);
+          throw error;
         }
-        throw again;
+        this.#trappedReads.add(state);
+        if (error.restart === 'pending') throw error;
+        continue;
       }
+      return;
     }
   }
 
@@ -2760,6 +2797,7 @@ function normalizePublishOptions(value: RenderPlannerPublishOptions | undefined)
 
 function resolveTextOptions(
   handleState: GlyphHandleState,
+  transformRecords: TransformRecords,
   value: RetainedTextOptions,
   previous?: ResolvedTextOptions,
 ): ResolvedTextOptions {
@@ -2801,7 +2839,7 @@ function resolveTextOptions(
     const material = value.material === undefined ? undefined : retainMaterial(value.material);
     const createdTransform = value.transform === undefined;
     const transformBinding = value.transform ?? handleState.createTransformBinding();
-    const transform = handleState._retainOpaqueBinding(transformBinding, 'transform');
+    const transform = transformRecords.retain(handleState._retainOpaqueBinding(transformBinding, 'transform'));
     leases.push(transform);
     if (createdTransform) transformBinding.dispose();
     const spans = formattedText.spans.map((span, spanIndex) => {
@@ -2835,9 +2873,11 @@ function resolveTextOptions(
       [font, ...spans.flatMap((span) => span.font ?? [])].flatMap((binding) => binding.layoutFeatureGaps),
       ['style'],
     );
-    const flowTransforms: HandleBindingLease<HandleTransformBinding>[] = [];
+    const flowTransforms: ResolvedTransform[] = [];
     for (const flowRegion of value.flow?.regions ?? []) {
-      const retained = handleState._retainOpaqueBinding(flowRegion.region.transform, 'transform');
+      const retained = transformRecords.retain(
+        handleState._retainOpaqueBinding(flowRegion.region.transform, 'transform'),
+      );
       leases.push(retained);
       flowTransforms.push(retained);
     }
@@ -3287,7 +3327,7 @@ function compileGeometry(
   const ordinary = compileEngineGeometry(
     ids,
     state.paragraphId,
-    state.desired.transform.handle,
+    state.desired.transform.recordIndex,
     revision,
     state.desired.source.layout,
     state.desired.source.constraints,
@@ -3317,7 +3357,7 @@ function compileGeometry(
       ...region,
       id: regionId,
       geometryRevision: regionRevision,
-      transformIndex: transform.handle,
+      transformIndex: transform.recordIndex,
       exclusionStart: firstExclusion,
       exclusionCount: input.exclusions?.length ?? 0,
     });

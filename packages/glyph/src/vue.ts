@@ -34,12 +34,14 @@ import {
 } from './font-face.js';
 import { inheritTextSpans, type FormattedText } from './formatted-text.js';
 import type { Font } from './font.js';
-import { glyph } from './glyph.js';
+import { glyph, glyphStarted } from './glyph.js';
 import { GlyphFontError } from './loader.js';
 import type { FontSelectionInput, FontStack } from './loaded-font.js';
 import { namedFontFaces } from './config/font-face-leases.js';
-import { applyTextGroupOptions, desiredTextUpdate } from './internal/desired-text.js';
+import { applyTextGroupOptions, desiredTextUpdate, sameSnapshot, textGroupArguments } from './internal/desired-text.js';
+import { createDefaultHandle } from './internal/default-handle.js';
 import { fontResourceKey } from './internal/font-resource-key.js';
+import { joinFrameRequests } from './internal/frame-requests.js';
 import { declareProviderFontFaces, sameProviderFontFaceTable } from './internal/provider-font-faces.js';
 import type { Constraints, ParagraphLayout, PropertyList, TextFlow, TextStyle } from './text-properties.js';
 import type { RasterFormatMetadata } from './config/raster-format.js';
@@ -61,6 +63,8 @@ import {
   type ThreeTextMaterial,
 } from './three.js';
 import {
+  assertTextProperties,
+  markFrameworkScene,
   threeRootHost,
   threeTextConstructionToken,
   updateTextFromFramework,
@@ -71,6 +75,7 @@ import {
   type PendingFlattenedVueText,
   type VueFontSelectionInput,
 } from './vue/internal/flatten-slots.js';
+import { createInputAttempts } from './vue/internal/input-attempts.js';
 import { snapshotReactiveProperty, snapshotReactivePropertyList } from './vue/internal/property-snapshot.js';
 
 // Private catalogue tags so Tres can `new target(...args)` and `remove()` the retained Three classes; applications
@@ -195,44 +200,15 @@ const emptyFontFaces: ReadonlyMap<string, FontFace> = new Map();
 const rootIds = new WeakMap<ThreeRoot, number>();
 let nextRootId = 1;
 let nextDefaultRootId = 1;
-let defaultThreeHandleValue: ThreeHandle | undefined;
-let defaultThreeHandlePromise: Promise<ThreeHandle> | undefined;
-
-function getInitializedDefaultThreeHandle(): ThreeHandle | undefined {
-  if (defaultThreeHandleValue?.disposed === true) {
-    defaultThreeHandleValue = undefined;
-    defaultThreeHandlePromise = undefined;
-    defaultFontPreloads.clear();
-  }
-  if (defaultThreeHandleValue !== undefined) return defaultThreeHandleValue;
-  if (!glyph.initialized) return undefined;
-  const handle = glyph.handle(defaultThreeHandleName, ThreeConfig);
-  defaultThreeHandleValue = handle;
-  return handle;
-}
-
-function defaultThreeHandle(): Promise<ThreeHandle> {
-  // A handle made ready by any successful `glyph.init()` wins over an earlier attempt that rejected.
-  const ready = getInitializedDefaultThreeHandle();
-  if (ready !== undefined) return Promise.resolve(ready);
-  // A rejected attempt is kept: components mounted later report it again without starting a new attempt. An
-  // application retries by awaiting `glyph.init()` itself and remounting.
-  if (defaultThreeHandlePromise !== undefined) return defaultThreeHandlePromise;
-  const initialization = glyph.init().then(() => {
-    const initialized = getInitializedDefaultThreeHandle();
-    if (initialized === undefined) throw new Error('Glyph initialization completed without an engine');
-    return initialized;
-  });
-  defaultThreeHandlePromise = initialization;
-  return initialization;
-}
+const defaultThreeHandle = createDefaultHandle(() => glyph.handle(defaultThreeHandleName, ThreeConfig));
 
 /**
- * The default handle once Glyph is initialized. A failed initialization is thrown once, from a watcher, so it
- * reaches `onErrorCaptured` and `app.config.errorHandler` like a failed font load.
+ * The default handle once Glyph is initialized. A failed initialization is thrown once, from a watcher, so it reaches
+ * `onErrorCaptured` and `app.config.errorHandler` like a failed font load. Vue leaves the component mounted, so it waits
+ * for whichever `glyph.init()` succeeds: the application's call is the whole retry, with no remount.
  */
 function useDefaultThreeHandle(): Readonly<ShallowRef<ThreeHandle | undefined>> {
-  const handle = shallowRef<ThreeHandle | undefined>(getInitializedDefaultThreeHandle());
+  const handle = shallowRef<ThreeHandle | undefined>(defaultThreeHandle.ready());
   if (handle.value === undefined) {
     let active = true;
     onScopeDispose(() => {
@@ -242,14 +218,15 @@ function useDefaultThreeHandle(): Readonly<ShallowRef<ThreeHandle | undefined>> 
     watch(failure, (value) => {
       if (value !== undefined) throw value.error;
     });
-    void defaultThreeHandle().then(
-      (value) => {
-        if (active) handle.value = value;
-      },
-      (error: unknown) => {
-        if (active) failure.value = Object.freeze({ error });
-      },
-    );
+    const fail = (error: unknown): void => {
+      if (active) failure.value ??= Object.freeze({ error });
+    };
+    glyphStarted()
+      .then(() => {
+        if (active) handle.value = defaultThreeHandle.ready();
+      })
+      .catch(fail);
+    defaultThreeHandle.load().catch(fail);
   }
   return handle;
 }
@@ -619,35 +596,48 @@ const textPropDefinitions = {
   pixelSnapping: { type: null as unknown as PropType<boolean>, required: false },
 } as const;
 
-const glyphFrames = new WeakMap<ThreeRoot, { references: number; readonly release: () => void }>();
+interface GlyphFrame {
+  references: number;
+  readonly release: () => void;
+}
+
+const glyphFrames = new WeakMap<object, Map<ThreeRoot, GlyphFrame>>();
 
 /**
- * Joins one Glyph root to one Tres canvas while any Text of that root is mounted: the root learns its Scene
+ * Joins one Glyph root to one Tres canvas while any Text of that root is mounted in it: the root learns its Scene
  * before the first traversal, so every frame is prepared at the front of the Scene, and a setter that leaves
- * the root needing a frame invalidates an on-demand render loop.
+ * the root needing a frame invalidates an on-demand render loop. A render reports a failure instead of throwing it
+ * into the canvas's loop.
  */
-function retainGlyphFrame(root: ThreeRoot, scene: unknown, invalidate: () => void): () => void {
-  let frame = glyphFrames.get(root);
+function retainGlyphFrame(
+  root: ThreeRoot,
+  scene: Parameters<ThreeRoot['attach']>[0],
+  invalidate: () => void,
+): () => void {
+  let frames = glyphFrames.get(scene);
+  if (frames === undefined) {
+    frames = new Map();
+    glyphFrames.set(scene, frames);
+  }
+  let frame = frames.get(root);
   if (frame === undefined) {
-    const previous = root.onInvalidate;
-    const requestFrame = (): void => {
-      previous?.();
-      invalidate();
-    };
-    root.onInvalidate = requestFrame;
+    // One function for each canvas: they may share `invalidate`.
+    const leaveFrameRequests = joinFrameRequests(root, () => invalidate());
+    markFrameworkScene(scene);
     try {
-      root.attach(scene as Parameters<ThreeRoot['attach']>[0]);
+      root.attach(scene);
     } catch {
       // A root that already lives in another Scene keeps it; its own traversal reports the conflict.
     }
+    const owned = frames;
     frame = {
       references: 0,
       release: () => {
-        if (root.onInvalidate === requestFrame) root.onInvalidate = previous;
-        glyphFrames.delete(root);
+        leaveFrameRequests();
+        owned.delete(root);
       },
     };
-    glyphFrames.set(root, frame);
+    frames.set(root, frame);
   }
   const retained = frame;
   retained.references += 1;
@@ -683,26 +673,38 @@ export const Text: TextComponent = defineComponent({
     const component = getCurrentInstance();
     const observesLayout = (): boolean => component?.vnode.props?.['onLayout'] !== undefined;
     let releaseFrame: (() => void) | undefined;
-    onMounted(() => {
+    const joinCanvas = (): void => {
+      releaseFrame?.();
       const root = context.value?.root;
-      if (root !== undefined) releaseFrame = retainGlyphFrame(root, tres.scene.value, invalidate);
-    });
+      releaseFrame =
+        root === undefined
+          ? undefined
+          : retainGlyphFrame(root, tres.scene.value as unknown as Parameters<ThreeRoot['attach']>[0], invalidate);
+    };
+    onMounted(joinCanvas);
+    // A Text mounted while `glyph.init()` was pending or failed has no root until a later attempt succeeds.
+    watch(() => context.value?.root, joinCanvas, { flush: 'post' });
     onBeforeUnmount(() => releaseFrame?.());
     const loads = createFontLoadTracker();
     watch(loads.failureRevision, loads.throwFailures);
     const leases = createFontLeases();
     let publication: TextPublication | undefined;
     let desired: DesiredVueText | undefined;
+    const attempt = createInputAttempts();
     let desiredSelections: ReadonlySet<FontFaceSelection> = new Set();
     expose({ instance });
 
     const apply = (): void => {
       const object = instance.value;
       if (object === undefined || publication === undefined || desired === undefined) return;
+      markFrameworkScene(object);
       object.onLayout = observesLayout() ? reportLayout : undefined;
-      // An invalid prop throws to `onErrorCaptured` and `app.config.errorHandler`; the text keeps its previous value.
-      if (updateTextFromFramework(object, desiredTextUpdate(desired))) invalidate();
-      leases.prune(desiredSelections);
+      // An invalid prop throws to an `onErrorCaptured` inside the canvas; the text keeps its previous value.
+      const update = desired;
+      const applied = attempt([context.value?.root, update], () => {
+        if (updateTextFromFramework(object, desiredTextUpdate(update))) invalidate();
+      });
+      if (applied) leases.prune(desiredSelections);
     };
     onMounted(apply);
     onUpdated(apply);
@@ -726,15 +728,19 @@ export const Text: TextComponent = defineComponent({
         const loaded = new Map<FontFaceSelection, Font<RasterFormatMetadata>>();
         for (const selection of selections) loaded.set(selection, leases.acquire(handle, selection));
         desiredSelections = new Set(selections);
-        desired = desiredText(props, outerFont, flattened, loaded, desired);
+        const next = desiredText(props, outerFont, flattened, loaded, desired);
+        if (desired === undefined || !sameDesiredText(desired, next)) desired = next;
+        const accepted = desired;
 
         const key = `${rootId(root)}:${props.pixelSnapping === true ? 'pixel-snapped' : 'unsnapped'}`;
         if (publication?.key !== key) {
           // Keep args stable while mounted. Pending fonts retain this publication and its host object.
-          publication = {
-            key,
-            args: [threeTextConstructionToken, desired, threeRootHost(root)],
-          };
+          const tried = attempt([root, accepted], () => {
+            const host = threeRootHost(root);
+            assertTextProperties(host, accepted);
+            publication = { key, args: [threeTextConstructionToken, accepted, host] };
+          });
+          if (!tried) return null;
         }
       }
       if (publication === undefined) return null;
@@ -804,7 +810,27 @@ function desiredText(
   });
 }
 
-type TextGroupConstructorArguments = readonly [typeof threeTextConstructionToken, TextGroupOptions, ThreeRootHost];
+/** Whether two renders describe the same text. What `desiredText` snapshots keeps its identity while it is equal. */
+function sameDesiredText(left: DesiredVueText, right: DesiredVueText): boolean {
+  return (
+    left.font === right.font &&
+    left.style === right.style &&
+    left.layout === right.layout &&
+    left.constraints === right.constraints &&
+    left.flow === right.flow &&
+    Object.is(left.rasterPixelRatio, right.rasterPixelRatio) &&
+    left.material === right.material &&
+    left.pixelSnapping === right.pixelSnapping &&
+    left.text.text === right.text.text &&
+    left.text.spans.length === right.text.spans.length &&
+    left.text.spans.every((span, index) => {
+      const { font, material, ...style } = span as typeof span & { readonly material?: unknown };
+      const other = right.text.spans[index]! as typeof span & { readonly material?: unknown };
+      const { font: otherFont, material: otherMaterial, ...otherStyle } = other;
+      return font === otherFont && material === otherMaterial && sameSnapshot(style, otherStyle);
+    })
+  );
+}
 
 /** Vue retained batching boundary for descendant Text components. */
 export const TextGroup: TextGroupComponent = defineComponent({
@@ -820,47 +846,45 @@ export const TextGroup: TextGroupComponent = defineComponent({
     const context = useSelectedGlyphContext();
     const { invalidate } = useTresContext().renderer;
     const instance = shallowRef<ThreeTextGroup | undefined>();
-    let publication: Readonly<{ key: string; args: TextGroupConstructorArguments }> | undefined;
     expose({ instance });
-
-    const apply = (): void => {
-      const object = instance.value;
-      if (object === undefined) return;
-      if (applyTextGroupOptions(object, props)) invalidate();
-    };
-    onMounted(apply);
-    onUpdated(apply);
+    // Constructed again for another root or `pixelSnapping`, which a mounted group cannot change.
+    const publication = shallowRef<{
+      readonly key: string;
+      readonly args: ConstructorParameters<typeof ThreeTextGroup>;
+    }>();
+    watch(
+      [
+        () => context.value?.root,
+        () => props.pixelSnapping,
+        () => props.batching,
+        () => props.material,
+        () => props.renderOrder,
+        instance,
+      ],
+      ([root]) => {
+        if (root === undefined) return;
+        assertUsableRoot(root);
+        const key = `${rootId(root)}:${props.pixelSnapping === true ? 'pixel-snapped' : 'unsnapped'}`;
+        if (publication.value?.key !== key) {
+          publication.value = { key, args: textGroupArguments(threeRootHost(root), props) };
+        } else if (instance.value !== undefined && applyTextGroupOptions(instance.value, props)) invalidate();
+      },
+      { immediate: true },
+    );
 
     return (): VNode | null => {
       assertNoHandleAttribute(attrs, 'TextGroup');
       const selected = context.value;
       if (selected === undefined) return null;
-      const { handle, root } = selected;
-      assertUsableHandle(handle);
-      assertUsableRoot(root);
-      const key = `${rootId(root)}:${props.pixelSnapping === true ? 'pixel-snapped' : 'unsnapped'}`;
-      if (publication?.key !== key) {
-        publication = Object.freeze({
-          key,
-          args: [
-            threeTextConstructionToken,
-            {
-              ...(props.batching === undefined ? {} : { batching: props.batching }),
-              ...(props.renderOrder === undefined ? {} : { renderOrder: props.renderOrder }),
-              ...(props.material === undefined ? {} : { material: props.material }),
-              ...(props.pixelSnapping === undefined ? {} : { pixelSnapping: props.pixelSnapping }),
-            },
-            threeRootHost(root),
-          ] as const,
-        });
-      }
+      assertUsableHandle(selected.handle);
+      assertUsableRoot(selected.root);
+      if (publication.value === undefined) return null;
       const { key: _key, ref: _ref, ...passThrough } = attrs;
       return h(
         `Tres${textGroupTag}`,
         {
           ...passThrough,
-          key,
-          args: publication.args,
+          ...publication.value,
           ref: (node: unknown) => {
             instance.value = node instanceof ThreeTextGroup ? node : undefined;
           },
@@ -883,7 +907,11 @@ type TechniqueOfHookFormat<Format> = Format extends RasterFormatMetadata
 export interface UseFontResult<Technique extends RasterFormatMetadata> {
   readonly font: Readonly<ShallowRef<Font<Technique> | undefined>>;
   readonly error: Readonly<ShallowRef<unknown>>;
-  /** Resolves with the mounted lease; `await` it in an async setup to integrate with `<Suspense>`. */
+  /**
+   * Resolves with the mounted lease; `await` it in an async setup to integrate with `<Suspense>`. It rejects with a
+   * failed font load. A failed `glyph.init()` is thrown to `onErrorCaptured` instead, and `ready` keeps waiting for the
+   * one that succeeds.
+   */
   readonly ready: Promise<Font<Technique>>;
 }
 
@@ -963,7 +991,8 @@ export function preloadFont(input: FontFaceSource, config: DefaultHookFontConfig
   const existing = defaultFontPreloads.get(key);
   if (existing !== undefined) return existing.promise;
   const preload: DefaultFontPreload = { promise: Promise.resolve(), resource: undefined };
-  preload.promise = defaultThreeHandle()
+  preload.promise = defaultThreeHandle
+    .load()
     .then((handle) => {
       if (defaultFontPreloads.get(key) !== preload) return;
       const rejected = vueFontFaces.get(handle)?.get(key);
@@ -989,7 +1018,7 @@ export function clearFont(input: FontFaceSource, config: DefaultHookFontConfig =
   const preload = defaultFontPreloads.get(key);
   defaultFontPreloads.delete(key);
   preload?.resource?.clear();
-  const handle = getInitializedDefaultThreeHandle();
+  const handle = defaultThreeHandle.ready();
   if (handle !== undefined) vueFontFaces.get(handle)?.get(key)?.clear();
 }
 
@@ -1005,7 +1034,8 @@ function vueFontFaceResource(
   }
   const key = fontResourceKey(input, config.format);
   const existing = cache.get(key);
-  if (existing !== undefined && (!existing.face.disposed || existing.status === 'rejected')) return existing;
+  // The face of a failed load is disposed, so a component mounted after it loads the font again.
+  if (existing !== undefined && !existing.face.disposed) return existing;
   const face = config.format === undefined ? glyph.fontFace(input) : glyph.fontFace(input, { format: config.format });
   let references = 0;
   let releaseRevision = 0;

@@ -9,6 +9,7 @@ const BOOKKEEPING = /alloc|request_ptr|capacity|_ptr$|_len$|_count$|abi_version/
 /** One-time registration and arena growth, which a budget of steady operations leaves out. */
 const SETUP = /register_|create_root|reserve_|shaper_initialize/;
 
+let lookup;
 const calls = new Map();
 const lastArguments = new Map();
 let failNext;
@@ -47,6 +48,7 @@ function countedExports(instance) {
   if (!(`${PREFIX}shaper_abi_version` in instance.exports)) return undefined;
   instances += 1;
   memory = instance.exports.memory;
+  lookup = instance.exports[`${PREFIX}engine_request_ptr`];
   const exports = {};
   for (const [name, value] of Object.entries(instance.exports)) {
     if (typeof value !== 'function') {
@@ -61,7 +63,9 @@ function countedExports(instance) {
         failNext = undefined;
         throw new WebAssembly.RuntimeError('unreachable');
       }
-      if (trapWhen?.(short, args) === true) throw new WebAssembly.RuntimeError('unreachable');
+      const injected = trapWhen?.(short, args);
+      if (injected === true) throw new WebAssembly.RuntimeError('unreachable');
+      if (typeof injected === 'number') return injected;
       const result = value(...args);
       if (batchEntry !== undefined && BATCH.test(short)) recordBatchStatuses(short, result, args[0], args[1]);
       return result;
@@ -125,7 +129,10 @@ export function trapNextCall(pattern) {
   failNext = pattern;
 }
 
-/** Makes every call for which `predicate(name, args)` answers true trap, until cleared with `undefined`. */
+/**
+ * Makes every call for which `predicate(name, args)` answers true trap, and answers the others with the number it gives,
+ * until cleared with `undefined`.
+ */
 export function trapCallsWhen(predicate) {
   trapWhen = predicate;
 }
@@ -185,4 +192,27 @@ export function capWasmMemory(bytes, maxPages) {
     offset = end;
   }
   throw new Error('Wasm module has no memory section');
+}
+
+/**
+ * Traps every preparation or update whose request holds `text`, as an engine that cannot hold one input does. `layout`
+ * is `textShaperAbi.layouts.engineUpdateBatchEntry`. `trapCallsWhen(undefined)` stops it.
+ */
+export function trapRequestsHolding(text, layout) {
+  const encodings = [Buffer.from(text, 'utf8'), Buffer.from(text, 'utf16le')];
+  const holds = (pointer, length) => {
+    const request = Buffer.from(memory.buffer, pointer, length);
+    return encodings.some((bytes) => request.includes(bytes));
+  };
+  trapCallsWhen((name, args) => {
+    if (name === 'engine_measure_paragraph') return holds(args[1], args[2]);
+    if (!BATCH.test(name)) return false;
+    const [entries, count] = args;
+    for (let index = 0; index < count; index += 1) {
+      const view = new DataView(memory.buffer, entries + index * layout.size, layout.size);
+      const root = view.getUint32(layout.rootId, true);
+      if (holds(lookup(root), view.getUint32(layout.requestLength, true))) return true;
+    }
+    return false;
+  });
 }

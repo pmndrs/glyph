@@ -1,6 +1,7 @@
 import {
   createGlyphEngine,
   prepareGlyphEngine,
+  recoverGlyphEngine,
   shapeGlyphEngine,
   type GlyphEngine,
   type GlyphEngineOptions,
@@ -21,11 +22,16 @@ import {
 import { glyphFontLibrary as processFontLibrary, type FontLibrary } from './loader.js';
 
 export interface Glyph {
+  /** Whether an `init()` has succeeded. It stays true while an engine that stopped is restarted. */
   readonly initialized: boolean;
   /**
    * Starts the engine once. Callers during an attempt share its promise. An attempt that rejects (a failed Wasm
    * request, compilation or ABI check) is forgotten, so the next call starts a new attempt with that call's options;
    * the rejected promise stays rejected. Once an attempt succeeds every call returns its fulfilled promise.
+   *
+   * An engine that stops later (a `GlyphError` with `code: 'engine-failed'`) restarts itself. While it does, `init()` returns the restart
+   * in flight; if that fails, the next `init()` tries it again, with the module the engine started from. Handles, fonts
+   * and texts stay valid, and a dirty text is drawn by the next render.
    */
   init(options?: GlyphEngineOptions): Promise<void>;
   /**
@@ -65,6 +71,7 @@ class GlyphRuntime implements Glyph {
    */
   #preparedSinceShape = false;
   #initializing: Promise<void> | undefined;
+  readonly #firstEngine = Promise.withResolvers<void>();
 
   constructor(fontLibrary: FontLibrary) {
     this.fontLibrary = fontLibrary;
@@ -75,10 +82,13 @@ class GlyphRuntime implements Glyph {
   }
 
   init(options: GlyphEngineOptions = {}): Promise<void> {
+    const recovery = this._recovery();
+    if (recovery !== undefined) return recovery;
     if (this.#initializing !== undefined) return this.#initializing;
     const initializing: Promise<void> = createGlyphEngine(options).then(
       (engine) => {
         this.#engine = engine;
+        this.#firstEngine.resolve();
       },
       (error: unknown) => {
         // A failed attempt is forgotten, so the next call starts a new one with its own options. The promise already
@@ -166,6 +176,21 @@ class GlyphRuntime implements Glyph {
   }
 
   /** @internal */
+  get _starting(): boolean {
+    return this.#engine === undefined && this.#initializing !== undefined;
+  }
+
+  /** @internal */
+  get _started(): Promise<void> {
+    return this.#firstEngine.promise;
+  }
+
+  /** @internal */
+  _recovery(): Promise<void> | undefined {
+    return this.#engine === undefined ? undefined : recoverGlyphEngine(this.#engine);
+  }
+
+  /** @internal */
   _prepareFrame(): void {
     const engine = this.#engine;
     if (engine === undefined) return;
@@ -209,7 +234,7 @@ interface GlyphHotContext {
   dispose(callback: (data: GlyphHotData) => void): void;
 }
 
-/** The process-local Glyph runtime. Initialization is attempted at most once per module lifetime. */
+/** The process-local Glyph runtime. */
 const hot = (import.meta as ImportMeta & { readonly hot?: GlyphHotContext }).hot;
 const glyphRuntime = hot?.data.glyphRuntime ?? new GlyphRuntime(processFontLibrary());
 hot?.dispose((data) => {
@@ -232,4 +257,19 @@ export function publishGlyphFrame(): void {
  */
 export function prepareGlyphFrame(): void {
   glyphRuntime._prepareFrame();
+}
+
+/** @internal Whether an attempt to start the engine is in flight, which `glyph.init()` would join. */
+export function isGlyphStarting(): boolean {
+  return glyphRuntime._starting;
+}
+
+/** @internal Fulfills once any `glyph.init()` succeeds, however many failed before it. It never rejects. */
+export function glyphStarted(): Promise<void> {
+  return glyphRuntime._started;
+}
+
+/** @internal The restart that makes a stopped engine answer again, or `undefined` while it answers or never started. */
+export function recoverGlyph(): Promise<void> | undefined {
+  return glyphRuntime._recovery();
 }

@@ -1,11 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import report from '../generated/package-sizes.json' with { type: 'json' };
-import { formatCompactSizeLimitMarkdown, sizeLimitRows, summarizePackageSizes } from './package-size-summary';
+import snapshot from '../generated/package-sizes.json' with { type: 'json' };
+import {
+  formatCompactSizeLimitMarkdown,
+  packageSizeSurfaces,
+  sizeLimitRows,
+  summarizePackageSizes,
+} from './package-size-summary';
+
+/** Every surface the pull-request report shows. The committed snapshot may predate the newest of them. */
+const report = {
+  entries: packageSizeSurfaces.map(({ id }, index) => ({ id, status: 'measured', gzipBytes: 1_000 + index })),
+};
 
 describe('independent package-size report', () => {
   it('identifies every measured payload by SHA-256', () => {
-    expect(report.schemaVersion).toBe(1);
-    for (const entry of report.entries) {
+    expect(snapshot.schemaVersion).toBe(1);
+    for (const entry of snapshot.entries) {
       if (entry.status !== 'measured') continue;
       expect(entry.sha256).toMatch(/^[0-9a-f]{64}$/);
     }
@@ -39,7 +49,7 @@ describe('independent package-size report', () => {
       'portable-baker-js',
       'portable-baker-wasm',
     ]) {
-      const entry = report.entries.find((candidate) => candidate.id === id);
+      const entry = snapshot.entries.find((candidate) => candidate.id === id);
       expect(entry?.status).toBe('measured');
       if (entry?.status !== 'measured') throw new Error(`Missing measured size entry: ${id}`);
       expect(entry.rawBytes).toBeGreaterThan(0);
@@ -54,9 +64,12 @@ describe('independent package-size report', () => {
     expect(summary.map(({ label }) => label)).toEqual([
       'Core JS',
       'Shaper Wasm',
+      'Zstandard decoder Wasm',
       'Three.js adapter JS',
       'React adapter JS',
       'Vue adapter JS',
+      'PixiJS 3D adapter JS',
+      '@pixi/react adapter JS',
       'R3F hello-world app JS',
       'Tres hello-world app JS',
       'Inter font · Bitmap',
@@ -112,7 +125,7 @@ describe('independent package-size report', () => {
     const base = current.map((row) => ({ ...row, size: row.size - 1 }));
     const markdown = formatCompactSizeLimitMarkdown(base, current);
     expect(markdown.split('\n')[0]).toBe('| Surface | gzip | Surface | gzip |');
-    expect(markdown.split('\n')).toHaveLength(14);
+    expect(markdown.split('\n')).toHaveLength(16);
     for (const { label } of summarizePackageSizes(report)) {
       expect(markdown.split(label)).toHaveLength(2);
     }

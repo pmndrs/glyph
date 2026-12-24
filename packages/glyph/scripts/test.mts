@@ -24,6 +24,7 @@ const libraryRustManifests = [
   'rust/slug-core/Cargo.toml',
   'rust/slug-fontations/Cargo.toml',
   'rust/wasm-abi/Cargo.toml',
+  'rust/zstd-decoder/Cargo.toml',
 ] as const;
 
 /**

@@ -3,6 +3,11 @@
 import { createFontBaker, type FontBakeCore, type SerializedBakeError } from './font-baker/index.js';
 import { fontBakerWasmUrl } from './font-baker/wasm-url.js';
 
+// Imported as a whole: Vite 6 and 7 write a worker as one file and refuse one that loads parts of itself later. The
+// Wasm of each is still fetched on its first use.
+import bitmapBaker from './bakers/bitmap.js';
+import msdfBaker from './bakers/msdf.js';
+import slugBaker from './bakers/slug.js';
 import {
   BITMAP_GENERATOR_VERSION,
   canonicalizeBitmapDescriptor,
@@ -22,7 +27,7 @@ import {
   type RuntimeBakeFailure,
   type RuntimeBakeSuccess,
 } from './internal/runtime-bake-protocol.js';
-import { compileWasmResponse } from './internal/compile-wasm-response.js';
+import { loadPackagedWasm } from './internal/compile-wasm-response.js';
 import { cacheSuccessfulPromise } from './internal/successful-promise-cache.js';
 import { bakeProgressMessage } from './internal/bake-progress-protocol.js';
 import { SLUG_GENERATOR_VERSION, slugDescriptor, type SlugDescriptor } from './internal/slug-contract.js';
@@ -32,13 +37,9 @@ import type { JsonValue } from './raster.js';
 type RuntimeBakeWorkerScope = Pick<DedicatedWorkerGlobalScope, 'addEventListener' | 'postMessage'>;
 
 const scope: RuntimeBakeWorkerScope = globalThis;
-const loadCore = cacheSuccessfulPromise<FontBakeCore>(async () => {
-  const response = await fetch(fontBakerWasmUrl);
-  if (!response.ok) {
-    throw new Error(`font baker Wasm request failed with HTTP ${response.status}`);
-  }
-  return createFontBaker(await compileWasmResponse(response));
-});
+const loadCore = cacheSuccessfulPromise<FontBakeCore>(async () =>
+  createFontBaker(await loadPackagedWasm(new URL(fontBakerWasmUrl), 'font baker')),
+);
 let pending = Promise.resolve();
 
 scope.addEventListener('message', (event: MessageEvent<unknown>) => {
@@ -61,7 +62,8 @@ async function handleMessage(value: RuntimeBakeRequest): Promise<void> {
       return;
     }
     scope.postMessage(bakeProgressMessage(value.id, 'font', 'loading', 0, 1));
-    const [core, rasters] = await Promise.all([loadCore(), resolveRasters(value.rasters ?? [])]);
+    const rasters = (value.rasters ?? []).map(resolveRaster);
+    const core = await loadCore();
     scope.postMessage(bakeProgressMessage(value.id, 'font', 'baking', 0, 1));
     const result = await bakeFontPipeline({
       fontBaker: core,
@@ -119,11 +121,7 @@ function postSuccess(id: number, artifact: CachedFontArtifact, report: unknown, 
   );
 }
 
-async function resolveRasters(rasters: readonly RuntimeBakeRaster[]): Promise<readonly ResolvedRasterBakePlan[]> {
-  return Promise.all(rasters.map(resolveRaster));
-}
-
-async function resolveRaster(raster: RuntimeBakeRaster): Promise<ResolvedRasterBakePlan> {
+function resolveRaster(raster: RuntimeBakeRaster): ResolvedRasterBakePlan {
   const packaging = { artifact: 'embedded' } as const;
   const rasterKey = deriveRasterKey({
     descriptor: raster.descriptor,
@@ -136,19 +134,21 @@ async function resolveRaster(raster: RuntimeBakeRaster): Promise<ResolvedRasterB
   }
   switch (raster.kind) {
     case 'bitmap': {
-      const baker = (await import('./bakers/bitmap.js')).default;
-      assertRuntimeBakerIdentity(baker, raster);
-      return createResolvedRasterBakePlan(baker, packaging, runtimeBitmapDescriptor(raster.descriptor), rasterKey);
+      assertRuntimeBakerIdentity(bitmapBaker, raster);
+      return createResolvedRasterBakePlan(
+        bitmapBaker,
+        packaging,
+        runtimeBitmapDescriptor(raster.descriptor),
+        rasterKey,
+      );
     }
     case 'msdf': {
-      const baker = (await import('./bakers/msdf.js')).default;
-      assertRuntimeBakerIdentity(baker, raster);
-      return createResolvedRasterBakePlan(baker, packaging, runtimeMsdfDescriptor(raster.descriptor), rasterKey);
+      assertRuntimeBakerIdentity(msdfBaker, raster);
+      return createResolvedRasterBakePlan(msdfBaker, packaging, runtimeMsdfDescriptor(raster.descriptor), rasterKey);
     }
     case 'slug': {
-      const baker = (await import('./bakers/slug.js')).default;
-      assertRuntimeBakerIdentity(baker, raster);
-      return createResolvedRasterBakePlan(baker, packaging, runtimeSlugDescriptor(raster.descriptor), rasterKey);
+      assertRuntimeBakerIdentity(slugBaker, raster);
+      return createResolvedRasterBakePlan(slugBaker, packaging, runtimeSlugDescriptor(raster.descriptor), rasterKey);
     }
     default:
       throw new Error(`runtime font baker does not support raster kind ${raster.kind}`);

@@ -8,18 +8,18 @@ import { Application } from 'pixi.js';
 import * as THREE from 'three/webgpu';
 
 import devanagariBitmapUrl from '../fixtures/rendering/noto-sans-devanagari-bitmap-16-32.font.glb?url';
-import devanagariMsdfUrl from '../fixtures/rendering/noto-sans-devanagari-mtsdf.font.glb.gz?url';
-import devanagariSlugUrl from '../fixtures/rendering/noto-sans-devanagari-slug.font.glb.gz?url';
+import devanagariMsdfUrl from '../fixtures/rendering/noto-sans-devanagari-mtsdf.font.glb?url';
+import devanagariSlugUrl from '../fixtures/rendering/noto-sans-devanagari-slug.font.glb?url';
 import fredokaBitmapUrl from '../fixtures/rendering/fredoka-issue-216-bitmap-16.font.glb?url';
 import interBitmapUrl from '../fixtures/rendering/inter-bitmap-16-32.font.glb?url';
-import interMsdfUrl from '../fixtures/rendering/inter-mtsdf.font.glb.gz?url';
-import interSlugUrl from '../fixtures/rendering/inter-slug.font.glb.gz?url';
+import interMsdfUrl from '../fixtures/rendering/inter-mtsdf.font.glb?url';
+import interSlugUrl from '../fixtures/rendering/inter-slug.font.glb?url';
 import msdfManifest from '../fixtures/rendering/showcase-mtsdf-fixtures-v0.json' with { type: 'json' };
 import slugManifest from '../fixtures/rendering/showcase-slug-fixtures-v0.json' with { type: 'json' };
 import type { Pixi3DBackend, Pixi3DParityCheck, Pixi3DParityCost, Pixi3DParityProof } from './pixi3d-parity-contract';
 import { ROW_END_TEXTS } from './row-end-coverage';
 import { SNAPPED_ROWS } from './snapped-bitmap-rows';
-import { fetchAuthenticatedGzipAsset } from './workloads/font-assets/authenticated-gzip';
+import { fetchAuthenticatedAsset } from './workloads/font-assets/authenticated-asset';
 
 const WIDTH = 832;
 const HEIGHT = 600;
@@ -332,26 +332,30 @@ const scenes: Readonly<Record<string, Scene>> = {
 
 async function start(): Promise<Pixi3DParityProof> {
   await glyph.init();
-  const gzip = async (url: string, manifest: typeof msdfManifest | typeof slugManifest, fixture: string) => {
+  const fixtureBytes = async (url: string, manifest: typeof msdfManifest | typeof slugManifest, fixture: string) => {
     const artifact = manifest.artifacts.find((candidate) => candidate.fontFixture === fixture);
     if (artifact === undefined) throw new Error(`fixture manifest for ${fixture} is missing`);
-    return new Blob([await fetchAuthenticatedGzipAsset(url, artifact, `${fixture} fixture`)], {
+    return new Blob([await fetchAuthenticatedAsset(url, artifact, `${fixture} fixture`)], {
       type: 'model/gltf-binary',
     });
   };
   type AnyFace = FontFace<typeof msdf> | FontFace<typeof slug> | FontFace<ReturnType<typeof bitmap>>;
-  const interMsdf = glyph.fontFace(await gzip(interMsdfUrl, msdfManifest, 'inter'), { format: msdf });
-  const interSlug = glyph.fontFace(await gzip(interSlugUrl, slugManifest, 'inter'), { format: slug });
+  const interMsdf = glyph.fontFace(await fixtureBytes(interMsdfUrl, msdfManifest, 'inter'), { format: msdf });
+  const interSlug = glyph.fontFace(await fixtureBytes(interSlugUrl, slugManifest, 'inter'), { format: slug });
   const fonts: Record<Technique, Record<Script, AnyFace>> = {
     msdf: {
       latin: interMsdf,
       narrow: interMsdf,
-      devanagari: glyph.fontFace(await gzip(devanagariMsdfUrl, msdfManifest, 'noto-sans-devanagari'), { format: msdf }),
+      devanagari: glyph.fontFace(await fixtureBytes(devanagariMsdfUrl, msdfManifest, 'noto-sans-devanagari'), {
+        format: msdf,
+      }),
     },
     slug: {
       latin: interSlug,
       narrow: interSlug,
-      devanagari: glyph.fontFace(await gzip(devanagariSlugUrl, slugManifest, 'noto-sans-devanagari'), { format: slug }),
+      devanagari: glyph.fontFace(await fixtureBytes(devanagariSlugUrl, slugManifest, 'noto-sans-devanagari'), {
+        format: slug,
+      }),
     },
     bitmap: {
       latin: glyph.fontFace(interBitmapUrl, { format: bitmap({ strikes: [16, 32] }) }),

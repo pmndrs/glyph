@@ -1,11 +1,11 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import type * as ThreeTypes from 'three/webgpu';
 import type { TextLiteral } from '@pmndrs/glyph';
+
+import { bakeBitmapFixture, fixtureSources } from './bake-fixture.ts';
 
 const packageRoot = process.env.GLYPH_LABS_PACKAGE_ROOT;
 if (packageRoot === undefined) {
@@ -48,18 +48,20 @@ if (textPrototype.readGlyphs === undefined && textPrototype.withGlyphs !== undef
 
 await glyph.init();
 
-async function loadBitmapFixture(filename: string, strikes: readonly [number, ...number[]] = [16]) {
-  const bytes = await readFile(new URL(`../../fixtures/rendering/${filename}`, import.meta.url));
-  const face = glyph.fontFace(new Blob([new Uint8Array(bytes)], { type: 'model/gltf-binary' }), {
+async function loadBitmapFixture(...request: Parameters<typeof bakeBitmapFixture>) {
+  const [, , strikes = [16]] = request;
+  const face = glyph.fontFace(new Blob([await bakeBitmapFixture(...request)], { type: 'model/gltf-binary' }), {
     format: bitmap({ strikes }),
   });
   await face.load();
   return face;
 }
 
-const font = await loadBitmapFixture('inter-bitmap-16.font.glb');
-export const monoFont = await loadBitmapFixture('dot-gothic-16-bitmap-16-32.font.glb', [16, 32]);
-export const fredokaFont = await loadBitmapFixture('fredoka-issue-216-bitmap-16.font.glb');
+const font = await loadBitmapFixture(packageRoot, fixtureSources.inter);
+export const monoFont = await loadBitmapFixture(packageRoot, fixtureSources.dotGothic, [16, 32]);
+export const fredokaFont = await loadBitmapFixture(packageRoot, fixtureSources.fredoka, [16], {
+  unicodeRanges: [{ start: 0x20, end: 0x7e }],
+});
 
 /**
  * Inter baked with outlines by the package under test, or `undefined` when that package predates `outlineAt()`, so a
@@ -69,32 +71,7 @@ export async function loadOutlinedFont(): Promise<typeof font | undefined> {
   const probe = createParagraph('Probe');
   const supported = typeof (probe.paragraph.glyphs() as { outlineAt?: unknown }).outlineAt === 'function';
   disposeParagraph(probe);
-  if (!supported) return undefined;
-  const [{ bakeFont }, { bitmapBaker }] = await Promise.all([
-    import(pathToFileURL(resolve(packageRoot!, 'dist/node/bake.js')).href) as Promise<
-      typeof import('@pmndrs/glyph/bake')
-    >,
-    import(pathToFileURL(resolve(packageRoot!, 'dist/bakers/bitmap.js')).href) as Promise<
-      typeof import('@pmndrs/glyph/bakers/bitmap')
-    >,
-  ]);
-  const directory = await mkdtemp(join(tmpdir(), 'glyph-labs-outlines-'));
-  try {
-    const output = join(directory, 'inter-outlines.font.glb');
-    await bakeFont({
-      input: new URL('../../fixtures/fonts/inter-v4.1/Inter-Regular.ttf', import.meta.url),
-      output,
-      font: { fontFaceIndex: 0, outlines: true },
-      rasters: [{ baker: bitmapBaker, packaging: { artifact: 'embedded' }, options: { strikes: [16] } }],
-    });
-    const outlined = glyph.fontFace(new Blob([new Uint8Array(await readFile(output))], { type: 'model/gltf-binary' }), {
-      format: bitmap({ strikes: [16] }),
-    });
-    await outlined.load();
-    return outlined;
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  return supported ? loadBitmapFixture(packageRoot!, fixtureSources.inter, [16], { outlines: true }) : undefined;
 }
 
 const paragraphSource = [

@@ -51,7 +51,7 @@ resource-partitioned draws.
 
 The checked-in Inter asset covers Basic Latin `U+0020–U+007E`; the Font Awesome asset contains only six globe/earth PUA
 scalars. Each GLB embeds Bitmap, MSDF, and Slug resources. The manifest invokes the published baker CLI and verifies
-byte-identical regeneration in check mode.
+in check mode that regeneration gives the same file, comparing payloads once inflated.
 
 ## Commands
 
@@ -67,7 +67,7 @@ Vitexec browser probes. The R3F probe clicks all three raster-format controls an
 probe verifies that the canvas is connected, then clicks each format button and requires only that
 format's greeting to be visible, its `commitState()` to be committed, and the publication root to hold the R3F route's
 seven draws of 47 instances. Neither probe reads a `Text.error`: render
-failures throw from the render call.
+failures reach the page's `error` event.
 The layout-frame probe (`scripts/layout-frame.probe.ts`) proves the R3F scheduler job on a real canvas: a layout callback
 runs before the renderer traverses the scene, frame 1 draws the text where that callback placed it, and an imperative
 setter draws on `frameloop="demand"`.

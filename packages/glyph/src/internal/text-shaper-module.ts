@@ -1,6 +1,7 @@
 import { GlyphError } from '../glyph-error.js';
 import { textShaperAbi } from '../generated/text-shaper-abi.js';
-import { compileWasmResponse } from './compile-wasm-response.js';
+import { reportUncaught } from '../render-failures.js';
+import { loadPackagedWasm } from './compile-wasm-response.js';
 import { textShaperWasmUrl } from './shaper-wasm-url.js';
 
 /** @internal */
@@ -115,22 +116,28 @@ export interface ShaperModule {
    * each owner restate what it had registered, and throws {@link GlyphEngineRestartError} to the caller.
    */
   readonly exports: ShaperExports;
-  /** Registers an owner that restates its engine registrations on a fresh instance. Owners run in order. */
+  /**
+   * Registers an owner that restates its engine registrations on a fresh instance. Owners run in order. An owner runs
+   * again for the next instance when a later one failed, so it must not forget what it restates.
+   */
   onRestart(listener: () => void): () => void;
+  /**
+   * The restart that makes a trapped engine answer again, or `undefined` while it answers. It joins the restart in
+   * flight, and starts one when the last failed. Every caller of one attempt gets the same promise.
+   */
+  recover(): Promise<void> | undefined;
+  /** What a preparation trapped on was withheld, or prepared after the restart, so that trap will not repeat. */
+  trapSettled(): void;
 }
 
+/**
+ * Traps in a row, with nothing published and nothing that trapped settled between them, after which the engine stays stopped. Each
+ * restart allocates a Wasm memory, and a render or a publication task that always traps would ask for one every time.
+ */
+const RESTART_LIMIT = 16;
+
 export async function compileDefaultWasm(): Promise<WebAssembly.Module> {
-  const url = textShaperWasmUrl();
-  if (url.protocol === 'file:' && typeof process !== 'undefined' && typeof process.getBuiltinModule === 'function') {
-    const fileSystem = process.getBuiltinModule('node:fs') as typeof import('node:fs');
-    const bytes = fileSystem.readFileSync(url);
-    return WebAssembly.compile(Uint8Array.from(bytes));
-  }
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`text shaper Wasm request failed with HTTP ${response.status}`);
-  }
-  return compileWasmResponse(response);
+  return loadPackagedWasm(textShaperWasmUrl(), 'text shaper');
 }
 
 function readExports(instance: WebAssembly.Instance): ShaperExports {
@@ -196,15 +203,28 @@ function readExports(instance: WebAssembly.Instance): ShaperExports {
   };
 }
 
+/** What gives back a registration or memory: done already when the instance that held it is gone. */
+const RELEASES: ReadonlySet<keyof ShaperExports> = new Set<keyof ShaperExports>([
+  'deallocate',
+  'disposeFont',
+  'disposeFontBinding',
+  'disposeFontStack',
+  'disposeCodec',
+  'disposeRoot',
+]);
+
 /** Thrown by the call during which the engine trapped. The engine was replaced; the same call may be made again. */
 export class GlyphEngineRestartError extends GlyphError<'engine-failed'> {
-  /** Whether a fresh engine instance is already live, so the call that threw can simply be made again. */
-  readonly restarted: boolean;
+  /**
+   * Set when this call is the one that trapped: `done` when a fresh engine instance is already live, so the call can
+   * simply be made again, `pending` when one is on its way.
+   */
+  readonly restart: 'done' | 'pending' | undefined;
 
-  constructor(message: string, cause: unknown, restarted = false) {
+  constructor(message: string, cause: unknown, restart?: 'done' | 'pending') {
     super('engine-failed', message, { cause });
     this.name = 'GlyphEngineRestartError';
-    this.restarted = restarted;
+    this.restart = restart;
   }
 }
 
@@ -214,62 +234,104 @@ export class GlyphEngineRestartError extends GlyphError<'engine-failed'> {
  */
 export function readModule(instance: WebAssembly.Instance, module?: WebAssembly.Module): ShaperModule {
   let current = readExports(instance);
-  /** `replaying` admits the owners restating themselves; `dead` admits nothing until an instance lands. */
-  let state: 'live' | 'replaying' | 'dead' = 'live';
-  let failure: unknown;
-  /** What every call throws while the engine is dead: one failure, however many frames try again. */
+  /** While the engine is dead, what every call throws: one failure, however many frames try again. */
   let dead: GlyphEngineRestartError | undefined;
+  /** Whether the owners are restating themselves, when a trap leaves nothing to restart from. */
+  let replaying = false;
+  let restarting: Promise<void> | undefined;
+  /** Whether someone was given the restart in flight, and so its failure. */
+  let awaited = false;
+  /** Traps in a row: a publication, or an answer to what a preparation trapped on, starts the count again. */
+  let traps = 0;
+  /** Whether the last trap was in a preparation, so a later preparation can settle it. */
+  let preparationTrapped = false;
   const listeners = new Set<() => void>();
+  const stop = (cause: unknown, problem = 'could not be restarted'): GlyphEngineRestartError =>
+    (dead = new GlyphEngineRestartError(`the text engine ${problem}; await glyph.init() to try again`, cause));
   const replay = (replacement: WebAssembly.Instance): void => {
-    current = readExports(replacement);
-    state = 'replaying';
     try {
-      for (const listener of listeners) listener();
-      state = 'live';
-    } catch (error) {
-      state = 'dead';
-      failure = error;
+      current = readExports(replacement);
       dead = undefined;
+      replaying = true;
+      for (const listener of listeners) listener();
+    } catch (error) {
+      stop(error);
       throw error;
+    } finally {
+      replaying = false;
     }
   };
-  const restart = (cause: unknown): never => {
-    failure = cause;
-    dead = undefined;
-    // A trap while owners restate themselves, or without a module to instantiate, leaves nothing to restart from.
-    if (state !== 'live' || module === undefined) {
-      state = 'dead';
+  /** Instantiates the module again and lets every owner restate itself. One attempt at a time. */
+  const attemptRestart = (restartable: WebAssembly.Module, cause: unknown): Promise<void> => {
+    dead = new GlyphEngineRestartError('the text engine is restarting', cause);
+    if (restarting !== undefined) return restarting;
+    const instantiate = (): Promise<void> =>
+      WebAssembly.instantiate(restartable, {})
+        .then(replay)
+        .then(() => {
+          // Restating may queue a publication, which has run by now. If it trapped, the engine is stopped again.
+          if (dead === undefined) return;
+          if (traps > RESTART_LIMIT) throw dead;
+          return instantiate();
+        });
+    restarting = instantiate().then(
+      () => {
+        restarting = undefined;
+      },
+      (error: unknown) => {
+        restarting = undefined;
+        if (error !== dead) stop(error);
+        throw error;
+      },
+    );
+    // Whoever meant the engine to come back awaits the attempt; its failure is also what every engine call throws.
+    restarting.catch(() => undefined);
+    return restarting;
+  };
+  const restart = (cause: unknown, name: string): never => {
+    stop(cause);
+    if (replaying || module === undefined) {
       throw new GlyphEngineRestartError('the text engine trapped and cannot be restarted', cause);
     }
-    state = 'dead';
-    let replacement: WebAssembly.Instance | undefined;
+    traps += 1;
+    preparationTrapped = name === 'prepareBatch' || name === 'measureParagraph';
+    if (traps > RESTART_LIMIT) throw stop(cause, `trapped ${String(traps)} times in a row`);
+    let replacement: WebAssembly.Instance;
     try {
       replacement = new WebAssembly.Instance(module, {});
     } catch {
       // Some hosts refuse to instantiate a module of this size synchronously on the main thread.
-    }
-    if (replacement === undefined) {
-      void WebAssembly.instantiate(module, {})
-        .then(replay)
-        .catch(() => undefined);
-      throw new GlyphEngineRestartError('the text engine trapped and is restarting', cause);
+      if (restarting === undefined) {
+        awaited = false;
+        // The caller learns only that a restart began. Unless `recover()` is asked for it, nobody hears that it failed.
+        // Reaching the limit was already thrown to whoever trapped.
+        attemptRestart(module, cause).catch((error: unknown) => {
+          if (!awaited && error !== dead) reportUncaught(dead);
+        });
+      } else void attemptRestart(module, cause);
+      throw new GlyphEngineRestartError('the text engine trapped and is restarting', cause, 'pending');
     }
     try {
       replay(replacement);
     } catch (error) {
       throw new GlyphEngineRestartError('the text engine trapped and could not restate its registrations', error);
     }
-    throw new GlyphEngineRestartError('the text engine trapped and was restarted', cause, true);
+    throw new GlyphEngineRestartError('the text engine trapped and was restarted', cause, 'done');
   };
   const facade: Record<string, unknown> = {};
   for (const name of Object.keys(current) as (keyof ShaperExports)[]) {
     if (name === 'memory') continue;
     facade[name] = (...parameters: number[]): number => {
-      if (state === 'dead') throw (dead ??= new GlyphEngineRestartError('the text engine is restarting', failure));
+      if (dead !== undefined) {
+        if (RELEASES.has(name)) return 0;
+        throw dead;
+      }
       try {
-        return (current[name] as (...parameters: number[]) => number)(...parameters);
+        const result = (current[name] as (...parameters: number[]) => number)(...parameters);
+        if (name === 'textUpdateBatch') traps = 0;
+        return result;
       } catch (error) {
-        if (error instanceof WebAssembly.RuntimeError) return restart(error);
+        if (error instanceof WebAssembly.RuntimeError) return restart(error, name);
         throw error;
       }
     };
@@ -280,6 +342,16 @@ export function readModule(instance: WebAssembly.Instance, module?: WebAssembly.
     onRestart(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    recover() {
+      if (dead === undefined || module === undefined) return undefined;
+      // Joining is not retrying: only a new attempt starts the count again.
+      if (restarting === undefined) traps = 0;
+      awaited = true;
+      return attemptRestart(module, dead.cause);
+    },
+    trapSettled() {
+      if (preparationTrapped) traps = 0;
     },
   };
 }

@@ -9,41 +9,41 @@ stage bidi value 8 7062e55c691117db
 stage style value 26 57dd8e5a7d04299d
 stage shaping_run value 5 548cbad69f4d75d4
 stage shape value 14 d61a9f6e2de17b92
-stage cluster value 29 3a2cf65230f8161f
+stage cluster value 29 37e9509a0ca311b1
 stage cluster identity 4 80d1547dbea9946d
-stage cluster repr 11 fe00aad15b100f67
-stage cluster cache 5 004b23df7958b0ea
+stage cluster repr 11 f0b83836fa620336
+stage cluster cache 5 e3bc1a751abb08d3
 stage run_local repr 16 74092203f37787f3
 stage flow value 36 e4ffdcaed068ff81
 stage boundary value 28 9a45565b1a872c1f
 stage boundary identity 1 3ab698cd0e7c970c
 stage positioned identity 4 7c65ab83418a9ad7
 stage positioned value 20 35df8e87c175da64
-stage positioned repr 37 2a119727aeaf0c62
+stage positioned repr 36 9a561949149a9c2f
 stage public value 13 89470ab07d7eefe6
 stage public identity 1 533c251eaf820005
 stage view identity 4 253f5f5603059304
-stage view value 40 48aef83a59d685c9
-stage wire wire 1 49e8af40fc2f25df
+stage view value 40 7c1077bf9132447b
+stage wire wire 1 4629a0d677d85ebe
 stage gather identity 7 87e3a100a4b88a55
 stage gather value 36 4d03da129739f42b
 stage gpu identity 2 e43ac729b5e15deb
 stage gpu value 3 6f65337682901dce
 step 01 insert SpacedWord (9 units) at 814
-class value 266 bbb71558f36089b2
+class value 266 4e6a216e0a316c29
 class identity 24 20624d0cb0f33ef2
-class repr 64 ae578357fd744865
-class cache 5 e324dcf149f1460d
-class wire 1 2f632d9661e32804
+class repr 63 f7a2f548f1c8b1bd
+class cache 5 6564516cc14e501f
+class wire 1 1cac977f3d650221
 step 02 add span 1632..1666 + delete 1 at 1205 + remove span 2
-class value 266 c952210dadf396ef
+class value 266 a0af15776eff91f4
 class identity 24 fcf1d55553e95129
-class repr 64 a7a4caa84a6322a9
-class cache 5 c45de08d2cb8a980
-class wire 1 09f831c97628b3d0
+class repr 63 088f0d2995c35cb5
+class cache 5 7fa945f41c0838b0
+class wire 1 701d5110db04e471
 step 03 add span 1240..1268
-class value 266 d2643343d4249d9f
+class value 266 9a8aa2ec7c19576b
 class identity 24 9d528a16c394d37b
-class repr 64 a7a4caa84a6322a9
-class cache 5 c45de08d2cb8a980
-class wire 1 792fd9265d0aa3b8
+class repr 63 088f0d2995c35cb5
+class cache 5 7fa945f41c0838b0
+class wire 1 53a0262326e8d961

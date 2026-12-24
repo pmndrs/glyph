@@ -106,13 +106,14 @@ The admission rule is therefore capability-based rather than line-count-based: r
 
 ## Three different meanings of compression
 
-| Mechanism                                         | Reduces download | Reduces GPU memory                             | Runtime work                                 | Suitable for exact band data                |
-| ------------------------------------------------- | ---------------- | ---------------------------------------------- | -------------------------------------------- | ------------------------------------------- |
-| HTTP Brotli/gzip over GLB                         | Yes              | No                                             | Browser inflates before upload               | Yes                                         |
-| KTX2 Zstandard or other lossless supercompression | Yes              | No when inflated to an uncompressed GPU format | Inflate before sampling                      | Yes                                         |
-| KTX2 Basis Universal                              | Yes              | Usually yes after transcoding to BC/ETC2/ASTC  | Worker/Wasm transcode                        | No; decoded values are lossy                |
-| Native BC/ETC2/ASTC blocks in KTX2                | Sometimes        | Yes                                            | Capability selection; otherwise no transcode | No                                          |
-| Custom integer/fixed-point packing                | Usually          | Yes                                            | Shader bit extraction/address reconstruction | Yes when the representation is proven exact |
+| Mechanism                                                   | Reduces download | Reduces GPU memory                             | Runtime work                                                                       | Suitable for exact band data                |
+| ----------------------------------------------------------- | ---------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------- |
+| HTTP Brotli/gzip over GLB                                   | Yes              | No                                             | Browser inflates before upload                                                     | Yes                                         |
+| KTX2 Zstandard or other lossless supercompression           | Yes              | No when inflated to an uncompressed GPU format | Inflate before sampling                                                            | Yes                                         |
+| Filter and zlib or Zstandard inside the GLB (`compression`) | Yes              | No when inflated to an uncompressed GPU format | `DecompressionStream` or a small Wasm decoder, then unfilter on the calling thread | Yes                                         |
+| KTX2 Basis Universal                                        | Yes              | Usually yes after transcoding to BC/ETC2/ASTC  | Worker/Wasm transcode                                                              | No; decoded values are lossy                |
+| Native BC/ETC2/ASTC blocks in KTX2                          | Sometimes        | Yes                                            | Capability selection; otherwise no transcode                                       | No                                          |
+| Custom integer/fixed-point packing                          | Usually          | Yes                                            | Shader bit extraction/address reconstruction                                       | Yes when the representation is proven exact |
 
 KTX2 is a container, not one compression algorithm. Basis Universal payloads are portable transmission formats that are transcoded to a device-supported GPU format; they are not uploaded unchanged as universal blocks. A KTX2 payload already containing native BC, ETC2, or ASTC blocks can be uploaded directly only when the device supports that format.
 

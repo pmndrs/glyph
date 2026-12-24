@@ -14,13 +14,19 @@ use pmndrs_glyph_shaper::{
         fuzz::incremental_differences,
         lanes::Capture,
         matrix::utf16,
-        model::{Document, Layout, Model, Paragraph, Span, SpanStyle, TextEdit},
+        model::{
+            Document, Exclusion, Layout, Model, Paragraph, Regions, Span, SpanStyle, TextEdit,
+        },
+        rng::Rng,
         session::{ALL_VIEWS, Route, Session},
     },
 };
 
 /// The engine's `OVERFLOW_CLIP`.
 const OVERFLOW_CLIP: u8 = 2;
+/// The engine's `WRAP_WORD` and `WRAP_CHARACTER`.
+const WRAP_WORD: u8 = 2;
+const WRAP_CHARACTER: u8 = 3;
 
 /// A publication that returns no views, then a measurement: a host that reads layout back.
 const SILENT_THEN_MEASURE: Route = Route {
@@ -649,4 +655,251 @@ fn measurement_only_publication_reports_line_glyph_spans() {
             "change {index}: cold spans"
         );
     }
+}
+
+/// A word in larger type leaves a line when a letter before it grows. The line must lose its height.
+#[test]
+fn a_line_is_no_taller_than_what_is_left_on_it() {
+    let model = Model {
+        text: utf16("iiii b c"),
+        layout: Layout {
+            // Wide enough for `iiii b` and `b c`, and not for `iiii b c` or `iWWW b`.
+            width: 56.0,
+            ..Layout::default()
+        },
+        spans: vec![Span {
+            id: 2,
+            start: 5,
+            end: 8,
+            style: SpanStyle {
+                font_size: Some(32.0),
+                ..SpanStyle::default()
+            },
+        }],
+        ..Model::default()
+    };
+    let edits = vec![replace(1, 3, "WWW")];
+    let next = edited(&model, &edits);
+    assert_changes_equal_cold(
+        &["inter"],
+        &model,
+        &[Change {
+            next,
+            edits,
+            route: Route::FULL,
+        }],
+    );
+}
+
+/// Whether an untouched line is placed by word or by run is decided by its own run: here one letter
+/// in the second paragraph takes the text below one break in two clusters.
+#[test]
+fn an_edit_elsewhere_keeps_the_placement_of_a_retained_line() {
+    let model = Model {
+        text: utf16(&format!("a b\n\n\n{}", "a ".repeat(29))),
+        ..Model::default()
+    };
+    let edits = vec![replace(9, 1, "a")];
+    let next = edited(&model, &edits);
+    assert_changes_equal_cold(
+        &["inter"],
+        &model,
+        &[Change {
+            next,
+            edits,
+            route: Route::FULL,
+        }],
+    );
+}
+
+/// A word broken over three lines beside an exclusion fits on one line above it once a letter in
+/// its last part is narrow, so the edit starts again from the line above the word, not the part.
+#[test]
+fn an_edit_in_the_last_part_of_a_broken_word_moves_the_whole_word() {
+    let model = Model {
+        text: utf16("Wnin Wn n Wn nnn\nn inn nWi iWnn\nWi n\nnnWi iW inii ii Wi "),
+        layout: Layout {
+            width: 200.0,
+            height: 150.0,
+            exclusion: Some(Exclusion {
+                inline_start: 20.0,
+                inline_end: 80.0,
+                block_start: 80.0,
+                block_end: 120.0,
+                polygon: false,
+            }),
+            regions: Regions::Columns { count: 2, gap: 8.0 },
+            ..Layout::default()
+        },
+        spans: [(5, 7), (13, 16), (23, 26), (32, 34), (53, 55)]
+            .into_iter()
+            .zip(2..)
+            .map(|((start, end), id)| Span {
+                id,
+                start,
+                end,
+                style: SpanStyle {
+                    font_size: Some(32.0),
+                    ..SpanStyle::default()
+                },
+            })
+            .collect(),
+        ..Model::default()
+    };
+    let edits = vec![replace(15, 1, "i")];
+    let next = edited(&model, &edits);
+    assert_changes_equal_cold(
+        &["inter"],
+        &model,
+        &[Change {
+            next,
+            edits,
+            route: Route::FULL,
+        }],
+    );
+}
+
+/// Edits that keep the length of the text and moves of an exclusion, in words of two sizes, beside a
+/// drop cap and down columns.
+#[test]
+fn edits_and_moves_around_an_exclusion_equal_a_cold_layout() {
+    let library = library(&["inter"]);
+    let mut rng = Rng::new(9);
+    for run in 0..1200 {
+        let mut text = String::new();
+        let mut spans = Vec::new();
+        // Beside short words, long ones that break over lines, some at an arrow, which the font
+        // draws as one unit and the fitter must not break.
+        let letters = [1 + rng.below(4), 1 + rng.below(20)][rng.below(2)];
+        for word in 0..16 {
+            let start = text.len() as u32;
+            for _ in 0..1 + rng.below(letters) {
+                text.push_str(["i", "n", "W", "->"][rng.below(if letters > 4 { 4 } else { 3 })]);
+            }
+            if rng.chance(1, 3) {
+                spans.push(Span {
+                    id: 2 + word,
+                    start,
+                    end: text.len() as u32,
+                    style: SpanStyle {
+                        font_size: Some(32.0),
+                        ..SpanStyle::default()
+                    },
+                });
+            }
+            text.push(if rng.chance(1, 3) { '\n' } else { ' ' });
+        }
+        let width = 60.0 + 10.0 * rng.below(8) as f32;
+        let inline_start = [0.0, 0.0, 20.0][rng.below(3)];
+        let block_start = 8.0 * rng.below(12) as f32;
+        let mut model = Model {
+            text: utf16(&text),
+            spans,
+            layout: Layout {
+                width,
+                exclusion: Some(Exclusion {
+                    inline_start,
+                    inline_end: width - inline_start,
+                    block_start,
+                    block_end: block_start + 10.0 + 30.0 * rng.below(3) as f32,
+                    polygon: rng.chance(1, 3),
+                }),
+                drop_cap_lines: [0, 0, 2, 3][rng.below(4)],
+                wrap: [WRAP_WORD, WRAP_WORD, WRAP_CHARACTER][rng.below(3)],
+                ..Layout::default()
+            },
+            ..Model::default()
+        };
+        if rng.chance(1, 3) {
+            let block_start = 8.0 * rng.below(16) as f32;
+            model.layout.last_exclusion = Some(Exclusion {
+                inline_start: 0.0,
+                inline_end: width - [0.0, 30.0][rng.below(2)],
+                block_start,
+                block_end: block_start + 20.0,
+                polygon: false,
+            });
+        }
+        if rng.chance(1, 2) {
+            model.layout.width *= 2.0;
+            model.layout.height = 150.0;
+            model.layout.regions = Regions::Columns { count: 2, gap: 8.0 };
+            if let Some(exclusion) = model.layout.last_exclusion.as_mut() {
+                exclusion.inline_start += width + 4.0;
+                exclusion.inline_end += width + 4.0;
+            }
+        }
+        let mut warm = Session::new(&library, &[&["inter"]]).expect("warm session");
+        warm.step(&model, &[], Route::FULL).expect("cold layout");
+        for step in 0..12 {
+            let at = 1 + rng.below(model.text.len() - 1);
+            let mut edits = Vec::new();
+            let mut next = model.clone();
+            if rng.chance(1, 3) {
+                let layout = &mut next.layout;
+                let exclusion = match layout.last_exclusion.as_mut() {
+                    Some(exclusion) if rng.chance(1, 2) => exclusion,
+                    _ => layout.exclusion.as_mut().expect("an exclusion"),
+                };
+                let moved = 8.0 * rng.below(12) as f32 - exclusion.block_start;
+                exclusion.block_start += moved;
+                exclusion.block_end += moved;
+                if rng.chance(1, 3) {
+                    let moved = 10.0 * rng.below(5) as f32 - 20.0;
+                    exclusion.inline_start += moved;
+                    exclusion.inline_end += moved + 10.0 * rng.below(3) as f32;
+                    exclusion.block_end += 8.0 * rng.below(3) as f32;
+                }
+            } else if model.text[at] != u16::from(b' ') && model.text[at] != u16::from(b'\n') {
+                edits.push(replace(at as u32, 1, ["i", "n", "W"][rng.below(3)]));
+                next = edited(&model, &edits);
+            }
+            let warm_output = warm.step(&next, &edits, Route::FULL).expect("edit");
+            let mut cold = Session::new(&library, &[&["inter"]]).expect("cold session");
+            let cold_output = cold.step(&next, &[], Route::FULL).expect("cold layout");
+            let warm_capture = capture(&warm, &warm_output).expect("capture");
+            let cold_capture = capture(&cold, &cold_output).expect("capture");
+            let (differences, _) = incremental_differences(&warm_capture, &cold_capture);
+            assert!(
+                differences.is_empty(),
+                "run {run}, step {step}, {:?}, {edits:?}: {}",
+                next.layout,
+                differences[0].render()
+            );
+            model = next;
+        }
+    }
+}
+
+/// A word that breaks inside was read to its end before. Letters that move back make it fit whole when one of them
+/// changes, so its first line is not kept.
+#[test]
+fn an_edit_behind_the_break_inside_a_word_refits_the_line_before_it() {
+    let mut model = Model {
+        text: utf16("nnnnnnnnnW nn nn nn nn nn nn nn"),
+        ..Model::default()
+    };
+    model.root.font_size = 16.0;
+    model.layout.width = 36.0;
+    model.spans = vec![Span {
+        id: 2,
+        start: 8,
+        end: 10,
+        style: SpanStyle {
+            letter_spacing: Some(-30.0),
+            ..SpanStyle::default()
+        },
+    }];
+    let edits = vec![replace(9, 1, "i")];
+    let next = edited(&model, &edits);
+    let last = assert_changes_equal_cold(
+        &["inter"],
+        &model,
+        &[Change {
+            next,
+            edits,
+            route: Route::FULL,
+        }],
+    );
+    assert_eq!(last.u32_rows("flow.fragment.cluster_end")[0], 11);
 }

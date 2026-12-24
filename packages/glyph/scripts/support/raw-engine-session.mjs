@@ -1,5 +1,4 @@
 import { readFile } from 'node:fs/promises';
-import { gunzipSync } from 'node:zlib';
 
 import { validateFontArtifact } from '@pmndrs/glyph/bake';
 
@@ -328,26 +327,24 @@ async function loadArtifact(techniqueName, corpus) {
   const fixtures =
     corpus === 'cjk'
       ? {
-          bitmap: ['noto-sans-cjk-showcase-bitmap-16.font.glb', false],
-          mtsdf: ['noto-sans-cjk-showcase-mtsdf.font.glb.gz', true],
-          slug: ['noto-sans-cjk-showcase-slug.font.glb.gz', true],
+          bitmap: 'noto-sans-cjk-showcase-bitmap-16.font.glb',
+          mtsdf: 'noto-sans-cjk-showcase-mtsdf.font.glb',
+          slug: 'noto-sans-cjk-showcase-slug.font.glb',
         }
       : corpus === 'bidi'
         ? {
-            bitmap: ['amiri-bitmap-16.font.glb', false],
-            mtsdf: ['amiri-mtsdf.font.glb.gz', true],
-            slug: ['amiri-slug.font.glb.gz', true],
+            bitmap: 'amiri-bitmap-16.font.glb',
+            mtsdf: 'amiri-mtsdf.font.glb',
+            slug: 'amiri-slug.font.glb',
           }
         : {
-            bitmap: ['inter-bitmap-16.font.glb', false],
-            mtsdf: ['inter-mtsdf.font.glb.gz', true],
-            slug: ['inter-slug.font.glb.gz', true],
+            bitmap: 'inter-bitmap-16.font.glb',
+            mtsdf: 'inter-mtsdf.font.glb',
+            slug: 'inter-slug.font.glb',
           };
   const entry = fixtures[techniqueName];
   if (entry === undefined) throw new Error(`corpus ${corpus} has no pinned ${techniqueName} artifact`);
-  const [file, compressed] = entry;
-  const bytes = await readFile(new URL(`../../../../benches/fixtures/rendering/${file}`, import.meta.url));
-  return compressed ? gunzipSync(bytes) : bytes;
+  return readFile(new URL(`../../../../benches/fixtures/rendering/${entry}`, import.meta.url));
 }
 
 async function validateRaster(techniqueName, bytes, core) {

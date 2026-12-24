@@ -9,31 +9,31 @@ stage bidi value 8 0ca14a9b57479af0
 stage style value 26 853f5afe9e5b4200
 stage shaping_run value 5 c4a06c1791d8fec2
 stage shape value 14 811c8fddc665ab30
-stage cluster value 29 1e2bbe132ecbcbdd
-stage cluster identity 4 31810bb7bec8e973
+stage cluster value 29 1b7bf1a14ea514ba
+stage cluster identity 4 c1aec889fd230451
 stage cluster repr 8 2b23ffda796024d3
 stage run_local repr 16 778f4674ad9f498e
 stage flow value 35 dde9aa66c05fe896
-stage positioned identity 3 4a1ae32ec48fadcb
+stage positioned identity 3 879bca663aa5b9a1
 stage positioned value 13 8ebee1e95b1111ef
-stage positioned repr 17 fd8e7eff1c27c12f
+stage positioned repr 16 cb4fd6c932156a16
 stage public value 13 b5bd8f96e3b04a1b
 stage public identity 1 9516520da7dd0005
 stage view identity 4 dc41cb8d8e02edd1
 stage view value 40 def91f806296837c
-stage wire wire 1 982e6fabaebe6955
-stage gather identity 7 d507de0f93f14e2f
+stage wire wire 1 a613a1ab28dfaa8d
+stage gather identity 7 0fe80cf1c974ec68
 stage gather value 36 52aff9a2007c51bb
-stage gpu identity 2 3bc167a07e2f507e
+stage gpu identity 2 3057e083b6ee09b1
 stage gpu value 3 d9f485ed38b4a073
 step 01 insert one indicator
-class value 230 951d6a23a35d970b
-class identity 22 a617acc552551dc3
-class repr 41 7266ae71b07fff14
+class value 230 c40ce8b878cf8a81
+class identity 22 d10aa113ba226bd4
+class repr 40 5931ecc41c9d991a
 class cache 5 4efb1aa3c4f58257
-class wire 1 50467d3e64df59ca
+class wire 1 b300dff094956460
 step 02 restore
-class value 230 164cc9837066e059
-class identity 22 4416e923a3510fb8
-class repr 41 cbf132283bb78a64
-class wire 1 213be6d87cea18e8
+class value 230 7e6c709ce131e272
+class identity 22 3a196ad9ae19cc49
+class repr 40 4fe679367b423e42
+class wire 1 3febcf7e9eb7ce3c

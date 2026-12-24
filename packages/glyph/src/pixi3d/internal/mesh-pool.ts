@@ -1,5 +1,7 @@
 import type { BaseMaterial3D, Geometry3D, Mesh3D } from '@pixi/3d';
 import type { Buffer } from 'pixi.js';
+
+import { reportUncaught } from '../../render-failures.js';
 import { detachPixi3DTextMaterial, type Pixi3DTextMaterial, type Pixi3DTextMaterialFormat } from '../material.js';
 import { trackGlyphPixelRatio, untrackGlyphPixelRatio } from './snap-bit.js';
 
@@ -144,7 +146,7 @@ export class Pixi3DMeshPool {
         material = entry.create();
       } catch (error) {
         // A custom factory that refuses to run again leaves its meshes on the material they had.
-        report(error);
+        reportUncaught(error);
         continue;
       }
       trackGlyphPixelRatio(material);
@@ -173,15 +175,6 @@ function retire(material: BaseMaterial3D): void {
   untrackGlyphPixelRatio(material);
   detachPixi3DTextMaterial(material);
   material.destroy();
-}
-
-/** Reports a failure without throwing it into PixiJS's render or teardown. */
-function report(error: unknown): void {
-  if (typeof reportError === 'function') reportError(error);
-  else
-    queueMicrotask(() => {
-      throw error;
-    });
 }
 export function releasePooledMesh(mesh: Mesh3D): boolean {
   const pool = owners.get(mesh);

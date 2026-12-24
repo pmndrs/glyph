@@ -63,6 +63,18 @@ export function onRuntimeShaperRestart(shaper: RuntimeShaper, listener: () => vo
   return shaper._onRestart(listener);
 }
 
+/** @internal The restart that makes a trapped engine answer again, or `undefined` while it answers. */
+export function recoverRuntimeShaper(shaper: RuntimeShaper): Promise<void> | undefined {
+  if (!(shaper instanceof RuntimeShaperImpl)) throw new TypeError('runtime shaper was not created by this package');
+  return shaper._recover();
+}
+
+/** @internal Tells the engine that what a preparation trapped on will not trap it again. */
+export function settleRuntimeShaperTrap(shaper: RuntimeShaper): void {
+  if (!(shaper instanceof RuntimeShaperImpl)) throw new TypeError('runtime shaper was not created by this package');
+  shaper._trapSettled();
+}
+
 export async function createRuntimeShaper(options: RuntimeShaperOptions = {}): Promise<RuntimeShaper> {
   const source = options.wasm ?? (await compileDefaultWasm());
   const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
@@ -86,9 +98,7 @@ class RuntimeShaperImpl implements RuntimeShaper {
     this.#unsubscribe = registry._onFontDispose((font) => this.#disposeHandle(font.handle));
     // Fonts are the first registrations a fresh instance needs; every later owner refers to them by handle.
     module.onRestart(() => {
-      const fonts = [...this.#registered.values()];
-      this.#registered.clear();
-      for (const font of fonts) if (font !== undefined) this.registerFont(font);
+      for (const font of this.#registered.values()) if (font !== undefined) this.#registerInEngine(font);
     });
   }
 
@@ -98,6 +108,11 @@ class RuntimeShaperImpl implements RuntimeShaper {
       throw new TypeError("font is not active in this shaper's registry");
     }
     if (this.#registered.get(font.handle) === font) return;
+    this.#registerInEngine(font);
+    this.#registered.set(font.handle, font);
+  }
+
+  #registerInEngine(font: RegisteredFont): void {
     const data = getRegisteredFontData(font);
     this.#registerFontBytes(
       font.handle,
@@ -107,7 +122,6 @@ class RuntimeShaperImpl implements RuntimeShaper {
       packDecorationMetrics(font.metrics.underlinePosition, font.metrics.underlineThickness),
       packDecorationMetrics(font.metrics.strikeoutPosition, font.metrics.strikeoutSize),
     );
-    this.#registered.set(font.handle, font);
   }
 
   #registerFontBytes(
@@ -194,6 +208,16 @@ class RuntimeShaperImpl implements RuntimeShaper {
   /** @internal Runs `listener` on a fresh engine instance after a trap, once the fonts are registered again. */
   _onRestart(listener: () => void): () => void {
     return this.#module.onRestart(listener);
+  }
+
+  /** @internal */
+  _recover(): Promise<void> | undefined {
+    return this.#module.recover();
+  }
+
+  /** @internal */
+  _trapSettled(): void {
+    this.#module.trapSettled();
   }
 
   /** @internal */

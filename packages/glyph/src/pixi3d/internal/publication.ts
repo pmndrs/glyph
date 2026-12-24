@@ -1,6 +1,7 @@
 import { extensions, ExtensionType, type Renderer, type System } from 'pixi.js';
 
 import { glyph } from '../../glyph.js';
+import { reportUncaught } from '../../render-failures.js';
 import { renewPixi3DMaterials } from './mesh-pool.js';
 import { setGlyphPixelRatio } from './snap-bit.js';
 
@@ -38,11 +39,7 @@ function publishPending(): void {
   try {
     glyph.shape();
   } catch (error) {
-    if (typeof reportError === 'function') reportError(error);
-    else
-      queueMicrotask(() => {
-        throw error;
-      });
+    reportUncaught(error);
   } finally {
     publishing = false;
   }

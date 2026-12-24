@@ -24,7 +24,8 @@ nothing is left for a caller to get wrong, **so there is no failure to hand back
   only means this package is broken. A deep runtime validator adds the same ceremony inside Glyph. Prove package-owned
   invariants at their producer; if corruption is encountered naturally, let the operation throw.
 - **Never enter a broken state that outlives the call.** A rejected frame must not leave the engine refusing work,
-  recompiling an invalid frame at frame rate, or holding a latch a caller has to clear. Throw once from the render that found it, draw
+  recompiling an invalid frame at frame rate, or holding a latch a caller has to clear. Throw once from the render that found it (report
+  it with `reportUncaught` when a framework owns the frame loop), draw
   nothing for the failed text until its input changes, and keep the rest of the scene live: transforms, visibility, and render order belong to the last accepted publication and
   never entered the frame that was refused.
 

@@ -1,13 +1,13 @@
 import { msdf as mtsdfFormat } from '@pmndrs/glyph';
 import { MSDF_EM_SIZE, MSDF_PIXEL_RANGE } from '@pmndrs/glyph/core';
-import amiriCompressedFontUrl from '../../../fixtures/rendering/amiri-mtsdf.font.glb.gz?url';
-import dancingScriptCompressedFontUrl from '../../../fixtures/rendering/dancing-script-mtsdf.font.glb.gz?url';
-import dotGothicCompressedFontUrl from '../../../fixtures/rendering/dot-gothic-16-mtsdf.font.glb.gz?url';
-import fontAwesomeCompressedFontUrl from '../../../fixtures/rendering/font-awesome-free-6.7.2-mtsdf.font.glb.gz?url';
-import interCompressedFontUrl from '../../../fixtures/rendering/inter-mtsdf.font.glb.gz?url';
-import devanagariCompressedFontUrl from '../../../fixtures/rendering/noto-sans-devanagari-mtsdf.font.glb.gz?url';
-import notoCjkShowcaseCompressedFontUrl from '../../../fixtures/rendering/noto-sans-cjk-showcase-mtsdf.font.glb.gz?url';
-import sourceSerifCompressedFontUrl from '../../../fixtures/rendering/source-serif-4-mtsdf.font.glb.gz?url';
+import amiriFontUrl from '../../../fixtures/rendering/amiri-mtsdf.font.glb?url';
+import dancingScriptFontUrl from '../../../fixtures/rendering/dancing-script-mtsdf.font.glb?url';
+import dotGothicFontUrl from '../../../fixtures/rendering/dot-gothic-16-mtsdf.font.glb?url';
+import fontAwesomeFontUrl from '../../../fixtures/rendering/font-awesome-free-6.7.2-mtsdf.font.glb?url';
+import interFontUrl from '../../../fixtures/rendering/inter-mtsdf.font.glb?url';
+import devanagariFontUrl from '../../../fixtures/rendering/noto-sans-devanagari-mtsdf.font.glb?url';
+import notoCjkShowcaseFontUrl from '../../../fixtures/rendering/noto-sans-cjk-showcase-mtsdf.font.glb?url';
+import sourceSerifFontUrl from '../../../fixtures/rendering/source-serif-4-mtsdf.font.glb?url';
 import showcaseManifest from '../../../fixtures/rendering/showcase-mtsdf-fixtures-v0.json' with { type: 'json' };
 import type { BenchmarkFontFixture } from '../../benchmark/font-fixtures';
 import type { BenchmarkFontAsset, BenchmarkFontAssetRequest } from './contracts';
@@ -25,15 +25,15 @@ export type { FontDeliveryMetrics } from './contracts';
 
 export type MtsdfFontAsset = Extract<BenchmarkFontAsset, { readonly technique: 'mtsdf' }>;
 
-const compressedFontUrls: Readonly<Record<BenchmarkFontFixture, string>> = {
-  inter: interCompressedFontUrl,
-  amiri: amiriCompressedFontUrl,
-  'noto-sans-devanagari': devanagariCompressedFontUrl,
-  'noto-sans-cjk-showcase': notoCjkShowcaseCompressedFontUrl,
-  'dot-gothic-16': dotGothicCompressedFontUrl,
-  'font-awesome-free-6.7.2': fontAwesomeCompressedFontUrl,
-  'source-serif-4': sourceSerifCompressedFontUrl,
-  'dancing-script': dancingScriptCompressedFontUrl,
+const fontUrls: Readonly<Record<BenchmarkFontFixture, string>> = {
+  inter: interFontUrl,
+  amiri: amiriFontUrl,
+  'noto-sans-devanagari': devanagariFontUrl,
+  'noto-sans-cjk-showcase': notoCjkShowcaseFontUrl,
+  'dot-gothic-16': dotGothicFontUrl,
+  'font-awesome-free-6.7.2': fontAwesomeFontUrl,
+  'source-serif-4': sourceSerifFontUrl,
+  'dancing-script': dancingScriptFontUrl,
 };
 
 const fixtureManifests = new Map(showcaseManifest.artifacts.map((artifact) => [artifact.fontFixture, artifact]));
@@ -45,7 +45,7 @@ export async function preloadMtsdfFontAssets(
   await Promise.all(
     fixtures.map((fixture) =>
       preloadBakedFont({
-        artifact: compressedFontUrls[fixture],
+        artifact: fontUrls[fixture],
         raster: mtsdfFormat(),
         ...(signal === undefined ? {} : { signal }),
       }),
@@ -83,15 +83,15 @@ export async function loadMtsdfFontAsset(
     };
   }
   const loaded = await loadBakedFont({
-    artifact: compressedFontUrls[fixture],
+    artifact: fontUrls[fixture],
     raster: mtsdfFormat(),
     ...(signal === undefined ? {} : { signal }),
   });
   return {
     technique: 'mtsdf',
-    artifactBytes: manifest.uncompressed.bytes,
+    artifactBytes: manifest.bytes,
     atlasGpuBytes: manifest.raster.runtimeTextureArray.basePaddedGpuBytes,
-    compressedBytes: manifest.compressed.bytes,
+    compressedBytes: manifest.bytes,
     loaded,
     data: compiledMsdfData(loaded, configuration),
     metrics,
