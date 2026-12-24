@@ -93,8 +93,6 @@ Vertical writing and objects in a line are in the engine's request format and no
 
 ## Not yet exercised
 
-- Glyphs that come out of cluster order throw `Unsupported::ClusterOrder`. No case has met one.
-
 ## How publication works
 
 `flat/draws.rs` keeps the draw list, `flat/publisher.rs` turns it and the dirty rows into the plan that

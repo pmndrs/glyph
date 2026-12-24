@@ -280,7 +280,6 @@ struct LineFit<'a, C> {
     clusters: &'a ClusterLineFacts<'a>,
     corrections: &'a mut C,
     line_start: usize,
-    starts_corrected: bool,
     /// `R(line_start)`: a constant offset added at every test, never folded into the sums.
     seed: Correction,
     max_width_units: Option<i64>,
@@ -392,7 +391,7 @@ impl<C: BreakCorrections> LineFit<'_, C> {
                 return Ok(None);
             }
         }
-        if (corrected || self.starts_corrected)
+        if (corrected || self.corrected(self.line_start))
             && let Some(whole) = self.corrections.whole_line(self.line_start, end)?
         {
             charge = EndCharge::Whole(whole);
@@ -414,7 +413,7 @@ impl<C: BreakCorrections> LineFit<'_, C> {
         };
         // The seed can be off when all of the line is shaped again, and nothing tests a line that
         // ends with its paragraph later.
-        let starts_corrected = self.starts_corrected;
+        let starts_corrected = self.corrected(self.line_start);
         let is_last = || end == self.clusters.starts.len() || self.visible_end(end) < end;
         if fits && !(starts_corrected && is_last()) {
             return Ok(false);
@@ -811,7 +810,6 @@ pub(crate) fn layout_next_line_witnessed(
         clusters,
         corrections,
         line_start: cursor.cluster,
-        starts_corrected: is_corrected(clusters, wrap == WRAP_WORD, cursor.cluster),
         seed: cursor.start_correction,
         max_width_units,
         word_space_shrink,

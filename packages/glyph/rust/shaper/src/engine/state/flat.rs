@@ -89,7 +89,6 @@ const RECORD_BATCH: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unsupported {
-    ClusterOrder,
     /// A layout setting this engine does not have yet, by its public name.
     Setting(&'static str),
 }
@@ -1661,7 +1660,6 @@ impl FlatParagraph {
         let (mut scale, mut plain, mut spaced, mut rtl) = (0.0, 0.0, 0.0, false);
         let mut glyph = glyph_base;
         let total = self.shape.glyph_ids.len();
-        let mut floor = 0;
         for cluster in clusters {
             let end = self.bounds[cluster + 1];
             let first = glyph;
@@ -1691,10 +1689,6 @@ impl FlatParagraph {
             };
             let mut unsafe_before = 0;
             while glyph < total && self.shape.clusters[glyph] < end {
-                if self.shape.clusters[glyph] < floor {
-                    return Err(FlatError::Unsupported(Unsupported::ClusterOrder));
-                }
-                floor = self.shape.clusters[glyph];
                 unsafe_before |= self.shape.glyph_flags[glyph] & GLYPH_FLAG_UNSAFE_TO_BREAK;
                 glyph += 1;
             }

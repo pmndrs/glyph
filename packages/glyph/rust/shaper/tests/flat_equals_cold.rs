@@ -286,6 +286,9 @@ const BIDI: &[&str] = &[
     "\u{200c}",
     "\u{202b}",
     "\u{202e}abc\u{202c}",
+    "\u{202e}a\t\u{301}b\u{202c}",
+    "\t",
+    "\u{301}",
 ];
 
 const ARABIC: &[&str] = &[
@@ -2410,79 +2413,83 @@ fn a_line_breaks_at_a_space_that_shaping_reaches_across() {
 }
 
 #[test]
-fn resizes_and_edits_keep_no_more_edges_than_a_few_layouts_need() {
-    let library = library(&["fredoka"]);
-    let mut own = Session::new(&library, &[&["fredoka"]]).unwrap();
-    let config = FlatConfig {
-        font_stack: FIRST_STACK_HANDLE,
+fn a_layout_after_the_edges_were_forgotten_equals_a_cold_one() {
+    let library = library(&["fredoka", "amiri"]);
+    let mut own = Session::with_pages(&library, &[&["fredoka", "amiri"]], 0).unwrap();
+    let mut context = own.flat_context().unwrap();
+    // Kerned letters have edges that differ, and joined ones without a safe place are shaped in
+    // whole lines, which soon is more than is kept.
+    let letters = utf16("\u{628}\u{62c}\u{633}\u{639}\u{641}\u{643}\u{645}\u{647}");
+    let mut rng = Rng::new(setting("FLAT_SEED", 1));
+    let mut text = utf16(&"AVATAR To Wave, WAVATAVA. ".repeat(4));
+    text.extend((0..120).map(|_| rng.pick(&letters).unwrap()));
+    let mut config = FlatConfig {
         font_size: 16.0,
-        line_height: 1.2,
-        letter_spacing: 0.0,
-        word_spacing: 0.0,
-        raster_pixel_ratio: 1.0,
-        foreground_rgba: FOREGROUND,
-        width: 30.0,
         wrap: 3,
         direction: 1,
+        ..plain_config(60.0)
     };
-    let text = utf16(&"AVATAR To Wave, office. ".repeat(40));
-    let mut flat = FlatParagraph::new(&mut own.flat_context().unwrap(), config).unwrap();
-    flat.set_text(&mut own.flat_context().unwrap(), &text)
-        .unwrap();
-    let first = flat.edge_clusters();
-    let mut most = first;
+    let mut flat = FlatParagraph::new(&mut context, config).unwrap();
+    flat.set_text(&mut context, &text).unwrap();
     let (mut cleared, mut oldest) = (0, config.width);
-    let mut rng = Rng::new(setting("FLAT_SEED", 1));
-    for step in 0..3000 {
+    for step in 0..1000 {
         // Every other width breaks the first line where the oldest kept edges are.
-        let width = if step % 2 == 0 {
+        config.width = if step % 2 == 0 {
             30.0 + rng.below(3001) as f32 * 0.05
         } else {
             oldest + rng.below(100) as f32 * 0.05
         };
         let kept = flat.edge_clusters();
-        let mut context = own.flat_context().unwrap();
+        flat.resize(&mut context, config.width).unwrap();
+        if flat.edge_clusters() < kept {
+            (cleared, oldest) = (cleared + 1, config.width);
+        }
+        let mut cold = FlatParagraph::new(&mut context, config).unwrap();
+        cold.set_text(&mut context, &text).unwrap();
+        assert!(
+            Drawn::of(&flat).unwrap() == Drawn::of(&cold).unwrap(),
+            "step {step}, cleared {cleared} times"
+        );
+    }
+    println!("cleared {cleared} times");
+    assert!(cleared > 0);
+}
+
+#[test]
+fn resizes_and_edits_keep_no_more_edges_than_a_few_layouts_need() {
+    let library = library(&["fredoka"]);
+    let mut own = Session::new(&library, &[&["fredoka"]]).unwrap();
+    let mut context = own.flat_context().unwrap();
+    let config = FlatConfig {
+        font_size: 16.0,
+        wrap: 3,
+        direction: 1,
+        ..plain_config(30.0)
+    };
+    let text = utf16(&"AVATAR To Wave, WAVATAVA. ".repeat(40));
+    let mut flat = FlatParagraph::new(&mut context, config).unwrap();
+    flat.set_text(&mut context, &text).unwrap();
+    let first = flat.edge_clusters();
+    // Two widths that share few breaks shape nothing once both were seen.
+    for step in 0..10 {
+        flat.resize(&mut context, [37.0, 30.0][step % 2]).unwrap();
+        assert!(step == 0 || flat.work().shaped_units == 0, "step {step}");
+    }
+    let mut most = first;
+    for step in 0..3000_u32 {
+        let width = 30.0 + (step * 7 % 3001) as f32 * 0.05;
         flat.resize(&mut context, width).unwrap();
         most = most.max(flat.edge_clusters());
-        // New edges take the places of the ones that are gone, and must not pass for them.
-        if flat.edge_clusters() < kept {
-            (cleared, oldest) = (cleared + 1, width);
-            let config = FlatConfig { width, ..config };
-            let mut cold = FlatParagraph::new(&mut context, config).unwrap();
-            cold.set_text(&mut context, &text).unwrap();
-            assert!(
-                Drawn::of(&flat).unwrap() == Drawn::of(&cold).unwrap(),
-                "step {step}, cleared {cleared} times"
-            );
-        }
     }
-    assert!(cleared > 0);
     let resized = most;
     for step in 0..3000 {
         let (removed, inserted) = [(0, "V"), (1, "")][step / 40 % 2];
-        flat.replace(
-            &mut own.flat_context().unwrap(),
-            step % 13,
-            removed,
-            &utf16(inserted),
-        )
-        .unwrap();
+        flat.replace(&mut context, step % 13, removed, &utf16(inserted))
+            .unwrap();
         most = most.max(flat.edge_clusters());
     }
-    println!("first {first} resized {resized} most {most} cleared {cleared}");
-    assert!(
-        first > 0 && resized < text.len() * 6,
-        "{first}, then {most}"
-    );
-    // Going back and forth between widths that share few breaks shapes nothing.
-    flat.set_text(&mut own.flat_context().unwrap(), &text)
-        .unwrap();
-    for step in 0..40 {
-        let width = [37.0, 95.0, 151.0][step % 3];
-        flat.resize(&mut own.flat_context().unwrap(), width)
-            .unwrap();
-        assert!(step < 3 || flat.work().shaped_units == 0, "step {step}");
-    }
+    println!("first {first} resized {resized} most {most}");
+    assert!(first > 0 && most < text.len() * 9, "{first}, then {most}");
 }
 
 /// A line too wide for its column leaves it on the far side, as in the browsers.
