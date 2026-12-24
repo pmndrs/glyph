@@ -18,7 +18,7 @@ type Rect = readonly [left: number, top: number, right: number, bottom: number];
 interface Column {
   readonly bounds: Rect;
   /** The boxes with their margins, and whether each is as wide as the column. */
-  readonly boxes: readonly { readonly rect: Rect; readonly wide: boolean }[];
+  readonly boxes: readonly { readonly rect: Rect; readonly wide: boolean; readonly side: string }[];
 }
 interface Cluster {
   readonly start: number;
@@ -44,7 +44,6 @@ interface Line {
 export type Avoids = (
   name:
     | 'rtl-space-break'
-    | 'gap-under-box'
     | 'marked-space-hangs'
     | 'invisible-hides-break'
     | 'space-starts-line'
@@ -82,11 +81,11 @@ function columnsOf({ flow, layout, width }: TextModel): readonly Column[] | unde
     if (shape.kind !== 'rectangle') return undefined;
     const { bounds } = shape;
     const boxes: Column['boxes'][number][] = [];
-    for (const { shape: box, marginInline = 0, marginBlock = 0 } of exclusions) {
+    for (const { shape: box, marginInline = 0, marginBlock = 0, wrapSide = 'both' } of exclusions) {
       if (box.kind !== 'rectangle') return undefined;
       const [left, top, right, bottom] = box.bounds;
       const rect = [left - marginInline, top - marginBlock, right + marginInline, bottom + marginBlock] as const;
-      boxes.push({ rect, wide: rect[0] <= bounds[0] && rect[2] >= bounds[2] });
+      boxes.push({ rect, wide: rect[0] <= bounds[0] && rect[2] >= bounds[2], side: wrapSide });
     }
     columns.push({ bounds, boxes });
   }
@@ -316,33 +315,49 @@ function wholeWords(lines: Lines, avoids: Avoids): string | null {
   return null;
 }
 
+/** The widest room of a column between two heights, or 0 where boxes leave none. Undefined for boxes side by side. */
+function widestRoom({ bounds, boxes }: Column, top: number, bottom: number): number | undefined {
+  const cutting = boxes.filter(({ rect }) => rect[1] < bottom && rect[3] > top);
+  if (cutting.some(({ wide }) => wide)) return 0;
+  if (cutting.length === 0) return bounds[2] - bounds[0];
+  if (cutting.length > 1) return undefined;
+  const [{ rect, side }] = cutting as [Column['boxes'][number]];
+  const [before, after] = [rect[0] - bounds[0], bounds[2] - rect[2]];
+  return side === 'inline-start' ? before : side === 'inline-end' ? after : Math.max(before, after);
+}
+
 /**
- * Lines stand as high as they fit: no line could move up in its column without touching a box, with its margin, or the
- * line above. Asked where every box is as wide as its column and all lines have one height. It does not say that a line
- * ends inside its column.
+ * Lines stand as high as they fit: a line could not start at the end of the line above, nor at the lower edge of a box. It
+ * fits where the room is wide enough for its first piece. It does not say that a line ends inside its column.
  */
-function highLines(all: Lines, avoids: Avoids): string | null {
-  const { lines, columns, model } = all;
-  if (model.flow === undefined || columns.some(({ boxes }) => boxes.some(({ wide }) => !wide))) return null;
-  const height = lines[0] === undefined ? 0 : lines[0].bottom - lines[0].top;
-  if (lines.some(({ top, bottom }) => Math.abs(bottom - top - height) > ROUNDING)) return null;
+function highLines(all: Lines): string | null {
+  const { text, lines, columns, model } = all;
+  if (model.flow === undefined || model.layout.wrap === 'none') return null;
+  const wide = columns.every(({ boxes }) => boxes.every((box) => box.wide));
+  // Beside a box another place gives a line other words, and so another height. The sides are those of a text from left to right.
+  const level = lines.every(({ top, bottom }) => Math.abs(bottom - top - lines[0]!.bottom + lines[0]!.top) <= ROUNDING);
+  if (!wide && (!level || model.style.direction !== 'ltr')) return null;
   // The column and the end of the line above, or undefined after an empty line, which does not show its column.
   let above: { readonly column: number; readonly bottom: number } | undefined = { column: -1, bottom: 0 };
-  for (const { index, top, bottom, column } of lines) {
+  for (const line of lines) {
+    const { index, top, bottom, column } = line;
     const before = above;
     above = column === -1 ? undefined : { column, bottom };
     if (before === undefined || column === -1 || column < before.column) continue;
     const { bounds, boxes } = columns[column]!;
     const from = column === before.column ? before.bottom : bounds[1];
+    const piece = wide ? [] : firstPiece(all, line);
+    if (piece === undefined || (!wide && piece.length === 0)) continue;
     all.checked += 1;
+    const need = wide ? ROUNDING : sum(piece) + slack(piece) + (index === 0 ? (model.layout.firstLineIndent ?? 0) : 0);
     const higher = [from, ...boxes.map(({ rect }) => rect[3])].filter(
       (place) =>
         place >= from &&
         place < top - ROUNDING &&
-        boxes.every(({ rect }) => rect[3] <= place || rect[1] >= place + height),
+        (widestRoom(columns[column]!, place + ROUNDING / 10, place + bottom - top - ROUNDING / 10) ?? 0) >= need,
     );
-    if (higher.length === 0 || (!higher.includes(from) && avoids('gap-under-box'))) continue;
-    return `line ${String(index)} stands at ${top.toFixed(2)} and fits at ${Math.min(...higher).toFixed(2)}`;
+    if (higher.length > 0)
+      return `line ${String(index)} ${quote(text.slice(line.start, line.end))} stands at ${top.toFixed(2)} and fits at ${Math.min(...higher).toFixed(2)}`;
   }
   return null;
 }
