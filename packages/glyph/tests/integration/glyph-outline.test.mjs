@@ -139,7 +139,7 @@ function assertNear(actual, expected, tolerance, label) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: ${actual} vs ${expected}`);
 }
 
-test('every TrueType glyph, placed at its pen position and size, outlines exactly its ink box', async (t) => {
+test('each drawn glyph of a mixed Latin string, placed at its pen position and size, outlines its ink box', async (t) => {
   const three = await createHandle(t);
   const font = await load(bakes.inter);
   const text = three.createText({ font, text: 'Outlines Oxfij 1234, quick & bold!' });
