@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { packageLabsBaseline } from './support/package-labs-suite.mts';
@@ -408,11 +408,53 @@ test('names a planned shard that has no comparison ahead of the other reports', 
       'stopped early',
     ].join('\n'),
   );
+  assert.equal(report.exitCode, 1);
   assert.equal(
     report.commands,
     '::error::Not measured: shard full-2 has no comparison: b.bench.ts, c.bench.ts\n' +
       '::error::Not measured: shard full-3 has no comparison\n',
   );
+});
+
+/** Writes the shard comparisons of a plan and renders the report over them. */
+async function reportOver(context: TestContext, shards: Readonly<Record<string, LabsComparison['benches']>>) {
+  const directory = mkdtempSync(join(tmpdir(), 'glyph-labs-coverage-'));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  for (const [name, benches] of Object.entries(shards)) {
+    mkdirSync(join(directory, name));
+    writeFileSync(join(directory, name, 'comparison.json'), JSON.stringify(gateComparison(benches)));
+  }
+  return await renderShardReports({ shards: Object.keys(shards).map((name) => ({ name, files: '' })), directory });
+}
+const cases = (from: number, to: number) =>
+  Array.from({ length: to - from }, (_, index) => gateRow(`case ${String(from + index)}`, 'neutral', 0));
+
+test('accepts a full plan whose shards hold every case, with or without a baseline for each', async (context) => {
+  const outline = { name: 'case 219', verdict: 'missing', reason: 'only in candidate' } as const;
+  const report = await reportOver(context, { 'full-1': cases(0, 110), 'full-2': [...cases(110, 219), outline] });
+  assert.deepEqual(report, { markdown: report.markdown, commands: '', exitCode: 0 });
+  assert.doesNotMatch(report.markdown, /ran in no shard/u);
+});
+
+test('reports a case a full plan lost between its shards, and fails', async (context) => {
+  const report = await reportOver(context, {
+    'full-1': cases(0, 110),
+    'full-2': [
+      ...cases(110, 219),
+      { name: 'case 219', verdict: 'missing', reason: 'only in baseline' },
+      { name: 'worker', verdict: 'failed', reason: 'baseline ✦ exited' },
+    ],
+  });
+  const note = '1 of 220 full-suite cases ran in no shard: case 219';
+  assert.ok(report.markdown.startsWith(`> ⚠ **Not measured:** ${note}\n`), report.markdown);
+  assert.equal(report.commands, workflowCommand('error', `Not measured: ${note}`));
+  assert.equal(report.exitCode, 1);
+});
+
+test('does not count the cases of a partial plan', async (context) => {
+  const report = await reportOver(context, { affected: cases(0, 5), adapters: cases(5, 8) });
+  assert.equal(report.commands, '');
+  assert.equal(report.exitCode, 0);
 });
 
 test('reports a run that stopped early as not measured', (context) => {
@@ -431,4 +473,60 @@ test('reports a run that stopped early as not measured', (context) => {
   assert.notEqual(run.status, 0);
   assert.match(run.stdout, /^::error::Not measured: smoke suite: ENOENT/mu);
   assert.match(readFileSync(join(directory, 'summary.md'), 'utf8'), /\*\*Not measured\.\*\*/u);
+});
+
+test('refuses a Labs result it cannot identify every run of', () => {
+  const run = { name: 'run', args: {} };
+  const benchmark = { groupName: 'group', alias: 'alias', runs: [run] };
+  const file = { file: 'a.bench.ts', benchmarks: [benchmark] };
+  const coverage = (result: unknown) => () => assertFullLabsCoverage(result, undefined, 'complete');
+
+  for (const result of [undefined, null, 'files', {}, { files: {} }]) {
+    assert.throws(coverage(result), { name: 'TypeError', message: 'Labs result is missing its files array' });
+  }
+  for (const [invalid, message] of [
+    [null, 'file'],
+    [{ ...file, file: 1 }, 'file'],
+    [{ ...file, benchmarks: {} }, 'file'],
+    [{ ...file, benchmarks: [null] }, 'benchmark'],
+    [{ ...file, benchmarks: [{ ...benchmark, groupName: 1 }] }, 'benchmark'],
+    [{ ...file, benchmarks: [{ ...benchmark, alias: 1 }] }, 'benchmark'],
+    [{ ...file, benchmarks: [{ ...benchmark, runs: {} }] }, 'benchmark'],
+    [{ ...file, benchmarks: [{ ...benchmark, runs: [null] }] }, 'run'],
+    [{ ...file, benchmarks: [{ ...benchmark, runs: [{ ...run, name: 1 }] }] }, 'run'],
+    [{ ...file, benchmarks: [{ ...benchmark, runs: [{ ...run, args: null }] }] }, 'run'],
+    [{ ...file, benchmarks: [{ ...benchmark, runs: [{ ...run, args: [] }] }] }, 'run'],
+  ] as const) {
+    assert.throws(coverage({ files: [invalid] }), {
+      name: 'TypeError',
+      message: new RegExp(`invalid ${message} identity`, 'u'),
+    });
+  }
+  assert.throws(
+    coverage({ files: [{ ...file, benchmarks: [{ ...benchmark, runs: [run, run] }] }] }),
+    /duplicate identity: \["a\.bench\.ts","group","alias","run",\{\}\]/u,
+  );
+  // Two arguments of one workload are two identities.
+  assert.throws(
+    coverage({ files: [{ ...file, benchmarks: [{ ...benchmark, runs: [run, { ...run, args: { size: 2 } }] }] }] }),
+    /found 2$/u,
+  );
+});
+
+test('names every failed run it can read, whatever shape the rest of the result has', () => {
+  const failing = (error: unknown) => ({ files: [{ file: 'a.bench.ts', benchmarks: [{ runs: [{ error }] }] }] });
+  const candidate = (result: unknown) => () => acceptLabsResult(result, 'candidate');
+
+  assert.throws(
+    candidate({
+      files: [null, { benchmarks: 1 }, { benchmarks: [null, { runs: 1 }, { runs: [null, { error: 'bare' }] }] }],
+    }),
+    /<unknown file> \/ <unknown benchmark> \/ <unknown run>: bare/u,
+  );
+  assert.throws(
+    candidate(failing({ message: 'thrown' })),
+    /a\.bench\.ts \/ <unknown benchmark> \/ <unknown run>: thrown/u,
+  );
+  assert.throws(candidate(failing({ code: 7 })), /<unknown run>: \{"code":7\}/u);
+  assert.throws(candidate({ files: 1 }), { name: 'TypeError', message: 'Labs result is missing its files array' });
 });

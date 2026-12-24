@@ -13,15 +13,12 @@ const report = {
 };
 
 describe('independent package-size report', () => {
-  it('identifies every measured payload by SHA-256', () => {
+  it('commits a hashed, nonzero measurement of every public core, baker and adapter payload', () => {
     expect(snapshot.schemaVersion).toBe(1);
     for (const entry of snapshot.entries) {
       if (entry.status !== 'measured') continue;
       expect(entry.sha256).toMatch(/^[0-9a-f]{64}$/);
     }
-  });
-
-  it('contains nonzero public core, baker JavaScript, and baker Wasm measurements', () => {
     for (const id of [
       'browser-core',
       'font-validator-js',

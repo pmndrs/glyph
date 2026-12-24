@@ -1,6 +1,9 @@
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
+import { fullLabsCaseCount } from './labs-result.mts';
+import { isFullShard } from './package-labs-suite.mts';
+
 /** A judged case: `change` and `ci` are fractions, positive when the candidate is slower. */
 export interface LabsRow {
   readonly name: string;
@@ -173,13 +176,15 @@ export function labsVerdict(
 
 /**
  * One report over the planned shards of a run, from `<directory>/<shard>/`. What was not measured and the slowdowns
- * come first, so truncating the report cannot hide either. A shard with a comparison has annotated its own errors.
+ * come first, so truncating the report cannot hide either. A shard with a comparison has annotated its own errors, but no
+ * shard can see that the shards of a full plan hold fewer cases than `full` does, so that is checked here. `exitCode` is 1
+ * when a shard or a case is missing.
  */
 export async function renderShardReports(input: {
   readonly shards: readonly { readonly name: string; readonly files: string }[];
   readonly directory: string;
   readonly warnSlowerPercent?: number;
-}): Promise<{ readonly markdown: string; readonly commands: string }> {
+}): Promise<{ readonly markdown: string; readonly commands: string; readonly exitCode: 0 | 1 }> {
   const { directory, warnSlowerPercent } = input;
   const read = async (path: string) => {
     try {
@@ -194,6 +199,7 @@ export async function renderShardReports(input: {
   const slowdowns: string[] = [];
   const unanswered: string[] = [];
   const summaries: string[] = [];
+  const fullPlan: LabsComparison[] = [];
   for (const { name, files } of input.shards) {
     const comparison = await read(`${name}/comparison.json`);
     const summary = await read(`${name}/summary.md`);
@@ -201,6 +207,7 @@ export async function renderShardReports(input: {
       missing.push(`shard ${name} has no comparison${files === '' ? '' : `: ${files.replaceAll(' ', ', ')}`}`);
     } else {
       const compared = JSON.parse(comparison) as LabsComparison;
+      if (isFullShard({ name })) fullPlan.push(compared);
       unmeasured.push(...labsNotMeasured(compared).errors.map((error) => `shard ${name}: ${error}`));
       if (warnSlowerPercent !== undefined) slowdowns.push(...labsSlowdowns(compared, warnSlowerPercent));
       const open = labsUnanswered(compared);
@@ -208,6 +215,9 @@ export async function renderShardReports(input: {
     }
     if (summary !== undefined) summaries.push(summary);
   }
+  const planned = input.shards.filter(isFullShard).length;
+  // A shard without a comparison is already named, and takes its cases with it.
+  if (planned > 0 && fullPlan.length === planned) missing.push(...casesShort(fullPlan));
   const notes = [
     ...[...missing, ...unmeasured].map((note) => `**Not measured:** ${note}`),
     ...slowdowns,
@@ -216,7 +226,28 @@ export async function renderShardReports(input: {
   return {
     markdown: [...notes.map((note) => `> ⚠ ${note}`), ...(notes.length === 0 ? [] : ['']), ...summaries].join('\n'),
     commands: missing.map((note) => workflowCommand('error', `Not measured: ${note}`)).join(''),
+    exitCode: missing.length === 0 ? 0 : 1,
   };
+}
+
+/**
+ * Says how many cases of `full` the candidate did not run across its shards. A baseline that lacks a case, such as the
+ * published outlines, takes nothing from the candidate. The names are known for cases the baseline still has.
+ */
+function casesShort(comparisons: readonly LabsComparison[]): readonly string[] {
+  const benches = comparisons.flatMap((comparison) => comparison.benches);
+  const baselineOnly = (bench: (typeof benches)[number]) =>
+    bench.verdict === 'missing' && bench.reason === 'only in baseline';
+  // A worker that died is listed as a failed case named `worker`; it is not one of the suite's.
+  const ran = benches.filter(
+    (bench) => !baselineOnly(bench) && !(bench.verdict === 'failed' && bench.name === 'worker'),
+  );
+  const short = fullLabsCaseCount - ran.length;
+  if (short <= 0) return [];
+  const names = benches.filter(baselineOnly).map((bench) => bench.name);
+  return [
+    `${short} of ${fullLabsCaseCount} full-suite cases ran in no shard${names.length === 0 ? '' : `: ${names.join(', ')}`}`,
+  ];
 }
 
 /** Appends the summary to the Actions job summary when one exists, and always writes `summary.md` under `output`. */

@@ -21,6 +21,9 @@ const publishedUnavailableOutlines = [
   ],
 ].map((identity) => JSON.stringify(identity));
 
+/** The cases `full` holds, whether one run measures them or parallel shards do. */
+export const fullLabsCaseCount = 220;
+
 /** A full comparison must preserve every candidate identity, except the two declared unavailable published outlines. */
 export function assertFullLabsCoverage(
   candidate: unknown,
@@ -28,9 +31,9 @@ export function assertFullLabsCoverage(
   availability: LabsBaselineAvailability,
 ): void {
   const candidateIdentities = labsIdentitySet(candidate);
-  if (candidateIdentities.size !== 220) {
+  if (candidateIdentities.size !== fullLabsCaseCount) {
     throw new Error(
-      `Full Labs candidate must contain 220 distinct identities; found ${String(candidateIdentities.size)}`,
+      `Full Labs candidate must contain ${String(fullLabsCaseCount)} distinct identities; found ${String(candidateIdentities.size)}`,
     );
   }
   if (baseline === undefined) return;

@@ -91,7 +91,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # Names every planned shard that has no comparison, including one that died before it could say so.
+  # Names every planned shard that has no comparison, including one that died before it could say so, and cases a full
+  # plan lost between its shards. It fails for either, after its report is retained.
   report:
     name: report
     needs: measure
@@ -128,6 +129,7 @@ jobs:
         run: node benches/scripts/report-package-labs.mts "$RUNNER_TEMP/shards" "$RUNNER_TEMP/report.md"
 
       - name: Retain the run report
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: glyph-package-report

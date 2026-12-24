@@ -750,11 +750,6 @@ external technique at 3.13 ms cold and 0.070/0.105 ms median/p95 retained, versu
 0.050/0.065 ms retained. Both kept one non-empty draw and the same geometry through all updates; timing remains
 observational while equal nonzero instance count, draw count, and identity invariants fail the workflow.
 
-The external TypeGPU renderer lab uses one public configured root and a real offscreen WebGPU target. Its retained width
-change must alter visible pixels while matching a cold root at the same final width exactly, preserve nonempty draws, and
-leave no GPU submission on an idle publication. Submission timing is sampled only after recovery on a fresh device; an
-injected rejection must not mutate the last accepted framebuffer or resource set.
-
 Timed playback compares each frame with the latest requested location rather than the last committed scene, so an in-flight preload receives exactly one request and cannot be superseded by a duplicate transition that skips workload-default initialization. Presentation captures Space at the window capture boundary to start or stop timed playback even while a button, switch, slider, select, or combobox owns focus; matching key-up activation is suppressed, while inputs, textareas, and editable text retain ordinary space entry. Arrow navigation remains disabled on interactive controls.
 
 Icon Grid auto-pan integrates a bounded exponential average of observed frame deltas so a delayed display frame does not become a visually abrupt catch-up jump. This affects motion only: the virtual window still traverses the complete 1,402-glyph catalog, retains its overscanned pool, and requests content reassignment after crossing a complete cell pitch. Its second timed appearance, after Text Ladder, starts at a different catalog position and reverses both axes. The orthographic camera owns scrolling, leaving retained text transforms stable instead of invalidating every world transform through a moving scene root. Recycled strings are staged together and published once; nominal one-em icon-cell alignment avoids a synchronous layout query. Icon Grid telemetry reads draw and glyph counts from realized command-buffer geometry and never calls `measure`, so observing the demo cannot trigger a second full-batch semantic query. Query-gated DevTools measures expose update, publication, and renderer-submit phases without entering customer builds by default.
@@ -1088,18 +1083,21 @@ file as run, deferred or skipped, with what selected it.
 This relies on a build being byte-identical for the same source: CI builds and published canaries differ only in the
 manifest version. A macOS build differs from them in the Wasm, so a local plan over-selects. The graph cannot see a
 module loaded through a computed specifier; the one shipped loads a caller's raster module. Parts of `full` skip its
-identity count, so a bench missing from a baseline shows only as skipped. A slowdown is a warning, never a failure: pull requests and releases pass `--warn-slower-percent 10`, each bench
-significantly slower by more than that gets one `::warning::` and a line in the report, and the run stays green. What was
-not measured never reads as no slowdown. A bench that is inconclusive, skipped, missing, changed or failed on the
-baseline has no answer: each is named above the shard summary and the joined report, and in one `::notice::`. It never
-warns as a slowdown, and the report calls every bench neutral only when all have a verdict. A comparison with nothing in
-it or a case the candidate failed is an `::error::` and a non-zero exit. The reusable workflow's `report` job names every
-planned shard without a comparison, including one that crashed or timed out, and what a finished shard could not measure,
-ahead of the slowdowns; the pull-request comment carries that report, or says that none was collected. A run that a newer
-push cancels leaves the comment alone. A pull request's performance jobs are `continue-on-error` and `Check` does not
-need them, so they do not block merging; a release run turns red, and publishing does not wait for it either way. Each
-shard's baseline and candidate share a runner. Record the release report with the release notes, with its source commit and artifact identities. For local reuse of a candidate's timings, add
-`--saved-candidate <saved-report-directory>` with that report's exact candidate archive.
+identity count; the `report` job makes up for it on a full plan. A slowdown is a warning, never a failure: pull requests
+and releases pass `--warn-slower-percent 10`, each bench significantly slower by more than that gets one `::warning::`
+and a line in the report, and the run stays green. What was not measured never reads as no slowdown. A bench that is
+inconclusive, skipped, missing, changed or failed on the baseline has no answer: each is named above the shard summary
+and the joined report, and in one `::notice::`. It never warns as a slowdown, and the report calls every bench neutral
+only when all have a verdict. A comparison with nothing in it or a case the candidate failed is an `::error::` and a
+non-zero exit. The reusable workflow's `report` job names every planned shard without a comparison, including one that
+crashed or timed out, and what a finished shard could not measure, ahead of the slowdowns. No shard of a split full run
+can check the 220-case identity count, so for a full plan the `report` job checks the total across the shards. A missing
+shard or case fails that job, which turns a release run red; the pull-request comment carries that report, or says that
+none was collected. A run that a newer push cancels leaves the comment alone. A pull request's performance jobs are
+`continue-on-error` and `Check` does not need them, so they do not block merging; a release run turns red, and
+publishing does not wait for it either way. Each shard's baseline and candidate share a runner. Record the release
+report with the release notes, with its source commit and artifact identities. For local reuse of a candidate's timings,
+add `--saved-candidate <saved-report-directory>` with that report's exact candidate archive.
 
 Saved results from another Labs version are rejected, because its sampling rules differ: time the candidate again.
 Workloads Labs did not judge stay listed with their verdict (`skipped`, `failed`, `changed` or `missing`) and reason

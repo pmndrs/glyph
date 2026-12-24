@@ -26,3 +26,6 @@ The first report on Labs 0.16 ended `incomplete`, with nothing slower and two of
 The first full run on Labs 0.16 (51651556550) measured every file but `adapters` at far above the Labs 0.9.0 table: a
 full comparison takes about 98 minutes at its longest shard, on a release and with `benchmark:full`. Releases now use the
 4 blocks pull requests use, the job limit is 150 minutes, and a test ties that limit to the measured estimates.
+
+Splitting `full` with `--files` had dropped the check that all cases ran, releases included. The report job now counts
+the cases across the shards of a full plan.
