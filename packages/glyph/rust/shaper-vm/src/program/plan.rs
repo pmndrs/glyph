@@ -49,7 +49,8 @@ pub(super) struct Style {
 }
 
 /// Steps that share one filling of the trigger lane, with their bits by class: those of a glyph
-/// that can start one, and of one that can follow.
+/// that can start one, and of one that can follow. The last are of no class: those deleted glyphs
+/// start, and those that can start at the last glyph of a syllable.
 pub(super) struct Round {
     /// A step of the script that runs instead of operations, or zero.
     pub script: u32,
@@ -154,13 +155,9 @@ impl Rounds<'_> {
                     round.1 |= bit;
                 }
             }
-            if starts_gone != 0 {
-                round
-                    .triggers
-                    .iter_mut()
-                    .rev()
-                    .take(1)
-                    .for_each(|t| t.0 |= bit);
+            if let Some(none) = round.triggers.last_mut() {
+                none.0 |= bit * starts_gone.min(1);
+                none.1 |= bit * !step.per_syllable as u32;
             }
         }
         if has_keys {
