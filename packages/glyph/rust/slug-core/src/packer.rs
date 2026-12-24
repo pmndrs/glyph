@@ -744,6 +744,9 @@ mod tests {
     use alloc::vec;
     use core::mem::{align_of, size_of};
 
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
     use super::*;
     use crate::{Bounds, GlyphBands, Quadratic};
 
@@ -864,41 +867,94 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn a_curve_before_a_row_end_reads_its_end_point_from_the_row_end_texel() {
-        let curves = vec![curve(0.0), curve(0.5), curve(1.0), curve(1.5)];
-        let glyph = geometry(
-            curves.clone(),
-            vec![0],
-            vec![Band {
-                curve_indices: vec![0, 1, 2, 3],
-            }],
-            vec![],
+    /// Contours of chained curves: each curve starts where the one before it ends.
+    fn contours(lengths: &[usize]) -> GlyphGeometry {
+        let mut curves = Vec::new();
+        let mut starts = Vec::new();
+        for (contour, length) in lengths.iter().enumerate() {
+            starts.push(curves.len() as u16);
+            curves.extend((0..*length).map(|index| curve((contour * 16 + index) as f32 * 0.5)));
+        }
+        let curve_indices = (0..curves.len() as u16).collect();
+        geometry(curves, starts, vec![Band { curve_indices }], vec![])
+    }
+
+    /// The layout a reader depends on, for one glyph on one page.
+    fn check_layout(lengths: &[usize], curve_width: u16) {
+        let glyph = contours(lengths);
+        let packed = pack_glyphs(
+            &[present(&glyph)],
+            PackerConfig {
+                curve_width,
+                page_curve_rows: 256,
+                header_width: curve_width,
+                reference_width: curve_width,
+            },
+        )
+        .unwrap();
+        assert_eq!(resolved(&packed), glyph.curves);
+
+        // A curve reads its end point from the next texel, so it cannot start on the last texel of
+        // a row, and it wastes no texel but that one. Each contour ends in its own end point.
+        let width = usize::from(curve_width);
+        let mut texel_index = 0;
+        let mut expected = Vec::new();
+        for length in lengths {
+            for curve_in_contour in 0..*length {
+                if texel_index % width == width - 1 {
+                    // No curve before it in this contour ends there, so nothing is written.
+                    if curve_in_contour == 0 {
+                        assert_eq!(texel(&packed, texel_index), [0.0; 4]);
+                    }
+                    texel_index += 1;
+                }
+                expected.push(texel_index as u16);
+                texel_index += 1;
+            }
+            texel_index += 1;
+        }
+        assert_eq!(references(&packed), expected);
+        assert_eq!(packed.records[0].curve_span_texels as usize, texel_index);
+
+        // The page holds the texels written and no more rows; what follows them is zero.
+        let page = &packed.pages[0];
+        let columns = width.min(texel_index);
+        let rows = texel_index.div_ceil(columns);
+        assert_eq!(usize::from(page.metadata.curve_width), columns);
+        assert_eq!(usize::from(page.metadata.curve_height), rows);
+        assert_eq!(page.curve_bytes.len(), columns * rows * 8);
+        assert!(
+            page.curve_bytes[texel_index * 8..]
+                .iter()
+                .all(|byte| *byte == 0)
         );
-        let packed = pack_one(&glyph);
-        assert_eq!(packed.records[0].curve_span_texels, 6);
-        // The fourth curve may not start on texel 3, the last of its row.
-        assert_eq!(references(&packed), [0, 1, 2, 4]);
-        assert_eq!(texel(&packed, 3), [1.5, 0.0, 0.0, 0.0]);
-        assert_eq!(resolved(&packed), curves);
     }
 
     #[test]
-    fn a_contour_that_would_start_on_a_row_end_leaves_that_texel_empty() {
-        // Two curves and their end point fill texels 0..3; the second contour moves to texel 4.
-        let curves = vec![curve(0.0), curve(0.5), curve(2.0)];
-        let glyph = geometry(
-            curves.clone(),
-            vec![0, 2],
-            vec![Band {
-                curve_indices: vec![0, 1, 2],
-            }],
-            vec![],
-        );
-        let packed = pack_one(&glyph);
-        assert_eq!(references(&packed), [0, 1, 4]);
-        assert_eq!(texel(&packed, 3), [0.0; 4]);
-        assert_eq!(resolved(&packed), curves);
+    fn curves_keep_clear_of_row_ends() {
+        check_layout(&[4], 4); // the fourth curve skips a row end
+        check_layout(&[2, 1], 4); // the second contour would start on one
+        check_layout(&[8], 4); // one contour across several
+        check_layout(&[7], 8); // the end point fills the row exactly
+        check_layout(&[8], 8); // one more curve opens a second row
+        check_layout(&[1], DEFAULT_CURVE_WIDTH); // a row no wider than what is in it
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: 128,
+            rng_seed: RngSeed::Fixed(0x5041_434b),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn any_contours_keep_clear_of_row_ends(
+            lengths in proptest::collection::vec(1_usize..=12, 1..=4),
+            curve_width in 2_u16..=16,
+        ) {
+            check_layout(&lengths, curve_width);
+        }
     }
 
     #[test]
@@ -936,17 +992,6 @@ mod tests {
         assert_eq!(texel(&pack_one(&alone), 3), [0.0; 4]);
     }
 
-    fn single_contour(count: usize) -> GlyphGeometry {
-        geometry(
-            (0..count).map(|index| curve(index as f32 * 0.5)).collect(),
-            vec![0],
-            vec![Band {
-                curve_indices: (0..count as u16).collect(),
-            }],
-            vec![],
-        )
-    }
-
     fn page_shape(glyphs: &[GlyphForPacking<'_>], curve_width: u16) -> (u16, u16, usize) {
         let packed = pack_glyphs(
             glyphs,
@@ -981,67 +1026,13 @@ mod tests {
             page_shape(&[GlyphForPacking::Missing], DEFAULT_CURVE_WIDTH),
             (1, 1, 8)
         );
-        // One curve: its texel and its end point, in a row no wider than they are.
-        assert_eq!(
-            page_shape(&[present(&single_contour(1))], DEFAULT_CURVE_WIDTH),
-            (2, 1, 16)
-        );
-        // Seven curves and their end point fill an eight-texel row exactly.
-        assert_eq!(page_shape(&[present(&single_contour(7))], 8), (8, 1, 64));
-        // An eighth curve may not start on texel 7, which holds the shared point; the curve and
-        // its end point open a second row, and the rest of that row is zero.
-        let eight = single_contour(8);
-        assert_eq!(page_shape(&[present(&eight)], 8), (8, 2, 128));
-        let packed = pack_glyphs(
-            &[present(&eight)],
-            PackerConfig {
-                curve_width: 8,
-                page_curve_rows: 64,
-                header_width: 8,
-                reference_width: 8,
-            },
-        )
-        .unwrap();
-        assert_eq!(packed.records[0].curve_span_texels, 10);
-        assert!(
-            packed.pages[0].curve_bytes[80..]
-                .iter()
-                .all(|byte| *byte == 0)
-        );
         // A row-end texel a contour skips counts, as do the glyphs before it on the page.
-        let skipping = geometry(
-            vec![curve(0.0), curve(0.5), curve(2.0)],
-            vec![0, 2],
-            vec![Band {
-                curve_indices: vec![0, 1, 2],
-            }],
-            vec![],
-        );
+        let skipping = contours(&[2, 1]);
         assert_eq!(page_shape(&[present(&skipping)], 4), (4, 2, 64));
         assert_eq!(
-            page_shape(&[present(&single_contour(1)), present(&skipping)], 4),
+            page_shape(&[present(&contours(&[1])), present(&skipping)], 4),
             (4, 2, 64)
         );
-    }
-
-    #[test]
-    fn a_contour_across_several_row_ends_is_sized_to_its_last_texel() {
-        // Curves on texels 0-2, 4-6 and 8-9 around the shared points on 3 and 7, and the end
-        // point on 10: three four-texel rows, not the four a worst-case estimate would round to.
-        let glyph = single_contour(8);
-        assert_eq!(page_shape(&[present(&glyph)], 4), (4, 3, 96));
-        let packed = pack_glyphs(
-            &[present(&glyph)],
-            PackerConfig {
-                curve_width: 4,
-                page_curve_rows: 64,
-                header_width: 4,
-                reference_width: 4,
-            },
-        )
-        .unwrap();
-        assert_eq!(references(&packed), [0, 1, 2, 4, 5, 6, 8, 9]);
-        assert_eq!(resolved(&packed), glyph.curves);
     }
 
     #[test]
@@ -1144,24 +1135,42 @@ mod tests {
 
     #[test]
     fn half_float_encoding_is_finite_and_rounds_ties_even() {
-        assert_eq!(f32_to_f16_bits(0.0).unwrap(), 0x0000);
-        assert_eq!(f32_to_f16_bits(-0.0).unwrap(), 0x8000);
-        assert_eq!(f32_to_f16_bits(1.0).unwrap(), 0x3c00);
-        assert_eq!(f32_to_f16_bits(65_504.0).unwrap(), 0x7bff);
-        assert_eq!(
-            f32_to_f16_bits(f32::INFINITY),
-            Err(PackError::CoordinateOutOfRange)
-        );
-        assert_eq!(quantize_f16(1.0).unwrap(), 1.0);
-        assert_eq!(quantize_f16(-0.0).unwrap().to_bits(), (-0.0_f32).to_bits());
-        // 2^-14, the smallest normal f16. The full expansion is the point of the case,
-        // so it stays spelled out rather than shortened to its round-trip form.
-        #[allow(clippy::excessive_precision)]
-        {
+        // Every finite half float of either sign decodes to its IEEE 754 value and encodes back.
+        for bits in (0..=u16::MAX).filter(|bits| bits & 0x7c00 != 0x7c00) {
+            let exponent = i32::from((bits >> 10) & 0x1f);
+            let fraction = f64::from(bits & 0x03ff) / 1024.0;
+            let magnitude = if exponent == 0 {
+                fraction * 2.0_f64.powi(-14)
+            } else {
+                (1.0 + fraction) * 2.0_f64.powi(exponent - 15)
+            };
+            let value = if bits & 0x8000 == 0 {
+                magnitude
+            } else {
+                -magnitude
+            };
+            let decoded = f16_bits_to_f32(bits);
+            assert_eq!(f64::from(decoded).to_bits(), value.to_bits(), "{bits:#06x}");
+            assert_eq!(f32_to_f16_bits(decoded), Ok(bits), "{bits:#06x}");
+        }
+        // Halfway between two neighbours goes to the even one; either side goes to the nearer.
+        for low in 0..0x7bff_u16 {
+            let halfway = (f16_bits_to_f32(low) + f16_bits_to_f32(low + 1)) / 2.0;
+            let even = if low & 1 == 0 { low } else { low + 1 };
+            assert_eq!(f32_to_f16_bits(halfway), Ok(even), "tie above {low:#06x}");
+            assert_eq!(f32_to_f16_bits(-halfway), Ok(even | 0x8000));
+            assert_eq!(f32_to_f16_bits(halfway.next_down()), Ok(low));
+            assert_eq!(f32_to_f16_bits(halfway.next_up()), Ok(low + 1));
+        }
+        for unencodable in [f32::INFINITY, f32::NAN, 65_505.0, -65_505.0] {
             assert_eq!(
-                quantize_f16(0.000_061_035_156_25).unwrap(),
-                0.000_061_035_156_25
+                f32_to_f16_bits(unencodable),
+                Err(PackError::CoordinateOutOfRange)
             );
         }
+        assert_eq!(quantize_f16(1.0), Ok(1.0));
+        // Quantizing keeps the sign of zero, and a value between two halves moves onto one.
+        assert_eq!(quantize_f16(-0.0).unwrap().to_bits(), (-0.0_f32).to_bits());
+        assert_eq!(quantize_f16(0.1), Ok(f16_bits_to_f32(0x2e66)));
     }
 }

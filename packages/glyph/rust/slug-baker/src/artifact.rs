@@ -334,6 +334,7 @@ fn pack_error(error: PackError) -> SlugBakeError {
 mod tests {
     use super::*;
     use crate::model::SLUG_GENERATOR_VERSION;
+    use pmndrs_glyph_slug_core::DEFAULT_CUBIC_SUBDIVISIONS;
 
     const INTER: &[u8] =
         include_bytes!("../../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
@@ -398,6 +399,43 @@ mod tests {
             second.artifacts[0].fingerprint
         );
         assert_eq!(first.report.metadata_bytes, 2937 * 40);
+
+        // Bands span their glyph, so a curve reaches the first and the last band of each axis.
+        let font = FontRef::new(INTER).unwrap();
+        for glyph_id in 0..2937_u16 {
+            let outline = font_glyph_geometry(
+                &font,
+                GlyphId::new(u32::from(glyph_id)),
+                DEFAULT_BAND_COUNT,
+                DEFAULT_CUBIC_SUBDIVISIONS,
+            )
+            .unwrap();
+            let Some(outline) = outline else { continue };
+            let (geometry, plane) = prepare_geometry(outline, glyph_id).unwrap();
+            // The plane stays inside the hull of the control points, give or take its rounding.
+            let points = geometry.curves.iter().flat_map(|c| [c.p0, c.p1, c.p2]);
+            let (mut low, mut high) = ([f32::MAX; 2], [f32::MIN; 2]);
+            for point in points {
+                low = [low[0].min(point.x), low[1].min(point.y)];
+                high = [high[0].max(point.x), high[1].max(point.y)];
+            }
+            let scale = f32::from(SLUG_PLANE_UNITS_PER_EM);
+            for axis in 0..2 {
+                assert!(
+                    f32::from(plane[axis]) >= (low[axis] * scale).floor()
+                        && f32::from(plane[axis + 2]) <= (high[axis] * scale).ceil(),
+                    "glyph {glyph_id}"
+                );
+            }
+            for bands in [&geometry.bands.horizontal, &geometry.bands.vertical] {
+                assert!(
+                    [bands.first(), bands.last()]
+                        .iter()
+                        .all(|band| !band.unwrap().curve_indices.is_empty()),
+                    "glyph {glyph_id}"
+                );
+            }
+        }
     }
 
     #[cfg(any(

@@ -331,9 +331,21 @@ test('every CFF curve ends inside the glyph ink box', async (t) => {
     if (record.inkWidth === 0) continue;
     assertClosed(outline);
     const tolerance = record.fontSize * 1e-5;
-    for (const curve of placed(outline, record).flat()) {
+    const curves = placed(outline, record).flat();
+    for (const curve of curves) {
       assert.ok(curve[4] >= record.inkX - tolerance && curve[4] <= record.inkX + record.inkWidth + tolerance);
       assert.ok(curve[5] >= record.inkY - tolerance && curve[5] <= record.inkY + record.inkHeight + tolerance);
+    }
+    // The curves also fill the box: none of the outline is missing. An endpoint can fall short of a curve's
+    // extreme by a little.
+    const slack = record.fontSize * 0.02;
+    for (const [at, start, size] of [
+      [4, record.inkX, record.inkWidth],
+      [5, record.inkY, record.inkHeight],
+    ]) {
+      const values = curves.map((curve) => curve[at]);
+      assert.ok(Math.min(...values) <= start + slack, `glyph ${record.glyphId} stops short of its ink box`);
+      assert.ok(Math.max(...values) >= start + size - slack, `glyph ${record.glyphId} stops short of its ink box`);
     }
     drawn += 1;
   }
