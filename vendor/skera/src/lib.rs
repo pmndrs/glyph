@@ -93,7 +93,7 @@ use write_fonts::{
             vvar::Vvar,
         },
         types::{GlyphId, NameId, Tag},
-        FontRef, TableProvider, TopLevelTable,
+        FontRef, ReadError, TableProvider, TopLevelTable,
     },
     FontBuilder,
 };
@@ -316,6 +316,8 @@ impl std::ops::BitOrAssign for SubsetFlags {
 #[allow(dead_code)]
 #[derive(Default)]
 pub struct Plan {
+    /// Tables whose rules could not all be read, so that no subset of them is right.
+    unreadable_tables: IntSet<Tag>,
     unicodes: IntSet<u32>,
     glyphs_requested: IntSet<GlyphId>,
     glyphset_gsub: IntSet<GlyphId>,
@@ -602,13 +604,17 @@ impl Plan {
     fn layout_populate_gids_to_retain(&mut self, font: &FontRef) {
         if !self.drop_tables.contains(Tag::new(b"GSUB")) {
             if let Ok(gsub) = font.gsub() {
-                gsub.closure_glyphs_lookups_features(self);
+                if gsub.closure_glyphs_lookups_features(self).is_err() {
+                    self.unreadable_tables.insert(Gsub::TAG);
+                }
             }
         }
 
         if !self.drop_tables.contains(Tag::new(b"GPOS")) {
             if let Ok(gpos) = font.gpos() {
-                gpos.closure_glyphs_lookups_features(self);
+                if gpos.closure_glyphs_lookups_features(self).is_err() {
+                    self.unreadable_tables.insert(Gpos::TAG);
+                }
             }
         }
     }
@@ -1062,7 +1068,7 @@ pub(crate) trait LayoutClosure {
         layout_scripts: &IntSet<Tag>,
     ) -> (FnvHashMap<u16, IntSet<u16>>, IntSet<u16>);
 
-    fn closure_glyphs_lookups_features(&self, plan: &mut Plan);
+    fn closure_glyphs_lookups_features(&self, plan: &mut Plan) -> Result<(), ReadError>;
 }
 
 pub const CVT: Tag = Tag::new(b"cvt ");
@@ -1179,6 +1185,9 @@ fn subset<'a>(
     table_len: u32,
     state: &mut SubsetState,
 ) -> Result<(), SubsetError> {
+    if plan.unreadable_tables.contains(table_tag) {
+        return Err(SubsetError::SubsetTableError(table_tag));
+    }
     let buf_size = estimate_subset_table_size(font, table_tag, plan);
     let mut s = Serializer::new(buf_size);
     let needed = try_subset(table_tag, font, plan, builder, &mut s, table_len, state);

@@ -124,11 +124,10 @@ impl<'a> SubsetTable<'a> for VariationIndex<'a> {
     ) -> Result<(), SerializeErrorFlags> {
         let var_idx =
             ((self.delta_set_outer_index() as u32) << 16) + self.delta_set_inner_index() as u32;
-        let Some((new_idx, _)) = args.get(&var_idx) else {
-            return Err(SerializeErrorFlags::SERIALIZE_ERROR_OTHER);
-        };
+        // An index the font has no variation for says so, as it does nothing.
+        let new_idx = args.get(&var_idx).map_or(u32::MAX, |(new_idx, _)| *new_idx);
 
-        s.embed(*new_idx)?;
+        s.embed(new_idx)?;
         s.embed(self.delta_format()).map(|_| ())
     }
 }

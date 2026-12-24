@@ -99,22 +99,11 @@ impl LayoutClosure for Gpos<'_> {
         c.prune_langsys(&script_list, layout_scripts)
     }
 
-    fn closure_glyphs_lookups_features(&self, plan: &mut Plan) {
-        let Ok(feature_indices) =
-            self.collect_features(&plan.layout_scripts, &IntSet::all(), &plan.layout_features)
-        else {
-            return;
-        };
-
-        let Ok(mut lookup_indices) = self.collect_lookups(&feature_indices) else {
-            return;
-        };
-        if self
-            .closure_lookups(&plan.glyphset_gsub, &mut lookup_indices)
-            .is_err()
-        {
-            return;
-        };
+    fn closure_glyphs_lookups_features(&self, plan: &mut Plan) -> Result<(), ReadError> {
+        let feature_indices =
+            self.collect_features(&plan.layout_scripts, &IntSet::all(), &plan.layout_features)?;
+        let mut lookup_indices = self.collect_lookups(&feature_indices)?;
+        self.closure_lookups(&plan.glyphset_gsub, &mut lookup_indices)?;
 
         let feature_indices = self.prune_features(&lookup_indices, feature_indices);
         let duplicate_feature_index_map =
@@ -128,6 +117,7 @@ impl LayoutClosure for Gpos<'_> {
         (plan.gpos_features, plan.gpos_features_w_duplicates) =
             remap_feature_indices(&feature_indices, &duplicate_feature_index_map);
         plan.gpos_script_langsys = script_langsys_map;
+        Ok(())
     }
 }
 

@@ -22,7 +22,7 @@ use write_fonts::{
             layout::LookupFlag,
         },
         types::{MajorMinor, Offset16, Offset32, Tag},
-        FontRead, FontRef, TopLevelTable,
+        FontRead, FontRef, ReadError, TopLevelTable,
     },
     FontBuilder,
 };
@@ -91,30 +91,17 @@ impl LayoutClosure for Gsub<'_> {
         c.prune_langsys(&script_list, layout_scripts)
     }
 
-    fn closure_glyphs_lookups_features(&self, plan: &mut Plan) {
-        let Ok(feature_indices) =
-            self.collect_features(&plan.layout_scripts, &IntSet::all(), &plan.layout_features)
-        else {
-            return;
-        };
-        let Ok(mut lookup_indices) = self.collect_lookups(&feature_indices) else {
-            return;
-        };
+    fn closure_glyphs_lookups_features(&self, plan: &mut Plan) -> Result<(), ReadError> {
+        let feature_indices =
+            self.collect_features(&plan.layout_scripts, &IntSet::all(), &plan.layout_features)?;
+        let mut lookup_indices = self.collect_lookups(&feature_indices)?;
         if !plan
             .subset_flags
             .contains(SubsetFlags::SUBSET_FLAGS_NO_LAYOUT_CLOSURE)
-            && self
-                .closure_glyphs(&lookup_indices, &mut plan.glyphset_gsub)
-                .is_err()
         {
-            return;
-        };
-        if self
-            .closure_lookups(&plan.glyphset_gsub, &mut lookup_indices)
-            .is_err()
-        {
-            return;
-        };
+            self.closure_glyphs(&lookup_indices, &mut plan.glyphset_gsub)?;
+        }
+        self.closure_lookups(&plan.glyphset_gsub, &mut lookup_indices)?;
 
         let feature_indices = self.prune_features(&lookup_indices, feature_indices);
         let duplicate_feature_index_map =
@@ -127,6 +114,7 @@ impl LayoutClosure for Gsub<'_> {
         (plan.gsub_features, plan.gsub_features_w_duplicates) =
             remap_feature_indices(&feature_indices, &duplicate_feature_index_map);
         plan.gsub_script_langsys = script_langsys_map;
+        Ok(())
     }
 }
 

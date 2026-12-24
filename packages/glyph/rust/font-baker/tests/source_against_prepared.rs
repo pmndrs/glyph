@@ -109,12 +109,15 @@ fn difference(
     })
 }
 
+/// A font, its script, and the ranges a subset has.
+type Case = (&'static str, &'static [u8; 4], &'static [(u32, u32)]);
+
 const FULL: &[(u32, u32)] = &[(0, 0x10_ffff)];
 const LATIN: &[(u32, u32)] = &[(0x20, 0x7e), (0xa1, 0x17f), (0x25cc, 0x25cc)];
 
 #[test]
 fn a_prepared_font_shapes_as_its_source() {
-    let cases: [(&str, &[u8; 4], &[(u32, u32)]); 9] = [
+    let cases: [Case; 9] = [
         (
             "amiri-1.002/Amiri-Regular.ttf",
             b"Arab",
@@ -184,10 +187,10 @@ fn a_prepared_font_shapes_as_its_source() {
 fn a_rule_is_kept_or_the_font_refused() {
     let cases = [
         ("cursive-null-record", "AC", true),
-        ("context-class-past-sets", "A", false),
-        ("chain-class-past-sets", "A", false),
-        ("value-dangling-variation", "A", false),
-        ("anchor-dangling-variation", "AC", false),
+        ("context-class-past-sets", "A", true),
+        ("chain-class-past-sets", "A", true),
+        ("value-dangling-variation", "A", true),
+        ("anchor-dangling-variation", "AC", true),
         ("single-pos-long-coverage", "A", false),
     ];
     for (name, text, is_kept) in cases {
@@ -202,6 +205,41 @@ fn a_rule_is_kept_or_the_font_refused() {
                 None,
                 "{name}"
             );
+        }
+    }
+}
+
+/// A table with an offset that points nowhere is no empty table, whether planning or writing the subset finds it.
+#[test]
+fn a_font_with_a_table_that_cannot_be_read_is_refused() {
+    let font = read(".agents/docs/planning/lost-layout-rules/cursive-null-record.ttf");
+    let font = FontRef::new(&font).expect("font");
+    // Version 1.0 with a class definition at 12, which makes glyph 1 a base. The list of carets is past the end.
+    let gdef = [1, 0, 12, 0, 0xfff0, 0, 1, 1, 1, 1].to_vec();
+    let rules = |tag: [u16; 2]| {
+        [
+            &[1, 0, 10, 30, 44][..],       // version, ScriptList, FeatureList, LookupList
+            &[1, 0x4446, 0x4c54, 8, 4, 0], // DFLT and its default language system
+            &[0, 0xffff, 1, 0],            // which has feature 0
+            &[1, tag[0], tag[1], 8, 0, 1, 0], // which has lookup 0
+            &[1, 0xfff0],                  // which is past the end
+        ]
+        .concat()
+    };
+    for (tag, words) in [
+        (b"GDEF", gdef),
+        (b"GSUB", rules([0x6363, 0x6d70])),
+        (b"GPOS", rules([0x6b65, 0x726e])),
+    ] {
+        let table: Vec<u8> = words
+            .iter()
+            .flat_map(|word: &u16| word.to_be_bytes())
+            .collect();
+        let mut builder = FontBuilder::new();
+        builder.add_raw(Tag::new(tag), table);
+        let source = builder.copy_missing_tables(font.clone()).build();
+        for ranges in [&[(0x20, 0x7e)][..], FULL] {
+            assert!(prepare(&source, ranges).is_err(), "{:?}", Tag::new(tag));
         }
     }
 }
