@@ -795,7 +795,7 @@ impl InlineLeaf {
             .ok_or(EngineError::InvalidRequest)?;
         let run = self.layout_run.ok_or(EngineError::InvalidRequest)?;
         let indent = f64::from(constraint.first_line_indent);
-        let mut cursor = fragment_pen_origin(line, fragment, indent, 0, false, false);
+        let mut cursor = fragment_pen_origin(line, fragment, indent, 0, 0.0, false);
         let baseline = line.block_start + line.baseline;
         self.placement.clear();
         self.placement.prepare_run_resolution(&[run], &[])?;

@@ -75,18 +75,17 @@ pub(super) fn fragment_pen(
         indent,
         controls,
     );
-    let justified = !justify.is_zero();
-    (
-        justify,
-        fragment_pen_origin(
-            line,
-            fragment,
-            indent,
-            paragraph_level,
-            justified,
-            hung_leads,
-        ),
-    )
+    let justification =
+        crate::engine::layout_units::scaled_from_layout_units(justify.total_units());
+    let origin = fragment_pen_origin(
+        line,
+        fragment,
+        indent,
+        paragraph_level,
+        justification,
+        hung_leads,
+    );
+    (justify, origin)
 }
 
 /// The exact scalar origin shared by General's fragment walk and an admitted one-line leaf.
@@ -97,16 +96,12 @@ pub(crate) fn fragment_pen_origin(
     fragment: FlowFragment,
     indent: f64,
     paragraph_level: u8,
-    justified: bool,
+    justification: f64,
     hung_leads: bool,
 ) -> f64 {
-    let available =
-        (fragment.slot_end - fragment.slot_start - indent - fragment.line.advance).max(0.0);
-    let offset = if justified {
-        0.0
-    } else {
-        alignment_offset(line.align, paragraph_level, available)
-    };
+    let room =
+        fragment.slot_end - fragment.slot_start - indent - fragment.line.advance - justification;
+    let offset = alignment_offset(line.align, paragraph_level, room);
     let indent_shift = if paragraph_level & 1 == 0 {
         indent
     } else {
@@ -127,11 +122,15 @@ pub(crate) fn fragment_pen_origin(
     fragment.slot_start + indent_shift + offset - hung_shift
 }
 
-pub(crate) fn alignment_offset(align: u8, paragraph_level: u8, available: f64) -> f64 {
+/// How far a line with `room` left in its slot moves from the left edge. One that is wider than its
+/// slot starts at its start edge, as one that nothing aligns does.
+fn alignment_offset(align: u8, paragraph_level: u8, room: f64) -> f64 {
+    let from_right = paragraph_level & 1 != 0;
     match align {
-        ALIGN_CENTER => available * 0.5,
-        ALIGN_END if paragraph_level & 1 == 0 => available,
-        ALIGN_START if paragraph_level & 1 != 0 => available,
+        ALIGN_CENTER if room > 0.0 => room * 0.5,
+        ALIGN_END if room > 0.0 && from_right => 0.0,
+        ALIGN_END if room > 0.0 => room,
+        _ if from_right => room,
         _ => 0.0,
     }
 }
