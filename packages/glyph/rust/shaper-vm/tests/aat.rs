@@ -1025,17 +1025,18 @@ fn older_kerning_says_where_its_places_reach() {
         body.resize(body.len().next_multiple_of(4), 0);
         [two(&[0, body.len() as u16 + 8, way.0, 0]), body].concat()
     };
-    let font_with = |machines: &[Vec<u8>]| {
+    let font_placing = |gpos: &[u8], machines: &[Vec<u8>]| {
         let head = [0, 1, 0, 0, 0, 0, 0, machines.len() as u8];
         let table = [&head[..], &machines.concat()].concat();
         let made = with_tables(
             &base,
-            &[(*b"GPOS", &[]), (*b"GSUB", &[]), (*b"kern", &table)],
+            &[(*b"GPOS", gpos), (*b"GSUB", &[]), (*b"kern", &table)],
         );
         let font = FontRef::new(&made).unwrap();
         let bytes = pmndrs_glyph_shaper_vm::compiler::program::compile(&font, PROGRAM_OPTIONS);
         (made, bytes.unwrap())
     };
+    let font_with = |machines: &[Vec<u8>]| font_placing(&[], machines);
     let holds_in = |direction, what: &str, (made, bytes): (Vec<u8>, Vec<u8>), text: &str| {
         let font = FontRef::new(&made).unwrap();
         let sides = Sides {
@@ -1116,13 +1117,14 @@ fn older_kerning_says_where_its_places_reach() {
     // A glyph put back on the line stays there, whatever a later machine moves across it.
     const ACROSS: u16 = 0x4001;
     const UPRIGHT: u16 = 0x8000;
-    let puts_back = |way: u16| {
+    let after_any = |way: u16, by: i16| {
         let states: [&[(u16, u16)]; 2] = [
             &[nothing, (1, 0), nothing, nothing, nothing],
             &[nothing, (1, PUSH), nothing, nothing, (0, 1)],
         ];
-        machine((way, i16::MIN), &[('c', 4), ('e', 4)], &states)
+        machine((way, by), &[('c', 4), ('e', 4)], &states)
     };
+    let puts_back = |way: u16| after_any(way, i16::MIN);
     let moves = machine(
         (ACROSS, -200),
         &[('a', 4)],
@@ -1134,8 +1136,38 @@ fn older_kerning_says_where_its_places_reach() {
         "dac"
     ));
     // In vertical text glyphs are beside the line from the start, and one machine is enough.
-    let puts_back = font_with(&[puts_back(ACROSS | UPRIGHT)]);
-    assert!(holds_in(2, "is put back", puts_back, "dac"));
+    let upright = font_with(&[puts_back(ACROSS | UPRIGHT)]);
+    assert!(holds_in(2, "is put back", upright, "dac"));
+
+    // Marks hang on their letters without a table that places them, and with one this table is only
+    // asked for pairs along the line. A shift by nothing hangs glyphs on each other all the same.
+    let gpos = base.table_data(Tag::new(b"GPOS")).unwrap();
+    let mut gpos = gpos.as_bytes().to_vec();
+    while let Some(at) = gpos.windows(4).position(|tag| tag == b"kern") {
+        gpos[at + 3] = b'm';
+    }
+    for (direction, way) in [(0, ACROSS), (2, ACROSS | UPRIGHT)] {
+        let shifts = |by: i16| {
+            let states: [&[(u16, u16)]; 1] = [&[nothing, nothing, nothing, nothing, (0, PUSH | 1)]];
+            machine((way, by), &[('a', 4)], &states)
+        };
+        let cases = [
+            ("a mark is put back", vec![puts_back(way)]),
+            ("marks hang on what moves", vec![shifts(-200)]),
+            ("a shift by nothing", vec![shifts(0)]),
+            ("a later one", vec![after_any(way, 0)]),
+            ("nothing, then a shift", vec![shifts(0), shifts(-200)]),
+            ("nothing, then back", vec![shifts(0), puts_back(way)]),
+        ];
+        for (what, machines) in cases {
+            for text in ["dac", "da\u{301}c", "a\u{301}\u{302}cad\u{301}"] {
+                for gpos in [&gpos[..], &[]] {
+                    let font = font_placing(gpos, &machines);
+                    assert!(holds_in(direction, what, font, text), "{direction} {text}");
+                }
+            }
+        }
+    }
 }
 
 #[test]
