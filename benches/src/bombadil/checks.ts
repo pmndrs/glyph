@@ -1,6 +1,6 @@
 // Comparisons between what is on screen and a fresh copy, and the caret questions. Each returns what it found; the
 // specification, not this file, decides what is allowed.
-import type { GlyphLayoutInspection, TextFlow } from '@pmndrs/glyph';
+import type { GlyphLayoutInspection } from '@pmndrs/glyph';
 
 import type { PageState } from './contract';
 import { boundaries, type Random } from './model';
@@ -144,13 +144,12 @@ const WHITE_SPACE = /^[\t\v\f\p{Zs}]+$/u;
 
 /**
  * White space takes room and draws nothing: how many such glyphs there are, and the first that has ink or no width.
- * `cut` says that an ellipsis may stand in for the text from the last place on. `boxedTab` is told of a tab that is the missing glyph (known fault `tab-is-a-box`).
+ * `cut` says that an ellipsis may stand in for the text from the last place on.
  */
 export function whiteSpace(
   layout: GlyphLayoutInspection,
   text: string,
   cut: boolean,
-  boxedTab: (() => void) | undefined,
 ): { readonly checked: number; readonly problem: string | null } {
   let checked = 0;
   if (!/[\t\v\f\p{Zs}]/u.test(text)) return { checked, problem: null };
@@ -163,71 +162,8 @@ export function whiteSpace(
     checked += 1;
     const [ink, advance] = [layout.glyphInkWidths[index]!, layout.glyphAdvances[index]!];
     if (ink === 0 && advance > 0) continue;
-    if (group.startsWith('\t') && layout.glyphIds[index] === 0 && boxedTab !== undefined) boxedTab();
-    else {
-      const what = `${JSON.stringify(group)} at ${String(start)}`;
-      return { checked, problem: `${what} has ${String(ink)} px of ink and advances ${String(advance)} px` };
-    }
-  }
-  return { checked, problem: null };
-}
-
-/** More than the rounding of a line's place and height. */
-const PLACE_ROUNDING = 0.01;
-
-/**
- * Lines stand as high as they fit, which one layout shows by itself: no line could move up in its column without
- * touching a box, with its margin, or the line above. Asked where every box is a rectangle as wide as its column and all
- * lines have one height. It does not say that a line ends inside its column. `gap` is told of a line that stands lower
- * under a box (known fault `gap-under-box`).
- */
-export function linePlaces(
-  { lines, clusters, x }: GlyphLayoutInspection,
-  text: string,
-  { regions }: TextFlow,
-  gap: (() => void) | undefined,
-): { readonly checked: number; readonly problem: string | null } {
-  let checked = 0;
-  const none = { checked, problem: null };
-  if (lines.some(({ lineHeight }) => Math.abs(lineHeight - lines[0]!.lineHeight) > PLACE_ROUNDING)) return none;
-  const columns: { left: number; right: number; top: number; boxes: (readonly [number, number])[] }[] = [];
-  for (const { shape, exclusions = [] } of regions) {
-    if (shape.kind !== 'rectangle') return none;
-    const [left, top, right] = shape.bounds;
-    const boxes: (readonly [number, number])[] = [];
-    for (const { shape: box, marginBlock = 0 } of exclusions) {
-      if (box.kind !== 'rectangle' || box.bounds[0] > left || box.bounds[2] < right) return none;
-      boxes.push([box.bounds[1] - marginBlock, box.bounds[3] + marginBlock]);
-    }
-    columns.push({ left, right, top, boxes });
-  }
-  // The column and the end of the line above, or undefined after an empty line, which does not show its column.
-  let above: { readonly column: number; readonly bottom: number } | undefined = { column: -1, bottom: 0 };
-  for (const line of lines) {
-    const drawn = Array.from({ length: line.glyphCount }, (_, index) => line.glyphStart + index).find((index) =>
-      /\S/u.test(text[clusters[index]!] ?? ''),
-    );
-    const column =
-      drawn === undefined ? -1 : columns.findIndex(({ left, right }) => x[drawn]! >= left && x[drawn]! < right);
-    const before = above;
-    const top = line.baseline - line.ascent;
-    above = column === -1 ? undefined : { column, bottom: top + line.lineHeight };
-    if (before === undefined || column < before.column || column === -1) continue;
-    const from = column === before.column ? before.bottom : columns[column]!.top;
-    const { boxes } = columns[column]!;
-    checked += 1;
-    const higher = [from, ...boxes.map(([, bottom]) => bottom)].filter(
-      (place) =>
-        place >= from &&
-        place < top - PLACE_ROUNDING &&
-        boxes.every(([start, end]) => end <= place || start >= place + line.lineHeight),
-    );
-    if (higher.length === 0) continue;
-    if (gap === undefined || higher.includes(from)) {
-      const [stands, fits] = [top.toFixed(2), Math.min(...higher).toFixed(2)];
-      return { checked, problem: `line ${String(line.index)} stands at ${stands} and fits at ${fits}` };
-    }
-    gap();
+    const what = `${JSON.stringify(group)} at ${String(start)}`;
+    return { checked, problem: `${what} has ${String(ink)} px of ink and advances ${String(advance)} px` };
   }
   return { checked, problem: null };
 }

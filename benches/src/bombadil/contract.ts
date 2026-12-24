@@ -1,5 +1,6 @@
 // What the Bombadil page tells the specification: plain JSON on `window.glyphBombadil.state`.
 import type { ParagraphLayout, TextFlow, TextStyle } from '@pmndrs/glyph';
+import type { Question } from './lines';
 
 export type RendererName = 'three' | 'typegpu' | 'pixi3d';
 export type Backend = 'webgpu' | 'webgl2';
@@ -106,8 +107,8 @@ export interface PageState {
   readonly fonts: { readonly checked: number; readonly problem: string | null };
   /** White-space glyphs seen, and the first that is drawn or takes no room. */
   readonly spaces: { readonly checked: number; readonly problem: string | null };
-  /** Lines asked whether they could stand higher, and the first that could. */
-  readonly places: { readonly checked: number; readonly problem: string | null };
+  /** What `lines.ts` asked of single layouts, and the first broken answer to each question. */
+  readonly lines: Readonly<Record<Question, { readonly checked: number; readonly problem: string | null }>>;
   readonly selection: {
     readonly id: number;
     readonly anchor: number;

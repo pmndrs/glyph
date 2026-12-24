@@ -16,9 +16,17 @@ export const KNOWN_FAULTS = {
     renderers: EVERY,
     avoids: 'a letter before a joiner and an emoji was drawn as the missing glyph, although a loaded font has it',
   },
-  'tab-is-a-box': {
+  'rtl-space-break': {
     renderers: EVERY,
-    avoids: 'a tab was drawn as the missing glyph',
+    avoids: 'a line with right-to-left letters did not break at a space that shaping reaches across',
+  },
+  'marked-space-hangs': {
+    renderers: EVERY,
+    avoids: 'a space with a mark on it hung outside the column like a bare one',
+  },
+  'invisible-hides-break': {
+    renderers: EVERY,
+    avoids: 'a word was broken inside, not at the space before it, because a direction mark came after that space',
   },
   'gap-under-box': {
     renderers: EVERY,

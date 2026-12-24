@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 // The repository's baked fonts, as one fallback stack per raster format and first font.
 import { bitmap, createFontStack, glyph, msdf, slug, type Font, type FontFace, type FontStack } from '@pmndrs/glyph';
 

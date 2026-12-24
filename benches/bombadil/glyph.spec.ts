@@ -28,7 +28,11 @@ export const selectionIsInsideText = holds('selection');
 export const lettersFindTheirFont = holds('fonts');
 /** 8. White space, tabs too, takes room and draws nothing. */
 export const whiteSpaceIsAGap = holds('spaces');
-export const linesStandAsHighAsTheyFit = holds('places');
+export const linesAreFull = holds('full');
+export const linesFitTheirColumn = holds('narrow');
+export const lettersStayOutOfBoxes = holds('boxes');
+export const wordsStayWhole = holds('words');
+export const linesStandAsHighAsTheyFit = holds('high');
 /** 4. No uncaught error, rejected promise, GPU error or unexpected exception. */
 export const noErrors = holds('errors');
 // Bombadil's own watch over the same page, which does not depend on what the page reports.

@@ -23,14 +23,14 @@ import {
   comparePixels,
   compareLayouts,
   missingLetter,
-  linePlaces,
   whiteSpace,
   type LayoutDifference,
 } from './checks';
 import type { Backend, Format, Op, PageState, RendererName, Resources, TextModel } from './contract';
-import { plantedFault } from './faults';
+import { FAULTS_OF_LINES, plantedFault } from './faults';
 import { loadStacks } from './fonts';
 import type { KnownFault } from './known-faults';
+import { ask, linesOf, QUESTIONS, spoil } from './lines';
 import { boundaries, editSpans, random, textModel } from './model';
 import {
   isFlat,
@@ -124,7 +124,9 @@ let state: PageState = {
   caret: { checked: 0, problem: null },
   fonts: { checked: 0, problem: null },
   spaces: { checked: 0, problem: null },
-  places: { checked: 0, problem: null },
+  lines: Object.fromEntries(
+    QUESTIONS.map((question) => [question, { checked: 0, problem: null }]),
+  ) as PageState['lines'],
   selection: null,
   errors: { uncaught: [], gpu: [], unexpected: [] },
   failures: { provoked: 0, problem: null },
@@ -373,7 +375,7 @@ async function frame(batch: readonly Pending[]): Promise<void> {
     publishState({ layout });
     checkFonts();
     checkSpaces();
-    checkPlaces();
+    checkLines();
   } finally {
     fresh.dispose();
     drawFlat(true);
@@ -484,30 +486,35 @@ function checkFonts(): void {
   publishState({ fonts: { checked, problem } });
 }
 
-function checkPlaces(): void {
-  let { checked, problem } = state.places;
-  const gap = known.has('gap-under-box') ? () => void avoids('gap-under-box') : undefined;
+/** What one layout shows without a fresh one, which finds the faults that both share. */
+function checkLines(): void {
+  // The retained engine answers `glyphs()` for the flat one.
+  if (isFlat()) return;
+  const lines = { ...state.lines };
   for (const { model, text } of texts.values()) {
-    if (model.flow === undefined || model.layout.dropCap !== undefined || isFlat()) continue;
-    let layout = text.object.glyphs();
-    if (fault === 'low-line') {
-      const lines = layout.lines.map((line) => ({ ...line, baseline: line.baseline + line.index / 2 }));
-      layout = { ...layout, lines };
+    const layout = text.object.glyphs();
+    for (const question of QUESTIONS) {
+      const read = linesOf(model, FAULTS_OF_LINES[question] === fault ? spoil(question, layout) : layout);
+      if (read === undefined) break;
+      const { checked, problem } = ask(question, read, avoids);
+      const before = lines[question];
+      lines[question] = {
+        checked: before.checked + checked,
+        problem:
+          before.problem ??
+          (problem === null ? null : `text ${String(model.id)} ${JSON.stringify(model.text)}: ${problem}`),
+      };
     }
-    const found = linePlaces(layout, model.text, model.flow, gap);
-    checked += found.checked;
-    if (found.problem !== null) problem ??= `text ${String(model.id)} ${JSON.stringify(model.text)}: ${found.problem}`;
   }
-  publishState({ places: { checked, problem } });
+  publishState({ lines });
 }
 
 function checkSpaces(): void {
   let { checked, problem } = state.spaces;
-  const boxedTab = known.has('tab-is-a-box') ? () => void avoids('tab-is-a-box') : undefined;
   for (const { model, text } of texts.values()) {
     let layout = text.object.glyphs();
     if (fault === 'boxed-space') layout = { ...layout, glyphInkWidths: layout.glyphInkWidths.map(() => 5) };
-    const found = whiteSpace(layout, model.text, model.layout.overflow === 'ellipsis', boxedTab);
+    const found = whiteSpace(layout, model.text, model.layout.overflow === 'ellipsis');
     checked += found.checked;
     if (found.problem !== null) problem ??= `text ${String(model.id)} ${JSON.stringify(model.text)}: ${found.problem}`;
   }

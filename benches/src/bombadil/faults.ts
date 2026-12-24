@@ -19,8 +19,13 @@ export const FAULTS = {
   'lost-letter': 'fonts',
   /** Property 8: the first white space of a text has ink. */
   'boxed-space': 'spaces',
-  /** Every line but the first stands half a pixel low. */
-  'low-line': 'places',
+  /** `lines.ts`: letters look narrower than they are, so every line and every line-broken word seems to have room. */
+  'early-break': 'full',
+  'broken-word': 'words',
+  /** `lines.ts`: every letter is a pixel too far left; every line reaches half into what is below; or stands low. */
+  'shifted-line': 'narrow',
+  'line-in-box': 'boxes',
+  'low-line': 'high',
   /** Property 4 */
   'uncaught-error': 'errors',
   'rejected-promise': 'errors',
@@ -39,6 +44,15 @@ export const FAULTS = {
   stall: 'progress',
 } as const satisfies Record<string, string>;
 export type Fault = keyof typeof FAULTS;
+
+/** Which of them `lines.ts` plants for each of its questions. */
+export const FAULTS_OF_LINES = {
+  full: 'early-break',
+  words: 'broken-word',
+  narrow: 'shifted-line',
+  boxes: 'line-in-box',
+  high: 'low-line',
+} as const satisfies Record<string, Fault>;
 
 export function plantedFault(name: string | null): Fault | undefined {
   if (name === null || name === '') return undefined;

@@ -35,7 +35,11 @@ export const RULES = {
   caret: ({ caret }) => caret.problem,
   fonts: ({ fonts }) => fonts.problem,
   spaces: ({ spaces }) => spaces.problem,
-  places: ({ places }) => places.problem,
+  full: ({ lines }) => lines.full.problem,
+  narrow: ({ lines }) => lines.narrow.problem,
+  boxes: ({ lines }) => lines.boxes.problem,
+  words: ({ lines }) => lines.words.problem,
+  high: ({ lines }) => lines.high.problem,
   selection: ({ selection }) =>
     selection === null || (selection.onBoundary && Math.max(selection.anchor, selection.focus) <= selection.units)
       ? null
