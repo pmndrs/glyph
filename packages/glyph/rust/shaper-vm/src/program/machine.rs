@@ -1131,7 +1131,7 @@ impl<'a> Machine<'a> {
             let glyph = &self.run.glyphs[self.run.read];
             (last_id, last_parts) = (ligature(glyph), parts(glyph));
             so_far += last_parts;
-            self.run.read += 1;
+            self.run.leave_out();
         }
         if !all_marks && last_id != 0 {
             for glyph in &mut self.run.glyphs[self.run.read..] {

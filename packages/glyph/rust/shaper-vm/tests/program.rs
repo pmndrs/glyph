@@ -1336,3 +1336,36 @@ fn clusters_start_where_the_text_says() {
     }
     assert!(merged > 1000);
 }
+
+/// A flag stays with its cluster when the glyph that had it goes into a ligature.
+#[test]
+fn ligatures_keep_the_flags_of_their_parts() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let charmap = font.cmap().unwrap();
+    let [a, b, c, d, x] =
+        ['a', 'b', 'c', 'd', 'x'].map(|c| charmap.map_codepoint(c).unwrap().to_u32() as u16);
+    let half = |t: [u8; 2]| u16::from_be_bytes(t);
+    #[rustfmt::skip]
+    let gsub = big_endian(&[
+        1, 0, 10, 30, 46,
+        1, half(*b"DF"), half(*b"LT"), 8, 4, 0, 0, 0xFFFF, 1, 0,
+        // The feature, of the first lookup and the last.
+        1, half(*b"ca"), half(*b"lt"), 8, 0, 2, 0, 2,
+        3, 8, 44, 64,
+        // `b` before `c` becomes `d`, and `a d` one glyph.
+        5, 0, 1, 8, 1, 8, 1, 14, 1, 1, b, 1, 4, 2, 1, c, 0, 1,
+        1, 0, 1, 8, 1, 6, d.wrapping_sub(b), 1, 1, b,
+        4, 0, 1, 8, 1, 8, 1, 14, 1, 1, a, 1, 4, x, 2, d,
+    ]);
+    let changed = with_tables(&font, &[(*b"GSUB", &gsub), (*b"GPOS", &[])]);
+    let program = load_program(&FontRef::new(&changed).unwrap()).unwrap();
+    // Nothing is kerned, which would hide it. From the text's end the ligature has the cluster of its last part.
+    for (text, direction) in [("cabcab", 0), ("bacbac", 1), ("bacbac", 3)] {
+        for level in [0, 1, 2] {
+            let mut r = Request::new(text, direction, b"Latn");
+            r.level = level;
+            cuts_that_hold(&program, &r);
+        }
+    }
+}
