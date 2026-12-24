@@ -632,6 +632,16 @@ test('measured glyph boxes are the inspected columns, per line and anchor, for a
     const [copy] = label.split();
     t.after(() => copy.dispose());
     assert.equal(new Set(attached.map((entry) => entry.key)).size, layout.glyphCount, 'every glyph has its own key');
+    const seen = new Map();
+    for (const { key } of attached) {
+      const identity = key.slice(0, key.lastIndexOf(':'));
+      assert.equal(
+        key,
+        `${identity}:${seen.get(identity) ?? 0}`,
+        'a key counts only repeats of its own glyph in a cluster',
+      );
+      seen.set(identity, (seen.get(identity) ?? 0) + 1);
+    }
     for (const entries of [attached, copy.measurements]) {
       for (const entry of entries) {
         // A detached copy numbers only the glyphs it draws; keys name the same glyph in both.
