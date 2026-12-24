@@ -175,7 +175,7 @@ export function sizes(choose: Random, format: Format): Pick<TextModel, 'text' | 
   const spans: SpanModel[] = [];
   for (let words = 3 + choose.below(8); words > 0; words -= 1) {
     const start = text.length;
-    text += choose.chance(0.8) ? choose.pick(['a', 'b', 'iiii', 'WW', 'word']) : snippet(choose, script);
+    text += choose.chance(0.8) ? choose.pick(['a', 'b', 'ijlt', 'WM', 'word']) : snippet(choose, script);
     if (choose.chance(0.6)) {
       const style = choose.chance(0.8)
         ? { fontSize: choose.pick(SIZES) }
@@ -206,13 +206,17 @@ export function flowing(
   { style }: TextModel,
 ): Pick<TextModel, 'text' | 'spans' | 'width' | 'layout' | 'style' | 'flow'> {
   const script = choose.pick(['arabic', 'indic', 'hangul', 'mixed']);
+  const direction = choose.pick([undefined, 'ltr', 'ltr', 'rtl'] as const);
+  const rtl = direction === 'rtl';
   let text = '';
   const spans: SpanModel[] = [];
   for (let words = 8 + choose.below(10); words > 0; words -= 1) {
     const start = text.length;
     text += choose.chance(0.03)
       ? snippet(choose, script)
-      : Array.from({ length: 1 + choose.below(4) }, () => choose.pick(['i', 'n', 'W'])).join('');
+      : rtl && choose.chance(0.5)
+        ? choose.pick(BACKWARD_WORDS)
+        : distinctLetters(choose);
     if (choose.chance(0.33)) spans.push({ start, end: text.length, style: { fontSize: 32 } });
     text += choose.chance(0.33) ? '\n' : ' ';
   }
@@ -259,7 +263,12 @@ export function flowing(
           }
         : {}),
     },
-    style: { ...(style.color === undefined ? {} : { color: style.color }), fontSize: 16, lineHeight: 1.2 },
+    style: {
+      ...(style.color === undefined ? {} : { color: style.color }),
+      ...(direction === undefined ? {} : { direction }),
+      fontSize: 16,
+      lineHeight: 1.2,
+    },
     flow: { regions },
   };
 }
@@ -283,12 +292,20 @@ export function moveBoxes(choose: Random, flow: TextFlow): TextFlow {
 export const isColumn = (model: TextModel): boolean =>
   model.style.direction === 'rtl' && model.width !== null && model.width <= 60 && model.text.includes(' ');
 
+/** Words for right-to-left lines, some of which run left to right. */
+const BACKWARD_WORDS = ['السلام', 'لا', 'مُحَمَّد', 'ب', '١٢٣', 'abc', 'a', '(ب)', '12', 'אבג', 'x،'];
+/** Up to four letters, narrow and wide, and no letter twice, so that each has a place of its own. */
+function distinctLetters(choose: Random): string {
+  const letters = new Set(Array.from({ length: 1 + choose.below(4) }, () => choose.pick([...'ijltnaeocWMmw'])));
+  return [...letters].join('');
+}
+
 /** A right-to-left text of one word per line: the column is as narrow as a word, or every word ends its paragraph. */
 export function column(
   choose: Random,
   style: TextStyle,
 ): Pick<TextModel, 'text' | 'spans' | 'width' | 'layout' | 'style'> {
-  const word = (): string => choose.pick(['السلام', 'لا', 'مُحَمَّد', 'ب', '١٢٣', 'abc', 'a', '(ب)', '12', 'אבג', 'x،']);
+  const word = (): string => choose.pick(BACKWARD_WORDS);
   const words = Array.from({ length: 2 + choose.below(8) }, word);
   return {
     text: words.reduce((text, next) => text + choose.pick([' ', ' ', '\n', ' \n', '  ']) + next),

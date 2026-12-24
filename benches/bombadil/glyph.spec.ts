@@ -38,6 +38,7 @@ export const sizesAreTrue = holds('sizes');
 export const selectionCoversLines = holds('selected');
 export const linesStayWithinLimit = holds('limit');
 export const linesStartWithoutSpace = holds('starts');
+export const lettersStandInOrder = holds('ordered');
 /** 4. No uncaught error, rejected promise, GPU error or unexpected exception. */
 export const noErrors = holds('errors');
 // Bombadil's own watch over the same page, which does not depend on what the page reports.

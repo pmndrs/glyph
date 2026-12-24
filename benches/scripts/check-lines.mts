@@ -12,6 +12,7 @@ import type { FontOrder, TextModel } from '../src/bombadil/contract.ts';
 import { ask, linesOf, QUESTIONS, spoil, type Lines, type Question } from '../src/bombadil/lines.ts';
 import { column, flowing, random, sizes, textModel } from '../src/bombadil/model.ts';
 import { properties } from '../src/bombadil/stage.ts';
+import { requireKnownFaults } from './support/known-faults.mts';
 
 const { values: options } = parseArgs({
   options: {
@@ -21,7 +22,7 @@ const { values: options } = parseArgs({
     known: {
       type: 'string',
       default:
-        'rtl-space-break,marked-space-hangs,invisible-hides-break,space-starts-line,justified-end-at-left,ellipsis-ignores-indent,empty-line-left-out,flow-without-width,invisible-takes-spacing,exact-gap,space-shifts-word,rtl-leaves-at-right',
+        'rtl-space-break,marked-space-hangs,invisible-hides-break,space-starts-line,justified-end-at-left,ellipsis-ignores-indent,empty-line-left-out,flow-without-width,invisible-takes-spacing,exact-gap,mixed-beside-box,indent-past-place,wide-line-start',
     },
     strict: { type: 'boolean', default: false },
     plant: { type: 'string' },
@@ -54,6 +55,7 @@ const stacks = new Map(
 const handle = glyph.handle('check-lines', ThreeConfig);
 const choose = random(Number(options.seed));
 const known = new Map(options.strict ? [] : options.known.split(',').map((name) => [name, 0]));
+await requireKnownFaults(known.keys());
 const avoids = (name: string): boolean => {
   const count = known.get(name);
   if (count !== undefined) known.set(name, count + 1);
@@ -138,7 +140,7 @@ for (let id = 1; id <= Number(options.texts); id += 1) {
   const read = withLines(model, (own, layout) => {
     lines += layout.lineCount;
     if (own === undefined) return true;
-    const all = planted === undefined ? own : linesOf(model, ...spoil(planted, layout, own.select))!;
+    const all = planted === undefined ? own : linesOf(model, ...spoil(planted, layout, own.select, model.text))!;
     for (const question of planted === undefined ? QUESTIONS : [planted]) {
       const { checked, problem } = ask(question, all, avoids);
       asked.set(question, (asked.get(question) ?? 0) + checked);

@@ -45,6 +45,7 @@ export const RULES = {
   selected: ({ lines }) => lines.selected.problem,
   limit: ({ lines }) => lines.limit.problem,
   starts: ({ lines }) => lines.starts.problem,
+  ordered: ({ lines }) => lines.ordered.problem,
   selection: ({ selection }) =>
     selection === null || (selection.onBoundary && Math.max(selection.anchor, selection.focus) <= selection.units)
       ? null

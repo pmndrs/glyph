@@ -1,4 +1,4 @@
-/* @workflow { "name": "benchmark:wrapped-lines", "summary": "Compare fresh wrapped lines, run by run, with HarfBuzz's hb-shape, over scripts, widths and directions.", "requirements": "Built @pmndrs/glyph and HarfBuzz 15.2.0's hb-shape on PATH. --bengali=<ttf> adds Bengali, whose source font is not in the repository. --plant=glyphs|advances|places|column|text spoils layouts on purpose. --strict also fails on the known faults it otherwise counts.", "writes": "none" } */
+/* @workflow { "name": "benchmark:wrapped-lines", "summary": "Compare fresh wrapped lines, run by run, with HarfBuzz's hb-shape, over scripts, widths and directions.", "requirements": "Built @pmndrs/glyph and HarfBuzz 15.2.0's hb-shape on PATH. --bengali=<ttf> adds Bengali, whose source font is not in the repository. --plant=glyphs|advances|places|letter|column|text spoils layouts on purpose. --strict also fails on the known faults it otherwise counts.", "writes": "none" } */
 // The browser suite compares an edited text with a fresh one from the same engine, so it cannot see a text that is wrong
 // from the start. This does: it lays texts out through the public API and asks HarfBuzz for the glyphs of every line.
 //
@@ -12,6 +12,7 @@ import { gunzipSync } from 'node:zlib';
 
 import { bitmap, createFontStack, glyph, glyphFlags, type GlyphLayoutInspection } from '@pmndrs/glyph';
 import { ThreeConfig } from '@pmndrs/glyph/three';
+import { requireKnownFaults } from './support/known-faults.mts';
 
 const { values: options } = parseArgs({
   args: process.argv.slice(2).filter((argument) => argument !== '--'),
@@ -37,6 +38,7 @@ const { values: options } = parseArgs({
 
 /** Without `--strict`, known faults are counted, and do not fail the check. */
 const strict = options.strict;
+if (!strict) await requireKnownFaults(['rtl-space-break', 'unsafe-line-end']);
 let knownEdges = 0;
 let knownSpaces = 0;
 let moreCircles = 0;
@@ -265,7 +267,11 @@ function plant(view: GlyphLayoutInspection): GlyphLayoutInspection {
   if (options.plant === 'glyphs') view.glyphIds[last]! += 1;
   else if (options.plant === 'advances') view.glyphAdvances[0]! += 0.05;
   else if (options.plant === 'places') view.y[last]! += 0.05;
-  else if (options.plant === 'column') view.x[0]! -= 1000;
+  else if (options.plant === 'letter') {
+    // One letter of a right-to-left run is a tenth of its size beside its place.
+    const letter = view.glyphBidiLevels.findIndex((level, index) => index > 0 && level % 2 === 1);
+    if (letter !== -1) view.x[letter]! += view.glyphFontSizes[letter]! / 10;
+  } else if (options.plant === 'column') view.x[0]! -= 1000;
   else if (options.plant === 'text') view.lineTextStarts[view.lineCount - 1]! += 1;
   else throw new Error(`no planted fault ${options.plant}`);
   return view;

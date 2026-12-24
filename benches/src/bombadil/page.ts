@@ -497,7 +497,9 @@ function checkLines(): void {
     for (const question of QUESTIONS) {
       const read = linesOf(
         model,
-        ...(FAULTS_OF_LINES[question] === fault ? spoil(question, layout, marked) : ([layout, marked] as const)),
+        ...(FAULTS_OF_LINES[question] === fault
+          ? spoil(question, layout, marked, model.text)
+          : ([layout, marked] as const)),
       );
       if (read === undefined) break;
       const { checked, problem } = ask(question, read, avoids);

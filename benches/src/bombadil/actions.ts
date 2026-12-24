@@ -85,7 +85,7 @@ function editWord(world: World, model: TextModel): Op {
   const stops = boundaries(model.text);
   const start = stops.find((stop) => stop > index)!;
   const end = stops.findLast((stop) => stop <= index + word.length)!;
-  const insert = world.choose.pick(['', 'i', 'ord', 'WWW', 'WWWWWW']);
+  const insert = world.choose.pick(['', 'i', 'ord', 'WMm', 'WMwmGQ']);
   return { op: 'replace', id: model.id, start, end: Math.max(start, end), insert };
 }
 

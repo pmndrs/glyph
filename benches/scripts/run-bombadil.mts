@@ -11,6 +11,7 @@ import type { Backend, PageState, RendererName } from '../src/bombadil/contract.
 import { FAULTS, type Fault } from '../src/bombadil/faults.ts';
 import { KNOWN_FAULTS, knownFaultsOf, type KnownFault } from '../src/bombadil/known-faults.ts';
 import { buildBombadilPage, serveBombadilPage, type ServedPage } from './support/bombadil-page.mts';
+import { requireKnownFaults } from './support/known-faults.mts';
 import { launchProjectChromium } from './support/project-chromium.mts';
 
 interface Run {
@@ -84,6 +85,7 @@ const SPECIFIED = {
   selected: 'selectionCoversLines',
   limit: 'linesStayWithinLimit',
   starts: 'linesStartWithoutSpace',
+  ordered: 'lettersStandInOrder',
   selection: 'selectionIsInsideText',
   errors: 'noErrors',
   failures: 'failuresAreReported',
@@ -186,6 +188,8 @@ if (!process.argv.includes('--built')) await buildBombadilPage(site);
 const selected = runs().filter(
   ({ name, renderer }) => name.includes(option('only') ?? '') && (engine === undefined || renderer === 'three'),
 );
+if (!strict)
+  await requireKnownFaults(new Set(selected.flatMap(({ renderer }) => knownFaultsOf(renderer, engine, only))));
 const page = await serveBombadilPage(site);
 const print = (line: string): void => void process.stdout.write(`${line}\n`);
 print(`seed ${String(seed)}${strict ? ', strict' : ''}`);
@@ -199,9 +203,13 @@ try {
       () => 0,
     );
     const expected = run.fault === undefined ? undefined : FAULTS[run.fault];
+    // A fault without a test of its own must come up in the run.
+    const gone = Object.entries(state?.known ?? {}).filter(
+      ([name, times]) => run.fault === undefined && times === 0 && !('test' in KNOWN_FAULTS[name as KnownFault]),
+    );
     const passed =
       expected === undefined
-        ? outcome.exitCode === 0 && broken.length === 0
+        ? outcome.exitCode === 0 && broken.length === 0 && gone.length === 0
         : outcome.exitCode === 2 &&
           outcome.violated.some(
             (name) => name === SPECIFIED[expected] || (expected === 'errors' && BUILT_IN.has(name)),
@@ -219,6 +227,7 @@ try {
     if (outcome.violated.length !== 0) print(`     violated: ${outcome.violated.join(', ')}`);
     if (passed) continue;
     process.exitCode = 2;
+    for (const [name] of gone) print(`     ${name} did not occur: take it off the avoided faults if it is fixed`);
     print(`     exit ${String(outcome.exitCode)}, output in ${join(out, `${run.name}.out`)}`);
     for (const { property, detail } of broken) print(`     ${property}: ${detail}`);
     print(

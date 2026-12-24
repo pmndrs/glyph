@@ -33,6 +33,8 @@ export const FAULTS = {
   /** `lines.ts`: the last line ends a letter early, or a line starts with the space that hangs above it. */
   'early-end': 'limit',
   'space-at-start': 'starts',
+  /** `lines.ts`: one word is drawn from its last letter to its first. */
+  'reversed-word': 'ordered',
   /** Property 4 */
   'uncaught-error': 'errors',
   'rejected-promise': 'errors',
@@ -64,6 +66,7 @@ export const FAULTS_OF_LINES = {
   selected: 'narrow-selection',
   limit: 'early-end',
   starts: 'space-at-start',
+  ordered: 'reversed-word',
 } as const satisfies Record<string, Fault>;
 
 export function plantedFault(name: string | null): Fault | undefined {

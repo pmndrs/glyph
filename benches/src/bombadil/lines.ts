@@ -53,8 +53,9 @@ export type Avoids = (
     | 'flow-without-width'
     | 'invisible-takes-spacing'
     | 'exact-gap'
-    | 'space-shifts-word'
-    | 'rtl-leaves-at-right',
+    | 'mixed-beside-box'
+    | 'indent-past-place'
+    | 'wide-line-start',
 ) => boolean;
 export interface Lines {
   /** How many lines, letters or words a question looked at. */
@@ -222,7 +223,7 @@ function fullLines(lines: Lines, avoids: Avoids): string | null {
     if (left > 0) {
       const after = next.clusters[piece.length];
       // An unsafe break after the piece, in a line with right-to-left letters or in such a paragraph.
-      const mixed = model.style.direction === 'rtl' || RIGHT_TO_LEFT.test(text);
+      const mixed = turned(lines);
       const space = next.clusters.find(({ start }) => start > piece.at(-1)!.start && start >= (after?.start ?? 0));
       const unsafe =
         space !== undefined &&
@@ -268,7 +269,7 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
     // Known fault `rtl-space-break`: a paragraph with right-to-left letters does not break at a space when shaping reaches
     // across it.
     const unsafe = places.every((place) => seen.some(({ start, safe }) => start === place && !safe));
-    const mixed = model.style.direction === 'rtl' || RIGHT_TO_LEFT.test(text);
+    const mixed = turned(lines);
     if (unsafe && mixed && avoids('rtl-space-break')) continue;
     return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is ${outside.toFixed(2)} px wider than its column`;
   }
@@ -293,11 +294,18 @@ function lettersOutsideBoxes(all: Lines, avoids: Avoids): string | null {
           cluster.safe &&
           before !== undefined &&
           (Math.abs(before.right - cluster.left) < ROUNDING || Math.abs(before.left - cluster.right) < ROUNDING);
-        if (!touches) continue;
-        // Known fault `space-shifts-word`: in a right-to-left line the space after a left-to-right word moves it.
-        const word = all.layout.glyphBidiLevels[cluster.glyph]! % 2 === 0;
-        const mixed = line.clusters.some(({ glyph }) => all.layout.glyphBidiLevels[glyph]! % 2 === 1);
-        if (word && mixed && /[ \t]$/u.test(text.slice(line.start, line.end)) && avoids('space-shifts-word')) continue;
+        if (!touches) {
+          // The first letter of a place may reach into a box, and never begins there. In
+          // a text of both directions the first is not always the one at the left. Known fault `indent-past-place`.
+          const alone =
+            before === undefined ||
+            Math.min(Math.abs(before.right - cluster.left), Math.abs(before.left - cluster.right)) > slack(seen);
+          const begins = cluster.left;
+          if (turned(all) || !alone || begins < rect[0] + ROUNDING || begins > rect[2] - ROUNDING) continue;
+          if (line.index === 0 && (all.model.layout.firstLineIndent ?? 0) > 0 && avoids('indent-past-place')) continue;
+        }
+        // Known fault `mixed-beside-box`: in such a line a space at the end moves the word before it.
+        if (turned(all) && /[ \t]$/u.test(text.slice(line.start, line.end)) && avoids('mixed-beside-box')) continue;
         return `${quote(text.slice(cluster.start, cluster.start + 1))} at ${String(cluster.start)} in line ${String(line.index)} is at ${cluster.left.toFixed(2)}..${cluster.right.toFixed(2)}, in the box ${rect.join(', ')}`;
       }
     }
@@ -330,6 +338,7 @@ function wholeWords(lines: Lines, avoids: Avoids): string | null {
     // the space, and the line does not break between them.
     const hidden = start > 0 && !clusters.some((cluster) => cluster.start === start);
     if (hidden && avoids('invisible-hides-break')) continue;
+    if (turned(lines) && word[0]?.safe === false && avoids('rtl-space-break')) continue;
     if (model.layout.wrap === 'none' || left > 0)
       return `${quote(text.slice(start, end))} is broken before line ${String(line.index)} and would fit on one line, with ${left.toFixed(2)} px more`;
   }
@@ -428,8 +437,11 @@ function rightToLeft({ text, model, layout }: Lines, line: Line): boolean | unde
 function alignedLines(all: Lines, avoids: Avoids): string | null {
   const { text, model, columns, lines } = all;
   const width = lineWidth(all);
-  if (width === undefined || (model.layout.firstLineIndent ?? 0) !== 0) return null;
+  if ((width === undefined && model.layout.wrap !== 'none') || (model.layout.firstLineIndent ?? 0) !== 0) return null;
   for (const [index, line] of lines.entries()) {
+    // Where a line that does not wrap stands beside a box is written nowhere.
+    const beside = columns[line.column]?.boxes.some(({ rect }) => rect[3] > line.top && rect[1] < line.bottom);
+    if (width === undefined && beside === true) continue;
     const seen = drawn(all, line);
     const rtl = rightToLeft(all, line);
     // An ellipsis takes part in the width of its line.
@@ -439,17 +451,11 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
     const before = leftOf(seen) - bounds[0];
     const after = bounds[2] - rightOf(seen);
     if (before + after < ROUNDING) {
-      // A line that is too wide keeps its start at the start edge. Known fault `rtl-leaves-at-right`: from right to left it
-      // does not.
+      // A line that is too wide keeps its start at the start edge, whatever its alignment.
       const start = rtl ? after : before;
-      if (
-        before + after > -ROUNDING ||
-        (model.layout.align ?? 'start') !== 'start' ||
-        start > -ROUNDING - spacingOf(all)
-      )
-        continue;
-      if (rtl && avoids('rtl-leaves-at-right')) continue;
-      return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is too wide, and starts ${(-start).toFixed(2)} px outside its column`;
+      const near = ROUNDING + spacingOf(all) * (1 + line.end - line.start - seen.length) + offsets(all, seen);
+      if (before + after > -near || Math.abs(start) < near || avoids('wide-line-start')) continue;
+      return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is too wide, and starts ${start.toFixed(2)} px inside its column`;
     }
     if (MARKED_SPACE.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs')) continue;
     // Whether a space hangs before an invisible character is written nowhere.
@@ -665,6 +671,48 @@ function lineStarts(all: Lines, avoids: Avoids): string | null {
   return null;
 }
 
+/** Whether some of a text may run against its paragraph. */
+const turned = ({ text, model }: Lines): boolean => model.style.direction === 'rtl' || RIGHT_TO_LEFT.test(text);
+/** Letters of scripts that run left to right, and of those that run right to left, but for their digits. */
+const FORWARD =
+  /^[\p{sc=Latn}\p{sc=Grek}\p{sc=Cyrl}\p{sc=Deva}\p{sc=Beng}\p{sc=Hang}\p{sc=Hani}\p{sc=Hira}\p{sc=Kana}]+$/u;
+const BACKWARD = /^(?:(?!\p{N})[\p{sc=Arab}\p{sc=Hebr}\p{Mn}])+$/u;
+
+/** 10. The letters of a word stand in the order in which they are read. */
+function lettersInOrder(all: Lines, avoids: Avoids): string | null {
+  const { text, columns, lines } = all;
+  if (/[\u202d\u202e]/u.test(text)) return null;
+  for (const line of lines) {
+    const boxes = (columns[line.column]?.boxes ?? []).filter(
+      ({ wide, rect }) => !wide && rect[3] > line.top && rect[1] < line.bottom,
+    );
+    for (const [index, next] of line.clusters.entries()) {
+      const one = line.clusters[index - 1];
+      if (one === undefined) continue;
+      const pair = [
+        text.slice(one.start, next.start),
+        text.slice(next.start, line.clusters[index + 1]?.start ?? line.end),
+      ];
+      const forward = pair.every((part) => FORWARD.test(part));
+      if (!forward && !pair.every((part) => BACKWARD.test(part))) continue;
+      const [left, right] = one.left < next.left ? [one, next] : [next, one];
+      // A word may be broken at a box, and goes on at the other side; there letters in the wrong order touch.
+      if (boxes.length > 0 && Math.abs(right.left - left.right) > slack([one, next]) / 2) continue;
+      // One that no place beside the box can hold leaves its place, and reaches over the start of the next.
+      const starts = boxes.some(
+        ({ rect }) => Math.min(Math.abs(next.left - rect[2]), Math.abs(next.right - rect[0])) < 1,
+      );
+      all.checked += 1;
+      if (forward === (left === one)) continue;
+      if (starts && !turned(all)) continue;
+      // Known fault `mixed-beside-box`: beside a box a word that runs against its paragraph is drawn from its end.
+      if (turned(all) && boxes.length > 0 && avoids('mixed-beside-box')) continue;
+      return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} has ${quote(pair[0]!)} at ${one.left.toFixed(2)} and the next letter, ${quote(pair[1]!)}, at ${next.left.toFixed(2)}`;
+    }
+  }
+  return null;
+}
+
 const ASK = {
   full: fullLines,
   narrow: narrowLines,
@@ -676,12 +724,13 @@ const ASK = {
   selected: wholeSelections,
   limit: linesWithinLimit,
   starts: lineStarts,
+  ordered: lettersInOrder,
 } as const satisfies Record<string, (lines: Lines, avoids: Avoids) => string | null>;
 export type Question = keyof typeof ASK;
 export const QUESTIONS = Object.keys(ASK) as Question[];
 
 /** Those that ask where lines stand in their column. */
-const PLACED: ReadonlySet<Question> = new Set(['narrow', 'boxes', 'high', 'aligned', 'selected']);
+const PLACED: ReadonlySet<Question> = new Set(['narrow', 'boxes', 'high', 'aligned', 'selected', 'ordered']);
 
 export function ask(
   question: Question,
@@ -699,6 +748,7 @@ export function spoil(
   question: Question,
   layout: GlyphLayoutInspection,
   select: Select,
+  text: string,
 ): readonly [GlyphLayoutInspection, Select] {
   const lines = (change: (line: GlyphLayoutInspection['lines'][number]) => object): GlyphLayoutInspection => ({
     ...layout,
@@ -720,6 +770,16 @@ export function spoil(
       return [{ ...layout, contentWidth: layout.contentWidth - 1 }, select];
     case 'selected':
       return [layout, (start, end) => select(start, end).map((box) => ({ ...box, width: box.width - 1 }))];
+    // One word of three letters or more is drawn from its end.
+    case 'ordered': {
+      const word = /[a-z]{3,}/u.exec(text);
+      const glyphs = Array.from(layout.clusters.entries()).filter(
+        ([, start]) => word !== null && start >= word.index && start < word.index + word[0].length,
+      );
+      const x = layout.x.slice();
+      for (const [index, [glyph]] of glyphs.entries()) x[glyph] = layout.x[glyphs.at(-1 - index)![0]]!;
+      return [{ ...layout, x }, select];
+    }
     // The space above, which hangs there.
     case 'starts':
       return [lines(({ index, textStart }) => ({ textStart: textStart - Math.min(index, 1) })), select];
