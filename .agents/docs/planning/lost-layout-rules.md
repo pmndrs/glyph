@@ -37,8 +37,8 @@ does so with BASE, which nothing here reads, so no bake fails for it.
 
 None of these occurs in the repository's fixture fonts or in the system fonts of macOS, 385 files checked on 2026-12-24, and
 the copy refuses none of them for its rules. The list is what the changes from 0.5.1 to 0.10.0 and their tests name, each
-reproduced here. It is no proof that nothing else is lost. The one that did occur in a real font, Noto Sans CJK, is
-corrected in the vendored copy: see `vendor/skera/GLYPH-FORK.md`.
+reproduced here. It is no proof that nothing else is lost. The two faults that did occur in real fonts, Noto
+Sans CJK and Noto Nastaliq, are corrected in the vendored copy: see `vendor/skera/GLYPH-FORK.md`.
 
 ## The lost warning
 

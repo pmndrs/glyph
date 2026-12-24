@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +12,7 @@ import { defineThreeConfig } from '@pmndrs/glyph/three';
 import { loadFont } from '../../dist/loader.js';
 import { runCli } from '../../dist/node/cli.js';
 import { prepareRasterSource } from '../../dist/internal/raster-source-preparation.js';
+import { unpreparableFont } from '../support/unpreparable-font.mjs';
 
 const sourceSerifPath = fileURLToPath(
   new URL('../../../../benches/fixtures/fonts/source-serif-4.005/SourceSerif4-Regular.ttf', import.meta.url),
@@ -198,14 +199,25 @@ test('--layout-features names the added tags the font does not have', async (t) 
   assert.match(stderr, /does not have, ignored: swsh, zzzz/);
 });
 
-test('a default bake of a face too large to prepare keeps it as it is and says so', async (t) => {
-  // Skera 0.5.1 cannot serialize the GSUB of Noto Sans CJK's whole BMP.
+test('a default bake prepares a face whose GSUB needs 32-bit offsets', async (t) => {
+  // Noto Sans CJK's GSUB outgrows 16-bit offsets. The subsetter's packer weighs offsets in 64 bits; in `usize`, the
+  // baker's Wasm shifted a 32-bit offset's weight away and found no order for the table.
   const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-layout-features-cjk-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const input = fileURLToPath(
     new URL('../../../../benches/fixtures/fonts/noto-sans-cjk-2.004/NotoSansCJKjp-Regular.otf', import.meta.url),
   );
   const report = await bakeFont({ input, output: join(root, 'cjk.font.glb'), font: { fontFaceIndex: 0 } });
+  assert.equal(report.warnings, undefined);
+  assert.equal(report.preparation.glyphCount, 65_535);
+});
+
+test('a default bake of a face it cannot prepare keeps it as it is and says so', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-layout-features-kept-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const input = join(root, 'source.ttf');
+  await writeFile(input, unpreparableFont(await readFile(sourceSerifPath)));
+  const report = await bakeFont({ input, output: join(root, 'kept.font.glb'), font: { fontFaceIndex: 0 } });
   assert.equal(report.preparation, undefined);
   assert.deepEqual(
     report.warnings.map(({ code }) => code),
@@ -213,7 +225,7 @@ test('a default bake of a face too large to prepare keeps it as it is and says s
   );
   // Asking for a selection is a request the bake cannot satisfy, so it fails instead.
   await assert.rejects(
-    bakeFont({ input, output: join(root, 'cjk-star.font.glb'), font: { fontFaceIndex: 0 }, layoutFeatures: ['*'] }),
+    bakeFont({ input, output: join(root, 'star.font.glb'), font: { fontFaceIndex: 0 }, layoutFeatures: ['*'] }),
     { name: 'FontBakeError', reason: 'SUBSETTING_FAILED' },
   );
 });
