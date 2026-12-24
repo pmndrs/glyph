@@ -22,7 +22,7 @@ mod plan;
 pub(crate) mod record;
 pub(crate) mod script;
 mod text;
-pub(crate) mod unicode;
+pub mod unicode;
 pub(crate) mod wire;
 
 pub use design::Axis;

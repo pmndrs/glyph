@@ -379,6 +379,7 @@ pub struct Facts {
 #[derive(Clone)]
 pub struct Program {
     pub(super) shared: Arc<Shared>,
+    pub(super) unicode: Arc<Unicode>,
     /// Normalized, 2.14 for each axis; empty at the default position.
     pub(super) position: Vec<i16>,
     /// For substitution and positioning, the case of the design that holds, one more than its
@@ -399,7 +400,6 @@ impl core::ops::Deref for Program {
 /// What a font is wherever it is in its design.
 #[derive(Default)]
 pub struct Shared {
-    pub(super) unicode: Unicode,
     height_fallbacks: u8,
     /// Ligatures with carets, and where those of each end.
     caret_glyphs: Vec<(u32, u32)>,
@@ -461,15 +461,20 @@ pub struct Shared {
 }
 
 impl Program {
-    /// Unpacks a compiled font.
+    /// Unpacks a compiled font, with a copy of Unicode of its own.
     pub fn new(bytes: &[u8]) -> Result<Self, Error> {
+        Self::sharing(&Arc::new(Unicode::new()), bytes)
+    }
+
+    /// The same, for fonts that are there together.
+    pub fn sharing(unicode: &Arc<Unicode>, bytes: &[u8]) -> Result<Self, Error> {
         let r = &mut Reader::new(bytes);
         if r.num() != VERSION {
             return Err(Error::Version);
         }
         // Filled in place, so that what is dropped when it cannot be used is dropped in one place.
         let mut shared = Shared::default();
-        shared.font(r).ok_or(Error::Malformed)?;
+        shared.font(unicode, r).ok_or(Error::Malformed)?;
         let is_fixed = shared.design.axes.is_empty();
         let (advances, numbers) = if is_fixed {
             (take(&mut shared.advances), take(&mut shared.base))
@@ -478,6 +483,7 @@ impl Program {
         };
         let mut program = Self {
             shared: Arc::new(shared),
+            unicode: unicode.clone(),
             position: Vec::new(),
             cases: [0; 2],
             advances,
@@ -487,6 +493,15 @@ impl Program {
         let position = program.design.places(&[]);
         let walked = position.and_then(|position| program.walk(&position, true));
         walked.map(|()| program).ok_or(Error::Malformed)
+    }
+
+    /// Record properties of a character.
+    #[inline(always)]
+    pub(super) fn props(&self, c: u32) -> u32 {
+        match self.pages.get(c as usize / PAGE).copied().unwrap_or(0) {
+            0 => self.unicode.props(c),
+            page => self.props[page as usize * PAGE + c as usize % PAGE],
+        }
     }
 
     pub fn facts(&self) -> Facts {
@@ -551,7 +566,7 @@ impl Program {
 
 impl Shared {
     #[inline(never)]
-    fn font(&mut self, r: &mut Reader) -> Option<()> {
+    fn font(&mut self, unicode: &Unicode, r: &mut Reader) -> Option<()> {
         let count = r.count();
         self.classes = r.count();
         self.kinds = r.num() as usize;
@@ -582,7 +597,6 @@ impl Shared {
         }
         // The first stands for none.
         self.base.points = vec![[0; 2]];
-        self.unicode = Unicode::new();
         self.chars = vec![MISSING; PAGE];
         let mut runs = Vec::new();
         let n = r.count();
@@ -656,10 +670,10 @@ impl Shared {
             && are_passes(REWRITING, false)
             && are_passes(MOVING, true);
         self.design = Design::read(r);
-        if r.short || !r.bytes.is_empty() || !is_whole || !self.splits_end() {
+        if r.short || !r.bytes.is_empty() || !is_whole || !self.splits_end(unicode) {
             return None;
         }
-        self.settle_characters();
+        self.settle_characters(unicode);
         // What grew while it was read takes no more than it holds.
         self.pages.shrink_to_fit();
         self.chars.shrink_to_fit();
@@ -735,14 +749,14 @@ impl Shared {
     }
 
     /// Finds the properties of mapped characters, and marks those that need more than their glyph.
-    fn settle_characters(&mut self) {
+    fn settle_characters(&mut self, unicode: &Unicode) {
         let mut chars = take(&mut self.chars);
         let mut props = vec![0; chars.len()];
         for (page, block) in self.pages.iter().enumerate().filter(|p| *p.1 != 0) {
             for i in 0..PAGE {
                 let c = (page * PAGE + i) as u32;
                 let at = *block as usize * PAGE + i;
-                props[at] = self.unicode.props(c);
+                props[at] = unicode.props(c);
                 let glyph = &mut chars[at];
                 if Unicode::steers(c, props[at])
                     || *glyph != MISSING && self.has(MARKS as u32, *glyph >> 16)
@@ -752,15 +766,6 @@ impl Shared {
             }
         }
         (self.chars, self.props) = (chars, props);
-    }
-
-    /// Record properties of a character.
-    #[inline(always)]
-    pub(super) fn props(&self, c: u32) -> u32 {
-        match self.pages.get(c as usize / PAGE).copied().unwrap_or(0) {
-            0 => self.unicode.props(c),
-            page => self.props[page as usize * PAGE + c as usize % PAGE],
-        }
     }
 
     /// Values of pairs. Returns the greatest number of a value each entry gives.
@@ -1035,14 +1040,14 @@ impl Shared {
     }
 
     /// Whether no style splits characters without end.
-    fn splits_end(&self) -> bool {
+    fn splits_end(&self, unicode: &Unicode) -> bool {
         self.table(STYLES).column(5).iter().all(|splits| {
             let table = self.keys((*splits as usize).wrapping_sub(1));
             table.is_none_or(|table| {
                 let next = |c: &u32| match table.find(*c) {
                     Some(0) => None,
                     Some(first) => Some(first),
-                    None => self.unicode.split(*c).map(|halves| halves.0),
+                    None => unicode.split(*c).map(|halves| halves.0),
                 };
                 let ends = |c: &u32| core::iter::successors(Some(*c), next).nth(16).is_none();
                 table.column(0).iter().all(ends)

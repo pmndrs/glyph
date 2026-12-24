@@ -7,12 +7,12 @@ use super::own::Own;
 use super::scripts::{Style, FORMS, TRAITS};
 use super::steps;
 use super::{Out, Pool};
-use crate::program::unicode::Unicode;
+use crate::program::unicode::DOUBLES;
 use crate::program::wire::*;
 use crate::vm::ot_shaper_indic_table::get_categories;
 use crate::vm::ot_shaper_use_table::hb_use_get_category;
 use crate::vm::ot_shaper_vowel_constraints::CONSTRAINTS;
-use crate::vm::unicode::{CharExt, GeneralCategory};
+use crate::vm::unicode::{decompose, CharExt, GeneralCategory};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -181,7 +181,7 @@ const AUTOMATA: [&str; 5] = [
     "MYANMAR_SYLLABLES",
     "UNIVERSAL_SYLLABLES",
 ];
-const TABLES: [&str; 7] = [
+const TABLES: [&str; 8] = [
     "LOOKALIKES",
     "EARLY_MARKS",
     "THAI_MOVED",
@@ -189,6 +189,7 @@ const TABLES: [&str; 7] = [
     "INDIC_SPLITS",
     "INDIC_PAIRS",
     "KHMER_SPLITS",
+    "ALL_SPLITS",
 ];
 
 /// Stands for how characters join, which the machine knows itself.
@@ -254,13 +255,13 @@ impl Runs {
     /// Of the characters a font's scripts are written with, whether the font has them or not: one
     /// it lacks still decides where a syllable ends and what moves in it. Those of other scripts
     /// that it does not have go with the ones around them.
-    fn new(own: &Own, unicode: &Unicode, other: u32, of: impl Fn(u32) -> u32) -> Self {
+    fn new(own: &Own, other: u32, of: impl Fn(u32) -> u32) -> Self {
         let mut runs: Vec<[u32; 3]> = Vec::new();
         let mut is_open = false;
         for c in 0..0x110000 {
             let value = if own.writes(c) {
                 of(c)
-            } else if own.shows(unicode, c) {
+            } else if own.shows(c) {
                 other
             } else {
                 continue;
@@ -485,8 +486,13 @@ fn table(name: &str) -> Vec<(u32, u32)> {
         "KHMER_SPLITS" => [0x17BE, 0x17BF, 0x17C0, 0x17C4, 0x17C5]
             .map(|c| (c, 0x17C1))
             .into(),
+        "ALL_SPLITS" => Vec::new(),
         _ => unreachable!(),
     };
+    if name.ends_with("SPLITS") {
+        let single = |c| decompose(c).filter(|halves| halves.1 == 0);
+        all.extend((DOUBLES..0x30000).filter_map(|c| Some((c, single(c)?.0))));
+    }
     all.sort();
     assert!(all.windows(2).all(|w| w[0].0 < w[1].0), "{name}");
     all
@@ -559,24 +565,19 @@ impl Linked {
 
     pub fn write(&self, out: &mut Out, styles: &[Style], own: &Own, named: &[u32]) {
         let [classes, automata, tables] = &self.used;
-        let unicode = Unicode::new();
         let of = |name: &str| match name {
-            "SYLLABIC_LETTERS" => Runs::new(own, &unicode, NO_POSITION << 8, syllabic_category),
-            "UNIVERSAL_LETTERS" => Runs::new(own, &unicode, 0, universal_category),
+            "SYLLABIC_LETTERS" => Runs::new(own, NO_POSITION << 8, syllabic_category),
+            "UNIVERSAL_LETTERS" => Runs::new(own, 0, universal_category),
             // Without a feature for what starts a word this only says where lines can be cut.
             "IN_WORDS" if named.binary_search(&super::tag(b"init")).is_err() => {
-                Runs::new(own, &unicode, 0, |c| is_in_word(c) as u32)
+                Runs::new(own, 0, |c| is_in_word(c) as u32)
             }
             // Any character at all can be beside these letters.
-            "IN_WORDS" => Runs::new(&Own::all(), &unicode, 0, |c| is_in_word(c) as u32),
-            _ => Runs::new(&Own::all(), &unicode, 1, |c| is_stretched_over(c) as u32),
+            "IN_WORDS" => Runs::new(&Own::all(), 0, |c| is_in_word(c) as u32),
+            _ => Runs::new(&Own::all(), 1, |c| is_stretched_over(c) as u32),
         };
-        let kinds = CLASSES.map(|name| {
-            let is_used = classes
-                .1
-                .contains(&(CLASSES.iter().position(|n| *n == name).unwrap() as u32));
-            is_used.then(|| of(name))
-        });
+        let is_used = |i: usize| classes.1.contains(&(i as u32));
+        let kinds: [_; CLASSES.len()] = std::array::from_fn(|i| is_used(i).then(|| of(CLASSES[i])));
         let has = |of: usize| {
             let runs = kinds[of].as_ref();
             move |category: u8| runs.is_none_or(|runs| runs.has(category))
@@ -587,7 +588,7 @@ impl Linked {
         let keys = tables.1.iter().map(|number| {
             let name = TABLES[*number as usize];
             let mut table = table(name);
-            let shows = |c: u32| own.writes(c) || own.shows(&unicode, c);
+            let shows = |c: u32| own.writes(c) || own.shows(c);
             table.retain(|(key, value)| match name {
                 "LOOKALIKES" => {
                     own.has(&value.to_be_bytes())
@@ -596,6 +597,7 @@ impl Linked {
                 }
                 "HEBREW_PAIRS" => shows(key >> 16) && shows(key & 0xFFFF),
                 "INDIC_PAIRS" => shows(*value),
+                _ if *key >= DOUBLES && *value > 1 => own.parts(*value, *key),
                 "THAI_MOVED" => shows(key & 0xFFFF),
                 _ => shows(*key),
             });
@@ -689,8 +691,8 @@ mod tests {
     /// A character the font lacks still counts in the syllables of its scripts.
     #[test]
     fn lacking_characters_keep_their_category() {
-        let deva = Own::of([0x915].into_iter(), &Default::default());
-        let runs = Runs::new(&deva, &Unicode::new(), 0, syllabic_category).runs;
+        let deva = Own::of([(0x915, 1)].into_iter(), &Default::default());
+        let runs = Runs::new(&deva, 0, syllabic_category).runs;
         let of = |c: u32| {
             runs.iter()
                 .find(|r| (r[0]..=r[1]).contains(&c))

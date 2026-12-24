@@ -86,7 +86,6 @@ pub(super) fn load(
     text: &Text,
     run: &mut Run,
 ) -> Result<(), Error> {
-    let unicode = &program.unicode;
     decode(text, |c, cluster| {
         let props = program.props(c);
         run.glyphs.push(Glyph {
@@ -102,7 +101,7 @@ pub(super) fn load(
         return Ok(());
     }
     look_around(text, run);
-    let continues = find_graphemes(unicode, run);
+    let continues = find_graphemes(&program.unicode, run);
     let circle =
         text.around[0].is_empty() && run.flags & (STARTS_TEXT | NO_DOTTED_CIRCLE) == STARTS_TEXT;
     if circle && run.glyphs[0].props & CHARACTER_MARK != 0 && program.glyph_of(0x25CC).is_some() {
@@ -136,7 +135,7 @@ pub(super) fn load(
         };
         let digits =
             ends(&|(glyph, c)| glyph.props & DIGIT != 0 || (0x1F1E6..=0x1F1FF).contains(c));
-        let letters = ends(&|(_, c)| unicode.is_letter(*c));
+        let letters = ends(&|(_, c)| program.unicode.is_letter(*c));
         // Numbers and flags do not run right to left.
         run.backward = digits.is_none() || letters.is_some();
         if let Some(digits) = digits {
@@ -171,11 +170,8 @@ pub(super) fn load(
     script::step(program, plan, run, prepare)?;
     if backward {
         for (c, glyph) in run.lane.iter_mut().zip(&mut run.glyphs) {
-            let mirror = if glyph.props & MIRRORED != 0 {
-                unicode.mirror(*c)
-            } else {
-                None
-            };
+            let has_mirror = glyph.props & MIRRORED != 0;
+            let mirror = has_mirror.then(|| program.unicode.mirror(*c)).flatten();
             match mirror.filter(|m| program.glyph_of(*m).is_some()) {
                 Some(mirror) => *c = mirror,
                 None => glyph.mask |= plan.unmirrored,
@@ -332,7 +328,8 @@ impl Rewrite<'_> {
         let own = self.splits.and_then(|table| table.find(c));
         let halves = match own {
             Some(0) => None,
-            Some(first) => Some((first, c)),
+            // Letters are kept beside what they split off, ideographs replaced.
+            Some(first) => Some((first, if c < DOUBLES { c } else { 0 })),
             None => program.unicode.split(c),
         };
         let Some((first, second)) = halves else {

@@ -19,12 +19,13 @@ const FONTS: [&str; 9] = [
 /// Each version with the hash of the programs of `FONTS`, which had not the last two before
 /// version 33. Only add to it: changing a line lets font
 /// files with other programs pass for current ones.
-const WRITTEN: [(u32, u64); 5] = [
+const WRITTEN: [(u32, u64); 6] = [
     (29, 9001509413925109248),
     (30, 8861191359172848106),
     (31, 17982865057540321129),
     (32, 15770516588645337774),
     (33, 15905360660257848320),
+    (34, 13520097394695647010),
 ];
 
 /// FNV-1a.

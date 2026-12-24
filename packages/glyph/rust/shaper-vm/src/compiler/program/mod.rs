@@ -964,11 +964,14 @@ pub fn scripts_of(words: &[u16]) -> Result<Own> {
 fn own(ir: Ir, (runs, _): &Characters) -> Own {
     let lists = [S_GSUB, S_GPOS].map(|s| ir.section(s));
     let lists = lists.into_iter().filter(|s| *s != 0);
-    let listed = lists
-        .flat_map(|s| ir.tagged(ir.d(s)))
-        .map(|script| script.0);
-    let mapped = runs.iter().flat_map(|[c, n, _]| *c..c + n);
-    Own::of(mapped, &listed.collect())
+    let listed = lists.flat_map(|s| ir.tagged(ir.d(s)));
+    Own::of(mapped(runs), &listed.map(|script| script.0).collect())
+}
+
+/// Characters and their glyphs.
+fn mapped(runs: &[[u32; 3]]) -> impl Iterator<Item = (u32, u32)> + '_ {
+    runs.iter()
+        .flat_map(|[c, n, g]| (0..*n).map(move |i| (c + i, g + i)))
 }
 
 /// Adds the glyphs substitutions make of those there are.
@@ -1018,11 +1021,8 @@ fn boxed_glyphs(
     passes: &[(Set, Vec<u16>)],
 ) -> Option<metrics::Boxed> {
     let unicode = crate::program::unicode::Unicode::new();
-    let mapped = runs
-        .iter()
-        .flat_map(|[c, n, g]| (0..*n).map(move |i| (c + i, g + i)));
-    let mapped = mapped.chain(sequences.iter().map(|s| (s.1, s.2)));
-    let mapped: Vec<_> = mapped.filter(|m| text.reaches(&unicode, m.0)).collect();
+    let mapped = mapped(runs).chain(sequences.iter().map(|s| (s.1, s.2)));
+    let mapped: Vec<_> = mapped.filter(|m| text.reaches(m.0)).collect();
     // The first stands for characters the font does not have.
     let of = |is: &dyn Fn(u32) -> bool| {
         let glyphs = mapped.iter().filter(|m| is(m.0)).map(|m| m.1 as u16);

@@ -547,10 +547,10 @@ impl Style {
     /// Tables of its own ways to split and to compose characters.
     pub fn tables(self) -> [Option<&'static str>; 2] {
         match self.kind {
-            Kind::Hebrew => [None, Some("HEBREW_PAIRS")],
+            Kind::Hebrew => [Some("ALL_SPLITS"), Some("HEBREW_PAIRS")],
             Kind::Indic => [Some("INDIC_SPLITS"), Some("INDIC_PAIRS")],
             Kind::Khmer => [Some("KHMER_SPLITS"), None],
-            _ => [None, None],
+            _ => [Some("ALL_SPLITS"), None],
         }
     }
 }
