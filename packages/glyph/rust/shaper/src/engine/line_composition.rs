@@ -397,7 +397,8 @@ impl<C: BreakCorrections> LineFit<'_, C> {
     fn fits(&self, base: Base, charge: EndCharge) -> bool {
         let charged = self.charged(charge);
         let space = add(add(base.space, charged.start.space), charged.end.space);
-        let credit = apply_ratio(space, self.word_space_shrink);
+        // Word spacing can make spaces negative; they have nothing left to give.
+        let credit = apply_ratio(space.max(0), self.word_space_shrink);
         self.within(charged.advance(base.advance).saturating_sub(credit))
     }
 
@@ -615,7 +616,7 @@ pub(crate) fn layout_next_line(
         };
         let shrink_credit =
             super::layout_units::scaled_from_layout_units(super::layout_units::apply_ratio(
-                (next_space_pixels * super::layout_units::LAYOUT_UNITS_PER_PIXEL) as i64,
+                (next_space_pixels.max(0.0) * super::layout_units::LAYOUT_UNITS_PER_PIXEL) as i64,
                 word_space_shrink,
             ));
         // The f64 parity twin mirrors the integer path exactly, hanging spaces on the
@@ -1411,6 +1412,48 @@ mod tests {
     }
 
     #[test]
+    fn spaces_narrower_than_nothing_take_no_room_when_spaces_shrink() {
+        // `a b c`, 26 wide: word spacing makes each space 2 narrower than nothing.
+        let clusters = make_quantized_clusters(
+            &[10.0, -2.0, 10.0, -2.0, 10.0],
+            &[
+                0,
+                SPACE | CLUSTER_ALLOWED_BREAK,
+                0,
+                SPACE | CLUSTER_ALLOWED_BREAK,
+                0,
+            ],
+        );
+        for shrink in [0.0, 0.5] {
+            assert_eq!(
+                fit_all_integer(&clusters, Some(26 * 65_536), WRAP_WORD, shrink).len(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn a_space_that_hangs_before_a_hard_break_lends_no_room_under_character_wrap() {
+        // `abc `, 30 wide without its space, and a hard break: half of the space must not make 26 enough.
+        let clusters = make_quantized_clusters(
+            &[10.0, 10.0, 10.0, 10.0, 0.0],
+            &[
+                CLUSTER_SAFE_BEFORE,
+                CLUSTER_SAFE_BEFORE,
+                CLUSTER_SAFE_BEFORE,
+                CLUSTER_SAFE_BEFORE | SPACE,
+                CLUSTER_SAFE_BEFORE | CLUSTER_HARD_BREAK,
+            ],
+        );
+        let ends: alloc::vec::Vec<_> =
+            fit_all_integer(&clusters, Some(26 * 65_536), WRAP_CHARACTER, 0.5)
+                .iter()
+                .map(|line| line.cluster_end)
+                .collect();
+        assert_eq!(ends, [2, 5, 5]);
+    }
+
+    #[test]
     fn dense_negative_chunks_match_scalar_and_f64_without_a_word_sidecar() {
         use super::super::{cluster_state::LAYOUT_CHUNK, layout_units::layout_units_from_scaled};
 
@@ -1780,7 +1823,10 @@ mod tests {
                 hung: base_trailing,
                 effective: total
                     .saturating_sub(base_trailing)
-                    .saturating_sub(apply_ratio(space.saturating_sub(base_trailing), shrink)),
+                    .saturating_sub(apply_ratio(
+                        space.saturating_sub(base_trailing).max(0),
+                        shrink,
+                    )),
                 visible: charged(base_visible, |correction| correction.advance),
                 start_correction,
                 end_correction,
