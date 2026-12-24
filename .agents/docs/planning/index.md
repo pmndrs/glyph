@@ -33,6 +33,7 @@
 
 - [V0 version pins](version-contract.md) — exact toolchain, oracle, schema, validator, ABI, format, and generator versions.
 - [Portable font baker implementation evidence](font-baker-implementation.md) — package-owned Rust/Wasm/TypeScript core evidence; roadmap status remains canonical.
+- [Layout rules the font baker loses](lost-layout-rules.md) — what skera 0.5.1 drops, one small font for each as a future test, and the route of a lost warning.
 - [Wasm allocator experiment](font-baker-allocator.md) — allocator candidates, representative workloads, and selection gate.
 - [Benchmark plan](benchmark-plan.md) — benchmark harness and performance evidence.
 - [Conformance plan](conformance-plan.md) — correctness oracles and acceptance gates.

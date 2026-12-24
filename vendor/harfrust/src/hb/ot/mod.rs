@@ -845,7 +845,7 @@ use super::algs::HB_CODEPOINT_ENCODE3 as encode3;
 ///     https://bugzilla.mozilla.org/show_bug.cgi?id=1279875
 ///
 /// Upstream: hb-ot-layout.cc OT::GDEF::is_blocklisted
-fn is_gdef_blocklisted(gdef_len: u32, gsub_len: u32, gpos_len: u32) -> bool {
+pub fn is_gdef_blocklisted(gdef_len: u32, gsub_len: u32, gpos_len: u32) -> bool {
     const BLOCKLIST: &[u64] = &[
         // Windows 7? timesi.ttf
         encode3(442, 2874, 42038),
