@@ -102,9 +102,6 @@ impl ClusterArena {
             self.flags[preceding] |= CLUSTER_ALLOWED_BREAK;
         } else if self.same_owner(preceding, preceding + 1) {
             self.flags[preceding] |= CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION;
-            // The correction lane exists only for paragraphs that have a correctable boundary.
-            self.break_corrections
-                .resize_with(self.starts.len(), Default::default);
         }
     }
 

@@ -4,7 +4,7 @@ use core::cell::Cell;
 
 use super::*;
 use crate::engine::{
-    cluster_state::{CLUSTER_SAFE_BEFORE, ISLAND_CAP},
+    cluster_state::{CLUSTER_ALLOWED_BREAK, CLUSTER_BREAK_CORRECTION, ISLAND_CAP},
     frame::WRAP_WORD,
     line_composition::{LineCursor, layout_next_line_integer},
 };
