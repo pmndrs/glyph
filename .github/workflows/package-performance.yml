@@ -35,7 +35,7 @@ jobs:
     name: ${{ matrix.shard.name }}
     continue-on-error: ${{ inputs.advisory }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:

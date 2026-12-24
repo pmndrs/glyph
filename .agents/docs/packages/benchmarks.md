@@ -1075,9 +1075,11 @@ runs `smoke`; when the packages cannot be compared, every bench is selected. Bot
 Every benchmark loads the core engine, so a core change affects all of them and a pull request measures `smoke`; the
 release run is what covers the rest. Every CI comparison, on a pull request or a release, measures 4 blocks per side.
 The minute table in `support/package-labs-suite.mts` holds each file's time at that count and names the run it came
-from; `adapters` was never measured. A full comparison takes about 98 minutes at its longest shard, `edit-sized` alone,
-on a release and with `benchmark:full`. A pull request's budget is 20 minutes, so one that affects `lifecycle` (about 47) measures `smoke`. The job limit in `package-performance.yml` leaves a quarter over every release shard's estimate,
-which `benchmark:workflow-check` checks against the table. The job summary and the pull-request comment list each bench
+from; `adapters` was never measured on CI. A release and `benchmark:full` split `full` into four parts of about 13
+minutes of comparison each, and no file exceeds a pull request's 20-minute budget alone. All of them together take about
+50, so a change that affects every benchmark still measures `smoke`. The job limit in `package-performance.yml` is 30
+minutes, which leaves a quarter over every release shard's estimate and over the pull-request budget;
+`benchmark:workflow-check` checks both against the table. The job summary and the pull-request comment list each bench
 file as run, deferred or skipped, with what selected it.
 
 Labs runs every case in a fresh process. The runner gives each run a fixture directory inside its temporary directory:
@@ -1092,16 +1094,18 @@ and releases pass `--warn-slower-percent 10`, each bench significantly slower by
 and a line in the report, and the run stays green. What was not measured never reads as no slowdown. A bench that is
 inconclusive, skipped, missing, changed or failed on the baseline has no answer: each is named above the shard summary
 and the joined report, and in one `::notice::`. It never warns as a slowdown, and the report calls every bench neutral
-only when all have a verdict. A comparison with nothing in it or a case the candidate failed is an `::error::` and a
-non-zero exit. The reusable workflow's `report` job names every planned shard without a comparison, including one that
-crashed or timed out, and what a finished shard could not measure, ahead of the slowdowns. No shard of a split full run
-can check the 220-case identity count, so for a full plan the `report` job checks the total across the shards. A missing
-shard or case fails that job, which turns a release run red; the pull-request comment carries that report, or says that
-none was collected. A run that a newer push cancels leaves the comment alone. A pull request's performance jobs are
-`continue-on-error` and `Check` does not need them, so they do not block merging; a release run turns red, and
-publishing does not wait for it either way. Each shard's baseline and candidate share a runner. Record the release
-report with the release notes, with its source commit and artifact identities. For local reuse of a candidate's timings,
-add `--saved-candidate <saved-report-directory>` with that report's exact candidate archive.
+only when all have a verdict. On CI about 40% of cases give no answer (90 of 220 in run 51677768347, which compared
+packages with the same source), and this comes from differences between processes of one version. A comparison with
+nothing in it or a case the candidate failed is an `::error::` and a non-zero exit. The reusable workflow's `report` job
+names every planned shard without a comparison, including one that crashed or timed out, and what a finished shard could
+not measure, ahead of the slowdowns. No shard of a split full run can check the 220-case identity count, so for a full
+plan the `report` job checks the total across the shards. A missing shard or case fails that job, which turns a release
+run red; the pull-request comment carries that report, or says that none was collected. A run that a newer push cancels
+leaves the comment alone. A pull request's performance jobs are `continue-on-error` and `Check` does not need them, so
+they do not block merging; a release run turns red, and publishing does not wait for it either way. Each shard's
+baseline and candidate share a runner. Record the release report with the release notes, with its source commit and
+artifact identities. For local reuse of a candidate's timings, add `--saved-candidate <saved-report-directory>` with
+that report's exact candidate archive.
 
 Saved results from another Labs version are rejected, because its sampling rules differ: time the candidate again.
 Workloads Labs did not judge stay listed with their verdict (`skipped`, `failed`, `changed` or `missing`) and reason
