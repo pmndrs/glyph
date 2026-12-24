@@ -475,18 +475,6 @@ mod tests {
     };
 
     #[test]
-    fn fixed_cubic_conversion_is_continuous() {
-        // The legacy rate, named outright: the midpoint split it depends on is
-        // kept bit-exact, so this must stay pinned to 2 rather than the default.
-        let mut converted = [ZERO_QUADRATIC; MAX_CUBIC_SUBDIVISIONS];
-        let written = cubic_to_quadratics_into(SAMPLE_CUBIC, 2, &mut converted);
-        assert_eq!(written, 2);
-        assert_eq!(converted[0].p0, Point::new(0.0, 0.0));
-        assert_eq!(converted[0].p2, converted[1].p0);
-        assert_eq!(converted[1].p2, Point::new(1.0, 0.0));
-    }
-
-    #[test]
     fn every_subdivision_rate_stays_continuous_and_spans_the_cubic() {
         for rate in 1..=MAX_CUBIC_SUBDIVISIONS as u8 {
             let mut converted = [ZERO_QUADRATIC; MAX_CUBIC_SUBDIVISIONS];

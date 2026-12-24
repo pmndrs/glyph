@@ -8,6 +8,8 @@ import { MSDF_EM_SIZE, MSDF_PIXEL_RANGE } from '@pmndrs/glyph/core';
 import { msdf } from '@pmndrs/glyph';
 import { mtsdfBakerAbi, mtsdfBakerAbi as msdfBakerAbi } from '../../dist/mtsdf-baker-abi.js';
 import { fingerprint128, fingerprintDomain } from '../../dist/internal/content-digest.js';
+import { assertDamageIsContained } from '../support/artifact-damage.mjs';
+import { dancingScriptPath, latinCapitals } from '../support/subset-font.mjs';
 import { interShapingFingerprint, interSourceFingerprint, readInterPrepared } from '../support/inter-identity.mjs';
 import {
   MSDF_EXTENSION,
@@ -17,12 +19,7 @@ import {
 } from '../../dist/internal/msdf-contract.js';
 
 const wasmUrl = new URL('../../dist/mtsdf-baker.wasm', import.meta.url);
-const showcaseFontUrl = new URL(
-  '../../../../benches/fixtures/fonts/noto-sans-cjk-showcase-v0/NotoSansCJKjp-Showcase.otf',
-  import.meta.url,
-);
 const shapingFingerprint = interShapingFingerprint;
-const showcaseShapingFingerprint = '0e83f1eecef0d421fa6c592495eb46f5';
 const publishedAbi = mtsdfBakerAbi;
 const progressImports = { env: { pmndrs_glyph_bake_progress() {} } };
 // What baking all of Inter at the default 64 px/em warns about: four glyphs have a hairline the field drops.
@@ -121,21 +118,16 @@ test('bakes canonical Inter through the public direct-memory shim', async () => 
 });
 
 test('bakes and validates fingerprinted 32 px/em quality policies', async () => {
-  const [wasm, source] = await Promise.all([readFile(wasmUrl), readFile(showcaseFontUrl)]);
-  const sourceFingerprint = fingerprint128(source, fingerprintDomain.source);
+  // CFF outlines, which the full Inter bake above does not have.
+  const [wasm, font] = await Promise.all([readFile(wasmUrl), latinCapitals(dancingScriptPath)]);
+  const { source, sourceFingerprint, glyphCount } = font;
   const core = await createMsdfBaker(wasm);
   const reports = [];
   for (const pixelRange of [4, 6]) {
     const descriptor = msdfDescriptor({ emSize: 32, pixelRange });
     const rasterKey = msdfDescriptorRasterKey(descriptor);
     const result = await msdfBakerFromCore(core).bake({
-      font: {
-        source: new Uint8Array(source),
-        sourceFingerprint,
-        fontFaceIndex: 0,
-        glyphCount: 155,
-        shapingFingerprint: showcaseShapingFingerprint,
-      },
+      font: { ...font, source: new Uint8Array(source) },
       rasterKey,
       packaging: { artifact: 'embedded' },
       descriptor,
@@ -149,22 +141,39 @@ test('bakes and validates fingerprinted 32 px/em quality policies', async () => 
     const validated = await validateMsdfArtifact(raster.bytes, {
       rasterKey,
       sourceFingerprint,
-      shapingFingerprint: showcaseShapingFingerprint,
-      glyphCount: 155,
+      shapingFingerprint: font.shapingFingerprint,
+      glyphCount,
       glyphIdWidth: 16,
       descriptor,
     });
     assert.equal(validated.pages.length, result.report.pages.length);
     if (pixelRange === 4) {
+      const context = {
+        rasterKey,
+        sourceFingerprint,
+        shapingFingerprint: font.shapingFingerprint,
+        glyphCount,
+        glyphIdWidth: 16,
+        descriptor,
+      };
+      await assertDamageIsContained(raster.bytes, async (bytes) => {
+        try {
+          await validateMsdfArtifact(bytes, context);
+          return { ok: true };
+        } catch (error) {
+          assert.ok(error instanceof MsdfArtifactValidationError, error);
+          return { ok: false, issues: error.issues };
+        }
+      });
       const { document, views } = glbViews(raster.bytes);
-      const font = {
+      const loaded = {
         handle: 7,
         sourceFingerprint,
-        shapingFingerprint: showcaseShapingFingerprint,
-        glyphCount: 155,
+        shapingFingerprint: font.shapingFingerprint,
+        glyphCount,
       };
       const runtimeRaster = {
-        font: font.handle,
+        font: loaded.handle,
         handle: 11,
         kind: 'msdf',
         extension: MSDF_EXTENSION,
@@ -178,7 +187,7 @@ test('bakes and validates fingerprinted 32 px/em quality policies', async () => 
         },
         dispose() {},
       };
-      const data = await msdf.decode(font, runtimeRaster);
+      const data = await msdf.decode(loaded, runtimeRaster);
       try {
         assert.equal(data.emSize, 32);
         assert.equal(data.pixelRange, 4);

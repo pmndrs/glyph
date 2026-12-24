@@ -26,9 +26,22 @@ globalThis.GPUShaderStage ??= { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
 /**
  * A device that compiles nothing: TypeGPU resolves every program to WGSL and hands it to `createShaderModule`, which
  * keeps the source. Every other device object is an inert stand-in, so the real renderer runs up to the GPU.
+ * `work` lists what was asked of the device: each object created, and each write with its bytes.
  */
 export function recordingDevice() {
   const modules = [];
+  const work = [];
+  const ids = new WeakMap();
+  let buffers = 0;
+  let textures = 0;
+  /** A copy of the bytes one queue write reads from its source. */
+  const copyOf = (data, offset = 0, size) => {
+    const view = ArrayBuffer.isView(data);
+    const unit = view ? (data.BYTES_PER_ELEMENT ?? 1) : 1;
+    const start = (view ? data.byteOffset : 0) + offset * unit;
+    const length = size === undefined ? data.byteLength - offset * unit : size * unit;
+    return Array.from(new Uint8Array(view ? data.buffer : data, start, length));
+  };
   const inert = {
     get(target, key) {
       if (key in target) return target[key];
@@ -41,7 +54,17 @@ export function recordingDevice() {
       features: new Set(),
       limits: { minUniformBufferOffsetAlignment: 256, minStorageBufferOffsetAlignment: 256 },
       lost: new Promise(() => {}),
-      queue: new Proxy({}, inert),
+      queue: new Proxy(
+        {
+          writeBuffer(target, at, data, offset, size) {
+            work.push(['writeBuffer', ids.get(target), at, copyOf(data, offset, size)]);
+          },
+          writeTexture({ texture, origin }, data, _layout, size) {
+            work.push(['writeTexture', ids.get(texture), origin, size, copyOf(data)]);
+          },
+        },
+        inert,
+      ),
       createShaderModule({ code }) {
         // What TypeGPU writes where it could not resolve a value; a real device rejects the module.
         assert.doesNotMatch(code, /\bN\/A\b/);
@@ -59,7 +82,16 @@ export function recordingDevice() {
           },
           destroy() {},
         };
-        return new Proxy(raw, inert);
+        const buffer = new Proxy(raw, inert);
+        ids.set(buffer, `buffer ${String(buffers++)}`);
+        work.push(['createBuffer', ids.get(buffer), size, usage]);
+        return buffer;
+      },
+      createTexture({ size, format }) {
+        const texture = new Proxy({ destroy() {} }, inert);
+        ids.set(texture, `texture ${String(textures++)}`);
+        work.push(['createTexture', ids.get(texture), size, format]);
+        return texture;
       },
     },
     inert,
@@ -75,7 +107,7 @@ export function recordingDevice() {
       draws.push(instanceCount);
     },
   };
-  return { root: tgpu.initFromDevice({ device }), modules, draws, pass };
+  return { root: tgpu.initFromDevice({ device }), modules, draws, pass, work };
 }
 
 /** The vertex entry point of one compiled module, from `@vertex` to the end of its body. */

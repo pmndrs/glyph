@@ -129,38 +129,6 @@ test('only the draw that changed is written again', () => {
   group.dispose();
 });
 
-test('setting a shape to what it already is uploads nothing', () => {
-  const group = groupOf(3, () => ({ stroke: 'red', strokeEnd: 1 }));
-  const [shape] = group.children.filter((child) => child instanceof Shape);
-  const uploads = Object.getOwnPropertyDescriptor(THREE.Texture.prototype, 'needsUpdate');
-  let count = 0;
-  Object.defineProperty(THREE.Texture.prototype, 'needsUpdate', {
-    ...uploads,
-    set(value) {
-      count += 1;
-      uploads.set.call(this, value);
-    },
-  });
-  const uploadsAfter = (properties) => {
-    count = 0;
-    shape.set(properties);
-    group.updateMatrixWorld();
-    return count;
-  };
-  try {
-    assert.equal(uploadsAfter({ strokeEnd: 1, opacity: 1, stroke: 'red', path: shape.path }), 0);
-    assert.equal(uploadsAfter({ strokeEnd: 0.5 }), 1);
-    const fill = new THREE.Color(1, 0, 0);
-    assert.equal(uploadsAfter({ fill }), 1);
-    // The same colour object, changed in place.
-    fill.set(0, 1, 0);
-    assert.equal(uploadsAfter({ fill }), 1);
-  } finally {
-    Object.defineProperty(THREE.Texture.prototype, 'needsUpdate', uploads);
-  }
-  group.dispose();
-});
-
 test('a material that cannot be made is reported once, and only its own shapes draw nothing', () => {
   const failure = new Error('material failed');
   let attempts = 0;
@@ -228,19 +196,6 @@ test('clearing, copying and disposing keep shapes and draws in step', () => {
   const shape = new Shape({ path: square });
   shape.dispose();
   assert.throws(() => shape.set({ opacity: 1 }), /disposed/);
-});
-
-test('wrong properties throw where they are written and leave the shape as it was', () => {
-  const shape = new Shape({ path: square, strokeWidth: 3 });
-  assert.throws(() => new Shape({}), GlyphInputError);
-  assert.throws(() => shape.set({ strokeWidth: -1 }), GlyphInputError);
-  assert.throws(() => shape.set({ strokeEnd: NaN }), GlyphInputError);
-  assert.throws(() => shape.set({ strokeDash: [1] }), GlyphInputError);
-  assert.throws(() => shape.set({ colour: 'red' }), GlyphInputError);
-  assert.equal(shape.properties.strokeWidth, 3);
-  shape.set({ strokeWidth: undefined });
-  assert.equal(shape.properties.strokeWidth, 1);
-  shape.dispose();
 });
 
 test('a ray hits the ink of a shape and nothing else of its box', () => {

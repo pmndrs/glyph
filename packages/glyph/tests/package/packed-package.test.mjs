@@ -105,8 +105,45 @@ test('the packed package exposes every ESM subpath and no CommonJS entry', async
   );
   const consumerEntry = pathToFileURL(join(temporaryDirectory, 'consumer', 'entry.mjs')).href;
   const moduleSubpaths = Object.entries(manifest.exports)
-    .filter(([subpath, target]) => typeof target === 'object' && target !== null && !subpath.includes('*'))
-    .map(([subpath]) => (subpath === '.' ? '@pmndrs/glyph' : `@pmndrs/glyph${subpath.slice(1)}`));
+    .filter(([, target]) => typeof target === 'object' && target !== null)
+    .flatMap(([subpath, target]) => {
+      if (!subpath.includes('*')) return [subpath];
+      const [directory, suffix] = target.import.slice(2).split('*');
+      return packedFiles
+        .filter((path) => path.startsWith(directory) && path.endsWith(suffix))
+        .map((path) => path.slice(directory.length, -suffix.length))
+        .filter((name) => !name.includes('/'))
+        .map((name) => subpath.replace('*', name));
+    })
+    .map((subpath) => (subpath === '.' ? '@pmndrs/glyph' : `@pmndrs/glyph${subpath.slice(1)}`));
+  // Read from the manifest alone, a withdrawn subpath would go unnoticed.
+  for (const required of [
+    '.',
+    '/baker',
+    '/core',
+    '/shaders/tsl',
+    '/shaders/typegpu',
+    '/three',
+    '/three/typegpu',
+    '/typegpu',
+    '/pixi3d',
+    '/pixi3d/react',
+    '/react',
+    '/vue',
+    '/vue/bitmap',
+    '/vue/msdf',
+    '/vue/slug',
+    '/vue/shape',
+    '/shape',
+    '/three/shape',
+    '/three/typegpu/shape',
+    '/typegpu/shape',
+    '/pixi3d/shape',
+    '/react/shape',
+  ]) {
+    const specifier = required === '.' ? '@pmndrs/glyph' : `@pmndrs/glyph${required}`;
+    assert.ok(moduleSubpaths.includes(specifier), `${specifier} must remain a tree-shakeable package boundary`);
+  }
 
   for (const target of Object.values(manifest.exports)) {
     if (typeof target !== 'object' || target === null) continue;
@@ -196,6 +233,11 @@ test('the packed package exposes every ESM subpath and no CommonJS entry', async
     '@pmndrs/glyph/three/text',
     '@pmndrs/glyph/three/engine-plan-target',
     '@pmndrs/glyph/raster/internal/bitmap-decoder',
+    // `./vue/*` publishes every other module of its directory.
+    '@pmndrs/glyph/vue/internal/flatten-slots',
+    '@pmndrs/glyph/shaders/tsl/internal/anything',
+    '@pmndrs/glyph/shaders/typegpu/internal/anything',
+    '@pmndrs/glyph/shaders/typegpu/slug/internal/anything',
     '@pmndrs/glyph/shaders/tsl/slug-shaders/tsl-compat',
     '@pmndrs/glyph/shaders/tsl/slug/internal/three-compat',
     '@pmndrs/glyph/shaders/typegpu/slug/slug-render',

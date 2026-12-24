@@ -9,7 +9,8 @@
     "dev": "vite --port ${PORT:-5173}",
     "build": "vite build",
     "check": "tsc --noEmit && oxfmt --check src scripts index.html package.json tsconfig.json vite.config.ts README.md && pnpm bake:check && vite build",
-    "test": "node scripts/live-check.mts"
+    "live:check": "node scripts/live-check.mts",
+    "test": "pnpm live:check"
   },
   "dependencies": {
     "@pmndrs/glyph": "workspace:*",
@@ -21,7 +22,7 @@
     "oxfmt": "0.35.0",
     "typescript": "7.0.2",
     "unplugin-typegpu": "0.12.9",
-    "vite": "8.4.0",
+    "vite": "8.4.5",
     "vitexec": "0.1.17"
   }
 }

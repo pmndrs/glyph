@@ -1,5 +1,5 @@
 import type { Text } from '@pmndrs/glyph/three';
-import type { Scene } from 'three/webgpu';
+import type { Scene, WebGPURenderer } from 'three/webgpu';
 
 export type RasterFormatName = 'bitmap' | 'msdf' | 'slug';
 
@@ -14,6 +14,7 @@ export const WORLD_ICON = '\uf0ac';
 
 interface HelloWorldState {
   scene: Scene | undefined;
+  renderer: WebGPURenderer | undefined;
   hello: () => Text<import('@pmndrs/glyph').RasterFormatMetadata> | undefined;
   format: () => RasterFormatName;
 }
@@ -21,6 +22,7 @@ interface HelloWorldState {
 /** Live state the browser probe reads. */
 export const helloWorld: HelloWorldState = {
   scene: undefined,
+  renderer: undefined,
   hello: () => undefined,
   format: () => 'msdf',
 };

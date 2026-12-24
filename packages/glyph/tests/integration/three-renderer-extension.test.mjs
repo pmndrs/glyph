@@ -177,6 +177,24 @@ test('a custom Three technique realizes supplied geometry through GlyphConfig', 
   assert.equal(pendingCopy.count, 5);
   assert.ok(pendingCopy.measurements.every((measurement) => measurement.geometry.kind === 'supplied'));
   const copiedGeometry = pendingCopy.measurements.map((measurement) => measurement.geometry);
+  const [{ positions, bounds }] = copiedGeometry;
+  assert.deepEqual(
+    positions.map((position) => position.toArray()),
+    [
+      [0, 0, 0],
+      [1, 0, 0],
+      [1, 1, 0],
+      [0, 1, 0],
+    ],
+    'the supplied vertices are reported as authored',
+  );
+  assert.deepEqual(
+    [bounds.min.toArray(), bounds.max.toArray()],
+    [
+      [0, 0, 0],
+      [1, 1, 0],
+    ],
+  );
   scene.updateMatrixWorld(true);
   const [publishedCopy] = text.split();
   t.after(() => publishedCopy.dispose());

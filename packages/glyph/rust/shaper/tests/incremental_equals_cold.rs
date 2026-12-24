@@ -4,7 +4,7 @@
 //!
 //! `cargo test --release --features oracle --test incremental_equals_cold`
 
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, thread};
 
 use pmndrs_glyph_shaper::{
     bidi::DIRECTION_RTL,
@@ -759,116 +759,156 @@ fn an_edit_in_the_last_part_of_a_broken_word_moves_the_whole_word() {
     );
 }
 
-/// Edits that keep the length of the text and moves of an exclusion, in words of two sizes, beside a
-/// drop cap and down columns.
-#[test]
-fn edits_and_moves_around_an_exclusion_equal_a_cold_layout() {
-    let library = library(&["inter"]);
+/// A text beside exclusions and the requests that follow it, each the whole model with the text
+/// edits that lead to it.
+struct ExclusionRun {
+    start: Model,
+    steps: Vec<(Model, Vec<TextEdit>)>,
+}
+
+fn exclusion_runs(count: usize) -> Vec<ExclusionRun> {
     let mut rng = Rng::new(9);
-    for run in 0..1200 {
-        let mut text = String::new();
-        let mut spans = Vec::new();
-        // Beside short words, long ones that break over lines, some at an arrow, which the font
-        // draws as one unit and the fitter must not break.
-        let letters = [1 + rng.below(4), 1 + rng.below(20)][rng.below(2)];
-        for word in 0..16 {
-            let start = text.len() as u32;
-            for _ in 0..1 + rng.below(letters) {
-                text.push_str(["i", "n", "W", "->"][rng.below(if letters > 4 { 4 } else { 3 })]);
+    (0..count)
+        .map(|_| {
+            let mut text = String::new();
+            let mut spans = Vec::new();
+            // Beside short words, long ones that break over lines, some at an arrow, which the font
+            // draws as one unit and the fitter must not break.
+            let letters = [1 + rng.below(4), 1 + rng.below(20)][rng.below(2)];
+            for word in 0..16 {
+                let start = text.len() as u32;
+                for _ in 0..1 + rng.below(letters) {
+                    text.push_str(
+                        ["i", "n", "W", "->"][rng.below(if letters > 4 { 4 } else { 3 })],
+                    );
+                }
+                if rng.chance(1, 3) {
+                    spans.push(Span {
+                        id: 2 + word,
+                        start,
+                        end: text.len() as u32,
+                        style: SpanStyle {
+                            font_size: Some(32.0),
+                            ..SpanStyle::default()
+                        },
+                    });
+                }
+                text.push(if rng.chance(1, 3) { '\n' } else { ' ' });
             }
+            let width = 60.0 + 10.0 * rng.below(8) as f32;
+            let inline_start = [0.0, 0.0, 20.0][rng.below(3)];
+            let block_start = 8.0 * rng.below(12) as f32;
+            let mut model = Model {
+                text: utf16(&text),
+                spans,
+                layout: Layout {
+                    width,
+                    exclusion: Some(Exclusion {
+                        inline_start,
+                        inline_end: width - inline_start,
+                        block_start,
+                        block_end: block_start + 10.0 + 30.0 * rng.below(3) as f32,
+                        polygon: rng.chance(1, 3),
+                    }),
+                    drop_cap_lines: [0, 0, 2, 3][rng.below(4)],
+                    wrap: [WRAP_WORD, WRAP_WORD, WRAP_CHARACTER][rng.below(3)],
+                    ..Layout::default()
+                },
+                ..Model::default()
+            };
             if rng.chance(1, 3) {
-                spans.push(Span {
-                    id: 2 + word,
-                    start,
-                    end: text.len() as u32,
-                    style: SpanStyle {
-                        font_size: Some(32.0),
-                        ..SpanStyle::default()
-                    },
+                let block_start = 8.0 * rng.below(16) as f32;
+                model.layout.last_exclusion = Some(Exclusion {
+                    inline_start: 0.0,
+                    inline_end: width - [0.0, 30.0][rng.below(2)],
+                    block_start,
+                    block_end: block_start + 20.0,
+                    polygon: false,
                 });
             }
-            text.push(if rng.chance(1, 3) { '\n' } else { ' ' });
-        }
-        let width = 60.0 + 10.0 * rng.below(8) as f32;
-        let inline_start = [0.0, 0.0, 20.0][rng.below(3)];
-        let block_start = 8.0 * rng.below(12) as f32;
-        let mut model = Model {
-            text: utf16(&text),
-            spans,
-            layout: Layout {
-                width,
-                exclusion: Some(Exclusion {
-                    inline_start,
-                    inline_end: width - inline_start,
-                    block_start,
-                    block_end: block_start + 10.0 + 30.0 * rng.below(3) as f32,
-                    polygon: rng.chance(1, 3),
-                }),
-                drop_cap_lines: [0, 0, 2, 3][rng.below(4)],
-                wrap: [WRAP_WORD, WRAP_WORD, WRAP_CHARACTER][rng.below(3)],
-                ..Layout::default()
-            },
-            ..Model::default()
-        };
-        if rng.chance(1, 3) {
-            let block_start = 8.0 * rng.below(16) as f32;
-            model.layout.last_exclusion = Some(Exclusion {
-                inline_start: 0.0,
-                inline_end: width - [0.0, 30.0][rng.below(2)],
-                block_start,
-                block_end: block_start + 20.0,
-                polygon: false,
+            if rng.chance(1, 2) {
+                model.layout.width *= 2.0;
+                model.layout.height = 150.0;
+                model.layout.regions = Regions::Columns { count: 2, gap: 8.0 };
+                if let Some(exclusion) = model.layout.last_exclusion.as_mut() {
+                    exclusion.inline_start += width + 4.0;
+                    exclusion.inline_end += width + 4.0;
+                }
+            }
+            let start = model.clone();
+            let steps = (0..12)
+                .map(|_| {
+                    let at = 1 + rng.below(model.text.len() - 1);
+                    let mut edits = Vec::new();
+                    let mut next = model.clone();
+                    if rng.chance(1, 3) {
+                        let layout = &mut next.layout;
+                        let exclusion = match layout.last_exclusion.as_mut() {
+                            Some(exclusion) if rng.chance(1, 2) => exclusion,
+                            _ => layout.exclusion.as_mut().expect("an exclusion"),
+                        };
+                        let moved = 8.0 * rng.below(12) as f32 - exclusion.block_start;
+                        exclusion.block_start += moved;
+                        exclusion.block_end += moved;
+                        if rng.chance(1, 3) {
+                            let moved = 10.0 * rng.below(5) as f32 - 20.0;
+                            exclusion.inline_start += moved;
+                            exclusion.inline_end += moved + 10.0 * rng.below(3) as f32;
+                            exclusion.block_end += 8.0 * rng.below(3) as f32;
+                        }
+                    } else if model.text[at] != u16::from(b' ')
+                        && model.text[at] != u16::from(b'\n')
+                    {
+                        edits.push(replace(at as u32, 1, ["i", "n", "W"][rng.below(3)]));
+                        next = edited(&model, &edits);
+                    }
+                    model = next.clone();
+                    (next, edits)
+                })
+                .collect();
+            ExclusionRun { start, steps }
+        })
+        .collect()
+}
+
+fn assert_exclusion_run_equals_cold(library: &FontLibrary, run: usize, case: &ExclusionRun) {
+    let mut warm = Session::new(library, &[&["inter"]]).expect("warm session");
+    warm.step(&case.start, &[], Route::FULL)
+        .expect("cold layout");
+    for (step, (next, edits)) in case.steps.iter().enumerate() {
+        let warm_output = warm.step(next, edits, Route::FULL).expect("edit");
+        let mut cold = Session::new(library, &[&["inter"]]).expect("cold session");
+        let cold_output = cold.step(next, &[], Route::FULL).expect("cold layout");
+        let warm_capture = capture(&warm, &warm_output).expect("capture");
+        let cold_capture = capture(&cold, &cold_output).expect("capture");
+        let (differences, _) = incremental_differences(&warm_capture, &cold_capture);
+        assert!(
+            differences.is_empty(),
+            "run {run}, step {step}, {:?}, {edits:?}: {}",
+            next.layout,
+            differences[0].render()
+        );
+    }
+}
+
+/// Edits that keep the length of the text and moves of an exclusion, in words of two sizes, beside a
+/// drop cap and down columns.
+/// The runs are independent, so each core takes its own share of them.
+#[test]
+fn edits_and_moves_around_an_exclusion_equal_a_cold_layout() {
+    let runs = exclusion_runs(1200);
+    let shards = thread::available_parallelism().map_or(1, usize::from);
+    thread::scope(|scope| {
+        for shard in 0..shards {
+            let runs = &runs;
+            scope.spawn(move || {
+                let library = library(&["inter"]);
+                for (run, case) in runs.iter().enumerate().skip(shard).step_by(shards) {
+                    assert_exclusion_run_equals_cold(&library, run, case);
+                }
             });
         }
-        if rng.chance(1, 2) {
-            model.layout.width *= 2.0;
-            model.layout.height = 150.0;
-            model.layout.regions = Regions::Columns { count: 2, gap: 8.0 };
-            if let Some(exclusion) = model.layout.last_exclusion.as_mut() {
-                exclusion.inline_start += width + 4.0;
-                exclusion.inline_end += width + 4.0;
-            }
-        }
-        let mut warm = Session::new(&library, &[&["inter"]]).expect("warm session");
-        warm.step(&model, &[], Route::FULL).expect("cold layout");
-        for step in 0..12 {
-            let at = 1 + rng.below(model.text.len() - 1);
-            let mut edits = Vec::new();
-            let mut next = model.clone();
-            if rng.chance(1, 3) {
-                let layout = &mut next.layout;
-                let exclusion = match layout.last_exclusion.as_mut() {
-                    Some(exclusion) if rng.chance(1, 2) => exclusion,
-                    _ => layout.exclusion.as_mut().expect("an exclusion"),
-                };
-                let moved = 8.0 * rng.below(12) as f32 - exclusion.block_start;
-                exclusion.block_start += moved;
-                exclusion.block_end += moved;
-                if rng.chance(1, 3) {
-                    let moved = 10.0 * rng.below(5) as f32 - 20.0;
-                    exclusion.inline_start += moved;
-                    exclusion.inline_end += moved + 10.0 * rng.below(3) as f32;
-                    exclusion.block_end += 8.0 * rng.below(3) as f32;
-                }
-            } else if model.text[at] != u16::from(b' ') && model.text[at] != u16::from(b'\n') {
-                edits.push(replace(at as u32, 1, ["i", "n", "W"][rng.below(3)]));
-                next = edited(&model, &edits);
-            }
-            let warm_output = warm.step(&next, &edits, Route::FULL).expect("edit");
-            let mut cold = Session::new(&library, &[&["inter"]]).expect("cold session");
-            let cold_output = cold.step(&next, &[], Route::FULL).expect("cold layout");
-            let warm_capture = capture(&warm, &warm_output).expect("capture");
-            let cold_capture = capture(&cold, &cold_output).expect("capture");
-            let (differences, _) = incremental_differences(&warm_capture, &cold_capture);
-            assert!(
-                differences.is_empty(),
-                "run {run}, step {step}, {:?}, {edits:?}: {}",
-                next.layout,
-                differences[0].render()
-            );
-            model = next;
-        }
-    }
+    });
 }
 
 /// A word that breaks inside was read to its end before. Letters that move back make it fit whole when one of them

@@ -18,12 +18,9 @@ import { runCli } from '../../dist/node/cli.js';
 import { fingerprint128, fingerprintDomain } from '../../dist/internal/content-digest.js';
 import { encodeGlb } from '../../dist/internal/compose-bake.js';
 import { bitmapDescriptor, bitmapRasterKey } from '../../dist/internal/bitmap-contract.js';
+import { latinCapitals } from '../support/subset-font.mjs';
 
 const fontUrl = new URL('../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf', import.meta.url);
-const smallFontUrl = new URL(
-  '../../../../benches/fixtures/fonts/noto-sans-cjk-showcase-v0/NotoSansCJKjp-Showcase.otf',
-  import.meta.url,
-);
 const iconFontUrl = new URL(
   '../../../../benches/fixtures/fonts/font-awesome-free-6.7.2/fa-solid-900.ttf',
   import.meta.url,
@@ -748,11 +745,11 @@ async function projectFixture(secondStrike = 16, options = {}) {
     mkdir(join(root, 'public', 'fonts'), { recursive: true }),
     mkdir(packageRoot, { recursive: true }),
   ]);
-  // An MSDF bake of all of Inter is slow, so that fixture's font file holds 155 glyphs instead.
+  // An MSDF bake of all of Inter is slow, so that fixture's font file holds its capitals instead.
   await Promise.all([
     writeFile(
       join(root, 'public', 'fonts', 'Inter-Regular.ttf'),
-      await readFile(options.msdf ? smallFontUrl : fontUrl),
+      options.msdf ? (await latinCapitals()).source : await readFile(fontUrl),
     ),
     writeFile(
       join(root, 'tsconfig.json'),

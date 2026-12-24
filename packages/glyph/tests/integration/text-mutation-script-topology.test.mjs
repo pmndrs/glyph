@@ -1,6 +1,7 @@
 /** Extends `text-mutation-gpu-lanes.test.mjs`'s differential/packed-lane oracle to scripts where slot reassignment (bidi reorder, ligature absorption, cluster reordering, conjunct formation) can desync the engine's identity-space change mask from the gather's slot-space read. Seeded and deterministic. */
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
+import * as fc from 'fast-check';
 import { bitmap, slug } from '@pmndrs/glyph';
 import {
   assertMatchesFreshBuild,
@@ -11,7 +12,8 @@ import {
   lanes,
   mount,
   PLACEMENT_SLOT_LANE,
-  seededRandom,
+  spliced,
+  spliceHistories,
   timeout,
   unmount,
 } from '../support/text-mutation-lanes.mjs';
@@ -320,41 +322,28 @@ for (const shaping of CASES) {
 
 async function runSequence(shaping, fixture, units) {
   const font = await fonts.load(fixture);
-  for (const seed of [1, 7, 13, 29]) {
-    const random = seededRandom(seed);
-    let texts = [shaping.seed, shaping.anchors[0], shaping.anchors[1]];
-    const mounted = mount(font, styledScene(shaping, texts));
-    try {
-      for (let step = 0; step < 10; step += 1) {
-        texts = texts.map((text) => spliceEdit(text, units, random));
-        const authored = styledScene(shaping, texts);
-        edit(mounted, font, authored);
-        assertMatchesFreshBuild(
-          font,
-          mounted,
-          authored,
-          `${shaping.id} on ${fixture} seed ${seed} step ${step} -> ${JSON.stringify(texts)}`,
-        );
+  await fc.assert(
+    fc.asyncProperty(spliceHistories([...units], 3), async (history) => {
+      let texts = [shaping.seed, shaping.anchors[0], shaping.anchors[1]];
+      const mounted = mount(font, styledScene(shaping, texts));
+      try {
+        for (const [step, splices] of history.entries()) {
+          texts = texts.map((text, index) => admissible(spliced(text, boundaryOffsets(text, units), splices[index])));
+          const authored = styledScene(shaping, texts);
+          edit(mounted, font, authored);
+          assertMatchesFreshBuild(
+            font,
+            mounted,
+            authored,
+            `${shaping.id} on ${fixture} step ${step} -> ${JSON.stringify(texts)}`,
+          );
+        }
+      } finally {
+        unmount(mounted);
       }
-    } finally {
-      unmount(mounted);
-    }
-  }
-}
-
-/** Splice a random range and insert a random run, so deletions, insertions, and replacements mix. */
-function spliceEdit(text, units, random) {
-  const offsets = boundaryOffsets(text, units);
-  const start = offsets[Math.floor(random() * offsets.length)];
-  const reachable = offsets.filter((offset) => offset >= start);
-  const end = reachable[Math.floor(random() * reachable.length)];
-  let insert = '';
-  for (let index = Math.floor(random() * 4); index > 0; index -= 1) {
-    insert += units[Math.floor(random() * units.length)];
-  }
-  const next = text.slice(0, start) + insert + text.slice(end);
-  // An edit that changes nothing exercises no path; nudge it into one that does.
-  return admissible(next === text ? text.slice(0, Math.max(0, text.length - 1)) : next);
+    }),
+    { seed: 0x504d4e44, numRuns: 5 },
+  );
 }
 
 /** Excludes text where a UAX #14 break point falls inside a UAX #29 cluster (space + combining mark, LB9 vs GB9) — that's `text-mutation-known-defects.test.mjs` case 3's defect, not this file's, and scalar splicing generates it constantly. */

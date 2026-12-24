@@ -59,6 +59,10 @@ for (const [name, element] of Object.entries(content)) {
       const src = new Blob([bytes]);
       const fontFaces = { Label: { src, format: bitmap(strikes) } };
       const errors = [];
+      // Every wait below ends with the step it is for or with the first error a canvas reports.
+      const failed = Promise.withResolvers();
+      failed.promise.catch(() => undefined);
+      const reach = (step) => Promise.race([step, failed.promise]);
       const show = {};
       const canvas = (id) =>
         createElement(
@@ -66,7 +70,13 @@ for (const [name, element] of Object.entries(content)) {
           null,
           createElement(
             GlyphErrorBoundary,
-            { onError: (error) => errors.push(error.message), fallback: null },
+            {
+              onError: (error) => {
+                errors.push(error.message);
+                failed.reject(error);
+              },
+              fallback: null,
+            },
             createElement(Slot, { publish: (set) => void (show[id] = set) }),
           ),
         );
@@ -78,8 +88,16 @@ for (const [name, element] of Object.entries(content)) {
         await create(canvas('first'), { frameloop: 'never' }),
         await create(canvas('second'), { frameloop: 'never' }),
       ];
-      await act(async () => show.first(page(() => undefined, null)));
+      context.after(async () => {
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        for (const renderer of renderers) await renderer.unmount();
+      });
+      let first;
+      await act(async () => show.first(page((text) => void (first = text ?? first), null)));
       await act(async () => Promise.all(faces.map((face) => face.load())));
+      // Without a text in the first canvas there is nothing to hand over, and the steps below would never come.
+      assert.deepEqual(errors, []);
+      assert.ok(first !== undefined, 'the first canvas shows its text');
 
       globalThis.IS_REACT_ACT_ENVIRONMENT = false;
       const waiting = Promise.withResolvers();
@@ -91,18 +109,18 @@ for (const [name, element] of Object.entries(content)) {
       const shown = Promise.withResolvers();
 
       show.second(page((text) => text !== null && shown.resolve(text), createElement(Gate)));
-      await waiting.promise;
+      await reach(waiting.promise);
       await new Promise(setImmediate);
       heldCommit = Promise.withResolvers();
       opened.resolve(null);
-      const commit = await heldCommit.promise;
+      const commit = await reach(heldCommit.promise);
       heldCommit = undefined;
 
       show.first(null);
       await new Promise(setImmediate);
       await new Promise(setImmediate);
       commit();
-      const text = await shown.promise;
+      const text = await reach(shown.promise);
       await new Promise(setImmediate);
       assert.deepEqual(errors, []);
       assert.equal(faces.length, 1, 'one declaration for both');
@@ -110,7 +128,7 @@ for (const [name, element] of Object.entries(content)) {
       assert.equal(text.measure().glyphCount, 2);
 
       globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-      for (const renderer of renderers) await renderer.unmount();
+      for (const renderer of renderers.splice(0)) await renderer.unmount();
       await act(async () => undefined);
       assert.equal(faces[0].disposed, true, 'released by its last user');
     });
