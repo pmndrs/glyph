@@ -2113,7 +2113,12 @@ fn what_is_picked_by_chance_joins_nothing() {
 fn parts_of_one_sign_join_nothing() {
     let data = inter_file();
     let font = FontRef::new(&data).unwrap();
-    let bare = with_tables(&font, &[(*b"GSUB", &[]), (*b"GPOS", &[]), (*b"GDEF", &[])]);
+    // One script by its old name, without features or lookups.
+    let named = b"\0\x01\0\0\0\x0A\0\x1C\0\x1E\0\x01deva\0\x08\0\x04\0\0\0\0\xFF\xFF\0\0\0\0\0\0";
+    let bare = with_tables(
+        &font,
+        &[(*b"GSUB", named), (*b"GPOS", &[]), (*b"GDEF", &[])],
+    );
     let program = load_program(&FontRef::new(&bare).unwrap()).unwrap();
     let mut run = program::Run::default();
     let mut unmarked = Vec::new();
@@ -2126,18 +2131,32 @@ fn parts_of_one_sign_join_nothing() {
         (b"Zyyy", "\u{1F469}\u{200D}", "\u{1F4BB}"),
         (b"Zyyy", "\u{1F44D}", "\u{1F3FD}"),
         (b"Kana", "\u{FF76}", "\u{FF9E}"),
+        (b"Arab", "\u{628}\u{200D}", "\u{628}"),
+        (b"Latn", "\u{1F469}\u{200D}", "\u{1F4BB}"),
+        (b"Deva", "\u{915}\u{94D}", "\u{937}"),
     ] {
-        for level in 0..2 {
-            let mut flags = |text: &str| {
-                let mut r = Request::new(text, 0, script);
+        for (level, direction) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let mut shaped = |text: &str, from: usize| {
+                let mut r = Request::new(text, direction, script);
                 (r.flags, r.level) = (0x140, level);
                 let plan = program_plan(&program, &r).unwrap();
                 program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
-                let glyphs = run.glyphs().iter();
-                glyphs.map(|glyph| glyph.flags()).collect::<Vec<_>>()
+                let glyphs = run.glyphs().iter().zip(run.positions());
+                let of = |(g, p): (&program::Glyph, &program::Position)| {
+                    let shape = (g.glyph(), g.cluster as usize + from, p.advance, p.offset);
+                    (shape, g.flags())
+                };
+                glyphs.map(of).collect::<Vec<_>>()
             };
-            if (flags(before).last().unwrap() | flags(after)[0]) & 2 == 0 {
-                unmarked.push((before, after, level));
+            let from = before.encode_utf16().count();
+            let mut parts = [shaped(before, 0), shaped(after, from)];
+            parts.rotate_left(direction as usize);
+            let meet = [parts[0].last(), parts[1].first()].map(|glyph| glyph.unwrap().0 .1);
+            let glyphs = || parts.iter().flatten();
+            let is_marked = glyphs().any(|(g, flags)| meet.contains(&g.1) && flags & 2 != 0);
+            let whole = shaped(&[before, after].concat(), 0);
+            if !is_marked && !glyphs().map(|g| g.0).eq(whole.iter().map(|g| g.0)) {
+                unmarked.push((before, after, level, direction));
             }
         }
     }

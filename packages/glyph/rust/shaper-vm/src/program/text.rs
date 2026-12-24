@@ -109,6 +109,13 @@ pub(super) fn load(
     let waits = |g: &&Glyph| g.props & (CHARACTER_MARK | IGNORABLE | CONTINUES) != 0;
     let waiting = run.glyphs.iter().take_while(waits).count();
     run.unsafe_to_concat(0, waiting);
+    // A joiner that ends one would join a sign after it to its own. The first of that is marked as
+    // well: it keeps its mark where clusters merge.
+    if run.lane.last() == Some(&0x200D) {
+        let starts = |g: &Glyph| g.props & CONTINUES == 0;
+        let first = run.glyphs.iter().rposition(starts).unwrap_or(0);
+        run.unsafe_to_concat(first, run.glyphs.len());
+    }
     let circle =
         text.around[0].is_empty() && run.flags & (STARTS_TEXT | NO_DOTTED_CIRCLE) == STARTS_TEXT;
     if circle && run.glyphs[0].props & CHARACTER_MARK != 0 && program.glyph_of(0x25CC).is_some() {
@@ -127,11 +134,6 @@ pub(super) fn load(
             _ => run.unsafe_to_break(start, end),
         });
     }
-    // A joiner that ends a text would join a sign after it. Clusters that merge lose their marks, so
-    // it gets its own only now.
-    let whole = run.glyphs.len();
-    let joins = (run.lane[whole - 1] == 0x200D) as usize;
-    run.unsafe_to_concat(whole - joins, whole);
     let style = &plan.style;
     let (across, backward) = match plan.direction {
         Direction::LeftToRight => (true, false),
