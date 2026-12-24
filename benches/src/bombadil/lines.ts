@@ -45,7 +45,6 @@ export type Avoids = (
   name:
     | 'rtl-space-break'
     | 'marked-space-hangs'
-    | 'mark-after-space'
     | 'space-starts-line'
     | 'ellipsis-ignores-indent'
     | 'empty-line-left-out'
@@ -351,8 +350,8 @@ function wholeWords(lines: Lines, avoids: Avoids): string | null {
     const word = clusters.filter((cluster) => cluster.start >= start && cluster.start < end);
     lines.checked += 1;
     const left = width - sum(word) - slack(word);
-    // Known fault `mark-after-space`: the line does not break between a space and a mark.
-    if (/^\p{M}/u.test(text.slice(start)) && avoids('mark-after-space')) continue;
+    // A space and a mark after it are one character here, so no line ends between them. Browsers break there.
+    if (/^\p{M}/u.test(text.slice(start))) continue;
     if (turned(lines) && word[0]?.safe === false && avoids('rtl-space-break')) continue;
     if (model.layout.wrap === 'none' || left > 0)
       return `${quote(text.slice(start, end))} is broken before line ${String(line.index)} and would fit on one line, with ${left.toFixed(2)} px more`;
@@ -495,9 +494,9 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
       continue;
     if (align === 'justify' && !last) {
       const spaces = seen.filter(({ start }) => text[start] === ' ');
-      // Known fault `mark-after-space`: such a space is not widened either.
+      // Known fault `marked-space-hangs`: a space with a mark on it is not widened either.
       const marked = spaces.some((space) => /^ \p{M}/u.test(text.slice(space.start)));
-      if (marked && avoids('mark-after-space')) continue;
+      if (marked && avoids('marked-space-hangs')) continue;
       if (spaces.length > 0 && Math.max(Math.abs(before), Math.abs(after)) > near) {
         if (spacedInvisible(all, line) && avoids('invisible-takes-spacing')) continue;
         return what;

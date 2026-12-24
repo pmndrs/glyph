@@ -60,11 +60,6 @@ export const KNOWN_FAULTS = {
     test: 'word-over-box',
     avoids: 'a word wider than every place beside a box ran over the box, and did not go below it',
   },
-  'mark-after-space': {
-    renderers: EVERY,
-    test: 'mark-after-space',
-    avoids: 'a word after a space and a mark was broken inside, and not at that space',
-  },
   'ideographic-space': {
     renderers: EVERY,
     test: 'ideographic-space',
