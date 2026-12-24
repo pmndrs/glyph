@@ -15,7 +15,7 @@ import {
   trapEngineAfter,
 } from './instrument';
 
-import { glyph, GlyphInputError, TextOffsetError, type GlyphLayoutInspection, type TextPosition } from '@pmndrs/glyph';
+import { glyph, GlyphInputError, TextOffsetError, type TextPosition } from '@pmndrs/glyph';
 
 import { ACTIONS, type World } from './actions';
 import {
@@ -28,13 +28,14 @@ import {
   type LayoutDifference,
 } from './checks';
 import type { Backend, Format, Op, PageState, RendererName, Resources, TextModel } from './contract';
+import { ENGINE_ROUNDING } from '../../bombadil/properties';
 import { FAULTS_OF_LINES, plantedFault } from './faults';
 import { loadStacks } from './fonts';
 import type { KnownFault } from './known-faults';
-import { ask, leavesOutBreak, linesOf, marksSpace, QUESTIONS, spoil, type Select } from './lines';
+import { ask, linesOf, QUESTIONS, spoil, type Select } from './lines';
+import { chromium, judge, loadJudge, plain, type Judged } from './flat';
 import { boundaries, editSpans, random, textModel } from './model';
 import {
-  FLAT_WIDTH,
   isFlat,
   limitToFlat,
   patchedProperties,
@@ -118,7 +119,21 @@ let state: PageState = {
   known: {},
   formats,
   engines: 1,
-  leftOut: { compared: 0, drawn: 0, texts: 0, faults: {}, frames: 0, empty: 0 },
+  leftOut: {
+    compared: 0,
+    drawn: 0,
+    texts: 0,
+    byChromium: 0,
+    asked: 0,
+    doubted: 0,
+    undoubted: 0,
+    undoubtedTexts: [],
+    latest: [],
+    reasons: {},
+    frames: 0,
+    empty: 0,
+    unsteady: 0,
+  },
   flat: null,
   ops: 0,
   texts: 0,
@@ -337,6 +352,11 @@ async function frame(batch: readonly Pending[]): Promise<void> {
       }
     }
   }
+  if (freshIsRetained)
+    for (const op of keepPlain()) {
+      applied.push(op);
+      apply(op, notes);
+    }
   log.push(applied);
   send('log', applied);
   plantErrors();
@@ -348,11 +368,13 @@ async function frame(batch: readonly Pending[]): Promise<void> {
   if (drawn !== undefined) show(drawn);
 
   // Known fault of the retained engine: without the texts it touches, a new flat stage is compared in place of the live one.
-  const alike = freshIsRetained ? comparable() : models();
+  const alike = freshIsRetained
+    ? comparable()
+    : models().map((model): Judged & { readonly model: TextModel } => ({ model, expected: model, byChromium: false }));
   if (drawn !== undefined && alike.length !== texts.size) {
     const flat = createStage();
     try {
-      for (const model of alike) mount(flat, model);
+      for (const { model } of alike) mount(flat, model);
       const errors = flat.draw(scrollY);
       if (errors.length !== 0) unexpected.push(`new flat frame: ${errors.map(message).join('; ')}`);
       drawn = await renderer.read();
@@ -364,12 +386,27 @@ async function frame(batch: readonly Pending[]): Promise<void> {
   const fresh = createStage();
   plantGlyph(fresh, 0);
   try {
-    const copies = alike.map((model) => [model.id, mount(fresh, model)] as const);
-    const layout = compareAllLayouts(copies);
+    const copies = alike.map(
+      ({ expected, byChromium }) => [expected!.id, mount(fresh, expected!), byChromium] as const,
+    );
+    const layout = compareAllLayouts(
+      copies.flatMap(([id, copy, byChromium]) => (byChromium ? [] : [[id, copy] as const])),
+    );
     if (drawn !== undefined) {
       const errors = fresh.draw(scrollY);
       if (errors.length !== 0) unexpected.push(`fresh frame: ${errors.map(message).join('; ')}`);
-      const compared = comparePixels(drawn, await renderer.read(), renderer.width);
+      const expected = await renderer.read();
+      let compared = comparePixels(drawn, expected, renderer.width);
+      if (freshIsRetained && compared.channel > ENGINE_ROUNDING) {
+        const steady = await nearestSteady(
+          drawn,
+          expected,
+          alike.map((one) => one.expected!),
+        );
+        compared = comparePixels(drawn, steady, renderer.width);
+        if (compared.channel <= ENGINE_ROUNDING)
+          publishState({ leftOut: { ...state.leftOut, unsteady: state.leftOut.unsteady + 1 } });
+      }
       const { checks, inexact, largest } = state.pixels;
       publishState({
         pixels: {
@@ -502,42 +539,77 @@ function checkFonts(): void {
   publishState({ fonts: { checked, problem } });
 }
 
-/** The known faults of the retained engine that show in a text, which the two engines then lay out in different ways. */
-function faultsIn(model: TextModel, object: { glyphs(): GlyphLayoutInspection; rangeRects: Select }): Set<KnownFault> {
-  const met = new Set<KnownFault>();
-  const note = (name: KnownFault): boolean => avoids(name) && met.add(name).size > 0;
-  if (marksSpace(model.text)) note('marked-space-hangs');
-  // The flat engine lays these texts out without regions, indents and drop caps, so that is what is asked about.
-  const { flow: _, ...rest } = model;
-  const wide = { ...rest, layout: { wrap: model.layout.wrap ?? 'word' }, width: model.width ?? FLAT_WIDTH };
-  const read = linesOf(wide, object.glyphs(), (start, end) => object.rangeRects(start, end));
-  if (read === undefined) return met;
-  if (leavesOutBreak(read)) note('kerned-word-never-breaks');
-  for (const question of QUESTIONS) ask(question, read, note);
-  return met;
-}
-
-/** The texts that both engines lay out alike: those without a known fault of the retained one. */
-function comparable(): TextModel[] {
-  const alike: TextModel[] = [];
-  const faults: Record<string, number> = { ...state.leftOut.faults };
+/** What today's engine should draw for each text the flat one drew, without the texts that cannot be compared. */
+function comparable(): (Judged & { readonly model: TextModel })[] {
+  const alike: (Judged & { readonly model: TextModel })[] = [];
+  const reasons: Record<string, number> = { ...state.leftOut.reasons };
   for (const { model, text } of texts.values()) {
-    const met = faultsIn(model, text.object);
-    if (met.size === 0) alike.push(model);
-    for (const name of met) faults[name] = (faults[name] ?? 0) + 1;
+    const judged = judge(model, text.object, avoids, fault === 'moved-end');
+    if (judged.reason === undefined) alike.push({ ...judged, model });
+    else reasons[judged.reason] = (reasons[judged.reason] ?? 0) + 1;
   }
   const left = texts.size - alike.length;
+  const others = Array.from(chromium.others);
+  const undoubted = others.filter(([, { doubted }]) => !doubted);
   publishState({
     leftOut: {
       compared: state.leftOut.compared + 1,
       drawn: state.leftOut.drawn + texts.size,
       texts: state.leftOut.texts + left,
-      faults,
+      byChromium: state.leftOut.byChromium + alike.filter(({ byChromium }) => byChromium).length,
+      asked: chromium.asked.size,
+      doubted: others.length - undoubted.length,
+      undoubted: undoubted.length,
+      undoubtedTexts: undoubted
+        .slice(0, 6)
+        .map(
+          ([key, { ends, own }]) =>
+            `${key}\n         Chromium ${JSON.stringify(ends)}\n         today    ${JSON.stringify(own)}`,
+        ),
+      latest: alike.flatMap(({ byChromium, expected }) => (byChromium ? [expected!] : [])),
+      reasons,
       frames: state.leftOut.frames + (left === 0 ? 0 : 1),
       empty: state.leftOut.empty + (left > 0 && alike.length === 0 ? 1 : 0),
+      unsteady: state.leftOut.unsteady,
     },
   });
   return alike;
+}
+
+/** How far the places of the two engines are apart, in pixels: less than the larger of these. */
+const APART = [1 / 2048, 1 / 1024];
+
+/**
+ * Slug can turn a single pixel on or off when a letter moves by a thousandth of a pixel, in either engine. This takes for
+ * each value the one nearest to `drawn` that today's engine draws with its texts moved that little.
+ */
+async function nearestSteady(drawn: Uint8Array, expected: Uint8Array, all: readonly TextModel[]): Promise<Uint8Array> {
+  const least = expected.slice();
+  const most = expected.slice();
+  for (const moved of APART.flatMap((one) => [-one, one])) {
+    const stage = createStage();
+    try {
+      for (const model of all) mount(stage, { ...model, x: model.x + moved });
+      stage.draw(scrollY);
+      const seen = await renderer.read();
+      for (let at = 0; at < seen.length; at += 1) {
+        least[at] = Math.min(least[at]!, seen[at]!);
+        most[at] = Math.max(most[at]!, seen[at]!);
+      }
+    } finally {
+      stage.dispose();
+    }
+  }
+  return drawn.map((value, at) => Math.min(most[at]!, Math.max(least[at]!, value)));
+}
+
+/** Keeps every other text free of the known faults of today's engine, so that it is compared in full. */
+function keepPlain(): Op[] {
+  return Array.from(texts.values()).flatMap(({ model, text }): Op[] => {
+    if (model.id % 2 !== 0) return [];
+    const patch = plain(model, text.object.glyphs().minContentWidth);
+    return patch === undefined ? [] : [{ op: 'set', id: model.id, patch }];
+  });
 }
 
 /** What one layout shows without a fresh one, which finds the faults that both share. */
@@ -857,7 +929,11 @@ window.glyphBombadil = {
 
 async function boot(): Promise<void> {
   await glyph.init();
-  [stacks, renderer] = await Promise.all([loadStacks(formats), createRenderer()]);
+  [stacks, renderer] = await Promise.all([
+    loadStacks(formats),
+    createRenderer(),
+    freshIsRetained ? loadJudge() : undefined,
+  ]);
   if (isFlat() && rendererName !== 'three') throw new Error('the flat engine is drawn by Three.js only');
   drawFlat(true);
   firstSize = canvasSize();

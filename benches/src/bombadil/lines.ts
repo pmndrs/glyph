@@ -97,14 +97,26 @@ const RIGHT_TO_LEFT = /[\p{sc=Arab}\p{sc=Hebr}\u061c\u200f\u202b\u202e\u2067]/u;
 const MARKED_SPACE = /\s[\p{M}\u200d]+\s*$/u;
 const HARD_BREAK = /[\n\v\f\r\u0085\u2028\u2029]/u;
 
-/** Whether the paragraph of a place in a text runs right to left: by its style, or else by its first letter or mark. */
-function startsAtRight(text: string, { style }: TextModel, at: number): boolean {
+const PARAGRAPH_END = /[\n\r\u0085\u2029]/u;
+/** What has a direction of its own: letters, the marks that take room beside one, icons for private use, flag letters and
+ * the danda. */
+const STRONG = /[\p{L}\p{Mc}\p{Nl}\p{Co}\p{RI}\u0964\u0965\u061c\u200e\u200f]/u;
+
+/** Whether the paragraph of a place in a text runs right to left: by its style, or else as rules P2 and P3 of UAX 9 say. */
+export function startsAtRight(text: string, { style }: TextModel, at: number): boolean {
   if (style.direction === 'ltr' || style.direction === 'rtl') return style.direction === 'rtl';
   const start = Math.max(
     0,
     ...Array.from(text.slice(0, at).matchAll(/[\n\r\u0085\u2029]/gu), ({ index }) => index + 1),
   );
-  return RIGHT_TO_LEFT.test(/\p{L}|[\u061c\u200e\u200f]/u.exec(text.slice(start))?.[0] ?? '');
+  let isolates = 0;
+  for (const [character] of text.slice(start).matchAll(/[^]/gu)) {
+    if (PARAGRAPH_END.test(character)) return false;
+    if (/[\u2066-\u2068]/u.test(character)) isolates += 1;
+    else if (character === '\u2069') isolates = Math.max(0, isolates - 1);
+    else if (isolates === 0 && STRONG.test(character)) return RIGHT_TO_LEFT.test(character);
+  }
+  return false;
 }
 
 /** One layout as lines of clusters, or undefined when no question here has one answer for it. */
@@ -236,16 +248,26 @@ function firstPiece({ text, model }: Lines, next: Line, anywhere = false): reado
   return next.clusters.filter(({ start }) => start < inked);
 }
 
+/** The advance of a cluster with the spacing of its own part of the text; `advance` has the widest of the whole text. */
+export function ownAdvance({ text, model, layout }: Lines, { start, glyph }: Cluster): number {
+  const { letterSpacing = model.style.letterSpacing ?? 0, wordSpacing = model.style.wordSpacing ?? 0 } =
+    model.spans.findLast((span) => span.start <= start && start < span.end)?.style ?? {};
+  let own = letterSpacing + (/^[ \t\u00a0]/u.test(text.slice(start)) ? wordSpacing : 0);
+  for (let one = glyph; layout.clusters[one] === start; one += 1) own += layout.glyphAdvances[one]!;
+  return own;
+}
+
 /**
  * Whether the engine may have left out a break of this text because shaping reaches across the place
- * (`kerned-word-never-breaks`). An engine that breaks there lays the text out in another way, so the two cannot be compared.
+ * (`kerned-word-never-breaks`). An engine that breaks there lays the text out in another way.
  */
 export function leavesOutBreak(all: Lines): boolean {
   const { text, model, lines } = all;
   if (model.layout.wrap === 'none') return false;
-  // Letters or spaces set closer hide how wide a line is, and so does justifying it.
-  const hidden = model.layout.align === 'justify' || closerBy(model) > 0 || narrowerBy(model) > 0;
-  const width = hidden ? undefined : lineWidth(all);
+  // A justified line does not show how wide its letters are by themselves.
+  const width = model.layout.align === 'justify' ? undefined : lineWidth(all);
+  const rooms = (clusters: readonly Cluster[]): number =>
+    clusters.reduce((total, one) => total + ownAdvance(all, one), 0);
   // Also after a joiner, where a word that is too long may break.
   const left = ({ start, safe }: Cluster): boolean => !safe && !/^[\s\p{M}]/u.test(text.slice(start));
   // A ligature is one cluster of several characters, and has no place to break inside.
@@ -261,7 +283,7 @@ export function leavesOutBreak(all: Lines): boolean {
     const own = line.clusters.filter(({ start }) => start < hung(text, line.start, line.end));
     const next = lines[index + 1];
     // Too wide, or in regions, where the width of the place is not known here.
-    if (inside({ ...line, clusters: own }) && (width === undefined || sum(own) > width + ROUNDING)) return true;
+    if (inside({ ...line, clusters: own }) && (width === undefined || rooms(own) > width + ROUNDING)) return true;
     if (next === undefined || HARD_BREAK.test(text.slice(line.start, next.start))) return false;
     // In `word` wrap a word goes to the next line whole, unless it is torn here already.
     const whole = /\s$/u.test(text.slice(0, next.start));
@@ -270,7 +292,10 @@ export function leavesOutBreak(all: Lines): boolean {
     if (next.clusters.length > 0 && ligates(next, 0)) return true;
     const second = next.clusters[1];
     if (second === undefined || !left(second)) return false;
-    return width === undefined || sum(line.clusters) + next.clusters[0]!.advance <= width + slack([next.clusters[0]!]);
+    return (
+      width === undefined ||
+      rooms(line.clusters) + ownAdvance(all, next.clusters[0]!) <= width + slack([next.clusters[0]!])
+    );
   });
 }
 
@@ -645,6 +670,8 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
       // A line that is too wide keeps its start at the start edge, whatever its alignment.
       const near = ROUNDING + spacingOf(all) * (1 + line.end - line.start - seen.length) + offsets(all, seen);
       if (before + after > -near || Math.abs(edge) < near) continue;
+      // Justifying makes spaces narrower than their advance, also the one a line starts with.
+      if (model.layout.align === 'justify' && /\s/u.test(text[line.start]!)) continue;
       return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is too wide, and starts ${edge.toFixed(2)} px inside its column`;
     }
     // Before a wrap no browser lets a space hang that an invisible character parts from another space. Without the other
@@ -683,9 +710,6 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
   }
   return null;
 }
-
-/** Whether a text has a space with a mark on it, which `marked-space-hangs` is about. */
-export const marksSpace = (text: string): boolean => /\s[\p{M}\u200d]/u.test(text);
 
 /** Whether a justified line may widen a space at its left or right edge, which then shows no width of its own. */
 function widensAtEdge({ text, model }: Lines, seen: readonly Cluster[]): boolean {
@@ -848,7 +872,7 @@ function lineStarts(all: Lines): string | null {
 }
 
 /** Whether some of a text may run against its paragraph. */
-const turned = ({ text, model }: Lines): boolean => model.style.direction === 'rtl' || RIGHT_TO_LEFT.test(text);
+export const turned = ({ text, model }: Lines): boolean => model.style.direction === 'rtl' || RIGHT_TO_LEFT.test(text);
 /** Letters of scripts that run left to right, and of those that run right to left, but for their digits. A
     mark without a letter takes its direction from what stands before it. */
 const FORWARD =
@@ -861,7 +885,11 @@ const BACKWARD = /^(?=\p{L})(?:(?!\p{N})[\p{sc=Arab}\p{sc=Hebr}\p{Mn}])+$/u;
  */
 function spaceSides(all: Lines, line: Line): string | null {
   const { text, model, columns } = all;
-  const [space, letters] = [line.clusters.at(-1), drawn(all, line)];
+  // What has no width stands on either side of its neighbour.
+  const [space, letters] = [
+    line.clusters.at(-1),
+    drawn(all, line).filter(({ left, right }) => right - left > ROUNDING),
+  ];
   if (space === undefined || letters.length === 0) return null;
   // Beside a box the line has several pieces, and letters set closer or a line cut short have no clear end.
   if (closerBy(model) + narrowerBy(model) > 0 || (columns[line.column]?.boxes.length ?? 0) > 0) return null;

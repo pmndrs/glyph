@@ -16,6 +16,17 @@ const FONTS: Readonly<Record<FontOrder, string>> = {
   hangul: 'bombadil/fixtures/noto-sans-hangul',
 };
 
+/** A font of the rendering fixtures by itself, in a stack that no text of the browser suite has. */
+export async function loadNodeStack(file: string): Promise<ReturnType<Stacks>> {
+  await glyph.init();
+  const bytes = await readFile(new URL(`../../fixtures/rendering/${file}`, import.meta.url));
+  const face = glyph.fontFace(new Blob([bytes]), {
+    format: bitmap({ strikes: file.includes('-16-32') ? [16, 32] : [16] }),
+  });
+  await face.load();
+  return createFontStack(face) as never;
+}
+
 /** One stack for each first font, whatever format is asked for. */
 export async function loadNodeStacks(): Promise<Stacks> {
   await glyph.init();

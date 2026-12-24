@@ -11,6 +11,8 @@ export const FAULTS = {
   'nudged-glyph': 'pixels',
   /** Property 2: a removed text stays on screen. */
   'ghost-text': 'pixels',
+  /** `flat.ts`: Chromium is said to end each line one character sooner than it does. */
+  'moved-end': 'pixels',
   /** Property 3: the caret lands one unit after the place that was asked for. */
   'caret-drift': 'selection',
   /** Property 3: a hit answers with the next grapheme. */
@@ -55,6 +57,9 @@ export const FAULTS = {
   stall: 'progress',
 } as const satisfies Record<string, string>;
 export type Fault = keyof typeof FAULTS;
+
+/** The faults that show whether the comparison of two engines can fail; the first of them has no meaning without it. */
+export const FAULTS_OF_COMPARISON: readonly Fault[] = ['moved-end', 'shifted-frame'];
 
 /** Which of them `lines.ts` plants for each of its questions. */
 export const FAULTS_OF_LINES = {

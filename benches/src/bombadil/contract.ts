@@ -81,14 +81,26 @@ export interface PageState {
   /** Publications the flat engine drew instead of the retained one, or null when it was not asked to. */
   readonly flat: number | null;
   /**
-   * What the comparison of two engines leaves out, because a known fault of the retained one shows in it: texts drawn and
-   * left out, once for each frame, by fault too; frames compared, those without some of their texts, and those without any text left.
+   * What the comparison of two engines leaves out, because a known fault of today's one shows in it: texts drawn and
+   * left out, once for each frame, by reason too; frames compared, those without some of their texts, and those without any text left.
    */
   readonly leftOut: {
     readonly compared: number;
     readonly drawn: number;
     readonly texts: number;
-    readonly faults: Readonly<Record<string, number>>;
+    /** Compared where Chromium ends the lines. */
+    readonly byChromium: number;
+    /** Different texts that were compared and whose line ends Chromium was asked for. */
+    readonly asked: number;
+    /** Those where it has others than today's engine: doubted by the suite, and not doubted, with the first few of these. */
+    readonly doubted: number;
+    readonly undoubted: number;
+    /** Frames with a pixel that today's engine turns on or off too when its texts move by a thousandth of a pixel. */
+    readonly unsteady: number;
+    readonly undoubtedTexts: readonly string[];
+    /** Such texts of the last frame, with a hard break where Chromium ends a line. */
+    readonly latest: readonly TextModel[];
+    readonly reasons: Readonly<Record<string, number>>;
     readonly frames: number;
     readonly empty: number;
   };

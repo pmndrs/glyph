@@ -6,7 +6,6 @@ import { KNOWN_FAULTS, type KnownFault } from '../../src/bombadil/known-faults.t
 /** The tests of faults that only the check against HarfBuzz avoids. */
 const OTHERS: Readonly<Record<string, string>> = {
   'unsafe-line-end': 'unsafe-line-end',
-  'fixed-space-break': 'fixed-space-break',
 };
 
 function testOf(name: string): string | undefined {

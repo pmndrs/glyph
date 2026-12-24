@@ -9,12 +9,17 @@ import { createScene, face } from './support.mjs';
 
 const font = createFontStack(await face('inter-bitmap-16-32.font.glb', bitmap({ strikes: [16, 32] })));
 
-for (const [name, space] of [
+for (const [name, space, size = 38] of [
   ['an ordinary space', ' '],
+  ['an en quad', '\u2000'],
+  ['an em quad', '\u2001', 48],
   ['an en space', '\u2002'],
   ['a thin space', '\u2009'],
   ['a hair space', '\u200a'],
   ['a mathematical space', '\u205f'],
+  ['an ogham space', '\u1680', 48],
+  ['a zero width space', '\u200b'],
+  ['a soft hyphen', '\u00ad'],
 ]) {
   test(`a line breaks behind ${name} that shaping reaches across`, () => {
     const text = `(12)${space}apples`;
@@ -24,7 +29,7 @@ for (const [name, space] of [
       font,
       text,
       style: { fontSize: 16 },
-      constraints: { width: { mode: 'exact', size: 38 } },
+      constraints: { width: { mode: 'exact', size } },
     });
     scene.render();
     const { lineTextEnds } = added.glyphs();
