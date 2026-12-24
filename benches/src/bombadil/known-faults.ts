@@ -24,11 +24,6 @@ export const KNOWN_FAULTS = {
     test: 'marked-space',
     avoids: 'a space with a mark on it hung outside the column like a bare one',
   },
-  'ellipsis-ignores-indent': {
-    renderers: EVERY,
-    test: 'ellipsis-indent',
-    avoids: 'the ellipsis of an indented first line stood outside the column',
-  },
   'empty-line-left-out': {
     renderers: EVERY,
     test: 'empty-line-left-out',
@@ -38,12 +33,6 @@ export const KNOWN_FAULTS = {
     renderers: EVERY,
     test: 'flow-without-width',
     avoids: 'lines in regions were not aligned to their region, because the text has no width',
-  },
-  'indent-past-place': {
-    renderers: EVERY,
-    test: 'indent-past-place',
-    avoids:
-      'the first letter after an indent stood in a box, because the indent is wider than the place before the box',
   },
   'word-over-box': {
     renderers: EVERY,

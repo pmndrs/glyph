@@ -46,11 +46,9 @@ export type Avoids = (
   name:
     | 'rtl-space-break'
     | 'marked-space-hangs'
-    | 'ellipsis-ignores-indent'
     | 'empty-line-left-out'
     | 'flow-without-width'
     | 'exact-gap'
-    | 'indent-past-place'
     | 'word-over-box'
     | 'kerned-word-never-breaks',
 ) => boolean;
@@ -237,6 +235,31 @@ function firstPiece({ text, model }: Lines, next: Line, anywhere = false): reado
   return next.clusters.filter(({ start }) => start < inked);
 }
 
+/**
+ * Whether the engine may have left out a break of this text because shaping reaches across the place
+ * (`kerned-word-never-breaks`). An engine that breaks there lays the text out in another way, so the two cannot be compared.
+ */
+export function leavesOutBreak(all: Lines): boolean {
+  const { text, model, lines } = all;
+  if (model.layout.wrap === 'none') return false;
+  const width = model.layout.align === 'justify' ? undefined : lineWidth(all);
+  const inside = ({ clusters }: Line): Cluster | undefined =>
+    clusters.slice(1).find((one) => !one.safe && opens(text, one));
+  return lines.some((line, index) => {
+    const own = line.clusters.filter(({ start }) => start < hung(text, line.start, line.end));
+    const next = lines[index + 1];
+    // Too wide, or in regions, where the width of the place is not known here.
+    if (inside({ ...line, clusters: own }) !== undefined && (width === undefined || sum(own) > width + ROUNDING))
+      return true;
+    if (next === undefined || HARD_BREAK.test(text.slice(line.start, next.start))) return false;
+    // In `word` wrap a word goes to the next line whole, unless it is torn here already.
+    if (model.layout.wrap !== 'character' && /\s$/u.test(text.slice(0, next.start))) return false;
+    const second = next.clusters[1];
+    if (second === undefined || second.safe || !opens(text, second)) return false;
+    return width === undefined || sum(line.clusters) + next.clusters[0]!.advance <= width + slack([next.clusters[0]!]);
+  });
+}
+
 /** 1. A line is as full as it can be: what the next one starts with would not have fitted on it. */
 function fullLines(lines: Lines, avoids: Avoids): string | null {
   const width = lineWidth(lines);
@@ -352,9 +375,7 @@ function lettersOutsideBoxes(all: Lines, avoids: Avoids): string | null {
         if (!touches) {
           // A piece that no place beside the box holds goes below it, or is left out where the column ends there. Browsers
           // put it below the end of the column.
-          // Known fault `indent-past-place`: the first letter after an indent begins in a box.
-          const begins = line.index === 0 && (all.model.layout.firstLineIndent ?? 0) > 0;
-          if (avoids(begins ? 'indent-past-place' : 'word-over-box')) continue;
+          if (avoids('word-over-box')) continue;
         }
         return `${quote(text.slice(cluster.start, cluster.start + 1))} at ${String(cluster.start)} in line ${String(line.index)} is at ${cluster.left.toFixed(2)}..${cluster.right.toFixed(2)}, in the box ${rect.join(', ')}`;
       }
@@ -794,14 +815,6 @@ function linesWithinLimit(all: Lines, avoids: Avoids): string | null {
   const indent = model.layout.firstLineIndent ?? 0;
   const own = width === undefined ? Infinity : width + (lines.length === 1 ? 0 : indent);
   const reach = expected && line.clusters.length > 2 ? rightOf(line.clusters) - leftOf(line.clusters) - own : 0;
-  // Known fault `ellipsis-ignores-indent`: the ellipsis of a first line stands too far by the indent of that line.
-  if (
-    lines.length === 1 &&
-    reach > ROUNDING &&
-    reach <= indent + ROUNDING + spacingOf(all) &&
-    avoids('ellipsis-ignores-indent')
-  )
-    return null;
   if (reach > ROUNDING + spacingOf(all) && columns.length === 1)
     return `the line with the ellipsis is ${reach.toFixed(2)} px wider than its column`;
   return null;
@@ -855,9 +868,6 @@ function lettersInOrder(all: Lines, avoids: Avoids): string | null {
       all.checked += 1;
       if (forward === (left === one)) continue;
       if (starts && avoids('word-over-box')) continue;
-      // Known fault `indent-past-place`: the first letter after an indent may also stand on the next one.
-      const indented = line.index === 0 && boxes.length > 0 && (all.model.layout.firstLineIndent ?? 0) > 0;
-      if (indented && avoids('indent-past-place')) continue;
       return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} has ${quote(pair[0]!)} at ${one.left.toFixed(2)} and the next letter, ${quote(pair[1]!)}, at ${next.left.toFixed(2)}`;
     }
   }

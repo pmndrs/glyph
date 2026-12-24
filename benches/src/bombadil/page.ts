@@ -30,7 +30,7 @@ import type { Backend, Format, Op, PageState, RendererName, Resources, TextModel
 import { FAULTS_OF_LINES, plantedFault } from './faults';
 import { loadStacks } from './fonts';
 import type { KnownFault } from './known-faults';
-import { ask, linesOf, QUESTIONS, spoil, type Select } from './lines';
+import { ask, leavesOutBreak, linesOf, QUESTIONS, spoil, type Select } from './lines';
 import { boundaries, editSpans, random, textModel } from './model';
 import {
   isFlat,
@@ -341,14 +341,27 @@ async function frame(batch: readonly Pending[]): Promise<void> {
   draw(notes);
   for (const entry of texts.values()) entry.drawn = entry.model;
   const pixelTurn = notes.comparePixels || log.length % pixelsEvery === 0;
-  const drawn = pixelTurn ? await renderer.read() : undefined;
+  let drawn = pixelTurn ? await renderer.read() : undefined;
   if (drawn !== undefined) show(drawn);
 
+  // Known fault of the retained engine: without the texts it touches, a new flat stage is compared in place of the live one.
+  const alike = freshIsRetained ? comparable() : models();
+  if (drawn !== undefined && alike.length !== texts.size) {
+    const flat = createStage();
+    try {
+      for (const model of alike) mount(flat, model);
+      const errors = flat.draw(scrollY);
+      if (errors.length !== 0) unexpected.push(`new flat frame: ${errors.map(message).join('; ')}`);
+      drawn = await renderer.read();
+    } finally {
+      flat.dispose();
+    }
+  }
   if (freshIsRetained) drawFlat(false);
   const fresh = createStage();
   plantGlyph(fresh, 0);
   try {
-    const copies = models().map((model) => [model.id, mount(fresh, model)] as const);
+    const copies = alike.map((model) => [model.id, mount(fresh, model)] as const);
     const layout = compareAllLayouts(copies);
     if (drawn !== undefined) {
       const errors = fresh.draw(scrollY);
@@ -479,6 +492,16 @@ function checkFonts(): void {
     if (found !== null) problem ??= `text ${String(model.id)} ${JSON.stringify(model.text)}: ${found}`;
   }
   publishState({ fonts: { checked, problem } });
+}
+
+/** The texts that both engines lay out alike: those whose words the retained one breaks where they are too long. */
+function comparable(): TextModel[] {
+  return Array.from(texts.values())
+    .filter(({ model, text }) => {
+      const read = linesOf(model, text.object.glyphs(), (start, end) => text.object.rangeRects(start, end));
+      return read === undefined || !leavesOutBreak(read) || !avoids('kerned-word-never-breaks');
+    })
+    .map(({ model }) => model);
 }
 
 /** What one layout shows without a fresh one, which finds the faults that both share. */
