@@ -30,7 +30,9 @@ use crate::{
             RootRevision,
         },
         render_plan::RenderPlanView,
-        render_plan_wire::{EncodedPlanLayout, encode_publication, encode_query},
+        render_plan_wire::{
+            EncodedPlanLayout, encode_publication, encode_query, publication_layout, query_layout,
+        },
         semantic_view::SemanticRecord,
         state::FrameFault,
     },
@@ -152,6 +154,14 @@ fn entry_mut(bytes: &mut [u8], index: usize) -> Option<&mut [u8]> {
 #[derive(Clone, Copy)]
 struct ArenaBlock([u8; ARENA_ALIGNMENT]);
 
+/// Why a result is not delivered: the status, and the bytes it needs where they are more than its
+/// caller accepts, else 0.
+pub type ResultRefusal = (u32, u32);
+
+fn refused(status: u32) -> ResultRefusal {
+    (status, 0)
+}
+
 pub(crate) struct FrameTransport {
     request: AlignedArena,
     output: AlignedArena,
@@ -196,10 +206,6 @@ impl FrameTransport {
         self.output.bytes()
     }
 
-    pub fn result_capacity(&self) -> u32 {
-        self.output.capacity()
-    }
-
     pub fn result_status(&self, pointer: usize) -> Option<u32> {
         (self.output.pointer() == pointer)
             .then(|| read_u32(self.output.bytes(), ENGINE_RESULT_STATUS).ok())
@@ -234,16 +240,18 @@ impl FrameTransport {
             .ok_or(STATUS_INVALID_REQUEST)
     }
 
-    pub fn ensure_publish_capacity(&self, byte_length: u32) -> Result<(), u32> {
-        if byte_length <= self.result_capacity() {
-            Ok(())
-        } else {
-            Err(STATUS_RESULT_TOO_LARGE)
+    /// Room for a result to be written into. One longer than its caller accepts is refused with
+    /// its length.
+    fn result_room(
+        &mut self,
+        byte_length: u32,
+        max_output_bytes: u32,
+    ) -> Result<&mut [u8], ResultRefusal> {
+        if byte_length > max_output_bytes {
+            return Err((STATUS_RESULT_TOO_LARGE, byte_length));
         }
-    }
-
-    pub fn reserve_publish_capacity(&mut self, byte_length: u32) -> Result<(), u32> {
-        self.output.reserve(byte_length)
+        self.output.reserve(byte_length).map_err(refused)?;
+        Ok(self.output.bytes_mut())
     }
 
     pub fn next_publication_generation(&self) -> Result<u32, u32> {
@@ -253,18 +261,19 @@ impl FrameTransport {
     }
 
     #[cfg(test)]
-    pub fn stage_plan(&mut self, plan: RenderPlanView<'_>) -> Result<StagedPlan, u32> {
-        let layout = super::render_plan_wire::publication_layout(plan, &[])?;
-        self.stage_publication(plan, &[], layout)
+    pub fn stage_plan(&mut self, plan: RenderPlanView<'_>) -> Result<StagedPlan, ResultRefusal> {
+        self.stage_publication(plan, &[], u32::MAX)
     }
 
     pub fn stage_publication(
         &mut self,
         plan: RenderPlanView<'_>,
         semantic_views: &[SemanticRecord],
-        layout: EncodedPlanLayout,
-    ) -> Result<StagedPlan, u32> {
-        encode_publication(plan, semantic_views, layout, self.output.bytes_mut())?;
+        max_output_bytes: u32,
+    ) -> Result<StagedPlan, ResultRefusal> {
+        let layout = publication_layout(plan, semantic_views).map_err(refused)?;
+        let output = self.result_room(layout.byte_length, max_output_bytes)?;
+        encode_publication(plan, semantic_views, layout, output).map_err(refused)?;
         Ok(StagedPlan {
             retained_host_topology: plan.retained_host_topology,
             codec_handle: plan.codec_handle,
@@ -281,12 +290,8 @@ impl FrameTransport {
         revision: RootRevision,
         plan: RenderPlanView<'_>,
         max_output_bytes: u32,
-    ) -> Result<usize, u32> {
-        let layout = super::render_plan_wire::publication_layout(plan, &[])?;
-        encode_publication(plan, &[], layout, self.output.bytes_mut())?;
-        if layout.byte_length > max_output_bytes {
-            return Err(STATUS_RESULT_TOO_LARGE);
-        }
+    ) -> Result<usize, ResultRefusal> {
+        let layout = self.stage_publication(plan, &[], max_output_bytes)?.layout;
         self.write_header(HeaderValues {
             status: 0,
             fault: FrameFault::default(),
@@ -339,8 +344,11 @@ impl FrameTransport {
         root_id: u32,
         revision: RootRevision,
         semantic_views: &[SemanticRecord],
-    ) -> Result<usize, u32> {
-        let layout = encode_query(semantic_views, self.output.bytes_mut())?;
+        max_output_bytes: u32,
+    ) -> Result<usize, ResultRefusal> {
+        let layout = query_layout(semantic_views).map_err(refused)?;
+        let output = self.result_room(layout.byte_length, max_output_bytes)?;
+        encode_query(semantic_views, layout, output).map_err(refused)?;
         self.write_header(HeaderValues {
             status: 0,
             fault: FrameFault::default(),
@@ -732,7 +740,7 @@ mod tests {
         transport.publish_success(commit(1), first_plan);
         let first_header = transport.output.bytes()[..ENGINE_RESULT_HEADER_SIZE as usize].to_vec();
 
-        transport.reserve_publish_capacity(1024).unwrap();
+        transport.result_room(1024, 1024).unwrap();
 
         assert_eq!(
             &transport.output.bytes()[..ENGINE_RESULT_HEADER_SIZE as usize],
@@ -772,6 +780,22 @@ mod tests {
             read_u32(second_bytes, ENGINE_RESULT_PUBLICATION_GENERATION).unwrap(),
             2
         );
+    }
+
+    #[test]
+    fn a_result_gets_room_up_to_its_callers_limit_and_the_arenas() {
+        let mut transport = FrameTransport::new(256, ENGINE_RESULT_HEADER_SIZE).unwrap();
+        assert!(transport.result_room(1024, 1024).is_ok());
+        assert!(transport.output.capacity() >= 1024);
+        // Only a caller's limit is named by what it would have to be.
+        for (byte_length, limit, named) in [(1025, 1024, 1025), (MAX_ARENA_BYTES + 1, u32::MAX, 0)]
+        {
+            assert_eq!(
+                transport.result_room(byte_length, limit),
+                Err((STATUS_RESULT_TOO_LARGE, named))
+            );
+        }
+        assert!(transport.output.capacity() < 64 * 1024);
     }
 
     #[test]

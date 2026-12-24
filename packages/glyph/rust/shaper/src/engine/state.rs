@@ -3572,10 +3572,8 @@ mod tests {
                         // Use the actual Wasm setter serializer, not estimated byte counts.
                         let layout = super::super::render_plan_wire::query_layout(records).unwrap();
                         let mut output = vec![0; usize::try_from(layout.byte_length).unwrap()];
-                        let encoded =
-                            super::super::render_plan_wire::encode_query(records, &mut output)
-                                .unwrap();
-                        assert_eq!(encoded.byte_length, layout.byte_length);
+                        super::super::render_plan_wire::encode_query(records, layout, &mut output)
+                            .unwrap();
                         engine.commit_measure(measured).unwrap();
                     }
                     let preparation = super::super::work_attribution::snapshot();
