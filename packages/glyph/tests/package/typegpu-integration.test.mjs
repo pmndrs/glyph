@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { recordingDevice } from '../support/typegpu-recording-device.mjs';
 import { recordingHost } from '../support/typegpu-recording-host.mjs';
 import { glyph, GlyphInputError, msdf, span, txt } from '@pmndrs/glyph';
 import { id } from '@pmndrs/glyph/core';
@@ -603,4 +604,39 @@ test('TypeGPU refuses columns with no positive measure before an anchored text a
     font.dispose();
   }
   assert.equal(host.allocations.size, 0);
+});
+
+test('after its device is lost, a new config draws the same text with the same bytes on a second device', async (t) => {
+  const font = glyph.fontFace(new Blob([fontBytes]), { format: msdf });
+  await font.load();
+  t.after(() => font.dispose());
+  const viewport = { width: 640, height: 240 };
+  // The config owns a root for its whole life, so replacing a device replaces the handle and its texts.
+  const mount = (name, gpu) => {
+    const handle = glyph.handle(name, defineTypeGpuConfig({ root: gpu.root, format: 'rgba8unorm' }));
+    t.after(() => handle.dispose());
+    const text = handle.createText({ font, text: 'Device replacement keeps the font', width: 320 });
+    glyph.shape();
+    handle.draw(gpu.pass, viewport);
+    return { handle, text };
+  };
+
+  const lost = recordingDevice();
+  const first = mount('typegpu:device:first', lost);
+  assert.ok(lost.draws.length > 0 && lost.draws.every((instances) => instances > 0));
+  assert.ok(lost.work.some(([kind]) => kind === 'writeTexture') && lost.work.some(([kind]) => kind === 'writeBuffer'));
+  first.handle.dispose();
+  const workAtLoss = lost.work.length;
+
+  const replacement = recordingDevice();
+  const second = mount('typegpu:device:second', replacement);
+  second.text.update({ width: 640 });
+  glyph.shape();
+  second.text.update({ width: 320 });
+  glyph.shape();
+  second.handle.draw(replacement.pass, viewport);
+
+  assert.equal(lost.work.length, workAtLoss, 'nothing is asked of the lost device again');
+  assert.deepEqual(replacement.draws.slice(-lost.draws.length), lost.draws, 'the same instances are drawn');
+  assert.deepEqual(replacement.work.slice(0, workAtLoss), lost.work, 'from the same objects holding the same bytes');
 });
