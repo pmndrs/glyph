@@ -22,4 +22,5 @@ const code = await new Promise<number>((resolve, reject) => {
   child.on('error', reject);
   child.on('close', (value) => resolve(value ?? 1));
 });
-if (code !== 0 || output.includes('[error]') || !output.includes('typegpu-hello-world-live-ok')) process.exit(1);
+const failed = /^\[(error|assert|page error)\]/m.test(output);
+if (code !== 0 || failed || !output.includes('typegpu-hello-world-live-ok')) process.exit(1);

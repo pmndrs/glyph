@@ -33,7 +33,7 @@ for (const backend of ['webgpu', 'webgl']) {
     child.on('close', (value) => resolve(value ?? 1));
   });
   // Vitexec exits 0 after a page error, so only the marker proves the probe finished; any console error or warning
-  // from the page fails the run as well.
-  const noisy = /^\[(error|warning|assert|page error)\]/m.test(output);
+  // from the page fails the run as well. On SwiftShader the GL driver also warns that the probe's own readback stalls.
+  const noisy = /^\[(error|warning|assert|page error)\](?!.*GL Driver Message \(OpenGL, Performance,)/m.test(output);
   if (code !== 0 || noisy || !output.includes(`pixi3d-hello-world-live-ok ${backend}`)) process.exit(1);
 }

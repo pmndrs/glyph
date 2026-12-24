@@ -14,6 +14,7 @@ helloWorld.format = () => format.value;
 function createRenderer(context: TresRendererSetupContext): WebGPURenderer {
   const renderer = new WebGPURenderer({ antialias: true, canvas: toValue(context.canvas) });
   renderer.toneMapping = NoToneMapping;
+  helloWorld.renderer = renderer;
   return renderer;
 }
 </script>
