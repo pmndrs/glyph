@@ -152,8 +152,8 @@ are new. Their causes are being named on `spike/named` and are not in the table 
 the smallest and largest width (one float step in the cases looked at), words of `wire.publication`, and
 `gpu.session_placement` with `placement_slot`. No references are recorded until each has a cause.
 
-Not run on ba9660376, because that red test ended the script: the VM crate and its oracle, the 11 small crates, the HarfRust
-fork, the MTSDF kernel check and the baker's end-to-end tests. They run first, before the next change of code.
+That red test ended the script on ba9660376. What came after it ran by itself afterwards and passes: the VM crate and its
+oracle, the 11 small crates, the HarfRust fork, the MTSDF kernel check and the baker's end-to-end tests.
 
 The 110 cases counted before that merge, by cause:
 
