@@ -279,18 +279,6 @@ impl Check<'_> {
             }
             return self.subtable(at + offset, kind, kinds);
         }
-        // HarfBuzz reads some more formats, with glyphs of 24 bits. Only fonts made to test these
-        // have them. The compiler cannot read them, so it takes such a table for a broken one.
-        let wide = match kind {
-            _ if kind == kinds.context => 4..=6,
-            _ if kind == kinds.context + 1 => 4..=5,
-            1 => 3..=4,
-            2 if kinds.context == PLACING.context => 3..=4,
-            _ => 2..=2,
-        };
-        if wide.contains(&format) {
-            return None;
-        }
         if kind == kinds.context {
             self.context(at, format)
         } else if kind == kinds.context + 1 {
