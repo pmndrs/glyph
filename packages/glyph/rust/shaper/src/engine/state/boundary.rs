@@ -118,13 +118,7 @@ pub(super) fn prepare_boundary_candidate(
             })?;
         for cluster in cluster_start..cluster_end {
             source_advance += f64::from(run.style.letter_spacing);
-            if clusters
-                .starts
-                .get(cluster)
-                .and_then(|start| usize::try_from(*start).ok())
-                .and_then(|start| text.get(start))
-                == Some(&0x20)
-            {
+            if clusters.flags[cluster] & CLUSTER_SPACE != 0 {
                 source_advance += f64::from(run.style.word_spacing);
             }
         }

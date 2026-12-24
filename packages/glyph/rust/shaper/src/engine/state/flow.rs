@@ -494,7 +494,6 @@ impl ParagraphState {
     ) -> Result<(), EngineError> {
         self.discard_positioned_candidate();
         self.positioning = deferred_positioning::PositioningState::Current;
-        let text = self.text.active().units.as_slice();
         let clusters = self.clusters.active();
         let runs = self.shaping_runs.active().runs();
         let previous_runs = self.shaping_runs.committed().runs();
@@ -521,7 +520,6 @@ impl ParagraphState {
             flow,
             retained_flow,
             recomposed_lines,
-            text,
             clusters,
             self.clusters.committed(),
             runs,

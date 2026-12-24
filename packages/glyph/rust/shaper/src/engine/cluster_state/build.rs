@@ -169,7 +169,7 @@ impl ClusterArena {
                 .map(|start| text[*start as usize]);
             for unit in first_units {
                 let hard_break = is_hard_break_unit(unit);
-                let space = unit == 0x20;
+                let space = matches!(unit, 0x09 | 0x20);
                 self.flags.push(
                     (u8::from(hard_break) * CLUSTER_HARD_BREAK) | (u8::from(space) * CLUSTER_SPACE),
                 );
