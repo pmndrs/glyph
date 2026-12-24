@@ -38,29 +38,36 @@ export function unfilterRows(filtered: Uint8Array, width: number, height: number
 
 /** u16 values stored as differences from the value two before, so x follows x and y follows y. */
 export function undoXyDeltas(split: Uint8Array): Uint8Array {
-  const merged = mergeBytes(split, 2);
-  const values = new Uint16Array(merged.buffer);
-  for (let index = 2; index < values.length; index += 1) values[index]! += values[index - 2]!;
-  return merged;
+  const count = split.byteLength / 2;
+  const values = new Uint16Array(count);
+  for (let index = 0; index < count; index += 1) {
+    values[index] = (split[index]! | (split[count + index]! << 8)) + (index < 2 ? 0 : values[index - 2]!);
+  }
+  return new Uint8Array(values.buffer);
 }
 
 /** u32 values stored as differences from the value before. */
 export function undoDeltas(split: Uint8Array): Uint8Array {
-  const merged = mergeBytes(split, 4);
-  const values = new Uint32Array(merged.buffer);
-  for (let index = 1; index < values.length; index += 1) values[index]! += values[index - 1]!;
-  return merged;
+  const count = split.byteLength / 4;
+  const values = new Uint32Array(count);
+  let previous = 0;
+  for (let index = 0; index < count; index += 1) {
+    const high = (split[2 * count + index]! << 16) | (split[3 * count + index]! << 24);
+    previous = (previous + (split[index]! | (split[count + index]! << 8) | high)) | 0;
+    values[index] = previous;
+  }
+  return new Uint8Array(values.buffer);
 }
 
 /** u16 values stored as differences from the value before, zigzag-mapped so both signs stay small. */
 export function undoZigzagDeltas(split: Uint8Array): Uint8Array {
-  const merged = mergeBytes(split, 2);
-  const values = new Uint16Array(merged.buffer);
+  const count = split.byteLength / 2;
+  const values = new Uint16Array(count);
   let previous = 0;
-  for (let index = 0; index < values.length; index += 1) {
-    const mapped = values[index]!;
-    previous += (mapped >>> 1) ^ -(mapped & 1);
+  for (let index = 0; index < count; index += 1) {
+    const mapped = split[index]! | (split[count + index]! << 8);
+    previous = (previous + ((mapped >>> 1) ^ -(mapped & 1))) | 0;
     values[index] = previous;
   }
-  return merged;
+  return new Uint8Array(values.buffer);
 }
