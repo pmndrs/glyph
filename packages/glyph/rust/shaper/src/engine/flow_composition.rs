@@ -1373,6 +1373,79 @@ mod tests {
         }
     }
 
+    /// The line after the box moves up into its old place; the lines below both places stay.
+    #[test]
+    fn a_box_that_moves_by_a_line_lays_out_the_lines_beside_it() {
+        let clusters = uniform_clusters(300, 1.0);
+        let styles = [uniform_style(300)];
+        let geometry_at = |block_start: f32| {
+            let mut geometry = plain_geometry(FlowConstraint {
+                max_lines: 99,
+                height: 1_000.0,
+                ..constraint()
+            });
+            geometry.regions[0].record.exclusion_count = 1;
+            geometry.regions[0].record.block_end = 1_000.0;
+            let mut record = exclusion();
+            record.inline_start = 0.0;
+            record.inline_end = 10.0;
+            record.block_start = block_start;
+            record.block_end = block_start + 11.0;
+            geometry.exclusions = vec![RetainedExclusion {
+                record,
+                vertex_start: 0,
+            }];
+            geometry
+        };
+        let cold = |geometry: &FlowGeometryArena| {
+            let mut flow = FlowLayoutArena::default();
+            flow.build(
+                geometry,
+                &clusters,
+                &styles,
+                &mut InlineSlotArena::default(),
+                99,
+                4,
+                fixture_metrics,
+                |_| Some(1),
+            )
+            .unwrap();
+            flow
+        };
+        let (before, after) = (geometry_at(22.0), geometry_at(33.0));
+        let LocalizedGeometryChange::ExclusionBand(band) =
+            after.localized_change_from(&before).unwrap()
+        else {
+            panic!("a moved box changes one band");
+        };
+        let previous = cold(&before);
+        crate::engine::work_attribution::reset();
+        let mut flow = FlowLayoutArena::default();
+        let converged = flow
+            .rebuild_until_state_converges(
+                &previous,
+                &after,
+                &clusters,
+                &clusters,
+                &[],
+                &styles,
+                &mut InlineSlotArena::default(),
+                previous.text_in_band(band).as_slice(),
+                (&BidiAnalysis::default(), &BidiAnalysis::default()),
+                99,
+                4,
+                fixture_metrics,
+                |_| Some(1),
+                &mut NoCorrections,
+            )
+            .unwrap();
+        let work = crate::engine::work_attribution::snapshot();
+        assert!(converged);
+        assert_eq!(previous.lines.len(), 30);
+        assert_eq!(work.recomposed_flow_lines, 3);
+        assert_eq!(flow.lines, cold(&after).lines);
+    }
+
     /// Lines kept across a localized recomposition were composed in the old reading order.
     /// Where a band can hold several slots they are kept only while every paragraph reads
     /// the way it did; otherwise the caller composes the flow whole.
