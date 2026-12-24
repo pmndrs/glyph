@@ -65,8 +65,9 @@ step indic_arrange {
         kind = g[start].syllable
         end = first(start + 1, count, syllable != kind)
         kind = kind & 15
+        # Its letter can be gone by now.
         if old == 0 && (kind == SIGNED || kind == PLAIN && (end - start < 3
-            || (prefs == 0 && g[end - 1].position != BEFORE_SUB))) {
+            || (prefs == 0 && g[end - 1].position != BEFORE_SUB))) && g[start].category in CONSONANTS {
             i = first(start + 1, end, position == LEFT_MATRA)
             if i < end {
                 rotate(start, i + 1, i - start)
