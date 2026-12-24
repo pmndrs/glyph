@@ -2347,15 +2347,35 @@ fn a_line_is_drawn_as_its_text_alone() {
 }
 
 /// Where the lines of `text` start.
-fn line_starts(font: &str, text: &str, config: FlatConfig) -> Vec<u32> {
-    let library = library(&[font]);
-    let mut own = Session::with_pages(&library, &[&[font]], 0).expect("session");
+fn line_starts(fonts: &[&str], text: &str, config: FlatConfig) -> Vec<u32> {
+    let library = library(fonts);
+    let mut own = Session::with_pages(&library, &[fonts], 0).expect("session");
     let mut context = own.flat_context().unwrap();
     let mut flat = FlatParagraph::new(&mut context, config).unwrap();
     flat.set_text(&mut context, &utf16(text)).unwrap();
     let starts = flat.cluster_starts();
     let of = |line: &FlatLine| starts[line.cluster_start as usize];
     flat.lines().iter().map(of).collect()
+}
+
+/// The digits decide the direction of `? 100%` among Hebrew, so shaping calls the space before
+/// them unsafe to break. The line still ends there, where the text fits.
+#[test]
+fn a_line_breaks_before_digits_that_decide_a_direction() {
+    let text = "ABC-123 \u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{2067}\u{5e2}\u{5d1}\u{5e8}\u{5d9}\u{5ea}\u{2069} $9.99\u{60c} (v1.2) ABC-123 the \u{662}\u{660} [\u{641}\u{64a}] \u{2066}left\u{2069} (v1.2) \u{648} \u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{202b}\u{639}\u{631}\u{628}\u{64a}\u{202c} \u{648} ABC-123 \u{643}\u{62a}\u{627}\u{628} (book) [\u{641}\u{64a}] \u{5d0}\u{5d1}\u{5d2} 42 \u{5d3}\u{5d4}: \u{200e}? 100% \u{202b}\u{639}\u{631}\u{628}\u{64a}\u{202c} \u{648} \u{648} ABC-123 \u{200f}! \u{202e}abc\u{202c} \u{5d0}\u{5d1}\u{5d2} 42 \u{5d3}\u{5d4} \u{200e}? \u{200f}!! \u{202e}abc\u{202c} \u{200e}? C++ 100% ";
+    for direction in [1, 2] {
+        let config = FlatConfig {
+            font_size: 16.0,
+            direction,
+            ..plain_config(417.0)
+        };
+        let starts = line_starts(&["inter", "amiri"], text, config);
+        assert_eq!(
+            starts[..3],
+            [0, 62, 124],
+            "direction {direction}: {starts:?}"
+        );
+    }
 }
 
 /// A line breaks at a space whatever the word after it is, in either direction, and other text
@@ -2368,22 +2388,25 @@ fn a_line_breaks_at_a_space_that_shaping_reaches_across() {
         ..plain_config(width)
     };
     let arabic = "\u{64a}\u{629} \u{643}\u{62a}";
-    assert_eq!(line_starts("amiri", arabic, config(16.0, 30.0, 2)), [0, 3]);
+    assert_eq!(
+        line_starts(&["amiri"], arabic, config(16.0, 30.0, 2)),
+        [0, 3]
+    );
     let by_character = FlatConfig {
         wrap: 3,
         ..config(16.0, 20.0, 1)
     };
     let conjunct = line_starts(
-        "devanagari",
+        &["devanagari"],
         "\u{915}\u{915}\u{928}\u{94d}\u{926}\u{940}",
         by_character,
     );
     assert_eq!(conjunct, [0, 1, 2]);
     for direction in [1, 2] {
-        let starts = line_starts("inter", " a%) b", config(16.0, 30.0, direction));
+        let starts = line_starts(&["inter"], " a%) b", config(16.0, 30.0, direction));
         assert_eq!(starts, [0, 1, 2, 5], "direction {direction}");
         for text in ["A V A V", "A V A V\n\u{628}"] {
-            let starts = line_starts("fredoka", text, config(16.0, 14.0, direction));
+            let starts = line_starts(&["fredoka"], text, config(16.0, 14.0, direction));
             assert_eq!(starts[..4], [0, 2, 4, 6], "{text:?}, direction {direction}");
         }
     }
