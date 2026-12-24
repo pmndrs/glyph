@@ -41,7 +41,9 @@ interface FlatExports {
   pmndrs_glyph_flat_stand_in_count(): number;
 }
 
-type Change = Partial<Pick<Parameters<ThreeRoot['createText']>[0], 'text' | 'style' | 'constraints' | 'layout'>>;
+type Change = Partial<
+  Pick<Parameters<ThreeRoot['createText']>[0], 'font' | 'text' | 'style' | 'constraints' | 'layout'>
+>;
 
 interface Scene {
   readonly name: string;
@@ -183,6 +185,7 @@ async function prove(technique: BenchmarkFontAsset['technique'], forceWebGL: boo
   const draw = async (
     scene: Scene,
     font: FontSelection<RasterFormatMetadata>,
+    other: FontSelection<RasterFormatMetadata>,
     glyphInfo: boolean,
     flat: boolean,
   ): Promise<Uint8Array[]> => {
@@ -200,7 +203,15 @@ async function prove(technique: BenchmarkFontAsset['technique'], forceWebGL: boo
       text.position.set(-240, 150, 0);
       world.add(text);
       const frames: Uint8Array[] = [];
-      for (const change of [{}, ...scene.changes]) {
+      // Last another raster format, which gives the text other buffers and draws.
+      const formats: Change[] = [
+        { text: 'abc' },
+        { font: other },
+        { layout: { wrap: 'none' } },
+        { text: 'abcd' },
+        { font },
+      ];
+      for (const change of [{}, ...scene.changes, ...formats]) {
         Object.assign(text, change);
         await renderer.renderAsync(world, camera);
         frames.push((await renderer.readRenderTargetPixelsAsync(target, 0, 0, WIDTH, HEIGHT)) as Uint8Array);
@@ -215,24 +226,29 @@ async function prove(technique: BenchmarkFontAsset['technique'], forceWebGL: boo
   const steps: FlatDrawStep[] = [];
   try {
     for (const scene of SCENES) {
-      const load = async (fixture: BenchmarkFontFixture) => {
+      const load = async (fixture: BenchmarkFontFixture, raster: BenchmarkFontAsset['technique']) => {
         const { loaded } = await loadBenchmarkFontAsset(
-          technique === 'bitmap'
-            ? { technique, fixture, delivery: 'baked', bitmapDensity: 'live' }
-            : { technique, fixture, delivery: 'baked' },
+          raster === 'bitmap'
+            ? { technique: raster, fixture, delivery: 'baked', bitmapDensity: 'live' }
+            : { technique: raster, fixture, delivery: 'baked' },
         );
         return loaded;
       };
-      const loaded = await load(scene.font);
-      const font = scene.fallback === undefined ? loaded : createFontStack(loaded, await load(scene.fallback));
+      const stack = async (raster: BenchmarkFontAsset['technique']) => {
+        const loaded = await load(scene.font, raster);
+        return scene.fallback === undefined ? loaded : createFontStack(loaded, await load(scene.fallback, raster));
+      };
+      const font = await stack(technique);
+      const other = await stack(technique === 'bitmap' ? 'slug' : 'bitmap');
       for (const glyphInfo of [false, true]) {
         const place = `/${technique}/${String(forceWebGL)}/${scene.name}/${String(glyphInfo)}`;
-        const retained = reference === 'load' ? await keptFrames(place) : await draw(scene, font, glyphInfo, false);
+        const retained =
+          reference === 'load' ? await keptFrames(place) : await draw(scene, font, other, glyphInfo, false);
         if (reference === 'save') {
           await keepFrames(place, retained);
           continue;
         }
-        const flat = await draw(scene, font, glyphInfo, true);
+        const flat = await draw(scene, font, other, glyphInfo, true);
         if (retained.length !== flat.length) throw new Error(`no kept frames for ${place}`);
         for (const [step, frame] of retained.entries()) {
           const blank = new Uint8Array(frame.length);
