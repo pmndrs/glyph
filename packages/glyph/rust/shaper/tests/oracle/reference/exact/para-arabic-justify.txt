@@ -21,51 +21,51 @@ stage positioned repr 16 2111183c2c777e97
 stage public value 13 48fc6ed077debe67
 stage public identity 1 37cc247c9fb347fc
 stage view identity 4 b2885d4e83914ce3
-stage view value 40 2e8225250d2c1164
-stage wire wire 1 dfb439177c511b8f
+stage view value 40 43b6dac05dfc235d
+stage wire wire 1 122559ceceade3c1
 stage gather identity 7 235385058c25b15f
 stage gather value 36 e8ee8d7712eda08e
 stage gpu identity 2 ed7eecec6bdcd3ec
 stage gpu value 3 8ecfb4f5b84ab1e0
 step 01 width 417
-class value 230 2d4a8bc09c0e07ea
+class value 230 43f45e69e9ffcfb2
 class identity 22 40d2ed066f9de97d
 class repr 43 422164a504367b4b
 class cache 3 d6afe9aee46bd2c8
-class wire 1 12a374585cd01e1d
+class wire 1 4d8b0f72887857cf
 step 02 width 418
-class value 265 f41046484c1866e6
+class value 265 9ab362bc5f172611
 class identity 24 c0e95f6bf98c3c69
 class repr 63 e8f14f97f3417202
 class cache 5 81de865cb94477cf
-class wire 1 a2f82fbf016417b0
+class wire 1 8f5a73061d86c36d
 step 03 width 233.5
-class value 265 3025a734bb257bf5
+class value 265 0dffc11fe09563ff
 class identity 24 aedc440980cf3045
 class repr 63 aab613fbbd43ac97
 class cache 5 81de865cb94477cf
-class wire 1 53b81853995d7fcc
+class wire 1 8feb8d969158c5f9
 step 04 width 600
-class value 230 41ade019eef763a5
+class value 230 6a4fa60a5e2a4105
 class identity 22 d5bf386fb9faf2c8
 class repr 43 25eddae61ea31af2
 class cache 5 81de865cb94477cf
-class wire 1 5775593de79fd14b
+class wire 1 0fb855fdb124116e
 step 05 insert Space (1 units) at 825
-class value 230 a02ec890ad1f7c90
+class value 230 e16488c78b165cbb
 class identity 22 33d31d80af986bd8
 class repr 43 ac6d46f7e1b1f55e
 class cache 3 77319a946607b517
-class wire 1 725f4ff93b4f5709
+class wire 1 73c37f4c69df009a
 step 06 replace 3 at 56 + delete 8 at 785
-class value 230 8b833955fed08c4c
+class value 230 979a19bc0842feb1
 class identity 22 94489906037ca96a
 class repr 43 eea3e359583bc035
 class cache 3 408402ef4b9abc43
-class wire 1 5080f2c686d84274
+class wire 1 c4f5e32b9b1dfd6e
 step 07 delete 5 at 360 + max lines 3 + direction 2
-class value 266 3d4041c12faf48da
+class value 266 0d95d61f194b2f2a
 class identity 24 7971967b12763fdf
 class repr 63 e2afd3ae47090f3a
 class cache 3 e6b01c7ee0883a6c
-class wire 1 126f28eac8ce268d
+class wire 1 9828998f3332805f

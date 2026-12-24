@@ -38,10 +38,10 @@ stage p2:positioned repr 16 133e473051b43870
 stage p2:public value 13 39398479a68a7d62
 stage p2:public identity 1 6aecd93a0b212e32
 stage view identity 4 722b6e676e338581
-stage view value 40 fdbde79f7a7ba403
+stage view value 40 981dd55a4b8b2963
 stage p2:view identity 2 87ce3d9525f306c4
-stage p2:view value 20 04c49a00571b1925
-stage wire wire 1 45ca12983a996bca
+stage p2:view value 20 b12574a60dce9ef3
+stage wire wire 1 16b7cb9242ce6c5f
 stage gather identity 7 8c4e40112cc4a92c
 stage gather value 36 548619b83af6bfba
 stage gpu identity 2 00491260c1f5f546
@@ -50,29 +50,29 @@ stage plan value 23 82762ad3869a2150
 stage plan identity 7 e4589a0e40621213
 stage doc value 3 78f7e067128eb5cb
 step 01 edit the last paragraph
-class value 427 3520c29df391dc54
+class value 427 632e05fddc8c4a00
 class identity 40 f217503ad7d81422
 class repr 86 58b97ea39cd20c53
-class wire 1 29fd4e2cbaad58d8
+class wire 1 a13b5672ffe528d7
 step 02 nothing changes
-class value 407 85aa5889c97c86b3
+class value 407 b327dc4725651d15
 class identity 38 d2565f7ad6aee7ff
 class repr 86 58b97ea39cd20c53
 class wire 1 fbb592b5158a9110
 step 03 paragraph 1: insert HardBreak (1 units) at 115 + paragraph 1: delete 6 at 75 + add span 76..113 + rank paragraph 2 0/0
-class value 427 7e2f7dbd80c424a9
+class value 427 adb4e85b9685763e
 class identity 40 f6ae63b59ea2b5e8
 class repr 86 04264d48a38d82cf
 class wire 1 c6b5c9d1b846d305
 step 04 add paragraph 3
-class value 598 0b77944b0aacb004
+class value 598 9227f0e34e99f393
 class identity 51 124757e84904d3a3
 class repr 126 c354a5388a2abdf1
 class cache 3 65b56df577659cb2
-class wire 1 3190821f85332efa
+class wire 1 e58bb3590893c18e
 step 05 add paragraph 4 + paragraph 4: align 3 + max lines 0
-class value 769 5588177f67471371
+class value 769 bf66de1e52fb5d26
 class identity 62 a3aa79846dea158e
 class repr 169 b580709ab69d9a1a
 class cache 3 65b56df577659cb2
-class wire 1 cc9025c0f1aefbbf
+class wire 1 9fd8c9fcb5a25ec3

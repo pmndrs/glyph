@@ -20,44 +20,44 @@ stage positioned repr 16 6d8990d75719398f
 stage public value 13 f61922897d1fad24
 stage public identity 1 45e8a59f26f54f15
 stage view identity 4 901631f50756c050
-stage view value 40 d0ae97143f169b32
-stage wire wire 1 4195735a87804263
+stage view value 40 e47bb9c1f2650dd0
+stage wire wire 1 ad1d4e1f2e63e008
 stage gather identity 7 9930a3e2d6be82d4
 stage gather value 36 139e0e50c75d730f
 stage gpu identity 2 6eadc3a42897279c
 stage gpu value 3 72d994933e00bb99
 step 01 width 417
-class value 230 f047569f5ff913f9
+class value 230 fa4aacb4b720b0a0
 class identity 22 177e870ed9f5eae0
 class repr 43 ae077eb19740a8be
-class wire 1 e59760bc2104671f
+class wire 1 63e9e297f45b1284
 step 02 width 418
-class value 230 d34deb9427b1137f
+class value 230 663ce19830929eb0
 class identity 22 177e870ed9f5eae0
 class repr 43 ae077eb19740a8be
-class wire 1 75c5337020df7de2
+class wire 1 f150b32858cf8128
 step 03 width 233.5
-class value 230 f0ba23d0401d3605
+class value 230 3cffc3dd8a48a6a1
 class identity 22 9416c4b41cc34f15
 class repr 43 ba69c34b91fcc4ee
-class wire 1 40207452cf7821ff
+class wire 1 a92d59cb8d3871d9
 step 04 width 600
-class value 230 4b48d4cbdff94f2b
+class value 230 7cf239424f5e4720
 class identity 22 55596e91733caf37
 class repr 43 a716f199a5168a82
-class wire 1 ab7075d64e4afd79
+class wire 1 436446042f1d5b41
 step 05 delete 1 at 97 + insert Bidi (1 units) at 172
-class value 230 a42d263445a1d407
+class value 230 8043153ca240b30e
 class identity 22 4200de386e6130d5
 class repr 43 06126d051716de3f
-class wire 1 d6690b2430cfba0f
+class wire 1 7f81b88f1455d0f5
 step 06 add span 92..94
-class value 230 cf3d57a9d64e48c3
+class value 230 7575c93e49d763e2
 class identity 22 30effe49aed61b92
 class repr 43 51bd2de8b20a88db
-class wire 1 c0a1d8549e3ac1f9
+class wire 1 389a05c5aa6bccee
 step 07 add span 165..193 + insert Foreign (4 units) at 114
-class value 242 463fc556b109fa4d
+class value 242 8bcde17c5b6a9781
 class identity 22 69d99a844733b51a
 class repr 43 a47c3de5fbfa7786
-class wire 1 afba532b90b25f1a
+class wire 1 126607b1519b64c9

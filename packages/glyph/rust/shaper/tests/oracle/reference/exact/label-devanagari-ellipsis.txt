@@ -39,7 +39,7 @@ class identity 24 b8ea7580edc29813
 class repr 60 d7a5ba68fc40a967
 class wire 1 d624eeace435ca57
 step 03 insert SpacedWord (3 units) at 21
-class value 266 dd628c11a0fcb14e
+class value 266 a990b4265f840c28
 class identity 24 16da3a1e3510c581
 class repr 60 1ebf0ea250e8f930
-class wire 1 4dba8c40084c31db
+class wire 1 948517d27c4d9d04

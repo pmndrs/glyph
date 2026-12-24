@@ -75,14 +75,14 @@ stage p4:positioned repr 16 b6495a50e51a349b
 stage p4:public value 13 5c02aee380514dae
 stage p4:public identity 1 6b71a566c1d174a5
 stage view identity 4 4055000631658888
-stage view value 40 b23bae800034dfb3
+stage view value 40 cbde864699803656
 stage p2:view identity 2 e49feed775e6513d
-stage p2:view value 20 ebda499fe1678202
+stage p2:view value 20 65ecf3da602a32ca
 stage p3:view identity 2 87230c60fb05ca8b
 stage p3:view value 20 e939a354d718bbd2
 stage p4:view identity 2 051d4c8b861ce30f
 stage p4:view value 20 146bce9b51fc84ed
-stage wire wire 1 d156e2999eafa73b
+stage wire wire 1 f22edf5dbb2e1e04
 stage gather identity 7 fde25d9d35a725a4
 stage gather value 36 fd24591a43ec67d8
 stage gpu identity 2 3fc415d18620ea6d
@@ -91,42 +91,42 @@ stage plan value 23 c80e9de6d6b02b8e
 stage plan identity 7 0f8d2e29ded6dec0
 stage doc value 3 bc50abe8ec8b3781
 step 01 edit paragraph 2 alone
-class value 769 9df266f23fa6f449
+class value 769 41114931dbc92319
 class identity 62 c9a0d05f9ae3d486
 class repr 169 5059ab31e51f5fd8
 class cache 3 95295bd90571493a
-class wire 1 48f621e8bcfa69c3
+class wire 1 c038adfc41be33c0
 step 02 edit all four
-class value 804 dddffca19f419299
+class value 804 5fc33532dd93d15d
 class identity 64 6818f9c04ae17660
 class repr 189 5d54c422eea4851e
 class cache 5 825ee18a96071368
-class wire 1 f8a6dcf8ff3af0b7
+class wire 1 42c9986ca5374510
 step 03 narrow paragraph 3, edit paragraph 4
-class value 769 f85ccc677386c75f
+class value 769 649b461acb36745d
 class identity 62 dc54180f854ad6af
 class repr 169 3a6b44f92c7d5ad5
 class cache 5 825ee18a96071368
 class wire 1 3eca7bf405e1304c
 step 04 move paragraph 1 last
-class value 749 f387e40bfdc61e3c
+class value 749 b72f5ff1a21b925d
 class identity 60 a8fc00c6de1a551b
 class repr 169 3a6b44f92c7d5ad5
 class cache 5 825ee18a96071368
 class wire 1 f563b2c3d74ac26c
 step 05 rank paragraphs 1 and 4 in a scope
-class value 749 f387e40bfdc61e3c
+class value 749 b72f5ff1a21b925d
 class identity 60 a8fc00c6de1a551b
 class repr 169 3a6b44f92c7d5ad5
 class cache 5 825ee18a96071368
 class wire 1 7c302c2aabd1c4ac
 step 06 remove paragraph 3
-class value 578 37c3e5ce6a39d1c9
+class value 578 ff7691f1683380ca
 class identity 49 5972fc2da6a4d566
 class repr 129 daba30d5ff33c4a1
 class wire 1 bb4e029f81c65aa7
 step 07 add paragraph 5
-class value 769 f54b1b5a7739fe00
+class value 769 3b38b11e91a17f09
 class identity 62 db365f7da1cb74a8
 class repr 172 a1c19a73256ebc9b
 class wire 1 ab1962091c3a72f7

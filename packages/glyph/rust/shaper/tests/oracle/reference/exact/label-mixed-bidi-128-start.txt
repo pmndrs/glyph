@@ -21,27 +21,27 @@ stage positioned repr 16 e4aaa332f8288ef6
 stage public value 13 1dbf5df3f3d62703
 stage public identity 1 e039aa8960ac3d31
 stage view identity 4 e19cef79e5fd8158
-stage view value 40 1e30b8fa94737892
-stage wire wire 1 0239528aebdbb9ca
+stage view value 40 4020704a7dc9a628
+stage wire wire 1 89193a74312edd20
 stage gather identity 7 ab69392216704ee2
 stage gather value 36 fcb0c765212cb1c3
 stage gpu identity 2 2b682bdca9f70cdb
 stage gpu value 3 3bae4af32f47cbfe
 step 01 align 3 + delete 6 at 10
-class value 230 b1a11332aca8f463
+class value 230 b4e751485af275f1
 class identity 22 b59893a1ac6f26ef
 class repr 43 fb4bb794838f933a
 class cache 5 77bdb5203c7eb6e4
-class wire 1 3266e9ae8409e805
+class wire 1 468d21dfd7165aac
 step 02 replace 3 at 43
-class value 230 1148d54a828ab26f
+class value 230 72e0e022cff0e0ca
 class identity 22 fec450b6b133ad5f
 class repr 43 c3faa4a26c20edb5
 class cache 5 77bdb5203c7eb6e4
-class wire 1 9b202b04f352357c
+class wire 1 1ed04e96394a991b
 step 03 add span 57..76
-class value 242 a1c03440d3507dee
+class value 242 68e8c800c049017a
 class identity 22 ac8c59db0901baf2
 class repr 43 c3faa4a26c20edb5
 class cache 5 77bdb5203c7eb6e4
-class wire 1 5d851c359ef0a5b5
+class wire 1 f6cbfd2fe948a509

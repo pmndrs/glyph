@@ -23,27 +23,27 @@ stage positioned repr 36 b5e0ecf1b4d4da42
 stage public value 13 ac13dd82fd8a29f8
 stage public identity 1 d82b93833a60c211
 stage view identity 4 06b2546cc3c8e83e
-stage view value 40 299c0a1420b0cd05
-stage wire wire 1 d160b35803de496c
+stage view value 40 41034e205d3ebee5
+stage wire wire 1 2c8e5fe8e88d78d0
 stage gather identity 7 cd8ceaa8da63d8cb
 stage gather value 36 113bb362e810e9b8
 stage gpu identity 2 6c3f228ecca1949b
 stage gpu value 3 49ab2d105a1c906e
 step 01 delete 8 at 719 + insert SpacedWord (6 units) at 2679
-class value 266 3f94c2cee4252633
+class value 266 e933fb581f990f8b
 class identity 24 18aa5f923ebaf15c
 class repr 63 840e92fcfb377c78
 class cache 3 2fd3c5343449b396
-class wire 1 48b5558b5439520b
+class wire 1 a1b28989c6038e5f
 step 02 insert HardBreak (1 units) at 539 + max lines 12 + width 865 + width 694.5
-class value 266 438f58018d84508e
+class value 266 1db0abe3c3ca5104
 class identity 24 f80ad2581db301d9
 class repr 63 df0e97b9c4f3c45a
 class cache 3 d6afe9aee46bd2c8
-class wire 1 c83d15d789b9044d
+class wire 1 abdab2b4bd1e865b
 step 03 add span 1953..1964
-class value 266 0067818335603a79
+class value 266 fb07d32128d918ed
 class identity 24 f80ad2581db301d9
 class repr 63 df0e97b9c4f3c45a
 class cache 3 d6afe9aee46bd2c8
-class wire 1 917eaa9b7972e4b7
+class wire 1 a487774742b01126

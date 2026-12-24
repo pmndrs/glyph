@@ -21,8 +21,8 @@ stage positioned repr 16 1d1c8d702553c24e
 stage public value 13 402b7b0b77f931fc
 stage public identity 1 9b398bc663aa16ca
 stage view identity 4 e8e9d5983020756c
-stage view value 40 7252866fdfd22422
-stage wire wire 1 f1273c6eef509035
+stage view value 40 c42bbc6f70755283
+stage wire wire 1 b48b42724d9edb33
 stage gather identity 7 7083c2eec75c0af2
 stage gather value 36 a709a2ffec8b1847
 stage gpu identity 2 2a42f33a151ea703
@@ -30,43 +30,43 @@ stage gpu value 3 9c7a065e3a1d8d28
 stage plan value 23 de5450e6da896503
 stage plan identity 7 87a7c0b20fca384b
 step 01 insert in the first region
-class value 233 82906eeac7cc7d4d
+class value 233 ae9d95a408e52b9d
 class identity 27 b308217bcafe980f
 class repr 43 97b8422fcf4b3bd3
 class cache 3 65a2d2da21a0d53a
 class wire 1 de49527ee5cb7680
 step 02 delete in a later region
-class value 233 91c5ce8746bc2d2b
+class value 233 94fc64d4bcdf9653
 class identity 27 a11a62bef815ffcb
 class repr 43 78d6651a5a1dce1e
 class cache 3 133c644581582f7f
 class wire 1 6474ff091a18c1be
 step 03 narrower measure
-class value 233 ba7e639c062df56d
+class value 233 b9d85ab00f44bc97
 class identity 27 dfc9baa6866e0053
 class repr 43 140cea110c4cae19
 class cache 3 133c644581582f7f
 class wire 1 bf5bde41c323f87c
 step 04 shorter regions
-class value 233 2d9ca7eb21823e94
+class value 233 bbc1c9e033874151
 class identity 27 3008a5fccc22edf7
 class repr 43 d28698d7e3bf45e2
 class cache 3 133c644581582f7f
 class wire 1 c0137383de237f77
 step 05 three columns, wider gap
-class value 233 e4ba3502cc5a0c0f
+class value 233 cd11d7144a12db41
 class identity 27 312c614073fe421e
 class repr 43 e9b120628b2a3ad6
 class cache 3 133c644581582f7f
 class wire 1 962c3d1b45162955
 step 06 one region
-class value 233 5d03c90cac40ef55
+class value 233 7044b601c187fade
 class identity 27 1b87cebc00a4db16
 class repr 43 9c6fdd66936bcd0a
 class cache 3 133c644581582f7f
 class wire 1 2eebe8153c0d35b3
 step 07 the starting regions
-class value 233 91c5ce8746bc2d2b
+class value 233 94fc64d4bcdf9653
 class identity 27 a8b90499e01eee81
 class repr 43 78d6651a5a1dce1e
 class cache 3 133c644581582f7f

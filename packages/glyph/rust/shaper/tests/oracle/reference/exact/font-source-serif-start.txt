@@ -60,14 +60,14 @@ class repr 43 891db432e14f8f4e
 class cache 5 e3e2b611cd5103d2
 class wire 1 bc1f3ea1e89e250a
 step 06 insert Word (8 units) at 467
-class value 230 18d73c2b38c116bd
+class value 230 e3ef9700accb9b3d
 class identity 22 884d0b023fe9ec91
 class repr 43 0570f2b4ac076fd3
 class cache 3 cf013bde4a940877
-class wire 1 ba9ecec894de7bab
+class wire 1 1acbe79e7d0bdc3f
 step 07 insert Space (1 units) at 1030 + insert Bidi (1 units) at 2473
-class value 230 0019d7c3579a38b6
+class value 230 91c081a8fa062e2c
 class identity 22 45664df3b3220d5c
 class repr 43 6a6b837d7eb7918e
 class cache 3 641691afeaab7de9
-class wire 1 e6a65b6aec7497ea
+class wire 1 5b4469c0f5f48d10

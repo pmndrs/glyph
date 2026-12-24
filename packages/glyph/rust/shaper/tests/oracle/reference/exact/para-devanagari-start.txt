@@ -20,44 +20,44 @@ stage positioned repr 16 8cb5561cdcf9666b
 stage public value 13 91cb6170124e1591
 stage public identity 1 afe039b08f25adcc
 stage view identity 4 299705df1077189b
-stage view value 40 e8dce6bc6b4c01f2
-stage wire wire 1 14b893736e981c2f
+stage view value 40 6c6d15b497daf765
+stage wire wire 1 c6be68f87b50f0c4
 stage gather identity 7 da1ab5060b9e98f6
 stage gather value 36 e9697e3b197eed8a
 stage gpu identity 2 ed91dae0c46d64e7
 stage gpu value 3 51116733ba136f25
 step 01 width 417
-class value 230 6e7a31bc508d6f88
+class value 230 0219cf1b87a33b20
 class identity 22 26bdbe6837f4f4c7
 class repr 43 5a4291adc57888e5
-class wire 1 2574222fca1ec171
+class wire 1 95fe8af553fee27b
 step 02 width 418
-class value 230 328e04a057bafd7f
+class value 230 ca8ee45accf3e0b6
 class identity 22 26bdbe6837f4f4c7
 class repr 43 5a4291adc57888e5
-class wire 1 a883a20a3ac500de
+class wire 1 1c01d86adf8b8f16
 step 03 width 233.5
-class value 230 72ca78164b0df98f
+class value 230 0835eadc391b8c70
 class identity 22 1def32edc6e23001
 class repr 43 537f344ae71e693c
-class wire 1 cfb25601ee205592
+class wire 1 9b2f488211937b16
 step 04 width 600
-class value 230 1474c79bf2ff49f5
+class value 230 9ebd09d2b04a51bf
 class identity 22 52df5d203cf1f445
 class repr 43 ec969558cccb9c2b
-class wire 1 08ac904ecab5b4f8
+class wire 1 5cfbd529006acada
 step 05 insert Word (2 units) at 3703
-class value 230 c72bc2e382b7cced
+class value 230 1271cf0b73c5d06b
 class identity 22 307f06e87fc97faf
 class repr 43 9a2fa7533dad91f2
-class wire 1 1f17d814985075d9
+class wire 1 270dcb4bae15ece7
 step 06 direction 1 + align 2 + insert Bidi (1 units) at 3721
-class value 230 5703e9a478f70131
+class value 230 b0dca9aef37f15dc
 class identity 22 ca770ff93074eb07
 class repr 43 e17691c5ead82d40
-class wire 1 30797874975fc69f
+class wire 1 672cb7935bbb7733
 step 07 insert SpacedWord (177 units) at 3533
-class value 230 2937aa42c5ce9835
+class value 230 173ec8327d8d6e65
 class identity 22 ce747795be7c73ea
 class repr 43 1f0a7b01b5432568
-class wire 1 a087a9fde837aac6
+class wire 1 08d5cb71ff506b37

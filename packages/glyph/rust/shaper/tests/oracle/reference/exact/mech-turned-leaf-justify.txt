@@ -20,19 +20,19 @@ stage positioned repr 16 cb65c6843f42a29f
 stage public value 13 777afb1974f19c9f
 stage public identity 1 99169b7d132d8907
 stage view identity 4 42976b7d995fd255
-stage view value 40 0f6e9b711d2a09e6
-stage wire wire 1 b00928a618215825
+stage view value 40 0f57e1f594227a3f
+stage wire wire 1 e1c42793c5fcd6fe
 stage gather identity 7 eefb19a526dd0140
 stage gather value 36 0f2057a210912999
 stage gpu identity 2 6bb3548d83f09d8a
 stage gpu value 3 9a08229832e0caee
 step 01 delete the letter
-class value 230 b65f2a24426cf444
+class value 230 7768b7f3770420c3
 class identity 22 0c2f35bb1e97c781
 class repr 40 e45ea4b9de9dd8ad
-class wire 1 ea7e06120567a085
+class wire 1 f5fa4177b1c819db
 step 02 restore
-class value 230 dc14fab94ee4dc4e
+class value 230 5a7d5af241d11d79
 class identity 22 8715b6e26cde5969
 class repr 40 1e7f451e073a8725
-class wire 1 013f413387f12a26
+class wire 1 fefc9edb22f2fcfd

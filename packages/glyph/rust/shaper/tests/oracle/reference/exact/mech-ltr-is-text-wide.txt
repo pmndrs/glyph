@@ -23,24 +23,24 @@ stage positioned repr 36 1d4d343ef20412cd
 stage public value 13 76d2c60a469481ee
 stage public identity 1 44b75dd169e91bf2
 stage view identity 4 84c3efc36977ddfb
-stage view value 40 a91a3651dbabf6af
-stage wire wire 1 b5c0abfbe9971e10
+stage view value 40 257d2b6a5648bcb0
+stage wire wire 1 a36ee9a6a426659c
 stage gather identity 7 2110940cf139cd67
 stage gather value 36 16f9fe6127268d3b
 stage gpu identity 2 6f9a98c6d7cb3b89
 stage gpu value 3 5558b05e63d9b85d
 step 01 one Arabic letter in paragraph two
-class value 265 eec332e7f2606515
+class value 265 de09b434e18e3766
 class identity 24 cdc5505c3f387a0c
 class repr 63 7a387defd88293ec
 class cache 5 8776d07c96643f6a
-class wire 1 06742653713e12ec
+class wire 1 e3e4add1b8b65189
 step 02 restore
-class value 265 26754db2d4952af9
+class value 265 a8e59c71d76b2b29
 class identity 24 5641374fd5c1f69c
 class repr 63 ece7db78810eee22
 class cache 5 adae7fdb2a19cde8
-class wire 1 63d6a014ec67df78
+class wire 1 afe35e0ccaba6d85
 step 03 insert HardBreak (1 units) at 320 + insert Word (8 units) at 68 + replace 4 at 343
 class value 265 ba95027c5d3bebc8
 class identity 24 ed58dd6363406ce9

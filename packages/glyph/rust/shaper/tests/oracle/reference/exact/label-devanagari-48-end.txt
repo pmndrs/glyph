@@ -20,8 +20,8 @@ stage positioned repr 16 8fc4adf2e03c92e8
 stage public value 13 38d13ecf4c8156aa
 stage public identity 1 bd94584d14167b9b
 stage view identity 4 1695d91a9f729d76
-stage view value 40 9366eae4e9fd4913
-stage wire wire 1 dc4fd96c01b71db3
+stage view value 40 256ec9c77f0fea22
+stage wire wire 1 ba076846d5b8aee6
 stage gather identity 7 631c27b12d733c8d
 stage gather value 36 dd857fbbf1b23b59
 stage gpu identity 2 2eed37c678efe3ea

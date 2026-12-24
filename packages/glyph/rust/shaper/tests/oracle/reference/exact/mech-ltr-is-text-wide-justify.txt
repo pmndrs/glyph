@@ -23,21 +23,21 @@ stage positioned repr 36 1f06566e6eff6f15
 stage public value 13 4416f9d33ddcb554
 stage public identity 1 44b75dd169e91bf2
 stage view identity 4 84c3efc36977ddfb
-stage view value 40 20ef5bf0b0d4c231
-stage wire wire 1 9fc987358ed38466
+stage view value 40 698a7eb9a4f94c21
+stage wire wire 1 d8f17c0d384eb436
 stage gather identity 7 2110940cf139cd67
 stage gather value 36 e1dbdc1869d3ace2
 stage gpu identity 2 aa04158024f68d3f
 stage gpu value 3 e52f82856502fec2
 step 01 one Arabic letter in paragraph two
-class value 265 3cae94b2a8284794
+class value 265 74aab89be3324831
 class identity 24 a23669aff40cf191
 class repr 63 5daf5fb978261b37
 class cache 5 8776d07c96643f6a
-class wire 1 6780852c6af9374a
+class wire 1 a3f79e38dc4433bb
 step 02 restore
-class value 265 a30dfc74e47f7a63
+class value 265 a7444fd81165e50a
 class identity 24 5b2cd9456cd47f00
 class repr 63 524eb6d11a6289c1
 class cache 5 adae7fdb2a19cde8
-class wire 1 7920afc859100402
+class wire 1 59c4b42614c1c7db

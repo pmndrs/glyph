@@ -42,8 +42,8 @@ class repr 60 d25265654f9a94be
 class cache 3 cdcd383b65a3a3b6
 class wire 1 d6d19547f94acd9c
 step 03 insert SpacedWord (87 units) at 45
-class value 266 f1b3524782b60579
+class value 266 77a4cb245e8f1045
 class identity 24 89c4afee6cc2c1ca
 class repr 60 20b971e0884555f9
 class cache 3 af08abab55691dae
-class wire 1 5283407c3542ca36
+class wire 1 8a7f073a1d36b765

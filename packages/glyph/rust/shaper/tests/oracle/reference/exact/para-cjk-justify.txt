@@ -23,51 +23,51 @@ stage positioned repr 36 e4cb6da1d7f26bda
 stage public value 13 f4aae7542087ceb0
 stage public identity 1 836e4dffe357b3f2
 stage view identity 4 98e6577ddb1bf609
-stage view value 40 c91180337764cf50
-stage wire wire 1 232fc53f7fc89759
+stage view value 40 9d5803672e60b811
+stage wire wire 1 19233ddb356e6c04
 stage gather identity 7 4a9624c4ca44cd96
 stage gather value 36 13857ea4ae18b9c1
 stage gpu identity 2 e289436c2acaf684
 stage gpu value 3 83b322d4fd37ad13
 step 01 width 417
-class value 265 5553dc6a8f15a672
+class value 265 9cca0b2fc29251e4
 class identity 24 5440890cc23f2e71
 class repr 60 0b48639d1e6120d0
 class cache 5 a709591e210580fa
-class wire 1 f5dc9d544b7bedcd
+class wire 1 a021bc7fbb16fdd3
 step 02 width 418
-class value 265 8219e8318dbd1848
+class value 265 800b4c7c55b14b8f
 class identity 24 57042da93cdc7ea8
 class repr 60 67e5888c4f765c7a
 class cache 5 686a43d718ffb3be
-class wire 1 f6d80bb8236d344b
+class wire 1 6ca9a8cc7335e676
 step 03 width 233.5
-class value 265 9d3f7364876e77a6
+class value 265 430bba999a16c086
 class identity 24 97d1a4febb3a0db7
 class repr 60 4d8c3c016d31057b
 class cache 5 e39d3a7eb8e729fe
-class wire 1 470c6fa353826970
+class wire 1 512ce3702b86f92d
 step 04 width 600
-class value 265 627d3e322ba0b3d9
+class value 265 1a8c08ab0296024e
 class identity 24 44a343159f953800
 class repr 60 a5b4285c1191cb5d
 class cache 5 e39d3a7eb8e729fe
-class wire 1 4d61bce80c4b1c53
+class wire 1 03b789de4d0f200a
 step 05 insert Bidi (1 units) at 2243 + width 849.75 + add span 1232..1235
-class value 277 b61d10f0840f57a0
+class value 277 e18786414df39b6e
 class identity 24 88e8c686264d6593
 class repr 60 d26101d7fbe4ed30
 class cache 5 24cc6cd6c4f3211a
-class wire 1 2f4331618ef00c27
+class wire 1 19f11280bec59783
 step 06 flip case at 704
-class value 277 1af14d82efc3d3e1
+class value 277 eb5aff0d84e7f684
 class identity 24 2ec0028a6b1aa626
 class repr 60 d9ce8f3f55aaf210
 class cache 5 4aa4174390addea6
-class wire 1 4bdad88d0e56ec07
+class wire 1 cb349ab9b7308597
 step 07 delete 8 at 1020
-class value 277 174249cbccc389b4
+class value 277 0b3072b9c29cc64a
 class identity 24 b157b5c0a72164e2
 class repr 60 b689d0dfa3321ab2
 class cache 5 44630bb6fe99b7e5
-class wire 1 b37c70c194e977c8
+class wire 1 c0ae15e69e3ff43b

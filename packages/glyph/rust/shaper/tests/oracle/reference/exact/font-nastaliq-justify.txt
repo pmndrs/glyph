@@ -20,44 +20,44 @@ stage positioned repr 16 634c7c8acbb06d20
 stage public value 13 a4364e3d3591ea41
 stage public identity 1 7c3e91e2454a9f83
 stage view identity 4 6db300052aa18eee
-stage view value 40 fb46858397e7d49d
-stage wire wire 1 5de8206d18cee51a
+stage view value 40 15c7f029477a8283
+stage wire wire 1 bc9b63c17a1c7b5d
 stage gather identity 7 b372d8f27759e673
 stage gather value 36 f472a5ed44d1c258
 stage gpu identity 2 06f41fd91e22c8e7
 stage gpu value 3 2c44e34bdecb1124
 step 01 width 417
-class value 230 1aee762267013e73
+class value 230 2c8d3ee4b1133103
 class identity 22 5ffb39d5bfef8f51
 class repr 43 d42addb828011943
-class wire 1 e5619656ed45f7ea
+class wire 1 24c5f3658b3d9bb5
 step 02 width 418
-class value 230 b713f53f7d669a93
+class value 230 bb6ac0ac089adaf2
 class identity 22 1e8c9b44c885cabb
 class repr 43 ddf5ddd8cd9a9960
-class wire 1 e4d2c3a6b885faf8
+class wire 1 e9027f8fe6a1fe99
 step 03 width 233.5
-class value 230 cd0dd9468d32ccec
+class value 230 970f7ecf6aba3a59
 class identity 22 1a7a63fcb32e5f12
 class repr 43 c5a5432edacb78db
-class wire 1 ba78c1f7d2da11b5
+class wire 1 2b5d7d345a81f1c6
 step 04 width 600
-class value 230 96b608296ba7a65a
+class value 230 1359d9aba45f1eaf
 class identity 22 81a965fbe08c8205
 class repr 43 517f5547f25dc9aa
-class wire 1 0adba9095e332374
+class wire 1 d007686b1d474e39
 step 05 
-class value 210 6013e415aed0d568
+class value 210 b30cf3e50790a6be
 class identity 20 b42078a31769ef2f
 class repr 43 517f5547f25dc9aa
 class wire 1 c2f317ae16bf17ba
 step 06 add span 1353..1375
-class value 230 b95c6870622b57c5
+class value 230 d60b6b662cc7e472
 class identity 22 4367923e051fe9ed
 class repr 43 517f5547f25dc9aa
-class wire 1 0e600a3c3e72aaed
+class wire 1 040bb7b1d7f11ff1
 step 07 align 3 + insert Space (1 units) at 706 + insert Bidi (1 units) at 1448 + remove span 2
-class value 230 638a1ef480a3e301
+class value 230 42a481f1c20c898b
 class identity 22 042ed039c42556b4
 class repr 43 686d7c372c3ad017
-class wire 1 3cfb95efc289d8e7
+class wire 1 816814a8018827ec

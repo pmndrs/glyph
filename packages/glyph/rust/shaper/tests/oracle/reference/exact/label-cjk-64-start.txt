@@ -23,27 +23,27 @@ stage positioned repr 36 220ed4ea23732c10
 stage public value 13 53ff24b2ae6d3f63
 stage public identity 1 9d68d73513c4527d
 stage view identity 4 d69cd6a1081e6c61
-stage view value 40 6faa7e7cae84f06b
-stage wire wire 1 a2d52bfe8fe2a198
+stage view value 40 42ad117c67e2bb52
+stage wire wire 1 68b40f1d09edf79b
 stage gather identity 7 4eb2b3523fd23bd4
 stage gather value 36 13058fe79bcf3575
 stage gpu identity 2 b4156265f2fd8fca
 stage gpu value 3 fee540a3a73630ce
 step 01 insert Foreign (5 units) at 33
-class value 265 2eacbfe84faac8d2
+class value 265 478a494049763fbc
 class identity 24 f022058495a98890
 class repr 60 c38dff87fda8143f
 class cache 5 0cf5e956841543fd
-class wire 1 0bc7006f78f7e09a
+class wire 1 069c30ad900d7a3b
 step 02 max lines 0
-class value 245 e72343200c041321
+class value 245 046b949b05cf88b0
 class identity 22 4d41657f33ebad82
 class repr 60 c38dff87fda8143f
 class cache 5 0cf5e956841543fd
 class wire 1 fbb592b5158a9110
 step 03 add span 12..48
-class value 277 ac6063e56d8a00f3
+class value 277 19f04a8ee7c76f02
 class identity 24 1e7f9a4923e23a9f
 class repr 60 c38dff87fda8143f
 class cache 5 0cf5e956841543fd
-class wire 1 9207fd2f744dc3ac
+class wire 1 e8b51163ce2ea008

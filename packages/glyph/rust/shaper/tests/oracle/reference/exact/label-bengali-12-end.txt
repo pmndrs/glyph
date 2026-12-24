@@ -8,7 +8,7 @@ stage unicode value 6 3c7d9e4edb796505
 stage bidi value 8 49cc3af7b64985f8
 stage style value 26 6c9abd877eabd485
 stage shaping_run value 5 e906452fa017deec
-stage inline value 81 e7826d75af5ab94d
+stage inline value 81 a340b7a5e1d511a8
 stage inline identity 5 9a251c9734a1cd47
 stage inline repr 20 7542a604914a3ea5
 stage public value 13 4ab83f633871f26a

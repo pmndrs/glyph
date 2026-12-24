@@ -34,14 +34,14 @@ class repr 60 586ba2cadc635a39
 class cache 5 f602ec8ec1ab9dca
 class wire 1 8f562b654e89c391
 step 02 width 503 + width 503.01563 + insert Foreign (219 units) at 1
-class value 230 3bfeb241bcd38008
+class value 230 d6db9538293fca82
 class identity 22 108d860710bd5b3b
 class repr 43 375cf68361a054c0
 class cache 3 4d54c0b2571ebb16
-class wire 1 1963c9f030777785
+class wire 1 1ebd7dd25096e3c5
 step 03 flip case at 93
-class value 230 e5bbfc25475f37f0
+class value 230 175a74e5ea88a249
 class identity 22 f5869df87d104589
 class repr 43 8c428d164aa63ec7
 class cache 3 4d54c0b2571ebb16
-class wire 1 067217745a3c8090
+class wire 1 ffa8884e186fec12

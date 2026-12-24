@@ -27,10 +27,10 @@ stage gather value 36 8621203bee027e6c
 stage gpu identity 2 9f399d8e71ca9337
 stage gpu value 3 040f92422aa52509
 step 01 prepend a Hebrew letter
-class value 230 36f75e8ac60da1e8
+class value 230 5526a33bd32732bb
 class identity 22 e7e6e5a3360144af
 class repr 40 5560cf576b61c4ba
-class wire 1 dcb1c9e4db479668
+class wire 1 6592d1597c397a89
 step 02 restore
 class value 230 c46a3961a829cea7
 class identity 22 fe75913c5e5d8e8f

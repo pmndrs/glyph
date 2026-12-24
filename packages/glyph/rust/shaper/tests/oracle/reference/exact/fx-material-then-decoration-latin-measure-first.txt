@@ -23,8 +23,8 @@ stage positioned repr 36 87e63b809d0658b6
 stage public value 13 c67d02748c564e5f
 stage public identity 1 2ad2ff017860f003
 stage view identity 4 2582fcb2bb4e9f98
-stage view value 40 cd7892bc1977a734
-stage wire wire 1 937dac5293df7cb7
+stage view value 40 39615839bcf2a036
+stage wire wire 1 20f8958b515d5daa
 stage gather identity 7 993aca606064d3eb
 stage gather value 36 a2012f79019520ae
 stage gpu identity 2 86c34ed1e43d83b0
@@ -32,31 +32,31 @@ stage gpu value 3 371bf5d8fb1e8fa6
 stage plan value 23 6e085fdd90adc5b0
 stage plan identity 7 b65a14036160df65
 step 01 material on
-class value 268 7a16c457b7ff3065
+class value 268 f6cd6fa89a3d67a2
 class identity 29 b9047ba20ba3679c
 class repr 63 73714a579c9345a0
 class cache 5 22e64c248bd4bcf2
 class wire 1 94644a64afc43f2a
 step 02 material swapped
-class value 268 488cbdf0ab7157fb
+class value 268 58a92ec9a4ad5512
 class identity 29 39821c4f190bd291
 class repr 63 73714a579c9345a0
 class cache 5 22e64c248bd4bcf2
 class wire 1 6889dcc9c8c868ab
 step 03 underline on
-class value 280 79a5e96295cd60bf
+class value 280 accf6df1f1fdec37
 class identity 29 4166cd82ae2e87ba
 class repr 63 73714a579c9345a0
 class cache 5 22e64c248bd4bcf2
 class wire 1 d1584aacf6bcb96c
 step 04 material swapped under decoration
-class value 280 5a163f7178bd273c
+class value 280 e19ec8f9c4b3a92e
 class identity 29 1ebbab36fe46d765
 class repr 63 73714a579c9345a0
 class cache 5 22e64c248bd4bcf2
 class wire 1 52d8fd3e7cbf69ca
 step 05 underline off
-class value 268 68f415942fcd9003
+class value 268 0e4c9b37dd204cab
 class identity 29 a333431e757a01be
 class repr 63 73714a579c9345a0
 class cache 5 22e64c248bd4bcf2
