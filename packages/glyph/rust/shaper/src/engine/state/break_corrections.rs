@@ -287,7 +287,6 @@ impl ShapedBreakCorrections<'_, '_> {
         let correction = Correction {
             advance: unit(advance)?,
             space: unit(space)?,
-            trailing: 0,
         };
         Ok((correction, same))
     }

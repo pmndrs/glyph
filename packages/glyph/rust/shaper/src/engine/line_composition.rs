@@ -40,19 +40,17 @@ impl<'a> From<&'a ClusterArena> for ClusterLineFacts<'a> {
 }
 
 /// What breaking a line at a shaping-unsafe legal boundary changes about that line (#216),
-/// in layout units: its advance, its shrinkable space sum, and its hung terminating run.
+/// in layout units: its advance and its shrinkable space sum. What hangs keeps its width.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Correction {
     pub advance: i32,
     pub space: i32,
-    pub trailing: i32,
 }
 
 impl Correction {
     pub(crate) const ZERO: Self = Self {
         advance: 0,
         space: 0,
-        trailing: 0,
     };
 }
 
@@ -245,21 +243,11 @@ impl Base {
 struct Charged {
     start: Correction,
     end: Correction,
-    seed_trailing: i32,
-    end_trailing: i32,
 }
 
 impl Charged {
     fn advance(&self, base: i64) -> i64 {
         add(add(base, self.start.advance), self.end.advance)
-    }
-    fn hung(&self, base: i64) -> i64 {
-        add(add(base, self.seed_trailing), self.end_trailing)
-    }
-    fn visible(&self, trimmed: i64) -> i64 {
-        self.advance(trimmed)
-            .saturating_sub(i64::from(self.seed_trailing))
-            .saturating_sub(i64::from(self.end_trailing))
     }
 }
 
@@ -339,36 +327,12 @@ impl<C: BreakCorrections> LineFit<'_, C> {
         end - usize::from(hard)
     }
 
-    fn charged(&self, end: usize, charge: EndCharge) -> Charged {
-        let flags = &self.clusters.flags;
-        let visible_end = self.visible_end(end);
-        let hangs = |index: usize| flags[index] & CLUSTER_HANGS != 0;
-        // The seed's delta hangs only while the line is just its terminating run; a
-        // whole-line total's only after a hung space.
-        match charge {
-            EndCharge::Left(left) => Charged {
-                start: self.seed,
-                end: left,
-                seed_trailing: if self.seed.trailing != 0
-                    && (self.line_start..visible_end).all(hangs)
-                {
-                    self.seed.trailing
-                } else {
-                    0
-                },
-                end_trailing: left.trailing,
-            },
-            EndCharge::Whole(whole) => Charged {
-                start: Correction::ZERO,
-                end: whole,
-                seed_trailing: 0,
-                end_trailing: if visible_end > self.line_start && hangs(visible_end - 1) {
-                    whole.trailing
-                } else {
-                    0
-                },
-            },
-        }
+    fn charged(&self, charge: EndCharge) -> Charged {
+        let (start, end) = match charge {
+            EndCharge::Left(left) => (self.seed, left),
+            EndCharge::Whole(whole) => (Correction::ZERO, whole),
+        };
+        Charged { start, end }
     }
 
     /// The chunk-64 and shaping-safe tests: base sums under the seed alone, nothing hung.
@@ -381,15 +345,14 @@ impl<C: BreakCorrections> LineFit<'_, C> {
     /// Whether `[line_start, end)` fits: base sums (`hanging` the base terminating space
     /// run) with the seed and `charge` on top; with none, exactly main's test.
     #[inline(never)]
-    fn fits(&self, end: usize, base: Base, hanging: i64, charge: EndCharge) -> bool {
-        let charged = self.charged(end, charge);
-        let hung = charged.hung(hanging);
+    fn fits(&self, base: Base, hanging: i64, charge: EndCharge) -> bool {
+        let charged = self.charged(charge);
         let space = add(add(base.space, charged.start.space), charged.end.space);
         // An ideographic space hangs but does not shrink, so what hangs may be wider than the spaces.
-        let credit = apply_ratio(space.saturating_sub(hung).max(0), self.word_space_shrink);
+        let credit = apply_ratio(space.saturating_sub(hanging).max(0), self.word_space_shrink);
         let width = charged
             .advance(base.advance)
-            .saturating_sub(hung)
+            .saturating_sub(hanging)
             .saturating_sub(credit);
         self.within(width)
     }
@@ -407,15 +370,10 @@ impl<C: BreakCorrections> LineFit<'_, C> {
     /// Rule 2: whether `end` overflows. Only the FIRST overflowing candidate of a line, at
     /// a corrected boundary, is re-tested with its correction charged (greedy, as CSS wraps).
     fn overflows(&mut self, end: usize, base: Base, hanging: i64) -> Result<bool, EngineError> {
-        // With no charge and no hung seed the test is main's own plus the seed, through the seeded twin.
-        let fits = if self.seed.trailing == 0 {
-            self.fits_seeded(
-                base.advance.saturating_sub(hanging),
-                base.space.saturating_sub(hanging).max(0),
-            )
-        } else {
-            self.fits(end, base, hanging, EndCharge::NONE)
-        };
+        let fits = self.fits_seeded(
+            base.advance.saturating_sub(hanging),
+            base.space.saturating_sub(hanging).max(0),
+        );
         if fits {
             return Ok(false);
         }
@@ -427,7 +385,7 @@ impl<C: BreakCorrections> LineFit<'_, C> {
         let Some(charge) = self.end_charge(end)? else {
             return Ok(false);
         };
-        self.rescued = self.fits(end, base, hanging, charge);
+        self.rescued = self.fits(base, hanging, charge);
         Ok(!self.rescued)
     }
 
@@ -451,7 +409,6 @@ impl<C: BreakCorrections> LineFit<'_, C> {
             let fits = charge.is_some_and(|charge| {
                 !corrected
                     || self.fits(
-                        end,
                         base,
                         trailing_space_units(self.clusters, self.line_start, end),
                         charge,
@@ -490,7 +447,7 @@ impl<C: BreakCorrections> LineFit<'_, C> {
             hung = hung.saturating_add(trimmed);
             visible_end -= 1;
         }
-        let charged = self.charged(end, charge);
+        let charged = self.charged(charge);
         let last = end - 1;
         let hard_break = clusters.flags[last] & CLUSTER_HARD_BREAK != 0;
         let text_end = if hard_break {
@@ -505,8 +462,8 @@ impl<C: BreakCorrections> LineFit<'_, C> {
             cluster_end: u32::try_from(end).map_err(|_| EngineError::ResultTooLarge)?,
             text_start: clusters.starts[self.line_start],
             text_end,
-            advance: scaled_from_layout_units(charged.visible(visible)),
-            hung_advance: scaled_from_layout_units(charged.hung(hung)),
+            advance: scaled_from_layout_units(charged.advance(visible)),
+            hung_advance: scaled_from_layout_units(hung),
             hard_break,
             start_correction: charged.start,
             end_correction: charged.end,
@@ -1855,12 +1812,8 @@ mod tests {
         }
     }
 
-    const fn units(advance: i32, space: i32, trailing: i32) -> Correction {
-        Correction {
-            advance,
-            space,
-            trailing,
-        }
+    const fn units(advance: i32, space: i32) -> Correction {
+        Correction { advance, space }
     }
 
     fn fit_all_corrected(
@@ -1914,15 +1867,13 @@ mod tests {
     /// One candidate line `[start, end)` priced from first principles: base cluster
     /// sums plus the seed `R(start)` plus `L(end)`, or base plus the whole-line total
     /// when both islands overlap (the total REPLACES seed and `L`). The hung width is
-    /// the terminating space run; the seed's trailing delta counts only while the line
-    /// is nothing but that run, the whole-line trailing delta only when the line ends
-    /// in hung space. All sums saturate in `i64`: base sums first, in cluster order,
+    /// the terminating space run. All sums saturate in `i64`: base sums first, in cluster order,
     /// then each correction term. The reported visible width trims the terminating
     /// spaces off the base advance one cluster at a time from the end — main's order,
     /// which saturating arithmetic does not let us reorder — before the corrections.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     struct CandidateWidth {
-        /// Hung terminating width including corrections.
+        /// Hung terminating width.
         hung: i64,
         /// Width charged against the measure.
         effective: i64,
@@ -1976,7 +1927,6 @@ mod tests {
             if visible_end > start && flagged(visible_end - 1, CLUSTER_HARD_BREAK) {
                 visible_end -= 1;
             }
-            let ends_in_space = visible_end > start && flagged(visible_end - 1, SPACE);
             let mut base_trailing = 0_i64;
             let mut base_visible = base_advance;
             while visible_end > start && flagged(visible_end - 1, SPACE) {
@@ -1985,54 +1935,23 @@ mod tests {
                 base_visible = base_visible.saturating_sub(trimmed);
                 visible_end -= 1;
             }
-            let only_spaces = visible_end == start;
-            let seed_trailing = if only_spaces {
-                i64::from(seed.trailing)
-            } else {
-                0
-            };
             let add = |sum: i64, term: i32| sum.saturating_add(i64::from(term));
-            let (total, space, hung, visible, start_correction, end_correction) = match charge {
-                Charge::Plain => (
-                    add(base_advance, seed.advance),
-                    add(base_space, seed.space),
-                    base_trailing.saturating_add(seed_trailing),
-                    add(base_visible, seed.advance).saturating_sub(seed_trailing),
-                    seed,
-                    Correction::ZERO,
-                ),
-                Charge::Left(left) => (
-                    add(add(base_advance, seed.advance), left.advance),
-                    add(add(base_space, seed.space), left.space),
-                    add(base_trailing.saturating_add(seed_trailing), left.trailing),
-                    add(add(base_visible, seed.advance), left.advance)
-                        .saturating_sub(seed_trailing)
-                        .saturating_sub(i64::from(left.trailing)),
-                    seed,
-                    left,
-                ),
-                Charge::Whole(whole) => {
-                    let whole_trailing = if ends_in_space {
-                        i64::from(whole.trailing)
-                    } else {
-                        0
-                    };
-                    (
-                        add(base_advance, whole.advance),
-                        add(base_space, whole.space),
-                        base_trailing.saturating_add(whole_trailing),
-                        add(base_visible, whole.advance).saturating_sub(whole_trailing),
-                        Correction::ZERO,
-                        whole,
-                    )
-                }
+            let (start_correction, end_correction) = match charge {
+                Charge::Plain => (seed, Correction::ZERO),
+                Charge::Left(left) => (seed, left),
+                Charge::Whole(whole) => (Correction::ZERO, whole),
             };
+            let charged = |sum: i64, term: fn(Correction) -> i32| {
+                add(add(sum, term(start_correction)), term(end_correction))
+            };
+            let total = charged(base_advance, |correction| correction.advance);
+            let space = charged(base_space, |correction| correction.space);
             CandidateWidth {
-                hung,
+                hung: base_trailing,
                 effective: total
-                    .saturating_sub(hung)
-                    .saturating_sub(apply_ratio(space.saturating_sub(hung), shrink)),
-                visible,
+                    .saturating_sub(base_trailing)
+                    .saturating_sub(apply_ratio(space.saturating_sub(base_trailing), shrink)),
+                visible: charged(base_visible, |correction| correction.advance),
                 start_correction,
                 end_correction,
             }
@@ -2221,22 +2140,14 @@ mod tests {
         for &end in &corrected {
             let wide = random.below(12) == 0;
             let left = if wide {
-                units(20 * 65_536, 0, 0)
+                units(20 * 65_536, 0)
             } else {
-                units(
-                    random.signed(3 * 65_536),
-                    random.signed(65_536),
-                    random.signed(65_536 / 2),
-                )
+                units(random.signed(3 * 65_536), random.signed(65_536))
             };
             table.left.insert(end, left);
             table.right.insert(
                 end,
-                units(
-                    random.signed(2 * 65_536),
-                    random.signed(65_536 / 2),
-                    random.signed(65_536 / 4),
-                ),
+                units(random.signed(2 * 65_536), random.signed(65_536 / 2)),
             );
         }
         for (position, &start) in corrected.iter().enumerate() {
@@ -2244,11 +2155,7 @@ mod tests {
                 if random.below(2) == 0 {
                     table.whole.insert(
                         (start, end),
-                        units(
-                            random.signed(4 * 65_536),
-                            random.signed(65_536),
-                            random.signed(65_536 / 2),
-                        ),
+                        units(random.signed(4 * 65_536), random.signed(65_536)),
                     );
                 }
             }
@@ -2478,7 +2385,7 @@ mod tests {
             let mut cursor = LineCursor {
                 cluster: 1,
                 trailing_empty: false,
-                start_correction: units(1, 0, 0),
+                start_correction: units(1, 0),
             };
             let line = layout_next_line_integer(
                 clusters,
@@ -2492,7 +2399,7 @@ mod tests {
             .unwrap();
             assert_eq!(line.cluster_end, 2, "{name}: {line:?}");
             assert_eq!(line.advance, scaled_from_layout_units(2), "{name}");
-            assert_eq!(line.start_correction, units(1, 0, 0), "{name}");
+            assert_eq!(line.start_correction, units(1, 0), "{name}");
             assert_eq!(line.end_correction, Correction::ZERO, "{name}");
         }
     }
