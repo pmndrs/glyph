@@ -465,6 +465,26 @@ the glyph records behind the text move and are sent again. In a root of 1,000 la
 | Middle             |                 178,408 |
 | Last               |                   1,448 |
 
+### The bar for labels
+
+What a frame costs today (0.2.0), through the public API with JavaScript, in million instructions of the whole Node process;
+Three with Inter Bitmap 16, median of 100 frames, of 30 for the rows with all of 1,000:
+
+| Change, then publish  | 1 label |   200 |  1,000 | Calls into Wasm        |
+| --------------------- | ------: | ----: | -----: | ---------------------- |
+| Set all               |    1.86 | 35.73 | 179.36 | 6                      |
+| Set all, measure all  |    1.51 | 41.59 | 210.19 | one more for each text |
+| Colour all            |    0.62 | 21.43 | 115.46 | 6                      |
+| One changed           |    1.05 |  3.70 |  20.57 | 6                      |
+| One changed, measured |    1.16 |  3.87 |  20.18 | 4                      |
+| One coloured          |    0.40 |  0.76 |   2.89 | 6                      |
+| One added             |    1.61 |  7.46 |  33.95 | 6                      |
+| One removed           |    0.04 |  9.91 |  49.76 | 3                      |
+| Nothing               |    0.01 |  0.42 |   2.09 | 0                      |
+
+Two runs agree within 4 %, the smallest rows aside. A measurement right after a change is one call. An added or removed
+label is taken back between the frames, uncounted; the row of one label then leaves an empty root when it is removed.
+
 ### The bar for typing in a long text
 
 One letter into the middle of 21,600 glyphs through the public `replace`, the workload of 2026-11-22, counted in million
@@ -474,6 +494,9 @@ instructions of the whole Node process, median of 100 steps:
 | ------------------------------- | -------------------: | ----: |
 | `replace`, `measure()`, publish |                120.3 |  93.9 |
 | `replace`, publish              |                120.3 |  92.2 |
+
+With the text set anew, and no measurement, 0.2.0 takes 82.6 million at this length and flat 6.5; at 1,350 letters 7.9 and 2.9. `replace` does not work on
+flat yet: it asks the engine for the bounds of the edit through the call that measures.
 
 An edit of the flat engine must cost the same in a short and in a long text. It does not yet: through the raw engine it
 takes 0.32 million instructions at 1,000 glyphs, 1.30 at 22,000 and 6.40 at 200,000. Every lane moves what stands behind
