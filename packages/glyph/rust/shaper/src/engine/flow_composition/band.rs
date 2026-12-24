@@ -31,6 +31,8 @@ impl FitReuse<'_> {
 }
 
 impl FlowLayoutArena {
+    /// Composes a line at `block_start` and returns the offset the next one starts at. When the line
+    /// does not fit it adds none, and returns the next offset where it may fit.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn compose_band(
         &mut self,
@@ -58,22 +60,19 @@ impl FlowLayoutArena {
         first_font_for_stack: impl Fn(u32) -> Option<u32> + Copy,
         corrections: &mut impl BreakCorrections,
         mut reuse: Option<&mut FitReuse<'_>>,
-    ) -> Result<Option<f64>, EngineError> {
+    ) -> Result<f64, EngineError> {
         let saved_cursor = *cursor;
         let fragment_start = self.fragments.len();
         let witness_start = self.fit_witnesses.len();
         let mut extents = initial_extents;
+        let mut next_block = f64::INFINITY;
         for attempt in 0..2 {
             let height = extents.height();
             if block_start + height > region_block_end {
-                self.fragments
-                    .truncate(fragment_start)
-                    .map_err(|()| EngineError::ResultTooLarge)?;
-                self.fit_witnesses.truncate(witness_start);
-                *cursor = saved_cursor;
-                return Ok(None);
+                break;
             }
-            let available = slot_arena.resolve_band_with_cut(
+            let available;
+            (available, next_block) = slot_arena.resolve_band_with_cut(
                 geometry,
                 region_index,
                 block_start,
@@ -90,12 +89,7 @@ impl FlowLayoutArena {
                     .inline_end,
             );
             if available.is_empty() {
-                self.fragments
-                    .truncate(fragment_start)
-                    .map_err(|()| EngineError::ResultTooLarge)?;
-                self.fit_witnesses.truncate(witness_start);
-                *cursor = saved_cursor;
-                return Ok(None);
+                break;
             }
             // Seed from the estimate so valid negative half-leading is not clamped against zero.
             let mut measured = LineExtents {
@@ -174,12 +168,7 @@ impl FlowLayoutArena {
                 }
             }
             if !composed {
-                self.fragments
-                    .truncate(fragment_start)
-                    .map_err(|()| EngineError::ResultTooLarge)?;
-                self.fit_witnesses.truncate(witness_start);
-                *cursor = saved_cursor;
-                return Ok(None);
+                break;
             }
             if attempt == 0 && measured.height() > height {
                 self.fragments
@@ -214,8 +203,13 @@ impl FlowLayoutArena {
                 .map_err(|()| EngineError::ResultTooLarge)?;
             #[cfg(test)]
             crate::engine::work_attribution::record(|work| work.recomposed_flow_lines += 1);
-            return Ok(Some(extents.height()));
+            return Ok(block_start + extents.height());
         }
-        Err(EngineError::InvalidRequest)
+        self.fragments
+            .truncate(fragment_start)
+            .map_err(|()| EngineError::ResultTooLarge)?;
+        self.fit_witnesses.truncate(witness_start);
+        *cursor = saved_cursor;
+        Ok(next_block)
     }
 }

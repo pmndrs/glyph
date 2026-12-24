@@ -713,7 +713,7 @@ impl InlineLeaf {
         {
             return Ok(false);
         }
-        let available = slots.resolve_band_with_cut(
+        let (available, _) = slots.resolve_band_with_cut(
             geometry,
             0,
             block,
