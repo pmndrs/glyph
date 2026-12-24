@@ -154,9 +154,11 @@ pub(super) fn load(
     }
     if run.backward != backward {
         // Text is shaped in the direction of its script, or down, whatever is asked for. What comes
-        // first in it has nothing to continue.
-        run.glyphs[0].props &= !CONTINUES;
+        // first in it does not continue what then goes before it.
         each_grapheme(run, |run, start, end| {
+            if start > 0 {
+                run.glyphs[start - 1].props &= !CONTINUES;
+            }
             if run.level == 1 {
                 run.merge(start, end);
             }

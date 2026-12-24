@@ -1440,6 +1440,45 @@ fn forms_go_by_the_value_of_their_feature() {
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
 
+/// Marks that start a text have no letter, and stay in the order their classes give them when text
+/// is turned around. Hamzas go before the vowels of their class.
+#[test]
+fn turned_marks_without_a_letter_keep_their_order() {
+    let path = repository("benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf");
+    let amiri = fs::read(path).unwrap();
+    let program = load_program(&FontRef::new(&amiri).unwrap()).unwrap();
+    let reference = oracle::Font::new(&amiri, 0).unwrap();
+    let marks = [
+        "\u{650}\u{64E}",
+        "\u{651}\u{64E}\u{650}",
+        "\u{65C}\u{655}",
+        "\u{653}\u{654}\u{64E}",
+    ];
+    let mut wrong = Vec::new();
+    for marks in marks {
+        for text in [
+            marks.to_string(),
+            format!("{marks}\u{628}"),
+            format!("{marks} {marks}"),
+        ] {
+            for (direction, level) in [(0, 0), (0, 1), (0, 2), (3, 0), (1, 0)] {
+                let mut r = Request::new(&text, direction, b"Arab");
+                r.level = level;
+                // No dotted circle, which would stand for the letter.
+                r.flags |= 0x10;
+                let plan = program_plan(&program, &r).unwrap();
+                let mut run = program::Run::default();
+                program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+                let actual = plain(&program_shaped(&run));
+                if let Err(error) = reference.check(&judge::asked(&r), &actual) {
+                    wrong.push(format!("{text:?} {direction} level {level}: {error:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
 /// Text asked for against the direction of its script is shaped from its end, and what is around
 /// it goes with it.
 #[test]
