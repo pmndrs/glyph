@@ -9,7 +9,11 @@
 
 mod editing;
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{AtomicUsize, Ordering},
+    thread,
+};
 
 use editing::{adversarial_root, editing_at, prepare_lanes, session_document, try_library};
 use pmndrs_glyph_shaper::engine::{
@@ -63,6 +67,26 @@ impl Tally {
             self.failures.push("…".into());
         }
     }
+
+    fn absorb(&mut self, other: Tally) {
+        self.cases += other.cases;
+        self.paragraphs += other.paragraphs;
+        self.refused_paragraphs += other.refused_paragraphs;
+        self.stops += other.stops;
+        self.interior_ligature_stops += other.interior_ligature_stops;
+        self.carets += other.carets;
+        self.clipped_carets += other.clipped_carets;
+        self.split_carets += other.split_carets;
+        self.round_trips_exact += other.round_trips_exact;
+        self.round_trips_shared += other.round_trips_shared;
+        self.logical_moves += other.logical_moves;
+        self.lines_walked += other.lines_walked;
+        self.boundary_units += other.boundary_units;
+        self.ranges += other.ranges;
+        self.edits_compared += other.edits_compared;
+        self.pen_reversals += other.pen_reversals;
+        self.failures.extend(other.failures);
+    }
 }
 
 fn all_fonts() -> FontLibrary {
@@ -95,56 +119,65 @@ fn spot(caret: &Caret) -> (u32, u64, u64) {
     (caret.line, caret.rect.x.to_bits(), caret.rect.y.to_bits())
 }
 
+/// One position of a stop, its caret and its normal form.
+type Placed = (TextPosition, Caret, TextPosition);
+
+fn placed(queries: &Queries<'_>, stops: &[u32]) -> Vec<Placed> {
+    stops
+        .iter()
+        .flat_map(|offset| both(*offset))
+        .map(|position| {
+            let caret = queries.caret(position).expect("caret");
+            let normal = queries.normalize(position).expect("normalize");
+            (position, caret, normal)
+        })
+        .collect()
+}
+
 /// `hit_test(centre of caret(p)) == p` for every stop and affinity, in normal form. Where
 /// several positions are drawn at one spot (the two sides of a bidi boundary, a zero-width
 /// grapheme) the hit must be one of them: which one is pinned by the hand-written cases.
-fn round_trip(tally: &mut Tally, name: &str, queries: &Queries<'_>, stops: &[u32]) {
+fn round_trip(tally: &mut Tally, name: &str, queries: &Queries<'_>, carets: &[Placed]) {
     let mut drawn: BTreeMap<(u32, u64, u64), Vec<TextPosition>> = BTreeMap::new();
-    for &offset in stops {
-        for position in both(offset) {
-            let caret = queries.caret(position).expect("caret");
-            let normal = queries.normalize(position).expect("normalize");
-            let names = drawn.entry(spot(&caret)).or_default();
-            if !caret.clipped && !names.contains(&normal) {
-                names.push(normal);
-            }
+    for (_, caret, normal) in carets {
+        let names = drawn.entry(spot(caret)).or_default();
+        if !caret.clipped && !names.contains(normal) {
+            names.push(*normal);
         }
     }
-    for &offset in stops {
-        for position in both(offset) {
-            let caret = queries.caret(position).expect("caret");
-            tally.carets += 1;
-            tally.split_carets += usize::from(caret.secondary.is_some());
-            if caret.clipped {
-                tally.clipped_carets += 1;
-                continue;
-            }
-            if caret.rect.height == 0.0 {
-                continue;
-            }
-            let (x, y) = centre(&caret);
-            let hit = queries.hit_test(x, y).expect("hit test");
-            let normal = queries.normalize(position).expect("normalize");
-            if hit == normal {
-                tally.round_trips_exact += 1;
-                continue;
-            }
-            let landed = queries.caret(hit).expect("caret of the hit");
-            // A drop cap's inner edge is the body's start at another height: one x, two boxes.
-            let cap_edge =
-                landed.rect.x == caret.rect.x && landed.line == caret.line && hit.offset == offset;
-            let shared = drawn.get(&spot(&caret)).map_or(0, Vec::len) > 1;
-            if (spot(&landed) == spot(&caret) && shared) || cap_edge {
-                tally.round_trips_shared += 1;
-            } else {
-                tally.fail(
-                    name,
-                    format!(
-                        "hit_test(caret({position:?})) = {hit:?}, drawn at {:?} not {:?}",
-                        landed.rect, caret.rect
-                    ),
-                );
-            }
+    for (position, caret, normal) in carets {
+        let (position, normal) = (*position, *normal);
+        tally.carets += 1;
+        tally.split_carets += usize::from(caret.secondary.is_some());
+        if caret.clipped {
+            tally.clipped_carets += 1;
+            continue;
+        }
+        if caret.rect.height == 0.0 {
+            continue;
+        }
+        let (x, y) = centre(caret);
+        let hit = queries.hit_test(x, y).expect("hit test");
+        if hit == normal {
+            tally.round_trips_exact += 1;
+            continue;
+        }
+        let landed = queries.caret(hit).expect("caret of the hit");
+        // A drop cap's inner edge is the body's start at another height: one x, two boxes.
+        let cap_edge = landed.rect.x == caret.rect.x
+            && landed.line == caret.line
+            && hit.offset == position.offset;
+        let shared = drawn.get(&spot(caret)).map_or(0, Vec::len) > 1;
+        if (spot(&landed) == spot(caret) && shared) || cap_edge {
+            tally.round_trips_shared += 1;
+        } else {
+            tally.fail(
+                name,
+                format!(
+                    "hit_test(caret({position:?})) = {hit:?}, drawn at {:?} not {:?}",
+                    landed.rect, caret.rect
+                ),
+            );
         }
     }
 }
@@ -191,20 +224,17 @@ fn logical_moves(tally: &mut Tally, name: &str, queries: &Queries<'_>, stops: &[
 /// Walking right from a line's left edge, and left from its right edge, rests at every place of
 /// the line exactly once in x order. A soft wrap is one stop that rests on the later box, so
 /// the earlier box's end edge is the one place a walk may pass without resting.
-fn visual_walks(tally: &mut Tally, name: &str, queries: &Queries<'_>, stops: &[u32]) {
+fn visual_walks(tally: &mut Tally, name: &str, queries: &Queries<'_>, carets: &[Placed]) {
     // Every place of every line: its x, and the offsets drawn there.
     let mut places: BTreeMap<u32, Vec<(f64, Vec<u32>)>> = BTreeMap::new();
-    for &offset in stops {
-        for position in both(offset) {
-            let caret = queries.caret(position).expect("caret");
-            if caret.clipped || caret.rect.height == 0.0 {
-                continue;
-            }
-            let line = places.entry(caret.line).or_default();
-            match line.iter_mut().find(|(x, _)| *x == caret.rect.x) {
-                Some((_, offsets)) => offsets.push(offset),
-                None => line.push((caret.rect.x, vec![offset])),
-            }
+    for (position, caret, _) in carets {
+        if caret.clipped || caret.rect.height == 0.0 {
+            continue;
+        }
+        let line = places.entry(caret.line).or_default();
+        match line.iter_mut().find(|(x, _)| *x == caret.rect.x) {
+            Some((_, offsets)) => offsets.push(position.offset),
+            None => line.push((caret.rect.x, vec![position.offset])),
         }
     }
     for (line, expected) in &places {
@@ -601,55 +631,101 @@ fn paragraph_equals_cold(
     true
 }
 
+/// What one case found.
+#[derive(Default)]
+struct Checked {
+    tally: Tally,
+    reversed: Vec<String>,
+}
+
+fn check_case(library: &FontLibrary, case: &Case) -> Checked {
+    let stacks: Vec<&[&str]> = case.stacks.iter().map(Vec::as_slice).collect();
+    let start = case
+        .document
+        .clone()
+        .unwrap_or_else(|| Document::single(case.model.clone()));
+    let mut warm = session_document(library, &stacks, &start);
+    prepare_lanes(&mut warm);
+    let mut checked = Checked::default();
+    checked.tally.cases = 1;
+    let tally = &mut checked.tally;
+    for paragraph in &start.paragraphs {
+        // A paragraph the engine refused has no layout to query.
+        let Some(queries) = editing_at(&warm, paragraph.id) else {
+            tally.refused_paragraphs += 1;
+            continue;
+        };
+        tally.paragraphs += 1;
+        let stops = queries.source().grapheme_boundaries();
+        tally.stops += stops.len();
+        tally.interior_ligature_stops += stops
+            .iter()
+            .filter(|offset| {
+                let located = queries
+                    .locate(TextPosition::downstream(**offset))
+                    .expect("locate");
+                located.cluster.start < **offset && **offset < located.cluster.end
+            })
+            .count();
+        let carets = placed(&queries, stops);
+        round_trip(tally, &case.name, &queries, &carets);
+        logical_moves(tally, &case.name, &queries, stops);
+        visual_walks(tally, &case.name, &queries, &carets);
+        boundaries_tile(tally, &case.name, &queries);
+        ranges(tally, &case.name, &paragraph.model, &queries);
+        pen_order(tally, &mut checked.reversed, &case.name, &queries);
+    }
+    if case.fuzz {
+        edits_equal_cold(tally, library, &case, &start, &stacks, &mut warm);
+    }
+    checked
+}
+
+/// Checks every case on as many threads as the machine has; the results keep the case order.
+/// A prepared font is not shared between threads, so each loads its own library.
+fn check_all(cases: &[Case]) -> Vec<Checked> {
+    let next = AtomicUsize::new(0);
+    let workers = thread::available_parallelism().map_or(1, usize::from);
+    let mut checked: Vec<(usize, Checked)> = thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let library = all_fonts();
+                    let mut done = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(case) = cases.get(index) else {
+                            return done;
+                        };
+                        done.push((index, check_case(&library, case)));
+                    }
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().expect("a case panicked"))
+            .collect()
+    });
+    checked.sort_by_key(|(index, _)| *index);
+    checked.into_iter().map(|(_, checked)| checked).collect()
+}
+
 #[test]
 fn properties_hold_for_every_oracle_fixture() {
     let library = all_fonts();
     let mut tallies: BTreeMap<String, Tally> = BTreeMap::new();
-    let mut skipped = Vec::new();
     let mut reversed = Vec::new();
-    for case in cases() {
-        let keys = case.font_keys();
-        if !library.missing(keys.iter().copied()).is_empty() {
-            skipped.push(case.name.clone());
-            continue;
-        }
-        let stacks: Vec<&[&str]> = case.stacks.iter().map(Vec::as_slice).collect();
-        let start = case
-            .document
-            .clone()
-            .unwrap_or_else(|| Document::single(case.model.clone()));
-        let mut warm = session_document(&library, &stacks, &start);
-        prepare_lanes(&mut warm);
-        let tally = tallies.entry(format!("{:?}", case.script)).or_default();
-        tally.cases += 1;
-        for paragraph in &start.paragraphs {
-            // A paragraph the engine refused has no layout to query.
-            let Some(queries) = editing_at(&warm, paragraph.id) else {
-                tally.refused_paragraphs += 1;
-                continue;
-            };
-            tally.paragraphs += 1;
-            let stops = queries.source().grapheme_boundaries();
-            tally.stops += stops.len();
-            tally.interior_ligature_stops += stops
-                .iter()
-                .filter(|offset| {
-                    let located = queries
-                        .locate(TextPosition::downstream(**offset))
-                        .expect("locate");
-                    located.cluster.start < **offset && **offset < located.cluster.end
-                })
-                .count();
-            round_trip(tally, &case.name, &queries, stops);
-            logical_moves(tally, &case.name, &queries, stops);
-            visual_walks(tally, &case.name, &queries, stops);
-            boundaries_tile(tally, &case.name, &queries);
-            ranges(tally, &case.name, &paragraph.model, &queries);
-            pen_order(tally, &mut reversed, &case.name, &queries);
-        }
-        if case.fuzz {
-            edits_equal_cold(tally, &library, &case, &start, &stacks, &mut warm);
-        }
+    let (runnable, missing): (Vec<Case>, Vec<Case>) = cases()
+        .into_iter()
+        .partition(|case| library.missing(case.font_keys()).is_empty());
+    let skipped: Vec<String> = missing.into_iter().map(|case| case.name).collect();
+    for (case, checked) in runnable.iter().zip(check_all(&runnable)) {
+        tallies
+            .entry(format!("{:?}", case.script))
+            .or_default()
+            .absorb(checked.tally);
+        reversed.extend(checked.reversed);
     }
     println!(
         "{:<14} {:>5} {:>8} {:>6} {:>8} {:>7} {:>6} {:>8} {:>7} {:>8} {:>6} {:>7} {:>6} {:>6}",
