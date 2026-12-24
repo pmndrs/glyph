@@ -380,24 +380,17 @@ impl Ranges {
         })
     }
 
-    /// The changed rows, sorted, as few enough ranges of whole aligned stretches.
+    /// The changed rows, sorted, as few enough ranges of whole aligned stretches. The rows between
+    /// two are sent along where those are few, and more of them until the ranges are few enough.
     fn of(&self, changed: &[Range<u32>], out: &mut Vec<Range<u32>>) -> Flat<()> {
         out.clear();
+        grow(out, changed.len())?;
         for rows in changed.iter().filter(|rows| !rows.is_empty()) {
             let start = rows.start / self.alignment * self.alignment;
-            let end = rows.end.next_multiple_of(self.alignment);
-            match out.last_mut() {
-                Some(last) if start <= last.end.saturating_add(self.gap) => last.end = end,
-                _ => {
-                    grow(out, 1)?;
-                    out.push(start..end);
-                }
-            }
+            out.push(start..rows.end.next_multiple_of(self.alignment));
         }
-        // Too many: the rows between them are sent along where those are fewest.
         let mut gap = self.gap;
-        while out.len() > self.most {
-            gap = gap.saturating_mul(2).saturating_add(1);
+        loop {
             out.dedup_by(|next, last| {
                 let near = next.start <= last.end.saturating_add(gap);
                 if near {
@@ -405,8 +398,11 @@ impl Ranges {
                 }
                 near
             });
+            if out.len() <= self.most {
+                return Ok(());
+            }
+            gap = gap.saturating_mul(2).saturating_add(1);
         }
-        Ok(())
     }
 }
 
@@ -1028,7 +1024,7 @@ mod tests {
     #[test]
     fn too_many_ranges_join_where_little_lies_between() {
         const PAGE: u32 = Dirty::PAGE;
-        let marked = [0, 2, 4, 40].map(|page| page * PAGE..page * PAGE + 1);
+        let marked = [0, 2, 4, 40].map(|page| page * PAGE..(page + 1) * PAGE);
         let joined = vec![0..5 * PAGE, 40 * PAGE..41 * PAGE];
         assert_eq!(ranges(&marked, (1, 0, 3)), joined);
         assert_eq!(ranges(&marked, (1, 0, 2)), joined);
