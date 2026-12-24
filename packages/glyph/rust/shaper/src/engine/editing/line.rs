@@ -148,13 +148,7 @@ struct Owner {
 
 impl<S: LayoutSource> Editing<S> {
     pub(super) fn boundaries(&self) -> &[u32] {
-        const EMPTY: &[u32] = &[0];
-        let boundaries = self.source.grapheme_boundaries();
-        if boundaries.is_empty() {
-            EMPTY
-        } else {
-            boundaries
-        }
+        self.offsets().0
     }
 
     /// Index of the grapheme that contains unit `offset`; the grapheme count at the text end.

@@ -1262,7 +1262,7 @@ pub extern "C" fn pmndrs_glyph_engine_text_check_range(
         };
         state
             .text_query
-            .check_range(Offsets(boundaries), start, end)
+            .check_range(Offsets::new(boundaries), start, end)
     })
 }
 

@@ -39,19 +39,27 @@ pub struct OffsetError {
     pub after: Option<u32>,
 }
 
-/// The offsets of a text: its grapheme boundaries, from its start to its end. A text without
-/// graphemes may leave out its start.
+/// The offsets of a text: its grapheme boundaries, from its start to its end.
 #[derive(Clone, Copy)]
-pub struct Offsets<'a>(pub &'a [u32]);
+pub struct Offsets<'a>(pub(super) &'a [u32]);
 
-impl Offsets<'_> {
+impl<'a> Offsets<'a> {
+    /// A text without graphemes may leave out its start.
+    pub fn new(boundaries: &'a [u32]) -> Self {
+        Self(if boundaries.is_empty() {
+            &[0]
+        } else {
+            boundaries
+        })
+    }
+
     /// Checks an offset as a host passes it: any number.
     pub fn validate_offset(
         &self,
         argument: OffsetArgument,
         offset: f64,
     ) -> Result<u32, OffsetError> {
-        let boundaries = if self.0.is_empty() { &[0] } else { self.0 };
+        let boundaries = self.0;
         let text_length = boundaries[boundaries.len() - 1];
         let error = |reason| {
             let (before, after) = if offset.is_nan() {
@@ -96,7 +104,7 @@ impl Offsets<'_> {
                 argument: OffsetArgument::End,
                 offset: end,
                 reason: OffsetReason::Reversed,
-                text_length: self.0.last().copied().unwrap_or(0),
+                text_length: self.0[self.0.len() - 1],
                 before: Some(checked_end),
                 after: Some(checked_end),
             });
@@ -110,7 +118,7 @@ impl Offsets<'_> {
 
 impl<S: LayoutSource> Editing<S> {
     pub fn offsets(&self) -> Offsets<'_> {
-        Offsets(self.source().grapheme_boundaries())
+        Offsets::new(self.source().grapheme_boundaries())
     }
 
     /// A position from an offset as a host passes it.

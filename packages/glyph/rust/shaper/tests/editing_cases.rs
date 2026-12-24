@@ -1035,6 +1035,12 @@ fn word_movement_stops_where_the_text_fields_of_macos_do() {
         ("हिन्दी क्षेत्र", &[6, 14], &[7, 0]),
         ("की। ॐ", &[2, 5], &[4, 0]),
         ("か゛ ー", &[1, 4], &[3, 0]),
+        // Signs that stand alone, where we differ: macOS passes over the first three, which Unicode
+        // calls numbers and a letter, and stops at the last. Chrome and Firefox stop at all four.
+        ("a \u{bd} b", &[1, 3, 5], &[4, 2, 0]),
+        ("x \u{b2} y", &[1, 3, 5], &[4, 2, 0]),
+        ("a \u{3005} b", &[1, 3, 5], &[4, 2, 0]),
+        ("a \u{309b} b", &[1, 5], &[4, 0]),
     ] {
         let session = lay_out(&["inter"], &model(text));
         let queries = editing(&session);
