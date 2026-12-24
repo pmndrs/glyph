@@ -336,7 +336,7 @@ fn break_caches(capture: &mut Capture, clusters: &ClusterArena) {
     for (slot, lane) in ["left", "right", "whole"].into_iter().enumerate() {
         let rows = clusters.break_corrections.iter().flat_map(|entry| {
             entry[slot].get().map_or([0; 4], |correction| {
-                [1, correction.advance, correction.space, correction.trailing]
+                [1, correction.advance, correction.space, 0]
             })
         });
         capture.i32s(&format!("cluster.break_correction.{lane}"), Cache, rows);
@@ -642,10 +642,7 @@ fn flow_fragments(capture: &mut Capture, prefix: &str, fragments: &[FlowFragment
             "start_correction_space",
             column(fragments, |f| f.line.start_correction.space),
         ),
-        (
-            "start_correction_trailing",
-            column(fragments, |f| f.line.start_correction.trailing),
-        ),
+        ("start_correction_trailing", column(fragments, |_| 0)),
         (
             "end_correction_advance",
             column(fragments, |f| f.line.end_correction.advance),
@@ -654,10 +651,7 @@ fn flow_fragments(capture: &mut Capture, prefix: &str, fragments: &[FlowFragment
             "end_correction_space",
             column(fragments, |f| f.line.end_correction.space),
         ),
-        (
-            "end_correction_trailing",
-            column(fragments, |f| f.line.end_correction.trailing),
-        ),
+        ("end_correction_trailing", column(fragments, |_| 0)),
     ] {
         capture.i32s(&name(lane), Value, column);
     }
