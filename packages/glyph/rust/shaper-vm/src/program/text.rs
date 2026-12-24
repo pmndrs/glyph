@@ -157,7 +157,8 @@ pub(super) fn load(
         // first in it has nothing to continue.
         run.glyphs[0].props &= !CONTINUES;
         each_grapheme(run, |run, start, end| {
-            if run.level == 1 {
+            // Clusters the caller gave stay as they are.
+            if run.level == 1 && text.starts.is_empty() {
                 run.merge(start, end);
             }
             run.glyphs[start..end].reverse();
