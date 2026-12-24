@@ -674,6 +674,7 @@ jobs:
         run: |
           # The runner has no GPU. A wrapper gives the same Chromium the smoke test's software-GPU flags and, like
           # the smoke test, runs it headed on a virtual display: headless, a WebGPU canvas reads back blank.
+          # The flags go last because Chromium keeps the last --enable-features, and Playwright passes its own.
           flags="$(node -e "import('./benches/scripts/support/project-chromium.mts').then((m) => console.log(m.webGpuArguments(true).join(' ')))")"
           wrapper="$RUNNER_TEMP/chromium-swiftshader"
           cat > "$wrapper" <<WRAPPER
@@ -682,7 +683,7 @@ jobs:
             shift
             case \$arg in --headless*) ;; *) set -- "\$@" "\$arg" ;; esac
           done
-          exec "$PMNDRS_GLYPH_CHROMIUM_EXECUTABLE_PATH" $flags "\$@"
+          exec "$PMNDRS_GLYPH_CHROMIUM_EXECUTABLE_PATH" "\$@" $flags
           WRAPPER
           chmod +x "$wrapper"
           PMNDRS_GLYPH_CHROMIUM_EXECUTABLE_PATH="$wrapper" xvfb-run --auto-servernum \
