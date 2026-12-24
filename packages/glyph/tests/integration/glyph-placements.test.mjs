@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test, { after } from 'node:test';
+import * as fc from 'fast-check';
 
 import { bitmap, createFontStack, glyph as glyphRuntime, span, txt } from '@pmndrs/glyph';
 import { createGlyphPlacements } from '@pmndrs/glyph/core';
@@ -454,5 +455,164 @@ test('measureGlyphs equals measurements built from the full placement snapshot',
       assert.ok(measured.every((entry) => Object.isFrozen(entry)) && Object.isFrozen(measured));
     }
     assert.equal(scene.children.length > 0, true);
+  }
+});
+
+/** The union of the boxes, computed apart from the snapshot's own. A run with no glyph has the empty box. */
+function enclosing(boxes) {
+  if (boxes.length === 0) return { x: 0, y: 0, width: 0, height: 0 };
+  const x = Math.min(...boxes.map((entry) => entry.x));
+  const y = Math.min(...boxes.map((entry) => entry.y));
+  return {
+    x,
+    y,
+    width: Math.max(...boxes.map((entry) => entry.x + entry.width)) - x,
+    height: Math.max(...boxes.map((entry) => entry.y + entry.height)) - y,
+  };
+}
+
+function assertBox(actual, expected, context) {
+  for (const key of ['x', 'y', 'width', 'height']) {
+    assert.ok(Math.abs(actual[key] - expected[key]) < 1e-3, `${context} ${key}: ${actual[key]} != ${expected[key]}`);
+  }
+}
+
+const SEPARATORS = [
+  ...[0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x85, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004],
+  ...[0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000],
+].map((code) => String.fromCharCode(code));
+
+test('a placement snapshot addresses its glyphs as the words and lines of its text', async (t) => {
+  const font = createFontStack(await loadFont(), await loadFont('amiri'));
+  const mounted = await mount(t, font, 'x', { layout: { wrap: 'word' } });
+  const { node } = mounted;
+  const separator = new RegExp(`[${SEPARATORS.join('')}]`, 'u');
+  const snapshot = (text, width, moved = 0) => {
+    node.set({ text, constraints: width === undefined ? {} : { width: { mode: 'exact', size: width } } });
+    const layout = node.glyphs();
+    const shift = (values) => values.map((value) => value + moved);
+    return createGlyphPlacements(layout, text, shift(layout.x), shift(layout.y), []);
+  };
+  const wordTexts = (placements, text) => placements.words.map((word) => text.slice(word.textStart, word.textEnd));
+  try {
+    for (const space of SEPARATORS) {
+      const text = `a${space}b`;
+      assert.deepEqual(wordTexts(snapshot(text), text), ['a', 'b'], `U+${space.charCodeAt(0).toString(16)} separates`);
+    }
+    // Zero-width characters are not presentation word boundaries.
+    for (const joiner of ['\u200b', '\u2060', '\ufeff']) {
+      const text = `a${joiner}b`;
+      assert.equal(snapshot(text).words.length, 1, `U+${joiner.charCodeAt(0).toString(16)} does not separate`);
+    }
+
+    // The marked letters give one cluster two equal glyphs, and boxes that do not grow left to right.
+    const token = fc.constantFrom(
+      'a',
+      'of',
+      'fi',
+      'office',
+      'e\u0301',
+      'q\u0301',
+      'q\u0301\u0301',
+      'سلام',
+      ' ',
+      ' ',
+      '\u00a0',
+      '\n',
+      '\t',
+    );
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(token, { maxLength: 14 }),
+        fc.option(fc.integer({ min: 12, max: 160 })),
+        fc.integer({ min: -40, max: 40 }),
+        async (tokens, width, moved) => {
+          const text = tokens.join('');
+          const placements = snapshot(text, width ?? undefined, moved);
+          const { glyphs, words, lines, layout } = placements;
+          assert.equal(placements.space, 'paragraph');
+          assert.equal(glyphs.length, layout.glyphCount);
+          assert.equal(new Set(glyphs.map((glyph) => glyph.key)).size, glyphs.length, 'keys are unique');
+          for (const [index, glyph] of glyphs.entries()) {
+            const line = lines[glyph.line];
+            assert.equal(glyph.index, index);
+            assert.equal(line.glyphs[index - line.glyphStart], glyph);
+            assert.equal(glyph.word === -1, separator.test(text[glyph.cluster]), `glyph ${index} is in a word`);
+            if (glyph.word !== -1) assert.equal(words[glyph.word].glyphs.includes(glyph), true);
+            assertBox(
+              glyph.bounds,
+              {
+                x: glyph.shapedX + moved,
+                y: glyph.shapedY + moved - line.ascent,
+                width: glyph.advance,
+                height: line.lineHeight,
+              },
+              `glyph ${index} bounds`,
+            );
+            const ink = { x: layout.glyphInkX[index] + moved, y: layout.glyphInkY[index] + moved };
+            assertBox(
+              glyph.ink,
+              { ...ink, width: layout.glyphInkWidths[index], height: layout.glyphInkHeights[index] },
+              `glyph ${index} ink`,
+            );
+          }
+          for (const [index, word] of words.entries()) {
+            assert.equal(word.index, index);
+            assert.equal(word.kind, 'word');
+            assert.equal(word.glyphs.length, word.glyphCount);
+            assert.equal(new Set(word.glyphs.map((glyph) => glyph.line)).size, 1, 'a word never crosses a line');
+            assert.equal(separator.test(text.slice(word.textStart, word.textEnd)), false);
+            for (const glyph of word.glyphs) assert.ok(glyph.cluster >= word.textStart && glyph.cluster < word.textEnd);
+            const before = glyphs[word.glyphStart - 1];
+            assert.ok(before === undefined || before.word === -1 || before.line !== word.glyphs[0].line, 'maximal');
+          }
+          for (const [index, line] of lines.entries()) {
+            const { baseline, ascent, descent, lineHeight } = layout.lines[index];
+            assert.deepEqual(
+              [line.kind, line.index, line.baseline, line.ascent, line.descent, line.lineHeight],
+              ['line', index, baseline, ascent, descent, lineHeight],
+            );
+          }
+          for (const run of [...words, ...lines]) {
+            assertBox(
+              run.bounds,
+              enclosing(run.glyphs.map((glyph) => glyph.bounds)),
+              `${run.kind} ${run.index} bounds`,
+            );
+            assertBox(run.ink, enclosing(run.glyphs.map((glyph) => glyph.ink)), `${run.kind} ${run.index} ink`);
+          }
+          // Unwrapped left-to-right text reads its words straight out of the source.
+          if (width === null && !text.includes('سلام')) {
+            assert.deepEqual(wordTexts(placements, text), text.split(separator).filter(Boolean));
+          }
+        },
+      ),
+      {
+        seed: 0x574f_5244,
+        numRuns: 120,
+        examples: [
+          [['a', '\n', '\n', 'of'], null, 7],
+          [['q\u0301\u0301', 'q\u0301'], null, 0],
+          [[], null, 0],
+        ],
+      },
+    );
+
+    // Text that covers every glyph but not the trailing break of the lines is still the wrong text.
+    node.set({ text: 'a\n', constraints: {} });
+    const broken = node.glyphs();
+    assert.throws(() => createGlyphPlacements(broken, 'a', broken.x, broken.y, []), /inspected line ranges/);
+
+    const { layout } = snapshot('office');
+    assert.throws(
+      () => createGlyphPlacements(layout, 'office', layout.x.slice(1), layout.y, []),
+      /drawn glyph origins/,
+    );
+    assert.throws(
+      () => createGlyphPlacements(layout, 'office', layout.x, layout.y.slice(1), []),
+      /drawn glyph origins/,
+    );
+  } finally {
+    unmount(mounted);
   }
 });

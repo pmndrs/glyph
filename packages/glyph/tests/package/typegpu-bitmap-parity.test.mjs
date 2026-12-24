@@ -43,30 +43,16 @@ const tsl = {
   snapped: extractBitmapTslShader({ pixelSnapping: true }),
 };
 
-const gpu = {
-  vertex: tgpu.resolve([bitmapVertex]),
-  snapped: tgpu.resolve([bitmapVertexSnapped]),
-  fragment: tgpu.resolve([bitmapFragment]),
-};
+const directFragment = tgpu.resolve([bitmapFragment]);
 
-test('atlas addressing matches the TSL realization', () => {
-  const tslFlat = flatten(tsl.plain.fragment);
-  assert.match(tslFlat, /fnbitmapAtlasUv\(/);
-  assert.match(tslFlat, /returnbitmapAtlasUv\(/);
-
-  const gpuFlat = flatten(gpu.vertex);
-  assert.match(gpuFlat, /\(uvOrigin\.x\+\(quadUv\.x\*uvSize\.x\)\)/);
-  assert.match(gpuFlat, /\(uvOrigin\.y\+\(quadUv\.y\*uvSize\.y\)\)/);
-});
-
-test('quad placement matches the TSL realization, including the y flip', () => {
-  const tslFlat = flatten(tsl.plain.vertex);
-  assert.match(tslFlat, /fnbitmapQuadPosition\(/);
-  assert.match(tslFlat, /-\(\(origin\.y\+\(quadPosition\.y\*size\.y\)\)\),0f\)/);
-
-  const gpuFlat = flatten(gpu.vertex);
-  assert.match(gpuFlat, /\(origin\.x\+\(quadPosition\.x\*size\.x\)\)/);
-  assert.match(gpuFlat, /-\(\(origin\.y\+\(quadPosition\.y\*size\.y\)\)\),0f\)/);
+// The formulas themselves are run against their CPU mirrors below.
+test('the /three/typegpu adapter places, addresses and paints through the shipped helpers', () => {
+  const vertex = flatten(tsl.plain.vertex);
+  const fragment = flatten(tsl.plain.fragment);
+  assert.match(vertex, /fnbitmapQuadPosition\(/);
+  assert.match(fragment, /fnbitmapAtlasUv\(/);
+  assert.match(fragment, /returnbitmapAtlasUv\(/);
+  assert.match(fragment, /fnbitmapPaint\(/);
 });
 
 test('coverage is one filtered sample of the page in every realization', () => {
@@ -82,21 +68,14 @@ test('coverage is one filtered sample of the page in every realization', () => {
   assert.doesNotMatch(adapter, /textureLoad\(|floor\(/);
 
   // The direct TypeGPU stage samples the page's only level through a bound sampler, with no texel-grid arithmetic.
-  const gpuFetch = flatten(gpu.fragment);
+  const gpuFetch = flatten(directFragment);
   assert.match(gpuFetch, /varpage:texture_2d_array<f32>;/);
   assert.match(gpuFetch, /varsampler_1:sampler;/);
   assert.match(gpuFetch, /textureSampleLevel\(page,sampler_1,atlasUv,pageLayer,0\)\.x/);
   assert.doesNotMatch(gpuFetch, /textureLoad\(|textureDimensions\(|floor\(/);
 });
 
-test('paint composition scales alpha by coverage identically', () => {
-  const tslPaint = flatten(tsl.plain.fragment);
-  assert.match(tslPaint, /fnbitmapPaint\(/);
-  assert.match(tslPaint, /\(color\.a\*coverage\)/);
-  assert.match(flatten(gpu.fragment), /\(color\.a\*coverage\)/);
-});
-
-test('pixel snapping rounds projected axes onto whole physical pixels identically', () => {
+test('pixel snapping rounds projected axes onto whole physical pixels', () => {
   const tslSnap = flatten(tsl.snapped.vertex);
   assert.match(tslSnap, /fnsnapClipAxis\(/);
   assert.match(tslSnap, /\(clipAxis\*\(1f\/clipW\)\)/);
@@ -104,11 +83,6 @@ test('pixel snapping rounds projected axes onto whole physical pixels identicall
   assert.doesNotMatch(tslSnap, /round\(/);
   const chain = /\(\(\(\(floor\(\(physicalPosition\+0\.49609375f\)\)\*\(1f\/physicalSize\)\)\*2f\)-1f\)\*clipW\)/;
   assert.match(tslSnap, chain);
-
-  // The TypeGPU helper computes the identical chain, reciprocals included.
-  const gpuSnap = flatten(gpu.snapped);
-  assert.match(gpuSnap, /\(clipAxis\*\(1f\/clipW\)\)/);
-  assert.match(gpuSnap, chain);
 });
 
 test('shader functions agree with their CPU reference mirrors', () => {

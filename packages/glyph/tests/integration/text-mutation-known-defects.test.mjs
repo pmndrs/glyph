@@ -1,4 +1,4 @@
-/** Minimal regression pins for three fixed defects the packed-lane oracle and script corpora found; each test is the smallest repro, and reverting its fix turns exactly that test red. */
+/** Minimal pins for defects the packed-lane oracle and script corpora found; each test is the smallest repro. Reverting a fix turns exactly its test red; a `todo` test is a defect still open. */
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 
@@ -12,6 +12,7 @@ const bitmap16 = bitmap({ strikes: [16] });
 const fonts = createFontCache({
   amiri: { file: 'amiri-bitmap-16.font.glb', raster: bitmap16 },
   inter: { file: 'inter-bitmap-16.font.glb', raster: bitmap16 },
+  cjk: { file: 'noto-sans-cjk-showcase-bitmap-16.font.glb', raster: bitmap16 },
 });
 after(() => fonts.dispose());
 
@@ -142,5 +143,18 @@ test('3b. the same mark after a base the two standards agree on is accepted', { 
     } finally {
       unmount(mounted);
     }
+  }
+});
+
+test('4. texts that trade glyphs while their total stays the same keep their draw', { timeout }, async () => {
+  const font = await fonts.load('cjk');
+  const small = { fontSize: 6, lineHeight: 1 };
+  const paragraphs = (texts) => texts.map((text) => authored(text, small));
+  const mounted = mount(font, paragraphs(['あいうえおか', 'かきくけ', 'さしすせそ']));
+  try {
+    edit(mounted, font, paragraphs(['あいかえおか', 'かかかくけ', 'さしすせ']));
+    assert.deepEqual(drawn(mounted), { byParagraph: [6, 5, 4], byDraw: [15], glyphs: 15, instances: 15 });
+  } finally {
+    unmount(mounted);
   }
 });

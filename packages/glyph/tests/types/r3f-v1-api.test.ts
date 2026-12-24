@@ -96,7 +96,6 @@ function FontConsumer(): null {
   useSlug('/fonts/Inter.font.glb') satisfies Font<typeof slug>;
   useSlug('/fonts/Inter.font.glb', { cubicSubdivisions: 8 }) satisfies Font<typeof slug>;
   void loaded;
-  useFont('/fonts/Inter.font.glb', { format: bitmap({ strikes: [16] }) }) satisfies Font<typeof bitmap>;
   // @ts-expect-error Bitmap's exact request helper requires bake options.
   bitmap();
   slug({ cubicSubdivisions: 8 });
@@ -112,10 +111,6 @@ const preloaded: Promise<void> = useFont.preload('/fonts/Inter.font.glb', {
   format: bitmap({ strikes: [16] }),
 });
 useFont.clear('/fonts/Inter.font.glb', { format: bitmap({ strikes: [16] }) });
-useFont.preload('/fonts/Inter.font.glb', {
-  format: bitmap({ strikes: [16] }),
-}) satisfies Promise<void>;
-useFont.clear('/fonts/Inter.font.glb', { format: bitmap({ strikes: [16] }) });
 useBitmap.preload('/fonts/Inter.font.glb', { strikes: [16] }) satisfies Promise<void>;
 useBitmap.clear('/fonts/Inter.font.glb', { strikes: [16] });
 useMsdf.preload('/fonts/Inter.font.glb') satisfies Promise<void>;
@@ -128,7 +123,6 @@ glyph.fontFace('/fonts/Inter.font.glb', { format: { raster: bitmap, options: { s
 
 // @ts-expect-error React's hooks share stable Suspense resources; no hook factory is public.
 void ReactApi.createUseFont;
-GlyphProvider satisfies typeof ReactApi.GlyphProvider;
 // @ts-expect-error Nested Text is the public inline-run syntax.
 void ReactApi.TextSpan;
 

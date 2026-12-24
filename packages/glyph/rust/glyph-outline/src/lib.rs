@@ -557,3 +557,143 @@ fn is_finite(point: Point) -> bool {
 fn line_control(start: Point, end: Point) -> Point {
     Point::new((start.x + end.x) * 0.5, (start.y + end.y) * 0.5)
 }
+
+// TrueType features no bundled font carries, or that only a hostile one does: a sheared composite with a scaled
+// offset, unevenly scaled composites, a one-point contour, and composites that nest or multiply without end.
+// Cubic `glyf` points are not here: without `spec_next`, `read-fonts` reads them as quadratic.
+#[cfg(test)]
+mod tests {
+    use alloc::{format, string::String, vec, vec::Vec};
+
+    use super::*;
+
+    const ON: u8 = 0x01;
+
+    fn words(values: &[i32]) -> Vec<u8> {
+        values
+            .iter()
+            .flat_map(|value| (*value as u16).to_be_bytes())
+            .collect()
+    }
+
+    /// A one-contour simple glyph: every coordinate is a 16-bit delta.
+    fn contour(points: &[(u8, i32, i32)]) -> Vec<u8> {
+        let mut bytes = words(&[1, 0, 0, 0, 0, points.len() as i32 - 1, 0]);
+        bytes.extend(points.iter().map(|point| point.0));
+        for axis in [|p: &(u8, i32, i32)| p.1, |p: &(u8, i32, i32)| p.2] {
+            let mut previous = 0;
+            for point in points {
+                bytes.extend(words(&[axis(point) - previous]));
+                previous = axis(point);
+            }
+        }
+        bytes
+    }
+
+    /// A font holding only the tables the decoder reads.
+    fn font(glyphs: &[Vec<u8>]) -> Vec<u8> {
+        let mut glyf = Vec::new();
+        let mut loca = vec![0_u8; 2];
+        for glyph in glyphs {
+            glyf.extend_from_slice(glyph);
+            glyf.resize(glyf.len().next_multiple_of(2), 0);
+            loca.extend(words(&[glyf.len() as i32 / 2]));
+        }
+        let mut head = vec![0_u8; 54];
+        head[18..20].copy_from_slice(&1000_u16.to_be_bytes());
+        let mut maxp = 0x5000_u32.to_be_bytes().to_vec();
+        maxp.extend(words(&[glyphs.len() as i32]));
+        let tables = [
+            (b"glyf", glyf),
+            (b"head", head),
+            (b"loca", loca),
+            (b"maxp", maxp),
+        ];
+        let mut bytes = words(&[1, 0, tables.len() as i32, 0, 0, 0]);
+        let mut offset = 12 + 16 * tables.len();
+        for (tag, table) in &tables {
+            bytes.extend_from_slice(*tag);
+            for value in [0, offset, table.len()] {
+                bytes.extend((value as u32).to_be_bytes());
+            }
+            offset += table.len().next_multiple_of(4);
+        }
+        for (_, table) in tables {
+            bytes.extend(table);
+            bytes.resize(bytes.len().next_multiple_of(4), 0);
+        }
+        bytes
+    }
+
+    #[derive(Default)]
+    struct Segments(Vec<String>);
+
+    impl OutlinePen for Segments {
+        fn move_to(&mut self, x: f32, y: f32) {
+            self.0.push(format!("M {x} {y}"));
+        }
+        fn line_to(&mut self, x: f32, y: f32) {
+            self.0.push(format!("L {x} {y}"));
+        }
+        fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+            self.0.push(format!("Q {cx} {cy} {x} {y}"));
+        }
+        fn curve_to(&mut self, ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) {
+            self.0.push(format!("C {ax} {ay} {bx} {by} {x} {y}"));
+        }
+        fn close(&mut self) {
+            self.0.push("Z".into());
+        }
+    }
+
+    fn draw(font: &[u8], glyph_id: u32) -> Result<Vec<String>, OutlineError> {
+        let mut segments = Segments::default();
+        draw_glyph(font, glyph_id, &mut segments)?;
+        Ok(segments.0)
+    }
+
+    #[test]
+    fn draws_composites_and_lone_points_and_refuses_endless_ones() {
+        // Words, offsets, a 2x2 matrix that shears x by half of y, and an offset scaled with it.
+        let sheared = words(&[-1, 0, 0, 0, 0, 0x0883, 0, 16, 32, 0x4000, 0, 0x2000, 0x4000]);
+        let itself = words(&[-1, 0, 0, 0, 0, 0x0003, 2, 0, 0]);
+        let mut glyphs = vec![
+            contour(&[(ON, 0, 0), (ON, 100, 0), (ON, 0, 200)]),
+            sheared,
+            itself,
+            contour(&[(ON, 5, 7)]),
+        ];
+        // The same triangle halved by one scale, then by an x scale alone.
+        let scaled = glyphs.len() as u32;
+        glyphs.push(words(&[-1, 0, 0, 0, 0, 0x000b, 0, 0, 0, 0x2000]));
+        glyphs.push(words(&[-1, 0, 0, 0, 0, 0x0043, 0, 0, 0, 0x2000, 0x4000]));
+        // Sixteen composites, each placing the next twice, over an empty leaf: 131,071 components.
+        let doubling = glyphs.len() as i32;
+        for next in doubling + 1..=doubling + 16 {
+            glyphs.push(words(&[
+                -1, 0, 0, 0, 0, 0x0023, next, 0, 0, 0x0003, next, 0, 0,
+            ]));
+        }
+        glyphs.push(Vec::new());
+        let font = font(&glyphs);
+        // FreeType scales the x offset by 1.1875, its estimate of the matrix column's length.
+        assert_eq!(
+            draw(&font, 1).unwrap(),
+            ["M 19 32", "L 119 32", "L 119 232", "Z"]
+        );
+        assert_eq!(draw(&font, 2), Err(OutlineError::InvalidGlyph));
+        assert_eq!(
+            draw(&font, doubling as u32),
+            Err(OutlineError::InvalidGlyph)
+        );
+        assert_eq!(draw(&font, 3).unwrap(), ["M 5 7", "Z"]);
+        assert_eq!(
+            draw(&font, scaled).unwrap(),
+            ["M 0 0", "L 50 0", "L 0 100", "Z"]
+        );
+        assert_eq!(
+            draw(&font, scaled + 1).unwrap(),
+            ["M 0 0", "L 50 0", "L 0 200", "Z"]
+        );
+    }
+}

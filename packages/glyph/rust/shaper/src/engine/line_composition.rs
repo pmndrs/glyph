@@ -1985,6 +1985,36 @@ mod tests {
         (advances, flags)
     }
 
+    /// Words and runs of spaces longer than a chunk among short words, so that a whole chunk
+    /// holds no break, or nothing but what hangs.
+    fn long_run_corpus(seed: u64, target: usize) -> (alloc::vec::Vec<f64>, alloc::vec::Vec<u8>) {
+        let chunk = super::super::cluster_state::LAYOUT_CHUNK as u64;
+        let mut random = Lcg(seed);
+        let mut advances = alloc::vec::Vec::new();
+        let mut flags = alloc::vec::Vec::new();
+        while advances.len() < target {
+            let mut length = |long: u64| {
+                if random.below(long) == 0 {
+                    chunk + random.below(2 * chunk)
+                } else {
+                    1 + random.below(6)
+                }
+            };
+            let (letters, spaces) = (length(6), length(12));
+            for _ in 0..letters {
+                advances.push((4 * 65_536 + random.below(6 * 65_536) as i64) as f64 * UNIT);
+                flags.push(0);
+            }
+            for _ in 0..spaces {
+                advances.push((2 * 65_536 + random.below(2 * 65_536) as i64) as f64 * UNIT);
+                flags.push(SPACE);
+            }
+            // A line breaks behind a run of spaces, never inside it.
+            *flags.last_mut().unwrap() |= CLUSTER_ALLOWED_BREAK;
+        }
+        (advances, flags)
+    }
+
     /// Corrections for every corrected boundary of `clusters`: mostly a fraction of a
     /// word either way, occasionally far too wide to ever fit (exhaustion), plus whole-line
     /// totals for a sample of `(start, end)` pairs.
@@ -2049,9 +2079,20 @@ mod tests {
     #[test]
     fn a_zero_table_leaves_every_kernel_bit_identical_to_the_uncorrected_fit() {
         let (advances, flags) = corrected_corpus(7, 12 * super::super::cluster_state::LAYOUT_CHUNK);
-        for (clusters, name) in three_kernels(&advances, &flags) {
-            assert!((1..=clusters.starts.len()).any(|end| is_corrected(&clusters, end)));
-            for width in [40.0_f64, 97.3, 233.0, 610.5, 1_597.0] {
+        assert!(
+            flags
+                .iter()
+                .any(|flag| flag & CLUSTER_BREAK_CORRECTION != 0)
+        );
+        let long = (1..=8)
+            .map(|seed| long_run_corpus(seed, 40 * super::super::cluster_state::LAYOUT_CHUNK));
+        for (clusters, name) in core::iter::once((advances, flags))
+            .chain(long)
+            .flat_map(|(advances, flags)| three_kernels(&advances, &flags))
+        {
+            for width in [
+                40.0_f64, 97.3, 233.0, 610.5, 901.0, 1_201.0, 1_597.0, 2_203.0,
+            ] {
                 let width_units = super::super::layout_units::layout_units_from_scaled(width);
                 for shrink in [0.0_f64, 0.31] {
                     let mut empty = TableCorrections::default();

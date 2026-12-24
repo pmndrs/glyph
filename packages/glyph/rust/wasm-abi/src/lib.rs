@@ -210,5 +210,12 @@ mod tests {
         assert_eq!(table.owned_bytes(0, 0), None);
         assert_eq!(table.publish(Vec::new()), 0);
         assert_eq!((table.result_pointer(), table.result_length()), (0, 0));
+        // A response is refused one byte over its limit, not only past what `u32` holds.
+        assert_eq!(response_total_length(16, 8, 4, 4), Some(16));
+        assert_eq!(response_total_length(16, 8, 4, 5), None);
+        // The module's state is made on first use and kept.
+        static STATE: WasmSingleton<u32> = WasmSingleton::new();
+        STATE.with(|count| *count += 1);
+        assert_eq!(STATE.with(|count| *count), 1);
     }
 }

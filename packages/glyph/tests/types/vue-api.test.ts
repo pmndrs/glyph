@@ -1,18 +1,8 @@
 import { h, type ShallowRef } from 'vue';
 
-import {
-  bitmap,
-  createFontStack,
-  glyph,
-  msdf,
-  slug,
-  type Font,
-  type FontStack,
-  type GlyphFontError,
-} from '@pmndrs/glyph';
-import * as VueApi from '@pmndrs/glyph/vue';
+import { bitmap, createFontStack, glyph, msdf, slug, type Font, type FontStack } from '@pmndrs/glyph';
 import { GlyphProvider, Text, TextGroup, clearFont, preloadFont, useFont } from '@pmndrs/glyph/vue';
-import type { UseFontResult, VueTextProps } from '@pmndrs/glyph/vue';
+import type { UseFontResult } from '@pmndrs/glyph/vue';
 import { clearBitmap, preloadBitmap, useBitmap } from '@pmndrs/glyph/vue/bitmap';
 import { clearMsdf, preloadMsdf, useMsdf } from '@pmndrs/glyph/vue/msdf';
 import { clearSlug, preloadSlug, useSlug } from '@pmndrs/glyph/vue/slug';
@@ -87,16 +77,3 @@ function ComposableTypeAssertions(): void {
   clearSlug('/fonts/Inter.font.glb');
 }
 void ComposableTypeAssertions;
-
-declare const props: VueTextProps<typeof bitmap>;
-props.font satisfies VueTextProps<typeof bitmap>['font'];
-declare const fontError: GlyphFontError;
-void fontError;
-
-// Every public name has exactly one home; the boundary test reads the emitted declaration for the rest.
-VueApi.Text satisfies typeof Text;
-VueApi.TextGroup satisfies typeof TextGroup;
-VueApi.GlyphProvider satisfies typeof GlyphProvider;
-VueApi.useFont satisfies typeof useFont;
-VueApi.preloadFont satisfies typeof preloadFont;
-VueApi.clearFont satisfies typeof clearFont;

@@ -4,6 +4,7 @@ import test, { before } from 'node:test';
 import { SlugArtifactValidationError, validateSlugArtifact } from '../../dist/bakers/slug-validator.js';
 import { slugDescriptor, slugDescriptorRasterKey } from '../../dist/internal/slug-contract.js';
 import { compatibilityFingerprint } from '../../dist/internal/raster-identity.js';
+import { assertDamageIsContained } from '../support/artifact-damage.mjs';
 import { interShapingFingerprint, interSourceFingerprint } from '../support/inter-identity.mjs';
 
 const GLB_MAGIC = 0x4654_6c67;
@@ -26,6 +27,38 @@ before(async () => {
     descriptor: slugDescriptor(),
   };
   embedded = makeArtifact();
+});
+
+test('a damaged Slug artifact is refused or read, the same way twice', async () => {
+  const outcome = async (bytes) => {
+    try {
+      await validateSlugArtifact(bytes, context);
+      return { ok: true };
+    } catch (error) {
+      assert.ok(error instanceof SlugArtifactValidationError, error);
+      return { ok: false, issues: error.issues };
+    }
+  };
+  assert.equal((await outcome(embedded.bytes)).ok, true);
+  await assertDamageIsContained(embedded.bytes, outcome);
+});
+
+test('refuses a context that does not describe the artifact', async () => {
+  for (const [override, code] of [
+    [{ descriptor: { ...slugDescriptor(), generatorVersion: 'other' } }, 'SLUG_DESCRIPTOR'],
+    [{ rasterKey: '0'.repeat(32) }, 'RASTER_KEY'],
+    [{ shapingFingerprint: shapingFingerprint.toUpperCase() }, 'SHAPING_FINGERPRINT'],
+    [{ glyphCount: 0 }, 'GLYPH_COUNT'],
+    [{ glyphCount: 65_536 }, 'GLYPH_COUNT'],
+    [{ limits: { maxGpuBytes: 0 } }, 'VALIDATION_LIMIT'],
+    [{ limits: { maxTextureDimension2D: 1.5 } }, 'VALIDATION_LIMIT'],
+  ]) {
+    await assert.rejects(
+      validateSlugArtifact(embedded.bytes, { ...context, ...override }),
+      (error) => error instanceof SlugArtifactValidationError && error.issues.some((issue) => issue.code === code),
+      code,
+    );
+  }
 });
 
 test('rejects identity, exact record, bounds, overflow, and address mutations', async () => {

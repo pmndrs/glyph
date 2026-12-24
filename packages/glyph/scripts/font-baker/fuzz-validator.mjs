@@ -1,12 +1,11 @@
 import { parseArgs } from 'node:util';
 import { readFile } from 'node:fs/promises';
 
+import * as fc from 'fast-check';
+
 import { createFontBaker } from '../../dist/font-baker/index.js';
 import { FontArtifactValidationError, validateFontArtifact } from '../../dist/font-baker/validator.js';
-import {
-  FONT_ARTIFACT_FUZZ_SEED,
-  mutateFontArtifact,
-} from '../../tests/font-baker/support/font-artifact-mutations.mjs';
+import { applyDamage, DAMAGE_SEED, damageOf } from '../../tests/support/artifact-damage.mjs';
 
 const arguments_ = process.argv.slice(2);
 if (arguments_[0] === '--') arguments_.shift();
@@ -14,7 +13,7 @@ const { values } = parseArgs({
   args: arguments_,
   options: {
     runs: { type: 'string', default: '10000' },
-    seed: { type: 'string', default: String(FONT_ARTIFACT_FUZZ_SEED) },
+    seed: { type: 'string', default: String(DAMAGE_SEED) },
   },
   strict: true,
 });
@@ -31,13 +30,13 @@ const artifact = baker.bake({
 }).artifacts[0].bytes;
 let accepted = 0;
 let rejected = 0;
-for (const mutation of mutateFontArtifact(artifact, runs, seed)) {
+for (const [index, damage] of (await fc.sample(damageOf(artifact), { numRuns: runs, seed })).entries()) {
   try {
-    await validateFontArtifact(mutation.bytes);
+    await validateFontArtifact(applyDamage(artifact, damage));
     accepted += 1;
   } catch (error) {
     if (!(error instanceof FontArtifactValidationError) || error.issues.length === 0) {
-      throw new Error(`mutation ${mutation.id} seed ${seed} escaped structured validation`, {
+      throw new Error(`damage ${index} of seed ${seed} escaped structured validation`, {
         cause: error,
       });
     }

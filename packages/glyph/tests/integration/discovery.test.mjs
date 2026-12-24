@@ -582,3 +582,46 @@ test('rejects CommonJS and package-escaping raster baker manifests', async (t) =
   assert.match(report.diagnostics[0].message, /exported ESM subpath|outside its package/);
   assert.match(report.diagnostics[1].message, /exported ESM subpath|outside its package/);
 });
+
+test('format keys and raster records bake, and a declaration that cannot be read is reported', async (t) => {
+  const root = await project();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, 'public', 'fonts', 'Forms.ttf'), 'font');
+  await writeFile(
+    join(root, 'src', 'forms.ts'),
+    `
+    import { glyph } from '@pmndrs/glyph';
+    import { bitmap } from '@fixture/raster';
+    declare const rest: unknown[];
+    declare function chosen(): object;
+    glyph.fontFace('/fonts/Forms.ttf', { format: ['msdf', \`slug\`] });
+    glyph.fontFace('/fonts/Forms.ttf', { format: { raster: bitmap, options: { strikes: [32] } } });
+    glyph.fontFace();
+    glyph.fontFace('/fonts/Forms.ttf', chosen());
+    glyph.fontFace('/fonts/Forms.ttf', { format: [] });
+    glyph.fontFace('/fonts/Forms.ttf', { format: [...rest] });
+    glyph.fontFace('/fonts/Forms.ttf', { format: chosen });
+    glyph.fontFace('/fonts/Forms.ttf', { format: 'woff' });
+  `,
+  );
+  const report = await discoverProjectFonts({ projectRoot: root });
+  assert.deepEqual(
+    report.fonts.map(({ raster }) => [raster.packageName, raster.kind, raster.options]),
+    [
+      ['@pmndrs/glyph', 'msdf', {}],
+      ['@pmndrs/glyph', 'slug', {}],
+      ['@fixture/raster', 'bitmap', { strikes: [32] }],
+    ],
+  );
+  assert.deepEqual(
+    report.diagnostics.map(({ code, message }) => [code, message]),
+    [
+      ['dynamic-font-source', 'glyph.fontFace() has no source input'],
+      ['invalid-raster-options', 'FontFace config must be a statically visible object'],
+      ['invalid-raster-options', 'FontFace format array must not be empty'],
+      ['invalid-raster-options', 'FontFace formats must be statically visible'],
+      ['invalid-raster-options', 'raster factory is not an imported ESM binding'],
+      ['invalid-raster-manifest', 'FontFace format key "woff" has no statically imported raster baker'],
+    ],
+  );
+});

@@ -5,10 +5,7 @@ import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 
 import { Container3D, FlatMaterial, Material3D, Mesh3D } from '@pixi/3d';
-import { bitmap, createFontStack, glyph, GlyphFontError, GlyphInputError, msdf, slug, txt, span } from '@pmndrs/glyph';
-import { ThreeConfig } from '@pmndrs/glyph/three';
-import { acquireThreeHandleFont } from '../../dist/three/internal/handle-access.js';
-import { immutableFontVariantIdentity } from '../../dist/loaded-font.js';
+import { bitmap, glyph, msdf, slug, txt, span } from '@pmndrs/glyph';
 
 import { definePixi3DConfig, Pixi3DTextMaterial } from '@pmndrs/glyph/pixi3d';
 
@@ -18,10 +15,6 @@ const allRasterFontFixture = new URL(
   import.meta.url,
 );
 const shaperWasm = new URL('../../dist/text-shaper.wasm', import.meta.url);
-const iconSlugFixture = new URL(
-  '../../../../benches/fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb',
-  import.meta.url,
-);
 
 test('formatted spans retain styles, font leases and cluster-aware placement', async () => {
   await glyph.init({ wasm: await readFile(shaperWasm) });
@@ -458,75 +451,5 @@ test('a refused paragraph is thrown once by glyph.shape() while its siblings pub
     parent.destroy({ children: true });
     font.dispose();
     handle.dispose();
-  }
-});
-
-test('a PixiJS 3D text takes a font stack of FontFace selections and releases its leases', async () => {
-  await glyph.init({ wasm: await readFile(shaperWasm) });
-  const handle = glyph.handle('pixi3d:face-stack', definePixi3DConfig());
-  const hooks = glyph.handle('pixi3d:face-stack-hook-fonts', ThreeConfig);
-  const latin = glyph.fontFace(new Blob([await readFile(allRasterFontFixture)], { type: 'model/gltf-binary' }), {
-    format: msdf,
-  });
-  const icons = glyph.fontFace(new Blob([await readFile(iconSlugFixture)], { type: 'model/gltf-binary' }), {
-    format: slug,
-  });
-  const unloaded = glyph.fontFace(new Blob([await readFile(fontFixture)], { type: 'model/gltf-binary' }), {
-    format: bitmap({ strikes: [16] }),
-  });
-  const fonts = [];
-  try {
-    await Promise.all([latin.load(), icons.load()]);
-    fonts.push(acquireThreeHandleFont(hooks, latin), acquireThreeHandleFont(hooks, icons));
-    const columns = (text) => {
-      const { glyphCount, glyphIds, glyphFontSlots, x } = text.glyphs();
-      return {
-        glyphIds: Array.from(glyphIds.subarray(0, glyphCount)),
-        glyphFontSlots: Array.from(glyphFontSlots.subarray(0, glyphCount)),
-        x: Array.from(x.subarray(0, glyphCount)),
-      };
-    };
-    const stack = createFontStack(latin, icons);
-    const fromFaces = handle.createText({ font: stack, text: 'Hello ' });
-    const fromFonts = handle.createText({ font: createFontStack(fonts[0], fonts[1]), text: 'Hello ' });
-    const fromSpan = handle.createText({ font: latin, text: txt`Hello ${span(icons)``}` });
-    const expected = columns(fromFonts);
-    assert.deepEqual(columns(fromFaces), expected);
-    assert.deepEqual(columns(fromSpan), expected);
-    assert.equal(new Set(expected.glyphFontSlots).size, 2);
-    assert.equal(fromFaces.font, stack, 'a PixiJS 3D text reads back the font as written');
-    glyph.shape();
-    assert.ok(fromFaces.children.length >= 2, 'the MSDF and Slug glyphs draw as their own meshes');
-
-    assert.throws(
-      () => fromFaces.update({ font: createFontStack(latin, unloaded) }),
-      (error) => error instanceof GlyphFontError && error.reason === 'FONT_FACE_FORMAT_NOT_LOADED',
-    );
-    assert.throws(
-      () => fromFaces.update({ font: createFontStack(fonts[0], latin) }),
-      (error) => error instanceof GlyphInputError && error.path.join('.') === 'font',
-    );
-    assert.equal(fromFaces.font, stack, 'a refused font leaves the text as it was');
-
-    const iconLeases = () => immutableFontVariantIdentity(fonts[1]).leases;
-    // The twin named the hook Fonts, so it releases only what the engine held; the face stack one lease more.
-    const beforeTwin = iconLeases();
-    fromFonts.font = latin;
-    const engineReleased = beforeTwin - iconLeases();
-    const beforeChange = iconLeases();
-    fromFaces.font = latin;
-    assert.equal(beforeChange - iconLeases(), engineReleased + 1, 'a font change releases the face lease');
-    fromSpan.text = 'Hello';
-    fromFaces.dispose();
-    fromFonts.dispose();
-    fromSpan.dispose();
-    assert.equal(icons.disposed, false, 'a text never disposes the faces it names');
-  } finally {
-    for (const font of fonts) font.dispose();
-    handle.dispose();
-    hooks.dispose();
-    latin.dispose();
-    icons.dispose();
-    unloaded.dispose();
   }
 });

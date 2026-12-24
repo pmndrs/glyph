@@ -45,6 +45,8 @@ try {
     );
     assert(!shader.code.includes('@pmndrs/glyph/three'), `${subpath} bundle imports the Three integration`);
     assert(!shader.code.includes('registerThreeRasterProgram'), `${subpath} bundle registers a renderer`);
+    if (language === 'typegpu')
+      assert.doesNotMatch(shader.code, /["']three(?:\/|["'])/, 'typegpu bundle imports Three');
     assert.equal(await execute(shader.file), language);
   }
 

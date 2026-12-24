@@ -29,13 +29,61 @@ for (const [format, centerOffset] of [
     );
   }
   const counts = await waitForFormat(format);
-  console.log(`${format}: ${String(counts.records)} records in ${String(counts.draws)} draws`);
+  const ink = drawnPixels(format);
+  console.log(
+    `${format}: ${String(counts.records)} records in ${String(counts.draws)} draws, ${ink.join(',')} pixels on ${backend()}`,
+  );
 }
 
 // The backdrop is plain Three geometry without glyph run metadata, so it never counts toward the draws above.
 await waitFor(() => helloWorld.scene?.getObjectByName('backdrop'), 'the backdrop group never mounted');
 
 console.log('tres-hello-world-live-ok');
+
+/** How many pixels two frames differ in by more than a rounding step. */
+function changed(a: Uint8ClampedArray, b: Uint8ClampedArray): number {
+  let count = 0;
+  for (let at = 0; at < a.length; at += 4)
+    if (Math.abs(a[at]! - b[at]!) + Math.abs(a[at + 1]! - b[at + 1]!) + Math.abs(a[at + 2]! - b[at + 2]!) > 6) count++;
+  return count;
+}
+
+/**
+ * The pixels each glyph draw puts on the canvas: one frame with it and one without, rendered and copied in one task so
+ * nothing else in the scene moves between them.
+ */
+function drawnPixels(format: string): readonly number[] {
+  const { scene, renderer } = helloWorld;
+  const camera = scene?.getObjectByProperty('isPerspectiveCamera', true);
+  if (scene === undefined || renderer === undefined || camera === undefined) throw new Error('No scene to draw');
+  const source = renderer.domElement;
+  const surface = new OffscreenCanvas(source.width, source.height);
+  const context = surface.getContext('2d', { willReadFrequently: true })!;
+  const frame = (): Uint8ClampedArray => {
+    renderer.render(scene, camera as import('three/webgpu').Camera);
+    context.clearRect(0, 0, surface.width, surface.height);
+    context.drawImage(source, 0, 0);
+    return context.getImageData(0, 0, surface.width, surface.height).data;
+  };
+  const draws: import('three/webgpu').Object3D[] = [];
+  scene.traverse((object) => {
+    if (object.userData.pmndrsGlyphRunStart !== undefined && object.visible) draws.push(object);
+  });
+  const shown = frame();
+  if (changed(shown, frame()) !== 0) throw new Error(`${format}: two frames of one scene differ`);
+  return draws.map((draw) => {
+    draw.visible = false;
+    const pixels = changed(shown, frame());
+    draw.visible = true;
+    if (pixels < 100) throw new Error(`${format}: a glyph draw put ${String(pixels)} pixels on the canvas`);
+    return pixels;
+  });
+}
+
+function backend(): string {
+  const active = helloWorld.renderer!.backend as { isWebGPUBackend?: boolean };
+  return active.isWebGPUBackend === true ? 'webgpu' : 'webgl2';
+}
 
 async function waitForFormat(format: string): Promise<{ readonly draws: number; readonly records: number }> {
   let last = '';

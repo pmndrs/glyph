@@ -258,15 +258,6 @@ mod fingerprint_tests {
     /// Independent mmh3 vectors shared by the Rust and TypeScript fingerprint implementations.
     const REFERENCE_VECTORS: &str = include_str!("../evidence/fingerprint-vectors-v0.json");
 
-    #[test]
-    fn fingerprint_vectors_are_stable() {
-        assert_eq!(fingerprint128(b"", 0), "00000000000000000000000000000000");
-        assert_eq!(
-            fingerprint128(b"foo", 0),
-            "251b7c576525b6606525b6606525b660"
-        );
-    }
-
     /// The canonical form is published contract, so it is pinned against a value produced
     /// outside this repository rather than by re-running the implementation under test.
     #[test]

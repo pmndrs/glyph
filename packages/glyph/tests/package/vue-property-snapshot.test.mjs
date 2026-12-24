@@ -20,6 +20,8 @@ test('equal Vue property lists and records reuse their detached snapshots', () =
     { regions: [{ key: 'main', shape: { kind: 'rectangle', bounds: [0, 0, 100, 50] } }] },
     flow,
   );
+  const guarded = snapshotReactivePropertyList([style, false, null, undefined], 'style', style);
+  assert.equal(guarded, style, 'the entries a conditional leaves behind change nothing');
   assert.equal(reusedStyle, style);
   assert.equal(reusedFlow, flow);
 });

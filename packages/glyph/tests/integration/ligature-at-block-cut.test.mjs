@@ -35,7 +35,8 @@ const fixtures = createFontCache({
 after(() => fixtures.dispose());
 
 const words = 'word '.repeat(240);
-const maxLength = 1100;
+// A ligature's tail is alone in its block at 65 units and every 64 after; this spans the first three such lengths.
+const maxLength = 200;
 
 /** Lays `text` out in a fresh paragraph and returns its measurement and glyph origins. */
 function layoutOf(three, text) {
