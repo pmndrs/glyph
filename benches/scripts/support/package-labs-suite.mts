@@ -118,35 +118,36 @@ export const PACKAGE_LABS_BLOCKS = 4;
  * Minutes to measure one artifact over each bench file at `PACKAGE_LABS_BLOCKS`. A comparison costs twice this. They
  * balance shards, apply the pull-request budget and size the job limit in `package-performance.yml`.
  *
- * From the baseline side of run 51651556550 on ubuntu-24.04 with Labs 0.16.0. `adapters.bench.ts` was never measured;
- * its 5 is a guess.
+ * The slower side of each file in run 51677768347 on ubuntu-24.04 with Labs 0.16.0, fonts baked once per artifact.
+ * `adapters.bench.ts` was never measured on CI, and its 5 is a guess: a local comparison of both versions took 8 minutes
+ * on a Mac, installation included.
  */
 const benchMinutes: Readonly<Record<string, number>> = {
-  'package/adapter-publication.bench.ts': 1.6,
+  'package/adapter-publication.bench.ts': 0.4,
   'package/adapters.bench.ts': 5,
-  'package/batching.bench.ts': 7.5,
-  'package/cold.bench.ts': 2,
-  'package/common.bench.ts': 3.8,
-  'package/edit-sized.bench.ts': 48.9,
-  'package/edit.bench.ts': 9.8,
-  'package/framework-publication.bench.ts': 1,
-  'package/inspection.bench.ts': 3.6,
-  'package/layout.bench.ts': 5,
-  'package/lifecycle.bench.ts': 23.5,
-  'package/multi-owner.bench.ts': 5.3,
-  'package/outlines.bench.ts': 1.6,
-  'package/prepared-operations.bench.ts': 16.6,
-  'package/request-arena.bench.ts': 0.3,
-  'package/sparse-assignment.bench.ts': 10.4,
-  'package/stress.bench.ts': 6.7,
-  'package/typegpu-publication.bench.ts': 0.8,
-  'unsafe-line-breaks.bench.ts': 0.9,
+  'package/batching.bench.ts': 1.4,
+  'package/cold.bench.ts': 0.3,
+  'package/common.bench.ts': 0.5,
+  'package/edit-sized.bench.ts': 6.2,
+  'package/edit.bench.ts': 1.8,
+  'package/framework-publication.bench.ts': 0.2,
+  'package/inspection.bench.ts': 0.5,
+  'package/layout.bench.ts': 0.8,
+  'package/lifecycle.bench.ts': 5.3,
+  'package/multi-owner.bench.ts': 0.8,
+  'package/outlines.bench.ts': 0.2,
+  'package/prepared-operations.bench.ts': 2.8,
+  'package/request-arena.bench.ts': 0.2,
+  'package/sparse-assignment.bench.ts': 2.1,
+  'package/stress.bench.ts': 1.3,
+  'package/typegpu-publication.bench.ts': 0.1,
+  'unsafe-line-breaks.bench.ts': 0.4,
 };
 const unmeasuredBenchMinutes = 5;
 const adaptersBenchFile = 'package/adapters.bench.ts';
 /** A pull request measures its affected files when the comparison fits this, and otherwise `smoke`. */
 export const PULL_REQUEST_BUDGET_MINUTES = 20;
-/** The longest bench file sets how long a full run takes, and four shards keep the others under it. */
+/** A full run splits into four jobs, balanced by `benchMinutes`. */
 const fullShardCount = 4;
 
 export interface PackageLabsShard {

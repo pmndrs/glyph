@@ -28,6 +28,7 @@ import {
   previousStableRelease,
   selectPackageLabsSuite,
   shardMinutes,
+  PULL_REQUEST_BUDGET_MINUTES,
 } from './support/package-labs-suite.mts';
 import { affectedBenchmarks, benchmarkSources } from './support/package-labs-affected.mts';
 import { packedArchiveDependency } from './support/packed-archive.mts';
@@ -385,7 +386,7 @@ async function labsBenchFiles(): Promise<string[]> {
     .map((label) => label.replaceAll('\\', '/'));
 }
 
-test('gives every release shard a job limit with a quarter to spare over its estimate', async () => {
+test('gives every release shard and pull-request plan a job limit with a quarter to spare', async () => {
   const workflow = await readFile(new URL('../../.github/workflows/package-performance.yml', import.meta.url), 'utf8');
   const limit = Number(/^ {2}measure:$[\s\S]*?^ {4}timeout-minutes: (\d+)$/mu.exec(workflow)?.[1]);
   const setupMinutes = 1;
@@ -397,6 +398,7 @@ test('gives every release shard a job limit with a quarter to spare over its est
     const needed = shardMinutes(shard) * 1.25 + setupMinutes;
     assert.ok(needed <= limit, `${shard.name} needs ${needed.toFixed(1)} min of a ${limit} min limit`);
   }
+  assert.ok(PULL_REQUEST_BUDGET_MINUTES * 1.25 + setupMinutes <= limit, `a ${limit} min limit cuts off a full budget`);
 });
 
 test('splits full into shards that measure every file once, and adds adapters to a release', async () => {
