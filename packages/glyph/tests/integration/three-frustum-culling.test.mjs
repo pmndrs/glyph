@@ -530,3 +530,152 @@ for (const transformMode of ['indexed', 'direct']) {
     for (const group of rows) group.dispose();
   });
 }
+
+/** Every corner of a box, the flat box of a glyph quad included. */
+function cornersOf({ min, max }) {
+  return Array.from(
+    { length: 8 },
+    (_, index) => new THREE.Vector3(index & 1 ? max.x : min.x, index & 2 ? max.y : min.y, index & 4 ? max.z : min.z),
+  );
+}
+
+/** The ink box of each glyph, grown for Slug by the screen-space fringe its bound allows: the quad's longer side. */
+function inkQuads(label, screenFringe) {
+  return label
+    .measureGlyphs()
+    .filter(({ localInkBounds: { min, max } }) => max.x > min.x && max.y > min.y)
+    .map(({ localInkBounds }) => {
+      const { x, y } = localInkBounds.getSize(new THREE.Vector3());
+      const pad = screenFringe ? Math.max(x, y) : 0;
+      return localInkBounds.clone().expandByVector(new THREE.Vector3(pad, pad, 0));
+    });
+}
+
+/**
+ * The sphere Three tests is the tight one around the box of `points` (draw-local), in world units. `slack` covers the
+ * rim a raster quad has around its ink.
+ */
+function assertBoundFits(draw, points, stage, slack = 3) {
+  const box = new THREE.Box3().setFromPoints(points);
+  const centre = box.getCenter(new THREE.Vector3());
+  const linear = new THREE.Matrix3().setFromMatrix4(draw.matrixWorld);
+  const radius = Math.max(...cornersOf(box).map((corner) => corner.sub(centre).applyMatrix3(linear).length()));
+  const sphere = draw.boundingSphere;
+  const scale = draw.matrixWorld.getMaxScaleOnAxis();
+  assert.ok(
+    sphere.center.distanceTo(centre) <= slack,
+    `${stage}: centre ${sphere.center.toArray()} not ${centre.toArray()}`,
+  );
+  assert.ok(
+    Math.abs(sphere.radius * scale - radius) <= slack * scale,
+    `${stage}: world radius ${String(sphere.radius * scale)}, expected ${String(radius)}`,
+  );
+}
+
+for (const [technique, url, format] of [
+  ['bitmap', bitmapFontUrl, bitmap({ strikes: [16] })],
+  ['MSDF', multiTechniqueFontUrl, msdf],
+  ['Slug', slugFontUrl, slug],
+]) {
+  test(`${technique} bounds fit the drawn quads under anchor, offset, rotation, scale and padding`, async (t) => {
+    const loaded = await loadFont({ baked: { bytes: await readFile(url) } }, technique === 'MSDF' ? [format] : format);
+    const font = technique === 'MSDF' ? loaded[0] : loaded;
+    t.after(() => font.dispose());
+    const fringe = technique === 'Slug';
+    const style = { fontSize: 16 };
+    const pose = (object, index) => {
+      object.position.set(40 * index - 30, 25 - 35 * index, 7 * index);
+      object.rotation.set(0.3 * index + 0.2, -0.4, 0.5 * index - 0.3);
+      object.scale.set(1.5, 0.6 + index, 1.2);
+    };
+    const anchored = { anchor: { x: 'right', y: 'bottom' } };
+
+    for (const transformMode of ['indexed', 'direct']) {
+      const three = await cullingHandle(t, transformMode);
+      const scene = new THREE.Scene();
+      // A rotation inside a non-uniform scale shears every draw under it.
+      const sheared = new THREE.Group();
+      sheared.scale.set(2, 0.5, 1);
+      sheared.rotation.z = 0.4;
+      const group = three.createTextGroup({ batching: 'group' });
+      const labels = ['Ag y.\nij', 'Wide Wj', '.,q'].map((text, index) => {
+        const label = three.createText({ font, text, style, constraints: index === 1 ? anchored : {} });
+        pose(label, index);
+        group.add(label);
+        return label;
+      });
+      sheared.add(group);
+      scene.add(sheared);
+      const check = (stage) => {
+        scene.updateMatrixWorld(true);
+        const shown = labels.filter((label) => label.visible);
+        const draws = glyphDraws(scene);
+        // Each label's own quads, boxed, then carried into the space of the draw that places them.
+        const inDraw = (label, draw) => {
+          const toDraw = draw.matrixWorld.clone().invert();
+          const own = new THREE.Box3().setFromPoints(inkQuads(label, fringe).flatMap(cornersOf));
+          return cornersOf(own).map((corner) => corner.applyMatrix4(label.matrixWorld).applyMatrix4(toDraw));
+        };
+        if (transformMode === 'indexed') {
+          // One batched draw unions a box per label. A quad's rim is scaled by its label, up to 2.6 here.
+          assertBoundFits(
+            draws[0],
+            shown.flatMap((label) => inDraw(label, draws[0])),
+            stage,
+            6,
+          );
+          return;
+        }
+        assert.equal(draws.length, shown.length, stage);
+        const linear = (object) => new THREE.Matrix3().setFromMatrix4(object.matrixWorld).elements;
+        for (const draw of draws) {
+          // A direct draw turns and scales as its own text does; its anchor only translates it.
+          const label = shown.find((candidate) =>
+            linear(candidate).every((value, index) => Math.abs(value - linear(draw)[index]) < 1e-9),
+          );
+          assertBoundFits(draw, inDraw(label, draw), `${stage}, "${label.text}"`);
+        }
+      };
+      check(`${transformMode}, first frame`);
+      labels[2].position.x += 300;
+      check(`${transformMode}, one label moved`);
+      labels[0].text = 'ij\nAg y. and more';
+      check(`${transformMode}, one label edited`);
+      sheared.rotation.z = -0.9;
+      check(`${transformMode}, the ancestor turned`);
+      if (transformMode === 'indexed') {
+        labels[2].visible = false;
+        check(`${transformMode}, one label hidden`);
+      }
+    }
+
+    const three = await cullingHandle(t, 'indexed');
+    const scene = new THREE.Scene();
+    const source = three.createText({ font, text: 'Ag y.\nij', style, constraints: anchored });
+    scene.add(source);
+    scene.updateMatrixWorld(true);
+    const [glyphs] = source.split();
+    t.after(() => glyphs.dispose());
+    source.visible = false;
+    scene.add(glyphs);
+    const matrix = new THREE.Matrix4();
+    for (let index = 0; index < glyphs.count; index += 1) {
+      const scattered = new THREE.Object3D();
+      pose(scattered, index % 3);
+      scattered.position.multiplyScalar(index % 2 === 0 ? 1 : -1);
+      scattered.updateMatrix();
+      glyphs.getMatrixAt(index, matrix);
+      glyphs.setMatrixAt(index, matrix.multiply(scattered.matrix));
+    }
+    scene.updateMatrixWorld(true);
+    const quads = inkQuads(source, fringe);
+    const origins = source.measureGlyphs().filter(({ localInkBounds: { min, max } }) => max.x > min.x && max.y > min.y);
+    // A detached copy numbers the glyphs it draws: blank ones have no instance.
+    const points = origins.flatMap(({ drawnOrigin }, order) => {
+      glyphs.getMatrixAt(order, matrix);
+      return cornersOf(quads[order]).map((corner) => corner.sub(drawnOrigin).applyMatrix4(matrix));
+    });
+    const [draw] = glyphDraws(glyphs);
+    assertBoundFits(draw, points, 'detached glyphs', 6);
+  });
+}
