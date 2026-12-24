@@ -12,7 +12,7 @@ stage shape value 14 da305f304ef2f60f
 stage cluster value 29 25f6888a6365ae75
 stage cluster identity 4 7709950db8e94e35
 stage cluster repr 11 2109efcaa09696a2
-stage cluster cache 5 ab968f21cb7a4012
+stage cluster cache 5 22e64c248bd4bcf2
 stage run_local repr 16 400061383a76cd67
 stage flow value 35 63c3af90ba3d6a98
 stage boundary value 28 d3dcb213712895b8
@@ -35,29 +35,29 @@ step 01 shadow on
 class value 268 0d706a992e9cfdd5
 class identity 29 034521c4b37fc67d
 class repr 63 73714a579c9345a0
-class cache 5 ab968f21cb7a4012
+class cache 5 22e64c248bd4bcf2
 class wire 1 94644a64afc43f2a
 step 02 moved
 class value 268 1ddf2ac90c87f7f9
 class identity 29 0c56751795a646e6
 class repr 63 73714a579c9345a0
-class cache 5 ab968f21cb7a4012
+class cache 5 22e64c248bd4bcf2
 class wire 1 6889dcc9c8c868ab
 step 03 recolour and same-length edit
 class value 268 b3bc21622193fe19
 class identity 29 7409de046c1bd405
 class repr 63 c165798e926691e4
-class cache 5 ab968f21cb7a4012
+class cache 5 22e64c248bd4bcf2
 class wire 1 c28d7c8810bfbd66
 step 04 shadow off and edit
 class value 268 cb5a4244c71017af
 class identity 29 a0cbd58de690b79f
 class repr 63 1aadf1157a6281a5
-class cache 5 6c222f41092c1a77
+class cache 5 2da00d49c97c409a
 class wire 1 50f6df08c552638f
 step 05 shadow and outline on
 class value 268 f75e141b8b303beb
 class identity 29 ee10d87af37cd71c
 class repr 63 1aadf1157a6281a5
-class cache 5 6c222f41092c1a77
+class cache 5 2da00d49c97c409a
 class wire 1 1485eb364e4cb1c5

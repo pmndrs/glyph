@@ -12,7 +12,7 @@ stage shape value 14 d61a9f6e2de17b92
 stage cluster value 29 37e9509a0ca311b1
 stage cluster identity 4 80d1547dbea9946d
 stage cluster repr 11 f0b83836fa620336
-stage cluster cache 5 004b23df7958b0ea
+stage cluster cache 5 e3bc1a751abb08d3
 stage run_local repr 16 74092203f37787f3
 stage flow value 36 e4ffdcaed068ff81
 stage boundary value 28 9a45565b1a872c1f
@@ -33,17 +33,17 @@ step 01 insert SpacedWord (9 units) at 814
 class value 266 77f595ab3640900c
 class identity 24 20624d0cb0f33ef2
 class repr 63 f7a2f548f1c8b1bd
-class cache 5 e324dcf149f1460d
+class cache 5 6564516cc14e501f
 class wire 1 2f632d9661e32804
 step 02 add span 1632..1666 + delete 1 at 1205 + remove span 2
 class value 266 01c362b95b6027c3
 class identity 24 fcf1d55553e95129
 class repr 63 088f0d2995c35cb5
-class cache 5 c45de08d2cb8a980
+class cache 5 7fa945f41c0838b0
 class wire 1 09f831c97628b3d0
 step 03 add span 1240..1268
 class value 266 5899487a763a1ed6
 class identity 24 9d528a16c394d37b
 class repr 63 088f0d2995c35cb5
-class cache 5 c45de08d2cb8a980
+class cache 5 7fa945f41c0838b0
 class wire 1 792fd9265d0aa3b8

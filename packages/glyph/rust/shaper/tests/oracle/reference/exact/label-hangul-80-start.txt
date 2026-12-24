@@ -31,13 +31,13 @@ step 01 width 267
 class value 230 bd5d0a3ef358405a
 class identity 22 7cf863df8887bea6
 class repr 43 ff3bc279b955ae9e
-class cache 5 446a31c1964067f2
+class cache 3 a09a70d46e724943
 class wire 1 10b7231d51d23442
 step 02 replace 5 at 32 + delete 2 at 38
 class value 230 bb26b5fad154cd5b
 class identity 22 c612ab8d70c6433c
 class repr 40 23ca77e54de9e6bd
-class cache 5 c7f4397b590b4860
+class cache 3 d9ac81730574fe2e
 class wire 1 3e58edee428898fb
 step 03 insert Foreign (6 units) at 35 + align 2 + add span 39..42 + delete 2 at 42
 class value 230 644373c25d2e24ad

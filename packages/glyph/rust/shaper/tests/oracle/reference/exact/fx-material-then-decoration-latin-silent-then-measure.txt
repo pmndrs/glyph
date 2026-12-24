@@ -12,7 +12,7 @@ stage shape value 14 da305f304ef2f60f
 stage cluster value 29 25f6888a6365ae75
 stage cluster identity 4 7709950db8e94e35
 stage cluster repr 11 2109efcaa09696a2
-stage cluster cache 5 ab968f21cb7a4012
+stage cluster cache 5 22e64c248bd4bcf2
 stage run_local repr 16 400061383a76cd67
 stage flow value 35 63c3af90ba3d6a98
 stage boundary value 28 d3dcb213712895b8
@@ -35,29 +35,29 @@ step 01 material on
 class value 268 aa8e8e7cd4987ceb
 class identity 29 215f4392d35a5ab2
 class repr 63 73714a579c9345a0
-class cache 5 ab968f21cb7a4012
+class cache 5 22e64c248bd4bcf2
 class wire 1 94644a64afc43f2a
 step 02 material swapped
 class value 268 99ac8abbfb143559
 class identity 29 786fb451858cdeb2
 class repr 63 73714a579c9345a0
-class cache 5 ab968f21cb7a4012
+class cache 5 22e64c248bd4bcf2
 class wire 1 6889dcc9c8c868ab
 step 03 underline on
 class value 280 d8a729b5b0b1eba6
 class identity 29 2b1cd4301b60642f
 class repr 63 73714a579c9345a0
-class cache 5 ab968f21cb7a4012
+class cache 5 22e64c248bd4bcf2
 class wire 1 d1584aacf6bcb96c
 step 04 material swapped under decoration
 class value 280 7f646484276721e8
 class identity 29 1fe87f20a50927cb
 class repr 63 73714a579c9345a0
-class cache 5 ab968f21cb7a4012
+class cache 5 22e64c248bd4bcf2
 class wire 1 52d8fd3e7cbf69ca
 step 05 underline off
 class value 268 6d4f18005449616d
 class identity 29 14da988a6cae01a8
 class repr 63 73714a579c9345a0
-class cache 5 ab968f21cb7a4012
+class cache 5 22e64c248bd4bcf2
 class wire 1 1485eb364e4cb1c5

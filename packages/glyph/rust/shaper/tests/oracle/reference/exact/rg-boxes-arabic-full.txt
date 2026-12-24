@@ -81,11 +81,11 @@ step 09 width 156.5
 class value 300 1269231a0617e86b
 class identity 31 89677f42c45cc786
 class repr 63 e4a2d85b5ea19b94
-class cache 5 9eeb252525cf9b04
+class cache 5 4d5fd3515f60311f
 class wire 1 57dd6913f85d93c8
 step 10 max lines 12
 class value 301 49c6efe3a79688b5
 class identity 31 fdb15d19a19784fa
 class repr 63 c93cc1e2b728dad5
-class cache 5 9eeb252525cf9b04
+class cache 5 4d5fd3515f60311f
 class wire 1 74330165a268eb77

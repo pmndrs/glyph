@@ -12,7 +12,7 @@ stage shape value 14 24b92d1b65ee1bd5
 stage cluster value 29 d8095700deda6419
 stage cluster identity 4 37cfc85c6b632d56
 stage cluster repr 11 41cf8fcd4de5d49b
-stage cluster cache 5 f8499bc4efa1c4cd
+stage cluster cache 5 9a171a5d788bd92e
 stage run_local repr 16 8e77c8dac08a7c8c
 stage flow value 35 e28da5d529da5e0c
 stage boundary value 28 1f66ff6713673786
@@ -33,17 +33,17 @@ step 01 align 4 + insert Mark (205 units) at 85 + width 249 + width 256
 class value 265 04da3a9c08c54b40
 class identity 24 cee55c075796d7d4
 class repr 63 f2d9b16355ad58c6
-class cache 5 72f57b70cd854e63
+class cache 5 7f4135305195fa88
 class wire 1 8b779146a561c732
 step 02 width 263 + insert Space (1 units) at 225 + insert Space (1 units) at 56
 class value 265 99540cee778b4e2c
 class identity 24 f592ecdcdb0e39e3
 class repr 63 e9f0d5e6fb35d3e3
-class cache 5 dcb23d8ceba24485
+class cache 5 96ff2dd3050ebd9e
 class wire 1 f39c8f7a342d1ca2
 step 03 insert HardBreak (1 units) at 73 + metrics size 16 spacing 2 line 1.2 word 0 + replace 3 at 269 + delete 5 at 1
 class value 265 8a0a14bc3d533b7f
 class identity 24 7e9b76d9f8b19772
 class repr 63 abb392341d0088c2
-class cache 5 364a7fb786c34c71
+class cache 5 2b28f19647ad657f
 class wire 1 43366ba5a02c6a1c

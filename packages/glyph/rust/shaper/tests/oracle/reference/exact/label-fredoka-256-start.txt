@@ -12,7 +12,7 @@ stage shape value 14 96d8d93bd730c793
 stage cluster value 29 ff9f4cb5aba49ec2
 stage cluster identity 4 a56000fb19192132
 stage cluster repr 11 fcddaf5c364ddc10
-stage cluster cache 5 ddd694f9ea0fea90
+stage cluster cache 5 88c8f1570d54efab
 stage run_local repr 16 1c30a36e6d64013e
 stage flow value 35 b21711dfdaf82978
 stage boundary value 28 6ca64c137f9624e1
@@ -33,7 +33,7 @@ step 01 insert Mark (1 units) at 221
 class value 265 cff89839f73e9b12
 class identity 24 110e72e5aa5d2aa2
 class repr 63 b59c1a54b48b460a
-class cache 5 e525eb98a22fc52d
+class cache 5 30e5aba8102a4f09
 class wire 1 6ed8ce4d61b2a814
 step 02 add span 197..224 + delete 251 at 0
 class value 115 14bea3d56f39813b

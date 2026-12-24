@@ -12,7 +12,7 @@ stage shape value 14 4d000fd1a25cb2c9
 stage cluster value 29 9b022ec770d27f04
 stage cluster identity 4 7d407a6755780e37
 stage cluster repr 8 e7994e3b68cb4d18
-stage cluster cache 5 8128950393145b22
+stage cluster cache 3 ce186596abe0bd2c
 stage run_local repr 16 6bf4568651cd6920
 stage flow value 35 5965b422d0ff8c7c
 stage positioned identity 3 92553d1e135c39de
@@ -31,17 +31,17 @@ step 01 delete 3 at 19 + delete 3 at 6 + flip case at 43
 class value 265 5159bf47cf103bc3
 class identity 24 4c29b3785fba6ca8
 class repr 60 26d40f57170cd18f
-class cache 5 f8ac71caa5b75a78
+class cache 5 8a121e2c2b0ba402
 class wire 1 308335d071138f3e
 step 02 metrics size 16 spacing 0 line 1.6 word 0
 class value 265 056f7e919268e990
 class identity 24 af37fac5b91267a9
 class repr 60 a234b94ef7e27b43
-class cache 5 f8ac71caa5b75a78
+class cache 5 8a121e2c2b0ba402
 class wire 1 976f503f782afb24
 step 03 width 260.01563
 class value 265 bcb9cdb14324b030
 class identity 24 af37fac5b91267a9
 class repr 60 a234b94ef7e27b43
-class cache 5 f8ac71caa5b75a78
+class cache 5 8a121e2c2b0ba402
 class wire 1 8a9f5109c7eb9740
