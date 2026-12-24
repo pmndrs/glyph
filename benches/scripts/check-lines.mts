@@ -20,8 +20,7 @@ const { values: options } = parseArgs({
     show: { type: 'string', default: '3' },
     known: {
       type: 'string',
-      default:
-        'marked-space-hangs,empty-line-left-out,flow-without-width,exact-gap,word-over-box,kerned-word-never-breaks',
+      default: 'marked-space-hangs,empty-line-left-out,flow-without-width,exact-gap,word-over-box',
     },
     strict: { type: 'boolean', default: false },
     plant: { type: 'string' },

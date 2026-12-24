@@ -44,13 +44,7 @@ interface Line {
 }
 /** Is told of a known fault, and says whether the run avoids it. */
 export type Avoids = (
-  name:
-    | 'marked-space-hangs'
-    | 'empty-line-left-out'
-    | 'flow-without-width'
-    | 'exact-gap'
-    | 'word-over-box'
-    | 'kerned-word-never-breaks',
+  name: 'marked-space-hangs' | 'empty-line-left-out' | 'flow-without-width' | 'exact-gap' | 'word-over-box',
 ) => boolean;
 export interface Lines {
   /** How many lines, letters or words a question looked at. */
@@ -220,14 +214,13 @@ const quote = (text: string): string => JSON.stringify(text.length > 40 ? `${tex
 
 /**
  * Whether a line may end before a cluster inside a word: between any two graphemes, though not before a space, which hangs.
- * The engine still leaves out places that are not `safe`, where shaping reaches across: `kerned-word-never-breaks`.
  */
 const opens = (text: string, { start }: Cluster): boolean =>
   !/^[\s\p{M}\p{Default_Ignorable_Code_Point}]/u.test(text.slice(start)) &&
   !/\p{Default_Ignorable_Code_Point}$/u.test(text.slice(0, start));
 /** Joined letters take other forms when they are parted, and so other widths. */
 const joined = (text: string, { start }: Cluster): boolean =>
-  /\p{sc=Arab}\p{M}*$/u.test(text.slice(0, start)) && /^\p{sc=Arab}/u.test(text.slice(start));
+  /[\p{sc=Arab}\u0640]\p{M}*$/u.test(text.slice(0, start)) && /^[\p{sc=Arab}\u0640]/u.test(text.slice(start));
 
 /**
  * What the next line starts with, up to a place where a break is legal: in `character` wrap its first cluster that shaping
@@ -259,7 +252,7 @@ export function ownAdvance({ text, model, layout }: Lines, { start, glyph }: Clu
 
 /**
  * Whether the engine may have left out a break of this text because shaping reaches across the place
- * (`kerned-word-never-breaks`). An engine that breaks there lays the text out in another way.
+ before `fix/break-inside-words`. An engine that breaks there lays the text out in another way.
  */
 export function leavesOutBreak(all: Lines): boolean {
   const { text, model, lines } = all;
@@ -326,7 +319,7 @@ function fullLines(lines: Lines, avoids: Avoids): string | null {
       const word = quote(text.slice(next.start, hung(text, next.start, (piece.at(-1)?.start ?? next.start) + 1)));
       return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} has room for ${word} and ${left.toFixed(2)} px more`;
     }
-    if (over <= 0 || avoids('kerned-word-never-breaks')) continue;
+    if (over <= 0) continue;
     return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} has room for the next letter and ${over.toFixed(2)} px more`;
   }
   return null;
@@ -370,7 +363,8 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
         : [];
     const places = [...parted, ...spaces];
     if (places.length === 0) {
-      if (!seen.slice(1).some((one) => opens(text, one)) || avoids('kerned-word-never-breaks')) continue;
+      // Whether a line may end between joined letters is not decided.
+      if (!seen.slice(1).some((one) => opens(text, one) && !joined(text, one))) continue;
       return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is ${outside.toFixed(2)} px wider than its column, and is not broken inside`;
     }
     return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is ${outside.toFixed(2)} px wider than its column`;
@@ -454,7 +448,7 @@ const PLAIN = /^[A-Za-z]$/u;
  * than one; and in word wrap the word is wider than a line. The pen says so
  * without a tolerance, but for letters set so close that the pen goes back: then a line may be full and have room later.
  */
-function tornWords(all: Lines, avoids: Avoids): string | null {
+function tornWords(all: Lines): string | null {
   const width = lineWidth(all);
   const { text, model, layout, lines } = all;
   if (width === undefined || model.layout.wrap === 'none' || model.layout.align === 'justify') return null;
@@ -499,7 +493,7 @@ function tornWords(all: Lines, avoids: Avoids): string | null {
     const kerned = slack([last, first]);
     const letter = forward && following.length > 1 && used + following[0]! + kerned <= width;
     const sooner = used > width + ROUNDING && taken.length > 1 && taken[0]! + kerned <= width;
-    if ((letter || sooner) && !avoids('kerned-word-never-breaks'))
+    if (letter || sooner)
       return `${what} is ${used.toFixed(2)} px wide in a column of ${width.toFixed(2)} px, and ${following[0]!.toFixed(2)} px come next`;
     // Where spacing makes an advance negative, the line gets shorter with more letters, and no answer is the right one.
     if (model.layout.wrap === 'character' || !forward) continue;

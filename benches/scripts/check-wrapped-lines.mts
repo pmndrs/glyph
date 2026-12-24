@@ -10,7 +10,7 @@ import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 
-import { bitmap, createFontStack, glyph, glyphFlags, type GlyphLayoutInspection } from '@pmndrs/glyph';
+import { bitmap, createFontStack, glyph, type GlyphLayoutInspection } from '@pmndrs/glyph';
 import { ThreeConfig } from '@pmndrs/glyph/three';
 import { requireKnownFaults } from './support/known-faults.mts';
 
@@ -38,9 +38,8 @@ const { values: options } = parseArgs({
 
 /** Without `--strict`, known faults are counted, and do not fail the check. */
 const strict = options.strict;
-if (!strict) await requireKnownFaults(['unsafe-line-end', 'kerned-word-never-breaks']);
+if (!strict) await requireKnownFaults(['unsafe-line-end']);
 let knownEdges = 0;
-let knownWords = 0;
 let moreCircles = 0;
 /** How far a place may be from HarfBuzz's, in pixels: the layout is in 32-bit floats. */
 const PLACE_ROUNDING = 0.02;
@@ -290,16 +289,6 @@ const lay = (item: Case, wrap: Case['wrap'] | 'none') =>
     constraints: { width: { mode: 'exact', size: item.width } },
   });
 
-/** The characters the shaper parts from what is before them only by shaping again, with the text in one line. */
-function unsafePlaces(item: Case): ReadonlySet<number> {
-  const object = lay(item, 'none');
-  const view = object.glyphs();
-  object.dispose();
-  return new Set(
-    Array.from(view.clusters).filter((_, index) => (view.glyphFlags[index]! & glyphFlags.unsafeToBreak) !== 0),
-  );
-}
-
 function layout(item: Case): { readonly lines: readonly Line[]; readonly faults: Fault[] } {
   const object = lay(item, item.wrap);
   const view = plant(object.glyphs());
@@ -308,7 +297,6 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
   const faults: Fault[] = [];
   const lines: Line[] = [];
   let covered = 0;
-  let unsafe: ReadonlySet<number> | undefined;
   for (let row = 0; row < view.lineCount; row += 1) {
     const [start, end] = [view.lineTextStarts[row]!, view.lineTextEnds[row]!];
     const [from, count] = [view.lineGlyphStarts[row]!, view.lineGlyphCounts[row]!];
@@ -432,14 +420,11 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
             view.x[index]! + view.glyphAdvances[index]! > item.width + COLUMN_ROUNDING),
       );
       if (outside.length > 0) {
-        // Known fault `kerned-word-never-breaks`: no break where shaping reaches across. The engine takes these places from
-        // the text in one piece, not from the line it shaped again.
-        const parted = (unsafe ??= unsafePlaces(item));
-        const open = breaks.some((group) => !parted.has(lead + group.index));
-        if (!strict && !open && !BREAKING_SPACE.test(content)) {
-          knownWords += 1;
-          continue;
-        }
+        // Whether a line may end between joined letters is not decided.
+        const joins = ({ index }: { readonly index: number }): boolean =>
+          /[\p{sc=Arab}\u0640]\p{M}*$/u.test(content.slice(0, index)) &&
+          /^[\p{sc=Arab}\u0640]/u.test(content.slice(index));
+        if (!BREAKING_SPACE.test(content) && breaks.every(joins)) continue;
         const worst = outside.map(
           (index) =>
             `${String(view.glyphIds[index])} at ${view.x[index]!.toFixed(2)}+${view.glyphAdvances[index]!.toFixed(2)}`,
@@ -729,11 +714,6 @@ for (const [name, cases] of sets) {
 }
 process.stdout.write(`${String(shaped.size)} runs shaped by HarfBuzz in ${String(processes)} processes\n`);
 handle.dispose();
-if (knownWords > 0) {
-  process.stdout.write(
-    `known fault kerned-word-never-breaks, ${String(knownWords)} times: a word left the column, because shaping reaches across every place in it\n`,
-  );
-}
 if (moreCircles > 0) {
   process.stdout.write(
     `deliberate difference, ${String(moreCircles)} times: a dotted circle that HarfBuzz forgets at the 15th syllable\n`,

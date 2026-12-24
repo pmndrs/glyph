@@ -190,7 +190,6 @@ export function judge(
   let suspect = leavesOutBreak(lines);
   for (const question of QUESTIONS)
     ask(question, lines, (name) => {
-      if (name === 'kerned-word-never-breaks') suspect = true;
       return avoids(name);
     });
   // Where spacing makes an advance negative, the line gets shorter with more letters, and no answer is the right one.
