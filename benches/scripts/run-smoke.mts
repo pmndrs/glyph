@@ -1,7 +1,7 @@
 /* @workflow {
   "name": "benchmark:smoke",
   "summary": "Pack Glyph, build a React Three Fiber app against the installed archive, and render, edit and dispose baked and runtime-baked text on WebGPU and WebGL2.",
-  "requirements": "Built Glyph package, pnpm cache or registry access, and Playwright Chromium. Pass --software-gpu to require SwiftShader on both backends.",
+  "requirements": "Built Glyph package, pnpm cache or registry access, and Playwright Chromium. Pass --software-gpu to require SwiftShader on both backends; on Linux that needs a display, such as xvfb-run.",
   "writes": "Ignored temporary files under benches/.cache, removed before exit."
 } */
 import assert from 'node:assert/strict';
@@ -43,7 +43,10 @@ try {
   server = await preview({ root: consumer, logLevel: 'silent', preview: { host: '127.0.0.1', port: 0 } });
   const address = server.httpServer.address();
   assert(address !== null && typeof address === 'object', 'the preview server has no TCP port');
-  browser = await launchProjectChromium({ headless: true, args: webGpuArguments(softwareGpu) });
+  browser = await launchProjectChromium({
+    headless: !(softwareGpu && process.platform === 'linux'),
+    args: webGpuArguments(softwareGpu),
+  });
   stage('browser launched');
   const origin = `http://127.0.0.1:${String(address.port)}`;
   const results = await Promise.allSettled((['webgpu', 'webgl2'] as const).map((name) => prove(origin, name)));

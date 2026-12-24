@@ -11,7 +11,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { NoToneMapping } from 'three/webgpu';
 
-import type { SmokeRow, SmokeState, Step } from './contract.ts';
+import type { SmokeDriver, SmokeRow, SmokeState, Step } from './contract.ts';
 
 const WIDTH = 640;
 const HEIGHT = 480;
@@ -29,8 +29,6 @@ const texts = new Map<RowId, ThreeText<Format>>();
 let renderer: any;
 let setEdit: ((edit: Step) => void) | undefined;
 let setMounted: ((mounted: boolean) => void) | undefined;
-/** Fonts load and bake at their own speed; the runner's timeout bounds it, not a frame count. */
-const loaded = Promise.withResolvers<void>();
 
 function Row({ id, font, value, size }: { id: RowId; font: Font<Format>; value: string; size: number }) {
   const index = ROWS.indexOf(id);
@@ -68,12 +66,13 @@ function Rows() {
   const secondBitmap = useBitmap('/fonts/Fredoka-Regular.ttf', { strikes: [32] });
   const arabic = useBitmap('/fonts/Amiri-Regular.ttf', { strikes: [40] });
 
-  // The effect runs once every font above has loaded: a suspended render has no effects.
+  // The effect runs once every font above has loaded, since a suspended render has no effects. The runner waits for
+  // the driver with a timeout, so a font that never loads fails the test instead of hanging it.
   useEffect(() => {
     renderer = threeRenderer;
     setEdit = updateEdit;
     setMounted = updateMounted;
-    loaded.resolve();
+    window.smoke = driver;
   }, [threeRenderer]);
 
   if (!mounted) return null;
@@ -117,10 +116,9 @@ function backend(): SmokeState['backend'] {
   };
 }
 
-window.smoke = {
+const driver: SmokeDriver = {
   async state(expected) {
     const values = (id: RowId) => (id === 'arabic' ? ARABIC : LATIN)[expected];
-    await loaded.promise;
     await until('every row committing its text', () =>
       ROWS.every((id) => {
         const text = texts.get(id);

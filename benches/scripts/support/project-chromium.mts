@@ -5,9 +5,13 @@ export const chromiumExecutablePathEnvironmentVariable = 'PMNDRS_GLYPH_CHROMIUM_
 type ProjectChromiumLaunchOptions = Omit<LaunchOptions, 'executablePath'>;
 
 /**
- * Headless WebGPU. `softwareGpu` pins both backends to SwiftShader: Chromium documents the SwANGLE flags in
- * docs/gpu/swiftshader.md, and --use-webgpu-adapter=swiftshader selects Dawn's fallback adapter (Chromium commit
- * 80eb7960c9f238670b58fc68b87d6a59af5c1241).
+ * WebGPU for a local or CI Chromium. `softwareGpu` pins both backends to SwiftShader: Chromium documents the SwANGLE
+ * flags in docs/gpu/swiftshader.md, and --use-webgpu-adapter=swiftshader selects Dawn's fallback adapter (Chromium
+ * commit 80eb7960c9f238670b58fc68b87d6a59af5c1241).
+ *
+ * On Linux the page must be composited with Vulkan too: with an OpenGL compositor Chrome loses the WebGPU device when a
+ * canvas presents. Headless Linux Chrome then draws, but its screenshots leave WebGPU canvases blank, so a caller that
+ * reads pixels has to launch with `headless: false` on a display such as Xvfb.
  */
 export function webGpuArguments(softwareGpu: boolean): string[] {
   return [
@@ -16,6 +20,9 @@ export function webGpuArguments(softwareGpu: boolean): string[] {
     '--enable-unsafe-webgpu',
     ...(softwareGpu
       ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--use-webgpu-adapter=swiftshader']
+      : []),
+    ...(softwareGpu && process.platform === 'linux'
+      ? ['--enable-features=Vulkan', '--use-vulkan=swiftshader', '--disable-vulkan-surface']
       : []),
   ];
 }
