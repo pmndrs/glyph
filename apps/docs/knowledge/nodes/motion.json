@@ -1,0 +1,154 @@
+{
+  "motion/circle": {
+    "asks": [
+      "How do I curve text around a circle?",
+      "curveRadius equivalent?",
+      "Text on an arc or a badge",
+      "Letters are upside down on the lower half"
+    ],
+    "pages": ["guides/scene/animate-glyphs#3-write-a-matrix-per-glyph", "reference/three-glyphs#setmatrixat"],
+    "api": [
+      "three#Text.split",
+      "three#Glyphs.setMatrixAt",
+      "three#Glyphs.measurements",
+      "#ParagraphMeasurement.contentWidth"
+    ],
+    "related": ["motion/ribbon", "shapes/along", "type/tracking"],
+    "more": "- There is no curve setting. Split the text, then turn each letter’s x into an angle: `x / radius`.\n- Use the middle of the letter, `x + advance / 2`, or wide letters lean.\n- To close the ring choose `radius = contentWidth / 2π`, or add letterSpacing until it fits.\n- For text readable along the bottom, run the angle the other way and turn each letter by π.\n- If the ring only turns as a whole, write the matrices once and rotate the object. That costs nothing per frame.\n- Kerning and ligatures stay as they were set. Joined scripts come apart at the bends.\n- A material can bend it too, from `paragraphPosition.x`, without a copy."
+  },
+  "motion/ribbon": {
+    "asks": [
+      "Text on a path, spline, curve or line that bends",
+      "SVG textPath in 3D?",
+      "Text along a CatmullRomCurve3",
+      "Waving flag text"
+    ],
+    "pages": ["guides/scene/animate-glyphs#3-write-a-matrix-per-glyph", "reference/three-glyphs#threeglyphmeasurement"],
+    "api": ["three#Glyphs.setMatrixAt", "three#Glyphs.measurements", "three#Glyphs.glyphAt", "shape#ShapePath.pointAt"],
+    "related": ["motion/circle", "shapes/along", "motion/ripple"],
+    "more": "- Each letter goes where its pen x lies along the curve, by length, not by the curve’s parameter. In Three use `getPointAt(x / length)`.\n- For a flat path, `path(...).pointAt(distance)` gives a point and its tangent; y is down there.\n- Build the matrix from tangent, up and normal. In tight bends place the letter by its middle.\n- `measurements[i].drawnOrigin.x` is the pen position, `glyphAt(i).advance` the width.\n- Letters are bent as stiff cards. To bend the letters themselves displace vertices in a material, which has only a rectangle per letter to bend.\n- Letters past the end of the curve need hiding: scale them to 0."
+  },
+  "motion/apart": {
+    "asks": [
+      "Explode or scatter text into letters",
+      "Text assembles from flying letters",
+      "Letters with physics, like Rapier",
+      "How do I return a letter to its original place?"
+    ],
+    "pages": [
+      "guides/scene/animate-glyphs#2-read-where-each-glyph-started",
+      "guides/scene/animate-glyphs#4-write-world-space-matrices"
+    ],
+    "api": [
+      "three#ThreeGlyphMeasurement.originalMatrix",
+      "three#ThreeGlyphMeasurement.drawnOrigin",
+      "three#ThreeGlyphMeasurement.anchorPoint",
+      "three#Glyphs.setWorldMatrixAt",
+      "three#worldToLocalMatrix"
+    ],
+    "related": ["motion/orbit", "scale/split", "motion/words"],
+    "more": "- Writing `originalMatrix` back puts a letter exactly where the text had it.\n- `measurements` never change after the split. They are the start, not the present; read that with `getMatrixAt`.\n- A letter turns about its pen origin at the lower left. To spin about its middle, ask `anchorPoint({ x: \"center\", y: \"center\", z: \"center\" })` and turn about that.\n- For physics, make a box from `localInkBounds` per letter and write the body’s matrix with `setWorldMatrixAt`.\n- When all letters are home, show the text again and dispose the copy.\n- Fade letters singly through a material; the copy has no colour per letter.\n- The copy’s bounds follow its matrices, so culling stays right."
+  },
+  "motion/orbit": {
+    "asks": [
+      "Text ring around a planet or logo",
+      "3D carousel of letters",
+      "Letters at the back are drawn over the front",
+      "How do I hide the far side of a text ring?"
+    ],
+    "pages": [
+      "guides/scene/animate-glyphs#3-write-a-matrix-per-glyph",
+      "guides/scene/animate-glyphs#5-change-how-the-copy-looks"
+    ],
+    "api": ["three#Glyphs.setMatrixAt", "three#Glyphs.materials", "three#Glyphs.count"],
+    "related": ["motion/circle", "motion/drum", "space/depth"],
+    "more": "- Same as a flat ring, but turned about y, with the letters standing on the circle.\n- Letters are painted in reading order, not by distance. With one colour nobody sees it; with shading, turn on `depthTest`, `depthWrite` and `alphaTest`.\n- To hide the far half set `side = FrontSide` on `glyphs.materials`. They belong to the copy, so the source is not affected.\n- To let a planet cover it, turn on `depthTest` there.\n- For letters readable at the back as well, turn each half round.\n- If the ring only spins, set the matrices once and rotate the object."
+  },
+  "motion/flap": {
+    "asks": [
+      "Airport departure board effect",
+      "How do I animate from one word to another?",
+      "Flip clock digits",
+      "Rolling numbers, a score or a countdown"
+    ],
+    "pages": ["guides/scene/animate-glyphs#3-write-a-matrix-per-glyph", "reference/three-glyphs#detachedglyph"],
+    "api": [
+      "three#Glyphs.glyphAt",
+      "three#DetachedGlyph.line",
+      "three#DetachedGlyph.cluster",
+      "three#Glyphs.setMatrixAt"
+    ],
+    "related": ["motion/drum", "motion/words", "type/features"],
+    "more": "- Put all the words in one text, one per line. Then no text changes while it runs, and nothing is laid out.\n- `glyphAt(i).line` says which word a letter is in. The place in the word is its `cluster` minus the line’s `textStart`.\n- Hide a face by scaling it to 0; there is no `visible` per letter.\n- Words of different length need padding by index, not by spaces: spaces are not in the copy.\n- For digits that do not jump sideways use a monospaced font or the `tnum` feature, baked in.\n- For words not known ahead, change `text.text` at the middle of the turn, dispose the copy and split again."
+  },
+  "motion/words": {
+    "asks": [
+      "Reveal text word by word",
+      "Karaoke or subtitle animation",
+      "Animate by word instead of by letter",
+      "Stagger lines of a paragraph"
+    ],
+    "pages": ["guides/scene/animate-glyphs", "reference/three-glyphs#detachedglyph"],
+    "api": [
+      "three#DetachedGlyph.word",
+      "three#DetachedGlyph.line",
+      "three#Glyphs.glyphAt",
+      "core#createGlyphPlacements"
+    ],
+    "related": ["motion/apart", "engine/placements", "motion/letter-index"],
+    "more": "- `glyphAt(i)` has `word`, `line` and `cluster`. Give every letter of a word the same movement.\n- A word is a run without white space on one line, so commas belong to it and a hyphenated word is one.\n- Languages without spaces count one word per line. Go by letter there.\n- To time words to a voice, map the word’s first `cluster`, an offset in your string, to the cue.\n- To turn or grow a word as a unit, use its middle: the union of `localInkBounds` of its letters.\n- The copy is made for the present width. Split again after a resize.\n- Under `prefers-reduced-motion`, show the text itself."
+  },
+  "motion/drum": {
+    "asks": [
+      "iOS style picker wheel",
+      "Rolling credits on a cylinder",
+      "Wrap lines of text around a cylinder",
+      "Slot machine text"
+    ],
+    "pages": ["guides/scene/animate-glyphs#3-write-a-matrix-per-glyph", "reference/three-glyphs#detachedglyph"],
+    "api": [
+      "three#DetachedGlyph.line",
+      "three#Glyphs.setMatrixAt",
+      "#ParagraphLineMetrics.baseline",
+      "three#Glyphs.materials"
+    ],
+    "related": ["motion/orbit", "motion/flap", "anatomy/lines"],
+    "more": "- Each line gets an angle, and all its letters the same turn about x. Keep a letter’s x, set its height to 0, push it out by the radius, then turn.\n- Subtract the line’s own `baseline` first, or lines spread as you go down.\n- With evenly spaced lines the radius is `lines × lineHeight × fontSize / 2π`.\n- The far side shows through, mirrored. Use `side = FrontSide` on `glyphs.materials`, or scale those lines to 0.\n- For a picker, ease to the nearest whole line and read which one is in front from the angle.\n- If nothing changes but the turn, write the matrices once and rotate the object."
+  },
+  "motion/ripple": {
+    "asks": [
+      "Animate text in the vertex shader",
+      "Wave, wobble or shake a long paragraph",
+      "Displace text without per-letter JavaScript",
+      "Water distortion on text"
+    ],
+    "pages": [
+      "guides/scene/custom-materials#5-move-vertices-and-say-how-far",
+      "guides/scene/culling#declare-how-far-a-material-moves-vertices"
+    ],
+    "api": ["three#defineTextMaterial", "three#ThreeTextMaterialContext", "three#ThreeTextMaterial.boundsPadding"],
+    "related": ["motion/letter-index", "space/culling", "ink/positions"],
+    "more": "- No copy and no JavaScript per frame: the material reads `time`. It suits a page of text, and the text may still be edited.\n- Add to `context.position`; assign the sum to `positionNode`.\n- A letter is one rectangle with four corners. Waves shorter than a letter only shear it. For letters that stay stiff use `glyphOrigin` with `glyphInfo` on.\n- State `boundsPadding`, or the text disappears at the edge of the view.\n- `measure()`, `hitTest()` and carets know nothing of the movement.\n- Feed a tap through a `uniform()` and set its value; do not define the material again.\n- With `frameloop=\"demand\"` ask for frames yourself."
+  },
+  "motion/letter-index": {
+    "asks": [
+      "Typewriter effect on text",
+      "Per-letter color without splitting",
+      "glyphIndex throws in my material",
+      "Rainbow letters"
+    ],
+    "pages": [
+      "guides/scene/glyph-facts",
+      "guides/scene/glyph-facts#4-know-what-the-index-is",
+      "reference/three-materials#glyphindex-and-glyphorigin"
+    ],
+    "api": [
+      "three#ThreeConfigOptions.glyphInfo",
+      "three#ThreeTextMaterialContext",
+      "three#defineThreeConfig",
+      "#ParagraphLayoutSummary.glyphCount"
+    ],
+    "related": ["motion/ripple", "scale/split", "scale/handles"],
+    "more": "- Create the handle with `defineThreeConfig({ glyphInfo: true })`. Without it, reading `glyphIndex` throws. It costs 16 bytes per glyph for every text of the handle.\n- `glyphIndex` is a `uint`: wrap it in `float()`. It counts from 0 in each text, spaces included, in drawing order.\n- It is a place, not an identity: typing before a letter shifts it.\n- `glyphOrigin` is the pen origin on the baseline, the pivot for turning a letter.\n- Typewriter: multiply `opacityNode` by `step(glyphIndex, shown)` with `shown` a uniform. Layout stays whole, so nothing jumps.\n- Under a line the index runs smoothly from first to last letter.\n- TypeGPU: `glyphInfo` in the config, then arguments 3 and 4 of `transformPosition`. PixiJS 3D: the `aGlyphInfo` attribute."
+  }
+}

@@ -73,6 +73,7 @@ export class GlyphEngineStatusError extends GlyphError<'engine-failed'> {
 /** Stable diagnostic details associated with a {@link GlyphEngineStatusError}. */
 export interface GlyphEngineStatusDetails {
   readonly requiredRequestCapacity: number;
+  /** What `commands.limits.maxOutputBytes` would have to be for the refused result, else 0. */
   readonly requiredResultCapacity: number;
   readonly fault: GlyphEngineFault;
 }

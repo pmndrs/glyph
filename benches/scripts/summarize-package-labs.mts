@@ -1,35 +1,24 @@
 /* @workflow {
   "name": "benchmark:labs-summary",
   "summary": "Rebuild a completed package Labs Markdown report from its preserved results without timing again.",
-  "requirements": "One completed report directory containing manifest.json, baseline.json, candidate.json and comparison.txt. Pass the directory as the sole argument.",
+  "requirements": "One completed report directory containing manifest.json and comparison.json. Pass the directory as the sole argument.",
   "writes": "summary.md in that report directory. Raw timing results and manifests stay unchanged."
 } */
-import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
-import { labsRunMedianTimes, labsRunNames, readLabsResult, timingModeDifferences } from './support/labs-result.mts';
-import { parseLabsComparison, renderLabsSummary, writeLabsSummary } from './support/labs-summary.mts';
+import { readLabsResult } from './support/labs-result.mts';
+import { type LabsComparison, renderLabsSummary, writeLabsSummary } from './support/labs-summary.mts';
 
 const args = process.argv.slice(2);
 if (args.length !== 1) throw new Error('Pass one completed package Labs report directory');
 const directory = resolve(args[0]!);
 const manifest = nonArrayObject(await readLabsResult(resolve(directory, 'manifest.json')));
 if (typeof manifest.suite !== 'string') throw new TypeError('Labs manifest is missing its suite');
-const [baseline, candidate, report] = await Promise.all([
-  readLabsResult(resolve(directory, 'baseline.json')),
-  readLabsResult(resolve(directory, 'candidate.json')),
-  readFile(resolve(directory, 'comparison.txt'), 'utf8'),
-]);
 const summary = renderLabsSummary({
   suite: manifest.suite,
   baseline: artifactLabel(manifest.baseline),
   candidate: artifactLabel(manifest.candidate),
-  comparison: parseLabsComparison(
-    report,
-    labsRunNames(candidate),
-    timingModeDifferences(baseline, candidate).map(({ name }) => name),
-    labsRunMedianTimes(candidate),
-  ),
+  comparison: (await readLabsResult(resolve(directory, 'comparison.json'))) as LabsComparison,
 });
 await writeLabsSummary(
   manifest.savedCandidate === undefined

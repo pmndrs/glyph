@@ -1,0 +1,48 @@
+{
+  "name": "@pmndrs/glyph-docs",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bake": "node scripts/bake-fonts.mts",
+    "build": "vite build",
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm knowledge && pnpm build",
+    "check:bake": "node scripts/check-bake.mts",
+    "check:boards": "node scripts/check-boards.mts",
+    "check:samples": "tsx scripts/check-samples.mts",
+    "dev": "vite --port ${PORT:-5190}",
+    "format:check": "oxfmt --check .",
+    "fuzz": "node scripts/fuzz.mts",
+    "inventory": "node scripts/inventory.mts",
+    "knowledge": "tsx scripts/knowledge.mts",
+    "lint": "oxlint --deny-warnings .",
+    "live": "node scripts/live.mts",
+    "pages": "node scripts/pages.mts",
+    "samples": "tsx scripts/samples.mts",
+    "test": "tsx --test tests/*.test.mts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@pmndrs/glyph": "workspace:*",
+    "@pmndrs/klipp": "0.20.1",
+    "@react-three/fiber": "10.0.0-beta.1",
+    "koota": "0.6.6",
+    "react": "catalog:renderer",
+    "react-dom": "catalog:renderer",
+    "three": "0.188.0",
+    "wouter": "3.10.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.3",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "@types/three": "0.187.0",
+    "@vitejs/plugin-react": "6.0.1",
+    "oxfmt": "0.35.0",
+    "oxlint": "1.75.0",
+    "playwright": "1.61.1",
+    "tsx": "4.23.13",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
+  }
+}

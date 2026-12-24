@@ -1,0 +1,19 @@
+const road = path('M1 7C1 -4 7 13 13 1');
+scene.add(new Shape({ path: road, fill: null, stroke: silver, strokeWidth: 0.06 }));
+
+const dots = Array.from({ length: $count }, () => {
+  const dot = new Shape({
+    path: path((pen) => pen.ellipse(0, 0, 0.2)),
+    fill: gold,
+  });
+  scene.add(dot);
+  return dot;
+});
+
+function frame(time) {
+  dots.forEach((dot, i) => {
+    const far = (i / $count) * road.length + time;
+    const { x, y } = road.pointAt(far % road.length);
+    dot.position.set(x, -y, 0);
+  });
+}

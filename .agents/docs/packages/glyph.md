@@ -3043,10 +3043,9 @@ changes patch stable run placement instead of republishing unchanged glyph-local
 geometry runs, polygon regions and exclusions, `layout.dropCap` (with an optional contour) and Three's
 `projectTextFlowBounds`/`projectTextFlowSilhouette` are implemented; the figures above are that plan's baseline.
 
-Large `measure()` and `glyphs()` queries reserve against the result arena's reported capacity and required watermark.
-Each retry must strictly grow the arena
-or return the typed engine error. This fixes alternating large inspection queries without an arbitrary retry count and
-without changing normal publication or cached-query work.
+Every result, a frame, a measurement or a detached copy, makes its own room in the result arena before it is written, in
+the one crossing that asked for it. Only a result longer than `commands.limits.maxOutputBytes` is refused; the typed engine
+error says how many bytes it needs. Nothing is retried.
 
 The [historical integer layout-units record](../planning/integer-layout-units.md) retains the one deliberately open numeric
 seam: decisions resolve in the 16-fraction-bit `i64` lane while the intra-line cursor accumulates and resynchronizes against

@@ -1,0 +1,18 @@
+const panel = shapes.createShape({
+  path: path((pen) => pen.rect(0, 0, 1, 1)),
+  fill: gold,
+  fillOpacity: 0.22,
+});
+
+surface.createText({
+  font: serif,
+  text: 'Fit',
+  style: { fontSize: $size },
+  position: [1, 2],
+  onLayout: (_, { width, height }) => {
+    const [w, h] = [width + $edge * 2, height + $edge * 2];
+    panel.update({
+      transform: [w, 0, 0, h, 1 - $edge, 2 - $edge],
+    });
+  },
+});

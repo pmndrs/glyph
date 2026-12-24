@@ -12,8 +12,8 @@ import { version as reactVersion } from 'react';
 
 import { forwardedWorkflowArguments, workflowCommandArguments } from './workflow-arguments.mts';
 import { hasVitexecFailure } from './workflow-output.mts';
-import { acceptLabsResult, assertLabsResultHasNoErrors, timingModeMismatches } from './support/labs-result.mts';
-import { parseLabsComparison, renderLabsSummary, writeLabsSummary } from './support/labs-summary.mts';
+import { acceptLabsResult, assertLabsResultHasNoErrors } from './support/labs-result.mts';
+import { type LabsComparison, type LabsRow, renderLabsSummary, writeLabsSummary } from './support/labs-summary.mts';
 import { LOOPBACK_HOST, selectLoopbackPort } from './support/loopback-port.mts';
 import {
   installedAdapterDependencies,
@@ -75,6 +75,14 @@ test('rejects benchmark-body errors even when Labs exits successfully', () => {
     /broken\.bench\.ts \/ layout \/ suffix-edit: memory grew/u,
   );
   assert.throws(() => assertLabsResultHasNoErrors({ files: [] }), /did not contain any benchmark runs/u);
+  assert.throws(
+    () =>
+      assertLabsResultHasNoErrors({
+        files: [{ file: 'healthy.bench.ts', benchmarks: [{ runs: [{ name: 'healthy' }] }] }],
+        crashes: [{ file: 'dead.bench.ts', error: 'bench worker exited with SIGKILL' }],
+      }),
+    /dead\.bench\.ts: bench worker exited with SIGKILL/u,
+  );
 });
 
 test('lets a baseline fail checks for behavior it predates, but never the candidate', () => {
@@ -90,31 +98,9 @@ test('lets a baseline fail checks for behavior it predates, but never the candid
     ],
   };
 
-  assert.deepEqual(acceptLabsResult(result, 'baseline'), [
-    'adapter.bench.ts / reuse / reuse snapshots: expected 1000 but got 0',
-  ]);
+  assert.doesNotThrow(() => acceptLabsResult(result, 'baseline'));
   assert.throws(() => acceptLabsResult(result, 'candidate'), /adapter\.bench\.ts \/ reuse \/ reuse snapshots/u);
   assert.throws(() => acceptLabsResult({ files: [] }, 'baseline'), /did not contain any benchmark runs/u);
-});
-
-test('reports workloads whose baseline and candidate were timed in different modes', () => {
-  const timed = (batch: boolean) => ({
-    files: [
-      {
-        file: 'common.bench.ts',
-        benchmarks: [
-          { alias: 'publish', runs: [{ name: 'publish after text change', stats: { plan: { batch } } }] },
-          { alias: 'measure', runs: [{ name: 'measure after text change', stats: { plan: { batch: true } } }] },
-          { alias: 'skipped', runs: [{ name: 'baseline failure', error: { message: 'predates' } }] },
-        ],
-      },
-    ],
-  });
-
-  assert.deepEqual(timingModeMismatches(timed(true), timed(true)), []);
-  assert.deepEqual(timingModeMismatches(timed(true), timed(false)), [
-    'common.bench.ts / publish / publish after text change: baseline batched, candidate single-call',
-  ]);
 });
 
 test('routes package Labs by event and one explicit pull-request label', () => {
@@ -274,147 +260,89 @@ test('selects and releases an available loopback port for private Vite servers',
   });
 });
 
-const fixture = (name: string) =>
-  readFile(fileURLToPath(new URL(`support/__fixtures__/labs-compare-${name}.txt`, import.meta.url)), 'utf8');
-const longParagraph = 'type one character into a long paragraph and measure';
-const longFredoka = 'type one character into a long Fredoka paragraph and measure';
-const longPublish = 'type one character into a long paragraph and publish a frame';
-
-test('restores full names and statuses from a real Labs comparison', async () => {
-  const slower = parseLabsComparison(await fixture('slower'), [longParagraph, longFredoka, longPublish]);
-  assert.deepEqual(
-    slower.rows.map(({ status, name, baseline, candidate, delta, p, ci }) => [
-      status,
-      name,
-      baseline,
-      candidate,
-      delta,
-      p,
-      ci,
-    ]),
-    [['slower', longFredoka, '2.79ms', '3.13ms', 12, '.002', '+7.6..+25.8%']],
-  );
-  assert.deepEqual(slower.skipped, [
-    { name: longParagraph, reason: 'clock-confounded: slower→neutral · 2.95→2.73' },
-    { name: longPublish, reason: 'clock-confounded: slower→neutral · 2.94→2.73' },
-  ]);
-  assert.deepEqual(slower.warnings, ['candidate CPU clock drifted 8.4% during its run']);
-});
-
-test('renders a forest plot, slower-first table, and details from mixed results', () => {
-  const row = (status: 'faster' | 'slower' | 'neutral', name: string, delta: number, ci: string) => ({
-    status,
-    name,
-    baseline: '1.00ms',
-    candidate: '1.10ms',
-    delta,
-    p: '.002',
-    ci,
-  });
-  const markdown = renderLabsSummary({
+const summarize = (benches: LabsComparison['benches']) =>
+  renderLabsSummary({
     suite: 'edit',
     baseline: '0.1.0 (aaaaaaaa)',
     candidate: '0.1.1 (bbbbbbbb)',
-    comparison: {
-      rows: [
-        row('faster', 'quick', -10.3, '-14.0..-6.0%'),
-        row('neutral', 'same | pipe', 8, '-6.0..+20.0%'),
-        row('slower', 'slow', 12, '+7.0..+18.0%'),
-        row('slower', 'slowest', 31, '+20.0..+44.0%'),
-      ],
-      skipped: [{ name: 'noisy', reason: 'clock-confounded: faster→neutral · 2.68→2.93' }],
-      warnings: [],
-    },
+    comparison: { outcome: 'passed', failures: [], warnings: [], benches },
   });
+const labsRow = (
+  verdict: LabsRow['verdict'],
+  name: string,
+  change: number,
+  ci: readonly [number, number],
+): LabsRow => ({
+  verdict,
+  name,
+  change,
+  ci,
+  p: 0.002,
+  minDetectableChange: 0.03,
+  baselineP50Ns: 1e6,
+  candidateP50Ns: 1.1e6,
+});
+
+test('renders every verdict of a real Labs 0.16 comparison', async () => {
+  const comparison = JSON.parse(
+    await readFile(fileURLToPath(new URL('support/__fixtures__/labs-compare.json', import.meta.url)), 'utf8'),
+  ) as LabsComparison;
+  const markdown = renderLabsSummary({ suite: 'edit', baseline: 'a', candidate: 'b', comparison });
   const lines = markdown.split('\n');
   assert.equal(lines[0], '## Package performance: `edit` suite');
-  assert.equal(lines[2], '1 faster · 2 slower · 1 neutral · 1 skipped');
-  const order = lines.filter((line) => /^\| (🔴|🟢)/u.test(line)).map((line) => line.split(' | ')[1]);
-  assert.deepEqual(order, ['slowest', 'slow', 'quick']);
-
-  // A diff block colours `-` rows red and `+` rows green on GitHub; neutral rows stay plain.
+  assert.equal(lines[2], '1 faster · 1 slower · 2 neutral · 1 inconclusive · 3 skipped · outcome: failed');
+  assert.ok(lines.includes('> ⚠ baseline CPU calibration drifted 56.3% during its run'));
+  assert.ok(markdown.includes('Every bench below starts with “type one character into a long”.'));
   const plot = plotLines(markdown);
-  assert.deepEqual(
-    plot.slice(1, 5).map((line) => [line[0], line.slice(2, 13).trim()]),
-    [
-      ['-', 'slowest'],
-      ['-', 'slow'],
-      ['+', 'quick'],
-      [' ', 'same | pipe'],
-    ],
-  );
   assert.match(plot[0]!, /faster ◀ +┊ +▶ slower +Δ p50 +p$/u);
+  assert.deepEqual(
+    plot.slice(1, 6).map((line) => line.slice(0, 35).trimEnd()),
+    ['- …paragraph', '+ …Fredoka paragraph and publish it', '! …unstable paragraph', '  …table', '  …line | wrapped'],
+  );
+  for (const row of [
+    '| 🔴 slower | type one character into a long paragraph | 1.46ms | 2.43ms | +0.970ms | +73.2% | <.001 | +50.3..+141.6% |',
+    '| inconclusive, resolves ±12.4% | type one character into a long unstable paragraph | 1.63ms | 1.71ms | +0.080ms | +7.3% | .195 | -3.4..+19.7% |',
+    '| failed: baseline ✦ expected 1000 but got 0 | type one character into a long form that the baseline fails |  |  |  |  |  |  |',
+    '| missing: only in candidate | type one character into a long outline |  |  |  |  |  |  |',
+  ]) {
+    assert.ok(lines.includes(row), row);
+  }
+  assert.match(markdown, /\| skipped: sampling changed from unbatched to batched\. .+ in another mode \|/u);
+  assert.ok(markdown.includes('long line \\| wrapped'));
+  assert.match(markdown, /- type one .+ unstable paragraph: baseline ✦ timings shifted during sampling/u);
+});
+
+test('orders slower first, draws intervals, and never calls inconclusive benches neutral', () => {
+  const markdown = summarize([
+    labsRow('faster', 'quick', -0.103, [-0.14, -0.06]),
+    labsRow('neutral', 'same', 0.08, [-0.06, 0.2]),
+    labsRow('slower', 'slow', 0.12, [0.07, 0.18]),
+    labsRow('slower', 'slowest', 0.31, [0.2, 0.44]),
+  ]);
+  const order = markdown.split('\n').filter((line) => /^\| (🔴|🟢)/u.test(line));
+  assert.deepEqual(
+    order.map((line) => line.split(' | ')[1]),
+    ['slowest', 'slow', 'quick'],
+  );
+  const plot = plotLines(markdown);
   assert.match(plot[1]!, /├─+●─+┤ +\+31\.0% +\.002$/u);
   assert.match(plot[4]!, /├─*┼─*●─*┤/u, 'an interval across zero keeps the zero line');
   assert.equal(plot.at(-1)!.trim(), '-45%           0           +45%');
-  assert.ok(markdown.includes('<details><summary>1 neutral, 1 skipped</summary>'));
-  assert.ok(markdown.includes('same \\| pipe'));
-  assert.ok(markdown.includes('skipped: clock-confounded: faster→neutral · 2.68→2.93'));
+
+  const neutral = labsRow('neutral', 'same', 0, [-0.01, 0.01]);
+  assert.ok(summarize([neutral]).includes('All 1 compared benches are neutral.'));
+  const unresolved = summarize([neutral, labsRow('inconclusive', 'noisy', 0.02, [-0.2, 0.3])]);
+  assert.ok(unresolved.includes('No bench is faster or slower, but 1 of 2 are inconclusive.'));
+  assert.ok(!unresolved.includes('compared benches are neutral'));
+  assert.ok(summarize([]).includes('No bench could be compared.'));
 });
 
-test('plots neutral-only results and carries Labs sparklines', async () => {
-  const comparison = parseLabsComparison(await fixture('neutral'), [longParagraph, longFredoka, longPublish]);
-  assert.deepEqual(
-    comparison.rows.map((row) => [row.baselineSpark, row.candidateSpark]),
-    [
-      ['▂█▅▁▁▁▁▁▁▁', '▁▆█▃▂▂▁▁▁▁'],
-      ['▂█▇▄▃▁▁▁▁▁', '▁▆█▆▄▃▁▁▁▁'],
-      ['▃██▄▂▁▁▁▁▁', '▃██▅▂▁▁▁▁▁'],
-    ],
-  );
-  const markdown = renderLabsSummary({ suite: 'edit', baseline: 'a', candidate: 'b', comparison });
-  assert.ok(markdown.includes('All 3 compared benches are neutral.'));
-  assert.ok(markdown.includes('<details><summary>3 neutral, 0 skipped</summary>'));
-  const plot = plotLines(markdown);
-  assert.ok(
-    plot.slice(1, 4).every((line) => line.startsWith('  ')),
-    'neutral rows are never coloured',
-  );
-  assert.match(plot[0]!, /baseline +candidate$/u);
-  assert.match(plot[1]!, /▂█▅▁▁▁▁▁▁▁ ▁▆█▃▂▂▁▁▁▁$/u);
-});
-
-test('hoists a shared name prefix, shortens long names in the middle, and caps the axis', () => {
-  const slow = (name: string, delta: number, ci: string) => ({
-    status: 'slower' as const,
-    name,
-    baseline: '1ms',
-    candidate: '2ms',
-    delta,
-    p: '.001',
-    ci,
-  });
-  const shared = renderLabsSummary({
-    suite: 'edit',
-    baseline: 'a',
-    candidate: 'b',
-    comparison: {
-      rows: [slow(longParagraph, 12, '+8.0..+16.0%'), slow(longFredoka, 9, '+6.0..+12.0%')],
-      skipped: [],
-      warnings: [],
-    },
-  });
-  assert.ok(shared.includes('Every bench below starts with “type one character into a long”.'));
-  assert.deepEqual(
-    plotLines(shared)
-      .slice(1, 3)
-      .map((line) => line.slice(2, 32).trimEnd()),
-    ['…paragraph and measure', '…Fredoka paragraph and measure'],
-  );
-
+test('shortens long names in the middle and caps the axis', () => {
   const long =
     'layout across a very long mixed-script paragraph with many words, spans, and runs, and a distinct ending';
-  const noisy = renderLabsSummary({
-    suite: 'edit',
-    baseline: 'a',
-    candidate: 'b',
-    comparison: {
-      rows: [slow(long, 140, '+60.0..+300.0%'), slow('x', 4, '+1.0..+7.0%')],
-      skipped: [],
-      warnings: [],
-    },
-  });
-  const plot = plotLines(noisy);
+  const plot = plotLines(
+    summarize([labsRow('slower', long, 1.4, [0.6, 3]), labsRow('slower', 'x', 0.04, [0.01, 0.07])]),
+  );
   const name = plot[1]!.slice(2, 62);
   assert.equal(name.length, 60);
   assert.ok(name.startsWith('layout across') && name.trimEnd().endsWith('distinct ending') && name.includes('…'));

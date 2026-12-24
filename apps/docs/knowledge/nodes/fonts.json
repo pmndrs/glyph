@@ -1,0 +1,171 @@
+{
+  "fonts/load": {
+    "asks": [
+      "How do I load a custom font?",
+      "Can I use Google Fonts or a woff2 file?",
+      "FontFace is not loaded",
+      "Can I use system fonts?"
+    ],
+    "pages": ["guides/fonts/load-a-font", "guides/fonts/load-a-font#handle-a-failed-load", "reference/font-face"],
+    "api": [
+      "#Glyph.fontFace",
+      "#FontFaceConfig",
+      "#FontFaceSelection.load",
+      "#FontFaceSelection.isLoaded",
+      "#GlyphFontError.reason"
+    ],
+    "related": ["fonts/command", "frameworks/hooks", "fonts/worker"],
+    "more": "- A baked `.font.glb` is what you ship. A `.ttf` or `.otf` URL works too: the `.font.glb` beside it is tried first, and if there is none the font is baked in the page, which is slow for MSDF.\n- Convert WOFF and WOFF2 to TTF first. System fonts and CSS `@font-face` cannot be used.\n- The source may be a URL, a `Blob` or a `File`.\n- `await face.load()` before making a text with it, or the call throws. The hooks do this for you.\n- `family` must be unique among living faces.\n- A failure is a `GlyphFontError` with `reason` and `url`. An HTML 404 page saved as `.glb` is the classic cause.\n- `face.dispose()` stops new uses; texts that hold it go on."
+  },
+  "fonts/command": {
+    "asks": [
+      "Where does a .font.glb come from? Convert a TTF",
+      "Which glyph bake flags do I need?",
+      "My baked font file is too big",
+      "How do I check baked fonts in CI?"
+    ],
+    "pages": ["guides/fonts/bake-fonts", "reference/cli#direct-font-options", "guides/fonts/bake-fonts#verify-in-ci"],
+    "api": ["bake#bakeFont", "#MsdfOptions", "#BitmapOptions", "#SlugOptions"],
+    "related": ["fonts/subset", "type/features", "fonts/fresh"],
+    "more": "- Without a format flag it bakes MSDF. Options go in brackets or after the flag: `--msdf em-size=32,pixel-range=12`, `--bitmap 16,32`.\n- All characters are kept unless `--unicodes` says otherwise.\n- `--layout-features` adds to the usual set: `smcp,tnum`. `-liga` removes, `*` first keeps all.\n- `--outlines` is needed for `outlineAt()`. `--glyph-map` writes icon names.\n- Without `--input` it bakes every font your code names in `glyph.fontFace()`.\n- It skips fresh files. `--force` bakes anyway; `--check` writes nothing and fails if the output would differ by a byte.\n- `glyph glyphs` lists what a font holds. `--json` prints a report. Exit codes 0, 1, 2.\n- It reads TTF and OTF, not WOFF."
+  },
+  "fonts/bake": {
+    "asks": [
+      "Can I bake fonts from a Node script?",
+      "Vite or webpack plugin for font baking",
+      "Bake all fonts in my project at once",
+      "FontBakeError in my build"
+    ],
+    "pages": ["guides/fonts/bake-fonts#bake-from-a-script", "reference/bake#bakefont", "reference/bake#bakeproject"],
+    "api": ["bake#bakeFont", "bake#bakeProject", "baker#rasterBake", "bake#NodeBakeOptions", "bake#NodeBakeError"],
+    "related": ["fonts/command", "fonts/bakers", "fonts/fresh"],
+    "more": "- `@pmndrs/glyph/bake` runs in Node only and writes the output file itself.\n- `rasters` takes one `rasterBake(baker, { packaging, options })` per format. `embedded` keeps one file; the other choice writes companion files beside it.\n- `unicodeRanges` is a list of `{ start, end }`; `layoutFeatures` takes the same words as the command line.\n- Pass a `signal` to cancel.\n- It always bakes. Ask `fontIsUpToDate()` first to skip.\n- The report has sizes, warnings and timings; print the warnings, they name features a font lacks.\n- `bakeProject` finds the `glyph.fontFace()` calls in your sources, as the command without `--input` does.\n- Bad fonts throw `FontBakeError`, wrong paths `NodeBakeError`; both have `reason`."
+  },
+  "fonts/worker": {
+    "asks": [
+      "Visitors or users upload their own font, TTF or OTF",
+      "Load a TTF at runtime without a build step",
+      "Runtime baking takes 30 seconds",
+      "The font worker fails to start in my bundler"
+    ],
+    "pages": [
+      "guides/fonts/runtime-baking",
+      "guides/fonts/runtime-baking#bake-a-file-the-user-picked",
+      "guides/fonts/runtime-baking#limits"
+    ],
+    "api": ["runtime-bake#bakeFontInWorker", "#Glyph.fontFace", "#BakeProgress", "bake#FontBakeError"],
+    "related": ["fonts/load", "fonts/bake", "ink/formats"],
+    "more": "- On this page a visitor bakes a font of their own, downloads the file to ship and gets the `npx glyph bake` command for the same file. The font stays on their machine.\n- Load only font files you baked yourself.\n- Often you do not need this call: `glyph.fontFace(file, { format: slug })` with a TTF does the same by itself. Call it for progress, subsets or features.\n- Choose Slug. A whole font takes well under a second; as MSDF the same can take half a minute.\n- It returns the bytes of a `.font.glb`. Without `rasters` they hold no letters to draw. Each entry of `rasters` needs a `rasterKey`; `clone()` of a face that Glyph baked in that format has it.\n- One worker bakes one font at a time. Cancel with `signal`.\n- Uploads are never cached.\n- No outlines in the result, so no `outlineAt()`. Collections (`.ttc`) give their first face.\n- A bundler has to bundle the module worker with its parts and Wasm files; one that copies only its entry breaks it."
+  },
+  "fonts/bakers": {
+    "asks": [
+      "What is rasterBake for?",
+      "How do I run a baker in Deno or Cloudflare Workers?",
+      "How do I set MSDF em size in code?",
+      "Can I bake Slug and Bitmap into one file?"
+    ],
+    "pages": ["reference/bakers", "reference/bakers#low-level-constructors", "reference/bake#raster-plans"],
+    "api": [
+      "baker#rasterBake",
+      "bakers/msdf#msdfBaker",
+      "bakers/slug#slugBaker",
+      "bakers/bitmap#bitmapBaker",
+      "bakers/msdf#createMsdfBaker"
+    ],
+    "related": ["fonts/bake", "ink/formats", "engine/format"],
+    "more": "- Pass several to `rasters` and one file holds several formats. Each may appear once.\n- Options: MSDF `{ emSize: 64, pixelRange: 8 }`; Bitmap `{ strikes: [16, 32] }`, required; Slug `{ cubicSubdivisions: 4 }`. The numbers shown are the defaults, except the strikes.\n- `coverage` limits one format to some characters, for instance MSDF for Latin and Slug for the rest.\n- `slugBaker` and the like load their own Wasm. `createSlugBaker(wasm)` takes the bytes or module, `…FromInstance` an instance, for hosts without `fetch` or file access.\n- `…FromCore` wraps a baker you already made.\n- Each throws its own error (`MsdfBakeError` …) with `reason` and `path`.\n- To load what you baked, request the same options."
+  },
+  "fonts/inspect": {
+    "asks": [
+      "What characters does this font have?",
+      "How do I verify a baked .glb?",
+      "List the glyph names of an icon font",
+      "Is my downloaded font file broken?"
+    ],
+    "pages": ["reference/bake#inspectfont", "reference/bake#validatefontartifact", "reference/cli#glyph-glyphs"],
+    "api": [
+      "bake#inspectFont",
+      "bake#validateFontArtifact",
+      "bake#FontArtifactValidationError.issues",
+      "bake#ValidatedFontArtifact"
+    ],
+    "related": ["fonts/command", "fonts/fresh", "fonts/glyph-map"],
+    "more": "- `inspectFont` reads a **source** font (TTF or OTF) and lists its characters with their glyph names. The command `glyph glyphs` prints the same.\n- `validateFontArtifact` reads a **baked** file. It checks the glTF container, the font data and every raster, and throws `FontArtifactValidationError` with a list of `issues`.\n- It returns `glyphCount`, the fingerprints and the parsed document. Neither tells which OpenType features a font has.\n- Both are Node only, from `@pmndrs/glyph/bake`.\n- Use the check for files from elsewhere. The loader checks what it needs on its own, so there is no need at run time.\n- To see whether a file is out of date, use `fontIsUpToDate`, not this."
+  },
+  "fonts/fresh": {
+    "asks": [
+      "Bake only the fonts that changed",
+      "Why does my font bake again every time?",
+      "Cache baked fonts in CI",
+      "What is the fingerprint for?"
+    ],
+    "pages": [
+      "guides/fonts/bake-fonts#skip-work-that-is-already-done",
+      "reference/bake#fontisuptodate",
+      "reference/cli#the-up-to-date-check"
+    ],
+    "api": ["bake#fontIsUpToDate", "bake#FontFreshness.reason", "#fingerprint", "#compatibilityFingerprint"],
+    "related": ["fonts/command", "fonts/bake", "fonts/inspect"],
+    "more": "- The command line already does this. In a script, `fontIsUpToDate({ output, input, … })` with the options of the bake gives `{ fresh, reason }`.\n- It compares the source font, the version of the baker, dropped features, outlines, the formats with their options, and packaging. `reason` says which differed.\n- So a new version of Glyph can ask for a new bake.\n- Baking the same input twice gives the same bytes: baked files can live in git, and `--check` proves them in CI.\n- `fingerprint.source` and `.artifact` are 128-bit hashes for noticing change. They are not cryptographic, and the two never agree on the same bytes.\n- A changed font needs a new URL, or browsers keep the old file."
+  },
+  "fonts/icons": {
+    "asks": [
+      "Can I use Font Awesome or Material Symbols?",
+      "How do I put an icon inside a line of text?",
+      "Icon shows as a square box",
+      "Icon sits too high next to the label"
+    ],
+    "pages": ["guides/fonts/icons", "guides/fonts/icons#put-icons-inside-labels", "guides/fonts/icons#troubleshooting"],
+    "api": ["#createFontStack", "#span", "#slug", "#ParagraphLayoutSummary.missingGlyphCount"],
+    "related": ["fonts/glyph-map", "scripts/fallback", "shapes/svg"],
+    "more": "- Most icon fonts use the private area, U+E000 to U+F8FF. Bake only what you use: `--unicodes U+F135,U+F004`.\n- Slug fits icons best: many curves, few glyphs, any size.\n- In a stack text font first, icons second, or the icon font’s own digits may win.\n- For another size or colour wrap the icon in a span with its own `font` and `style`.\n- Icons sit on the baseline as their font drew them. A smaller or larger span size is the usual correction.\n- Fonts that turn a word such as `home` into an icon do it with ligatures: they need `liga` and the letters baked.\n- Icons with several colours do not work as a font. Use an SVG."
+  },
+  "fonts/glyph-map": {
+    "asks": [
+      "How do I use icon names instead of code points?",
+      "AMBIGUOUS_GLYPH_NAME error",
+      "TypeScript types for my icon names",
+      "Generate a JSON of all icons in a font"
+    ],
+    "pages": [
+      "guides/fonts/icons#bake-the-icons-you-use",
+      "reference/cli#direct-font-options",
+      "reference/cli#glyph-glyphs"
+    ],
+    "api": ["bake#inspectFont", "bake#bakeFont"],
+    "related": ["fonts/icons", "fonts/command", "fonts/inspect"],
+    "more": "- The file is plain JSON: `{ \"rocket\": 61749 }`, sorted by name. Values are code points, for `String.fromCodePoint`.\n- Only characters in `--unicodes` are listed. Glyphs without a name or without a character are left out.\n- Two characters sharing a name stop the bake with `AMBIGUOUS_GLYPH_NAME`, which names both.\n- With `resolveJsonModule`, TypeScript knows the names: `keyof typeof map`.\n- It is written together with the font, and `--check` compares both.\n- It is an option of the command only. In a script build it from `inspectFont`.\n- Import it once where you need it; the whole map ends up in your bundle."
+  },
+  "fonts/subset": {
+    "asks": [
+      "How do I make the font file smaller?",
+      "unicode-range for baked fonts?",
+      "Which characters should I include?",
+      "My Chinese font is 20 MB"
+    ],
+    "pages": [
+      "guides/fonts/subset-coverage",
+      "guides/fonts/subset-coverage#find-the-code-points-you-need",
+      "guides/fonts/subset-coverage#limit-one-raster-with-coverage"
+    ],
+    "api": ["bake#NodeBakeOptions.unicodeRanges", "#RasterCoverage", "#ParagraphLayoutSummary.missingGlyphCount"],
+    "related": ["fonts/command", "scripts/missing", "ink/formats"],
+    "more": "- Ranges are code points, joined by commas: `U+0020-007E,U+00A0-00FF,U+2018-201D,U+2026`. That covers Western Europe with quotes and `…`.\n- Ligatures and joined forms that the kept characters can reach are kept too.\n- Nothing is fetched later: there is no `unicode-range` loading. Put rare scripts in a second font and stack it.\n- For text you know in advance, collect its characters in a script.\n- MSDF gains most. For Slug a whole Latin font is small already.\n- Text people type needs more than your own copy does. Count `missingGlyphCount`.\n- Glyph ids differ between two bakes, so never store them.\n- `coverage` thins out one format only, not the font."
+  },
+  "fonts/transfer": {
+    "asks": [
+      "Use a font in a web worker",
+      "OffscreenCanvas text",
+      "DataCloneError when I post a font",
+      "Share one loaded font between threads"
+    ],
+    "pages": [
+      "reference/font-face#fontfaceclone",
+      "reference/font-face#transfer-types",
+      "explanation/topologies#workers"
+    ],
+    "api": ["#FontFace", "#FontFaceTransfer", "#SerializedFontFace", "#Glyph.fontFace"],
+    "related": ["fonts/load", "fonts/worker", "engine/lifecycle"],
+    "more": "- Fonts, texts and handles cannot be posted. `clone()` gives plain data and the list of buffers that go with it.\n- It loads the font first if need be, and copies the bytes: pass the list as the second argument, or they are copied again.\n- Buffers sent that way are gone on your side. For a second worker call `clone()` again.\n- On the other side it is a source like a URL, given to `glyph.fontFace()`. Then `load()` as always.\n- `Inter.clone()` takes every format you declared, `Inter.msdf.clone()` only that one. Ask for the same on the other side.\n- This moves a finished font. To bake a TTF in a worker, see `fonts/worker`.\n- Drawing in a worker needs an `OffscreenCanvas` and a renderer there."
+  }
+}

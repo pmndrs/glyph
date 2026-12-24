@@ -1,0 +1,19 @@
+{
+  "type": "Style the letters themselves: size, spacing, colour, underline, ligatures and small caps, bold or coloured words inside a line, reusable text styles.",
+  "paragraph": "Fit text to a box: wrap to a width, align, centre or justify, indent, columns, cut off with an ellipsis, limit the lines, drop caps, anchor point.",
+  "flow": "Text runs around a picture, a cursor or a moving 3D object, continues from one box into the next, or fills an odd shape.",
+  "scripts": "Write in other languages: Arabic and Hebrew right to left, Hindi, Thai, Korean, Chinese and Japanese line breaks, fallback fonts for letters or emoji that show as empty boxes.",
+  "editing": "Let people click, select and type in text: cursor, highlight, arrow keys, double-click a word, input fields, phone keyboards, Japanese input.",
+  "anatomy": "Measure text and find where things are: width and height, line and letter positions, letter outlines, sizing a background to fit, being told on change.",
+  "ink": "How letters look when drawn: sharp or blurry, outline, shadow, glow, gradient, texture, bevel, custom shaders on text, and which of Slug, MSDF or Bitmap to use.",
+  "scale": "Draw many texts at once: groups, fewer draw calls, memory limits, redraw only on change, what is painted on top, splitting a text into letters, shared fonts.",
+  "space": "Put text in a 3D scene: position and tilt it, labels pinned to points, always face the camera, hide behind objects, text that vanishes at the screen edge.",
+  "motion": "Animate text: words arriving one by one, letters flying apart, text on a circle or wave, flip boards, ripples, effects that differ for each letter.",
+  "shapes": "Draw things that are not text: SVG files, lines, icons and logos as vectors, fills, dashes, thin strokes, a line that draws itself, a point moving on a path.",
+  "micro": "Glyph micro, the tiny version: text and shapes on plain WebGPU in 4,831 bytes, for games, js13k, demos and embeds where download size matters most.",
+  "fonts": "Get a font file ready and loaded: convert a TTF by command, in a build, in the browser or a worker, make it smaller, icon fonts, check what a font holds.",
+  "frameworks": "Use it with React Three Fiber, Vue, PixiJS or plain WebGPU: components, font hooks, loading states, and keeping one error from blanking the page.",
+  "engine": "Bring Glyph to an engine or renderer it does not support yet, add a glyph format or shader, or see when layout runs, what to call per frame, text in two scenes.",
+  "errors": "Understand an error that was thrown: what its name or code means, refused colours and values, changing text in a layout callback, reporting a bug.",
+  "project": "Start, fix or upgrade a project: install, first text, nothing shows up, slow frames, TypeScript types, tests without a browser, moving from 0.1 to 0.2."
+}

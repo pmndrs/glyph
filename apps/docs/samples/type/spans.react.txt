@@ -1,0 +1,21 @@
+export function Example() {
+  return (
+    <Text
+      font={inter}
+      style={{ fontSize: 1.5, lineHeight: 1.4 }}
+    >
+      Set{' '}
+      <Text font={serif} style={{ fontSize: $size }}>
+        serif
+      </Text>{' '}
+      and{' '}
+      <Text font={black} style={{ color: gold }}>
+        black
+      </Text>{' '}
+      in one{' '}
+      <Text style={{ decoration: { underline: true } }}>
+        paragraph
+      </Text>
+    </Text>
+  );
+}

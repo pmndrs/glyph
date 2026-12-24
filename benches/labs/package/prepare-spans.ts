@@ -129,24 +129,9 @@ export function finishSpan(span: PrepareSpan, changed: readonly InspectableText[
   } else if (span === 'frame') frame();
 }
 
-type SelfTimed = Readonly<{ manual: () => number }>;
-export type SpanStep = (() => unknown) | SelfTimed;
+/** `before` rebuilds the state a call consumes; Labs runs it untimed before every call and never batches such a step. */
+export type SpanStep = (() => unknown) | Readonly<{ before: () => void; step: () => void }>;
 type SpanGenerator = () => Generator<SpanStep, void, unknown>;
-
-/**
- * A Labs step that times itself, for a workload whose state must be rebuilt before every call: `prepare` runs untimed,
- * only `timed` is measured, and Labs never batches such a step, so no timed call runs on unprepared state.
- */
-export function selfTimed(prepare: () => void, timed: () => void): SelfTimed {
-  return {
-    manual: () => {
-      prepare();
-      const started = performance.now();
-      timed();
-      return (performance.now() - started) * 1e6;
-    },
-  };
-}
 
 /** Every three-span row registered by the imported bench files, for the deterministic generator check. */
 export const spanRows: { readonly name: string; readonly run: SpanGenerator }[] = [];

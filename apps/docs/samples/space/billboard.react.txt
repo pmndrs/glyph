@@ -1,0 +1,28 @@
+export function Example() {
+  const text = useRef(null);
+  useFrame(({ elapsed: time, camera }) => {
+    text.current.position.set(7 + Math.sin(time) * 2, -2, 0);
+    if ($facing) text.current.quaternion.copy(camera.quaternion);
+  });
+  return (
+    <>
+      <Text
+        ref={text}
+        font={black}
+        constraints={{ anchor: { x: 'center', y: 'middle' } }}
+        style={{ fontSize: 1.8, color: gold }}
+      >
+        Look at me
+      </Text>
+      <Text
+        font={black}
+        constraints={{ anchor: { x: 'center', y: 'middle' } }}
+        position={[7, -6.6, 0]}
+        rotation={[0, 0.9, 0]}
+        style={{ fontSize: 1.8, color: silver }}
+      >
+        I stay put
+      </Text>
+    </>
+  );
+}

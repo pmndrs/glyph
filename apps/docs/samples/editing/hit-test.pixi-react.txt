@@ -1,0 +1,34 @@
+export function Example() {
+  const page = useRef(null);
+  const [spot, setSpot] = useState(null);
+  const caret = spot && page.current.caret(spot).rect;
+  return (
+    <>
+      <Text
+        ref={page}
+        font={serif}
+        constraints={{ width: { mode: 'exact', size: 13 } }}
+        style={{ fontSize: 1.5, lineHeight: 1.35 }}
+        eventMode="static"
+        onPointerMove={(event) => {
+          if (!event.hit3D) return;
+          const { x, y } = page.current.toLocal(event.hit3D.point);
+          setSpot(page.current.hitTest({ x, y: -y }));
+        }}
+      >
+        Point anywhere on these lines
+      </Text>
+      {spot && (
+        <>
+          <Shape
+            path={path((pen) => pen.rect(caret.x, caret.y, 0.1, caret.height))}
+            fill={gold}
+          />
+          <Text font={inter} position={{ x: 0, y: -7, z: 0 }} style={{ fontSize: 0.8, color: silver }}>
+            {'offset ' + spot.offset + ', ' + spot.affinity}
+          </Text>
+        </>
+      )}
+    </>
+  );
+}

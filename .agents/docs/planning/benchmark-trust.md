@@ -10,8 +10,8 @@ sources:
     resource: 'https://github.com/pmndrs/labs/tree/0d7785f'
     title: 'pmndrs/labs at the reviewed revision'
   - id: labs-npm
-    resource: 'https://www.npmjs.com/package/@pmndrs/labs/v/0.9.0'
-    title: '@pmndrs/labs 0.9.0'
+    resource: 'https://www.npmjs.com/package/@pmndrs/labs/v/0.16.0'
+    title: '@pmndrs/labs 0.16.0'
   - id: labs-stats
     resource: 'https://github.com/pmndrs/labs/blob/main/src/stats.ts'
     title: 'labs statistical classifier'
@@ -93,7 +93,7 @@ The infrastructure is not the problem. The ring-buffer telemetry, the GPU timest
 
 ## What pmndrs/labs provides
 
-[pmndrs/labs](https://github.com/pmndrs/labs) is a Node benchmark runner whose stated purpose is exactly this problem. The statistical design below was reviewed against source at revision `0d7785f`; the implemented package lane is pinned to and smoke-tested with `@pmndrs/labs@0.9.0`.
+[pmndrs/labs](https://github.com/pmndrs/labs) is a Node benchmark runner whose stated purpose is exactly this problem. The statistical design below was reviewed against source at revision `0d7785f`; the implemented package lane is pinned to and smoke-tested with `@pmndrs/labs@0.16.0`, whose own [statistical model](https://github.com/pmndrs/labs/blob/v0.16.0/docs/statistical-model.md) is the current reference.
 
 ### The mechanism that fixes drift
 
@@ -111,20 +111,20 @@ one saved run, blocks: 8 (default)
   so a thermal ramp or a clock boost spans every benchmark equally
 ```
 
-Each block is a separate process spawned as `execFileSync(process.execPath, ['--import', tsx, ...nodeFlags, worker])`. The between-block spread therefore captures JIT nondeterminism, heap-layout luck, and environment drift — precisely the variance that thirty-one in-process repetitions hide. The pilot block chooses a measurement plan (batching, sample count) within its share of the budget and every later block replays it verbatim, so all blocks do identical work.
+Each block is a separate Node process that strips types from the bench file and runs it as written. The between-block spread therefore captures JIT nondeterminism, heap-layout luck, and environment drift — precisely the variance that thirty-one in-process repetitions hide. The pilot block chooses a measurement plan (batching, sample count) within its share of the budget and every later block replays it verbatim, so all blocks do identical work.
 
 Inner samples are still collected and still useful for distribution shape and p99, but they do not vote on the verdict.
 
 ### The rest of the guarantees
 
-| Guarantee                       | Mechanism                                                                                                                                          | Verified                                                           |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| Bench isolation                 | each bench runs in its own worker process; reordering cannot skew results                                                                          | `isolate: true` default                                            |
-| GC control                      | each sample starts from a GC reset; per-sample GC time and heap bytes reported separately                                                          | `--expose-gc` in default `nodeFlags`                               |
-| Timing-overhead control         | measurements too fast to time directly are batched automatically                                                                                   | `plan.batch`, observed `batch_samples: 4096, batch_unroll: 4`      |
-| Dead-code-elimination detection | samples matching an empty call are flagged; returning a value from the measured function defeats it                                                | reported in the run summary                                        |
-| Adaptive stopping               | Welford update in log space to a 2.5 % relative standard-error target, floor `minSamples: 20` and `minCpuTime: 0.642 s`, bailout `maxCpuTime: 5 s` | `config.ts`                                                        |
-| Machine-stability detection     | CPU clock probed before and after each file and before each block; drift > 5 % warns                                                               | run summary reported `Stable clock: readings ranged 2.77–2.84 GHz` |
+| Guarantee                       | Mechanism                                                                                                                                                                                                              | Verified                                                           |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Bench isolation                 | each bench runs in its own worker process; reordering cannot skew results                                                                                                                                              | `isolate: true` default                                            |
+| GC control                      | timing samples keep the collections that fall inside them; GC time is observed, and heap bytes come from a separate pass after timing                                                                                  | `gc` and `heap` config                                             |
+| Timing-overhead control         | measurements too fast to time directly are batched automatically                                                                                                                                                       | `plan.batch`, observed `batch_samples: 4096, batch_unroll: 4`      |
+| Dead-code-elimination detection | samples matching an empty call are flagged; returning a value from the measured function defeats it                                                                                                                    | reported in the run summary                                        |
+| Settled warm-up                 | each block warms until recent timing windows agree, for at most 500 ms, and is marked `unsettled` otherwise; the first block then samples until `blockTime` and `minSamples` are met and later blocks repeat its count | `plan.samples`, `unsettled`                                        |
+| Machine-stability detection     | CPU clock probed before and after each file and before each block; drift > 5 % warns                                                                                                                                   | run summary reported `Stable clock: readings ranged 2.77–2.84 GHz` |
 
 ### What a benchmark looks like
 
@@ -160,7 +160,7 @@ A rank test is the right family here. Timing distributions are right-skewed and 
 Two further protections apply automatically:
 
 - **Hardware match is a hard gate.** CPU model, architecture, and runtime must be identical or the entire comparison is refused. This is the single most important constraint on the CI design below.
-- **Clock cross-check.** When the two runs' median block clocks differ by more than 2 %, the same block medians are re-judged in estimated CPU cycles. If the time verdict and the cycle verdict disagree, the bench is skipped as clock-confounded rather than reported.
+- **Clock cross-check.** When the two runs' median block clocks differ by more than 2 %, the same block medians are re-judged in estimated CPU cycles. If the two verdicts disagree, the time verdict stands and the row carries a warning naming the adjusted one.
 
 ### Sample size, and what it buys
 
@@ -193,7 +193,7 @@ So **the 5 % threshold is resolvable only while between-block spread stays at or
 |              16 |                      0.99 × |                        5.1 % |
 |              24 |                      0.81 × |                        6.2 % |
 
-This is the knob for a noisy machine: hold the threshold and add blocks. A bench whose resolution is coarser than `minDelta` is annotated `⚠ ~±N%` and still judged, not hidden — a neutral verdict there means "could not establish a change at this scale", which is different from "no change" and must be read that way.
+This is the knob for a noisy machine: hold the threshold and add blocks. A bench whose resolution is coarser than `minDelta` and that shows no significant change is `inconclusive`: the run could not establish a change at this scale, which is different from `neutral`.
 
 ### It was verified, not assumed
 
@@ -210,14 +210,13 @@ The measured spread also confirms the planning formula: 1.40 × 2.1 % = 2.9 % ag
 
 ### Chosen parameters
 
-| Parameter    | Value                   | Reason                                                                               |
-| ------------ | ----------------------- | ------------------------------------------------------------------------------------ |
-| `blocks`     | 8 locally, **16 in CI** | shared runners are noisier; buying resolution with blocks keeps the threshold honest |
-| `alpha`      | 0.05                    | labs default; exact test makes it attainable from 4 blocks                           |
-| `minDelta`   | 0.05                    | below the 3.6 % spread typical of a quiet machine there is no point claiming finer   |
-| `adaptive`   | `true` (2.5 % target)   | default                                                                              |
-| `maxCpuTime` | 5 s                     | default; divided across blocks                                                       |
-| `isolate`    | `true`                  | required — block sampling is disabled without it                                     |
+| Parameter    | Value                   | Reason                                                                                                             |
+| ------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `blocks`     | 8 locally, **16 in CI** | shared runners are noisier; buying resolution with blocks keeps the threshold honest                               |
+| `alpha`      | 0.05                    | labs default; exact test makes it attainable from 4 blocks                                                         |
+| `minDelta`   | 0.05                    | below the 3.6 % spread typical of a quiet machine there is no point claiming finer                                 |
+| `blockTime`  | 0.5 s                   | labs' default of 0.2 s saved no wall time on three smoke benches, and a loaded machine showed no better resolution |
+| `minSamples` | 20                      | default                                                                                                            |
 
 ## What is measured
 
@@ -283,7 +282,7 @@ This kills the obvious design — commit a blessed baseline JSON, compare every 
 | **Updated**     | never; it is recomputed every run                                  | by the rules below                                                                |
 | **Storage**     | `.labs/` is gitignored                                             | committed, one record per subject, named `<subject>-<sha>-<platform>-<arch>.json` |
 
-Local development uses a third, ephemeral baseline: `.labs/baseline` is a pointer file naming one result in `.labs/results/`, managed by `bench --baseline` and `bench compare`. It is a working tool, gitignored, and never authoritative.
+Local development uses a third, ephemeral baseline: `.labs/baseline` is a pointer file naming one result in `.labs/results/`, managed by `labs --baseline` and `labs compare`. It is a working tool, gitignored, and never authoritative.
 
 ### Not laundering a regression into the record
 
@@ -329,15 +328,15 @@ That is roughly **7 s fixed plus 11 s per bench** at 8 blocks. The ~14 benches a
 
 ### The failure condition
 
-The initial CI lane is deliberately **report-only**. Its intended future failure condition is a `slower` verdict: p ≤ 0.05 on the exact Mann-Whitney U over block medians _and_ Hodges-Lehmann relative effect ≥ +5 %. Neutral and faster verdicts pass. A bench skipped as clock-confounded or for insufficient block replication is reported as skipped; it must not be silently presented as proof that performance was unchanged.
+The initial CI lane is deliberately **report-only**. Its intended future failure condition is a `slower` verdict: p ≤ 0.05 on the exact Mann-Whitney U over block medians _and_ Hodges-Lehmann relative effect ≥ +5 %. Neutral and faster verdicts pass. A bench skipped for a different timing mode or for insufficient block replication is reported as skipped, and an unresolved one as inconclusive; it must not be silently presented as proof that performance was unchanged.
 
 The exact-equality assertions carried in bench teardown — wire byte length, patch count, break count, `layoutRevision` — fail independently and unconditionally. They are not subject to any threshold.
 
-A slower comparison is not itself a process failure in Labs 0.9.0. The initial workflow therefore preserves native result JSON and human-readable comparison output without interpreting the verdict. Before this becomes a required gate, repository-owned policy must read the saved block medians, apply the two-gate rule, and distinguish performance regressions from correctness or snapshot failures.
+A slower comparison is not itself a process failure: the workflow preserves Labs' result and comparison JSON and renders the verdicts without acting on them. Labs 0.16.0 can make it a gate with `labs compare --fail-on-slower`, which exits 1 for a slowdown or a failed check and 2 for an incomplete comparison.
 
 ### Version pinning
 
-`@pmndrs/labs` is pinned at **0.9.0**. It remains pre-1.0 and its comparison semantics are still moving. Treat a Labs upgrade as a change that invalidates stored records, and re-establish records after upgrading rather than comparing across versions.
+`@pmndrs/labs` is pinned at **0.16.0**. It remains pre-1.0 and its comparison semantics are still moving. Treat a Labs upgrade as a change that invalidates stored records, and re-establish records after upgrading rather than comparing across versions; `--saved-candidate` rejects a candidate timed by another version.
 
 ## What is replaced, kept, and deleted
 
@@ -387,7 +386,7 @@ Stated plainly, because a benchmark suite that is trusted beyond its evidence is
 - **Nothing about startup, memory, or allocation.** Setup is deliberately outside the timed region, so cold-start cost is not measured by these benches. Heap bytes per iteration are reported by labs but are descriptive only and are not significance-tested; a memory regression will not fail this gate.
 - **Nothing suite-wide.** Each p-value applies to one benchmark, and alpha is not adjusted for multiplicity. With ~14 benches at α = 0.05, roughly one spurious verdict per twenty clean runs is expected. Read a single red bench as a prompt to investigate, not as proof.
 - **Nothing causal.** A verdict says the two sets of block medians differ by more than 5 % and that the difference is unlikely under the null. It does not say the code change caused it — a dependency bump, a toolchain change, or an unmeasured machine state in the same commit range will read identically.
-- **Neutral is not "no change".** Where between-block spread exceeds `minDelta`, labs annotates the row as limited-resolution and a neutral verdict means the run could not establish a change at that scale. Reporting must preserve that distinction rather than flattening it to a pass.
+- **Neutral is not "no change".** Where the run cannot resolve `minDelta`, labs reports `inconclusive` instead, and reporting must preserve that distinction rather than flattening it to a pass. Even `neutral` only means that no change of at least `minDelta` was established.
 
 ## Sequencing
 

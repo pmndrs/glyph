@@ -1,0 +1,46 @@
+<script setup>
+const page = useTemplateRef('page');
+const spot = shallowRef();
+const caret = computed(
+  () =>
+    spot.value &&
+    page.value.instance.caret(spot.value).rect,
+);
+
+function point(event) {
+  const text = page.value.instance;
+  const { x, y } = text.worldToLocal(
+    event.point.clone(),
+  );
+  spot.value = text.hitTest({ x, y: -y });
+}
+</script>
+
+<template>
+  <Text
+    ref="page"
+    :font="serif"
+    :constraints="{ width: { mode: 'exact', size: 13 } }"
+    :text-style="{ fontSize: 1.5, lineHeight: 1.35 }"
+    @pointermove="point"
+  >
+    Point anywhere on these lines
+  </Text>
+  <template v-if="caret">
+    <Shape
+      :path="
+        path((pen) =>
+          pen.rect(caret.x, caret.y, 0.1, caret.height),
+        )
+      "
+      :fill="gold"
+    />
+    <Text
+      :font="inter"
+      :position="[0, -7, 0]"
+      :text-style="{ fontSize: 0.8, color: silver }"
+    >
+      {{ 'offset ' + spot.offset + ', ' + spot.affinity }}
+    </Text>
+  </template>
+</template>

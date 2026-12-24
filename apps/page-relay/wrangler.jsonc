@@ -1,0 +1,19 @@
+{
+  // Run only on this machine: `wrangler dev`. There is no account, route or deploy behind this file.
+  "name": "page-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [
+      { "name": "SCREEN", "class_name": "Screen" },
+      { "name": "LIMITER", "class_name": "Limiter" },
+    ],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Screen", "Limiter"] }],
+  "vars": {
+    // Each site served, and the origins its pages may connect from. The first is where links lead and where the
+    // site's agent/tools.json is read, with the path the site sits at. `https://*.name` allows every host under a name.
+    "SITES": "{\"glyph\":[\"http://127.0.0.1:4860/docs\",\"http://localhost:4860/docs\"]}",
+  },
+}
