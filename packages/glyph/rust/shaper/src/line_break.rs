@@ -68,12 +68,13 @@ impl LineBreakAnalysis {
     pub fn analyze(&mut self, text: &[u16]) -> Result<(), UnicodeError> {
         self.clear();
         self.reserve(text.len())?;
+        let unicode = unicode();
         let mut offset = 0usize;
         while offset < text.len() {
             let start = offset;
             let (code_point, consumed) = decode_scalar(text, offset)?;
             offset += consumed;
-            let properties = unicode().row(code_point).line;
+            let properties = unicode.row(code_point).line;
             self.characters.push(BreakChar {
                 code_point,
                 class: (properties & 0xff) as i16,

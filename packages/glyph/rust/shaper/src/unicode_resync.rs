@@ -71,7 +71,8 @@ pub fn is_resync_point(text: &[u16], position: usize) -> bool {
 fn after_required_break(text: &[u16], position: usize) -> bool {
     match text[position - 1] {
         0x0d => text.get(position) != Some(&0x0a),
-        unit => kernel::unit_class(unit) & kernel::KERNEL_CLASS_MASK == kernel::K_HARD,
+        0x0a..=0x0c | 0x85 | 0x2028 | 0x2029 => true,
+        _ => false,
     }
 }
 
@@ -387,6 +388,10 @@ pub(crate) mod tests {
 
     #[test]
     fn required_breaks_restart_only_the_lanes_they_end() {
+        for unit in (0..=u16::MAX).filter(|unit| *unit != 0x0d) {
+            let is_hard = kernel::unit_class(unit) & kernel::KERNEL_CLASS_MASK == kernel::K_HARD;
+            assert_eq!(after_required_break(&[unit], 1), is_hard, "{unit:x}");
+        }
         let units = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
         // U+000B forces a line but is Sentence_Break Sp, Bidi_Class S.
         let text = units("Mr.\u{b}smith a b");
