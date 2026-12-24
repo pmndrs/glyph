@@ -642,10 +642,10 @@ impl Linked {
         let rows = styles.iter().map(|style| {
             let steps = style.steps();
             let steps = steps.map(|name| name.map_or(0, |name| self.step(name)));
-            let asks = [style.way, style.asks()].into_iter().chain(steps);
+            let asks = [style.asks()].into_iter().chain(steps);
             asks.chain(style.tables().map(place)).collect::<Vec<_>>()
         });
-        let mut columns = super::turned(&rows.collect::<Vec<_>>(), 8);
+        let mut columns = super::turned(&rows.collect::<Vec<_>>(), 7);
         let says = styles.iter().map(|style| {
             let mut says = style.features();
             says.retain(|says| named.binary_search(&says.0).is_ok());

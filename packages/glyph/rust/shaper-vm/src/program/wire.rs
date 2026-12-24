@@ -2,7 +2,7 @@
 //! column after another.
 
 /// Rises with every change of what the compiler writes for any font: see `tests/version.rs`.
-pub const VERSION: u32 = 29;
+pub const VERSION: u32 = 30;
 /// How many classes of glyphs there can be that characters are mapped to. They are the first.
 pub const MAPPED_CLASSES: usize = 1 << 15;
 
@@ -85,7 +85,7 @@ pub const LAYOUTS: [&[u8]; 14] = [
 pub const SECTIONS: [(&[u8], u8, u32); 15] = [
     (b"N+", b'n', 0),
     (b"N(N+=)", b'l', 1),
-    (b"N===z=z=z=z=l=l(N+=)", b'y', 0),
+    (b"N==z=z=z=z=l=l(N+=)", b'y', 0),
     (b"N(N+)(N=o(N+f))(N=(N=s))", b'c', 0),
     (b"N(N+)(N=i(N+f))", b'd', 0),
     (b"N=y===c(N==c)=d(N==d)", b'u', 1),
@@ -103,7 +103,7 @@ pub const SECTIONS: [(&[u8], u8, u32); 15] = [
 pub const FEATURE_NAMES: usize = 0;
 /// Keys and what they stand for.
 pub const TABLES: usize = 1;
-/// The way text runs, what is asked for, the steps before normalization, once marks are in order,
+/// What is asked for, the steps before normalization, once marks are in order,
 /// once glyphs have their masks and once they have their places, then tables: what characters start
 /// with that Unicode does not split so, or zero for those left whole, and what pairs compose to.
 /// Steps and tables are one more than their place. Last, names of features and what is said of each.
@@ -160,7 +160,7 @@ pub const AS_BASE: u32 = 0;
 pub const AS_MARK: u32 = 1;
 pub const AS_LIGATURE: u32 = 2;
 
-// Which way text of a style runs.
+// Which way text of a script runs.
 pub const FORWARD: u32 = 0;
 pub const BACKWARD: u32 = 1;
 /// Whichever way it is asked to.

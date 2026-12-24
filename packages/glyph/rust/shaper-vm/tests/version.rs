@@ -16,7 +16,7 @@ const FONTS: [&str; 7] = [
 
 /// Each version with the hash of the programs of `FONTS`. Only add to it: changing a line lets font
 /// files with other programs pass for current ones.
-const WRITTEN: [(u32, u64); 1] = [(29, 9001509413925109248)];
+const WRITTEN: [(u32, u64); 2] = [(29, 9001509413925109248), (30, 8861191359172848106)];
 
 /// FNV-1a.
 fn hash(bytes: &[u8], from: u64) -> u64 {

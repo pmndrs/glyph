@@ -1046,19 +1046,47 @@ fn cuts_that_hold(program: &program::Program, r: &Request) -> usize {
     held
 }
 
+/// All scripts HarfBuzz 15.2.0 names.
+#[rustfmt::skip]
+const SCRIPTS: &[u8] = b"ZyyyZinhZzzzArabArmnBengCyrlDevaGeorGrekGujrGuruHangHaniHebrHiraKndaKanaLaooLatnMlymOryaTaml\
+TeluThaiTibtBopoBraiCansCherEthiKhmrMongMymrOgamRunrSinhSyrcThaaYiiiDsrtGothItalBuhdHanoTglg\
+TagbCprtLimbLinbOsmaShawTaleUgarBugiCoptGlagKharTaluXpeoSyloTfngBaliXsuxNkooPhagPhnxCariCham\
+KaliLepcLyciLydiOlckRjngSaurSundVaiiAvstBamuEgypArmiPhliPrtiJavaKthiLisuMteiSarbOrkhSamrLana\
+TavtBatkBrahMandCakmMercMeroPlrdShrdSoraTakrBassAghbDuplElbaGranKhojSindLinaMahjManiMendModi\
+MrooNbatNarbPermHmngPalmPaucPhlpSiddTirhWaraAhomHluwHatrMultHungSgnwAdlmBhksMarcOsgeTangNewa\
+GonmNshuSoyoZanbDogrGongRohgMakaMedfSogoSogdElymNandHmnpWchoChrsDiakKitsYeziCpmnOugrTnsaToto\
+VithZmthKawiNagmGaraGukhKraiOnaoSunuTodrTutgBerfSidtTayoTolsJurcPcunSeal";
+
 /// Text beside words of a script the font lacks counts as that script, and runs its way.
 #[test]
 fn scripts_a_font_lacks_run_their_way() {
     let devanagari = "noto-sans-devanagari/NotoSansDevanagari.ttf";
-    for name in [devanagari, "inter-v4.1/Inter-Regular.ttf"] {
+    let inter = "inter-v4.1/Inter-Regular.ttf";
+    for (name, every) in [devanagari, inter]
+        .into_iter()
+        .flat_map(|n| [(n, true), (n, false)])
+    {
         let data = fs::read(repository(&format!("benches/fixtures/fonts/{name}"))).unwrap();
-        let program = load_program(&FontRef::new(&data).unwrap()).unwrap();
+        let program = load_with(&FontRef::new(&data).unwrap(), every).unwrap();
         let reference = oracle::Font::new(&data, 0).unwrap();
-        // Hebrew positions come only from what a font says of Hebrew.
-        for script in [
-            b"Arab", b"Thaa", b"Adlm", b"Hung", b"Tfng", b"Cher", b"Zyyy",
-        ] {
-            for text in [" ", "\u{5D0}\u{940}", "$9.99", "(T.", "\".", ") - \u{201C}"] {
+        for script in SCRIPTS.as_chunks().0 {
+            for text in [
+                " ",
+                "\u{5D0}\u{940}",
+                "$9.99",
+                "(T.",
+                "\".",
+                ") - \u{201C}",
+                "\u{200F}To",
+                "\u{202A}To",
+                ".\u{202C}f",
+                "f\u{202D}\"",
+                "\u{B01}\u{2067}\u{663}",
+            ] {
+                // Only a program for every script makes syllables of marks from elsewhere.
+                if !every && text.contains(['\u{940}', '\u{B01}']) {
+                    continue;
+                }
                 for direction in 0..4 {
                     let r = Request::new(text, direction, script);
                     let plan = program_plan(&program, &r);
@@ -1072,7 +1100,10 @@ fn scripts_a_font_lacks_run_their_way() {
                     let places =
                         |glyphs: &[Glyph]| glyphs.iter().filter(|g| g.flags & 1 != 0).count();
                     let most = places(&expected.glyphs);
-                    assert!(places(&actual.glyphs) <= most, "{r:?} {name}");
+                    // What HarfBuzz says of a mark cut from all digits does not hold.
+                    let is_known = r.text[0] == 0xB01;
+                    assert!(is_known || places(&actual.glyphs) <= most, "{r:?} {name}");
+                    cuts_that_hold(&program, &r);
                 }
             }
         }
@@ -1265,6 +1296,12 @@ fn clusters_start_where_the_text_says() {
             b"Deva",
             "\u{915}\u{94D}\u{937}\u{93F} \u{930}\u{94D}\u{924}\u{947}\u{93F}",
         ),
+        // Spaces and brackets go with the script around them, which only the caller knows.
+        (
+            "inter-v4.1/Inter-Regular.ttf",
+            b"Hebr",
+            "\u{5E9}\u{5DC}\u{5D5}\u{5DD} (\u{5D0}\u{5B8}) 12, T",
+        ),
         (
             "amiri-1.002/Amiri-Regular.ttf",
             b"Arab",
@@ -1276,10 +1313,12 @@ fn clusters_start_where_the_text_says() {
         let data = fs::read(repository(&format!("benches/fixtures/fonts/{name}"))).unwrap();
         let program = load_program(&FontRef::new(&data).unwrap()).unwrap();
         let reference = oracle::Font::new(&data, 0).unwrap();
-        let count = text.encode_utf16().count() as u32;
+        let units: Vec<_> = text.encode_utf16().collect();
+        let is_whole = |at: &u32| units[*at as usize] & 0xFC00 != 0xDC00;
         for seed in 0..200u32 {
             // Any starts will do, those of graphemes among them. Some are before the run.
-            let starts: Vec<u32> = (0..count)
+            let starts: Vec<u32> = (0..units.len() as u32)
+                .filter(is_whole)
                 .filter(|at| seed == 0 || (seed * 7 + at * at * 13) % 5 < 2)
                 .collect();
             for (direction, level, from) in [
@@ -1335,4 +1374,37 @@ fn clusters_start_where_the_text_says() {
         }
     }
     assert!(merged > 1000);
+}
+
+/// A flag stays with its cluster when the glyph that had it goes into a ligature.
+#[test]
+fn ligatures_keep_the_flags_of_their_parts() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let charmap = font.cmap().unwrap();
+    let [a, b, c, d, x] =
+        ['a', 'b', 'c', 'd', 'x'].map(|c| charmap.map_codepoint(c).unwrap().to_u32() as u16);
+    let half = |t: [u8; 2]| u16::from_be_bytes(t);
+    #[rustfmt::skip]
+    let gsub = big_endian(&[
+        1, 0, 10, 30, 46,
+        1, half(*b"DF"), half(*b"LT"), 8, 4, 0, 0, 0xFFFF, 1, 0,
+        // The feature, of the first lookup and the last.
+        1, half(*b"ca"), half(*b"lt"), 8, 0, 2, 0, 2,
+        3, 8, 44, 64,
+        // `b` before `c` becomes `d`, and `a d` one glyph.
+        5, 0, 1, 8, 1, 8, 1, 14, 1, 1, b, 1, 4, 2, 1, c, 0, 1,
+        1, 0, 1, 8, 1, 6, d.wrapping_sub(b), 1, 1, b,
+        4, 0, 1, 8, 1, 8, 1, 14, 1, 1, a, 1, 4, x, 2, d,
+    ]);
+    let changed = with_tables(&font, &[(*b"GSUB", &gsub), (*b"GPOS", &[])]);
+    let program = load_program(&FontRef::new(&changed).unwrap()).unwrap();
+    // Nothing is kerned, which would hide it. From the text's end the ligature has the cluster of its last part.
+    for (text, direction) in [("cabcab", 0), ("bacbac", 1), ("bacbac", 3)] {
+        for level in [0, 1, 2] {
+            let mut r = Request::new(text, direction, b"Latn");
+            r.level = level;
+            cuts_that_hold(&program, &r);
+        }
+    }
 }

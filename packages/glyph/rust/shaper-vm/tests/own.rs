@@ -6,15 +6,22 @@
 
 mod support;
 
-use pmndrs_glyph_shaper_vm::compiler::program::scripts::for_plans;
 use pmndrs_glyph_shaper_vm::compiler::{compile, program::own::Own, program::scripts_of, Options};
-use pmndrs_glyph_shaper_vm::program::{self, Program, RUNS_BACKWARD, RUNS_EITHER};
+use pmndrs_glyph_shaper_vm::program::{self, Program};
 use read_fonts::FontRef;
 use std::collections::BTreeMap;
 use support::*;
 
 /// Glyph, cluster, flags, advance and offset.
 type Glyphs = Vec<(u32, u32, u32, (i32, i32), (i32, i32))>;
+
+/// 0 for scripts written from left to right, 1 from right to left, and 2 either way.
+fn way(script: [u8; 4]) -> usize {
+    match &script {
+        b"Hung" | b"Ital" | b"Runr" | b"Tfng" => 2,
+        _ => is_rtl(&script) as usize,
+    }
+}
 
 fn shaped(font: &Program, r: &Request, gap: usize) -> Option<Glyphs> {
     let mut run = program::Run::default();
@@ -106,10 +113,13 @@ fn own_scripts_are_whole() {
             let mut request = inventory.request(&mut rng);
             let gap = rng.below(request.text.len() + 1);
             if !scripts.has(&request.script) {
-                // Another script is common characters, but runs its own way.
+                // Its positions come from another place even in a font without it.
+                if request.script == *b"Hebr" {
+                    continue;
+                }
+                // Another script is common characters, but runs its own way: all of a way are alike.
                 let mut common = request.clone();
-                let way = for_plans(request.script) & (RUNS_BACKWARD | RUNS_EITHER);
-                common.script = (u32::from_be_bytes(*b"Zyyy") | way).to_be_bytes();
+                common.script = [*b"Zyyy", *b"Lydi", *b"Ital"][way(request.script)];
                 others += 1;
                 assert_eq!(
                     shaped(&own, &request, gap),

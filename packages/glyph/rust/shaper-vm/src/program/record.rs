@@ -342,6 +342,11 @@ impl Run {
                 self.merge_grapheme(self.write - 1, self.write + 1);
             }
         }
+        self.leave_out();
+    }
+
+    /// Drops the current record.
+    pub(super) fn leave_out(&mut self) {
         self.leave(self.read, [self.write.saturating_sub(1), self.read + 1]);
         self.read += 1;
     }

@@ -388,8 +388,9 @@ impl Steps<'_> {
                 self.values[0] = self.run.len() as i32;
             }
             REMOVE => {
-                let (from, _) = self.range(word);
-                self.run.write = from;
+                let (from, end) = self.range(word);
+                self.seek(from);
+                (from..end).for_each(|_| self.run.leave_out());
                 self.values[0] = self.run.len() as i32;
             }
             CLASSIFY => {
