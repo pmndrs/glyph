@@ -657,55 +657,63 @@ struct ExecutableProgram {
 
 impl ExecutableProgram {
     fn new(program: &ProgramDescriptor) -> Result<Self, CodecError> {
-        let operation_buffer_masks = operation_buffer_masks(program)?;
-        let mut store_buffer_indices = Vec::new();
-        let mut buffer_dependency_masks = Vec::new();
-        let mut buffer_f32_input_masks = Vec::new();
-        let mut buffer_u32_input_masks = Vec::new();
-        store_buffer_indices
-            .try_reserve_exact_cold(program.operations.len())
-            .map_err(|_| CodecError::AllocationFailed)?;
-        buffer_dependency_masks
-            .try_reserve_exact_cold(program.buffers.len())
-            .map_err(|_| CodecError::AllocationFailed)?;
-        buffer_f32_input_masks
-            .try_reserve_exact_cold(program.buffers.len())
-            .map_err(|_| CodecError::AllocationFailed)?;
-        buffer_u32_input_masks
-            .try_reserve_exact_cold(program.buffers.len())
-            .map_err(|_| CodecError::AllocationFailed)?;
-        buffer_dependency_masks.resize(program.buffers.len(), 0);
-        buffer_f32_input_masks.resize(program.buffers.len(), 0);
-        buffer_u32_input_masks.resize(program.buffers.len(), 0);
-        let mut register_dependencies = [0_u16; MAX_REGISTERS];
-        let mut register_f32_inputs = [0_u32; MAX_REGISTERS];
-        let mut register_u32_inputs = [0_u32; MAX_REGISTERS];
-        for operation in &program.operations {
-            let index = match store_buffer(operation) {
-                Some(buffer) => program
-                    .buffers
-                    .iter()
-                    .position(|schema| schema.id == buffer)
-                    .ok_or(CodecError::UnknownBuffer)?
-                    .try_into()
-                    .map_err(|_| CodecError::TooManyBuffers)?,
-                None => NOT_A_STORE,
+        let mut store_buffer_indices = filled(NOT_A_STORE, program.operations.len())?;
+        let mut buffer_inputs = [0_u64; MAX_BUFFERS_PER_PROGRAM];
+        // The inputs, F32 before U32 as in `program.inputs`, that reach each register.
+        let mut registers = [0_u64; MAX_REGISTERS];
+        let sources = |operation| {
+            operation_sources(operation)
+                .into_iter()
+                .filter(|&r| r != u8::MAX)
+        };
+        for (operation, store) in program.operations.iter().zip(&mut store_buffer_indices) {
+            let mut inputs = match *operation {
+                Operation::LoadF32 { field, .. } => 1 << field,
+                Operation::LoadU32 { field, .. } => 1 << (program.f32_input_count + field),
+                _ => 0,
             };
-            store_buffer_indices.push(index);
-            propagate_dependencies(
-                program,
-                operation,
-                &mut register_dependencies,
-                &mut buffer_dependency_masks,
-            )?;
-            propagate_input_dependencies(
-                program,
-                operation,
-                &mut register_f32_inputs,
-                &mut register_u32_inputs,
-                &mut buffer_f32_input_masks,
-                &mut buffer_u32_input_masks,
-            )?;
+            for source in sources(operation) {
+                inputs |= registers[usize::from(source)];
+            }
+            if let Some(target) = operation_target(operation) {
+                registers[usize::from(target)] = inputs;
+            } else {
+                let mut buffers = program.buffers.iter();
+                let index = buffers.position(|schema| Some(schema.id) == store_buffer(operation));
+                let index = index.ok_or(CodecError::UnknownBuffer)?;
+                buffer_inputs[index] |= inputs;
+                *store = index as u8;
+            }
+        }
+        let mut operation_buffer_masks = filled(0, program.operations.len())?;
+        let mut consumers = [0_u32; MAX_REGISTERS];
+        for (index, operation) in program.operations.iter().enumerate().rev() {
+            let mask = match operation_target(operation) {
+                Some(target) => core::mem::take(&mut consumers[usize::from(target)]),
+                None => 1 << store_buffer_indices[index],
+            };
+            operation_buffer_masks[index] = mask;
+            for source in sources(operation) {
+                consumers[usize::from(source)] |= mask;
+            }
+        }
+        let mut buffer_dependency_masks = filled(0, program.buffers.len())?;
+        let mut buffer_f32_input_masks = filled(0, program.buffers.len())?;
+        let mut buffer_u32_input_masks = filled(0, program.buffers.len())?;
+        for index in 0..program.buffers.len() {
+            let inputs = buffer_inputs[index];
+            buffer_f32_input_masks[index] = inputs as u32 & low_bits(program.f32_input_count);
+            buffer_u32_input_masks[index] = (inputs >> program.f32_input_count) as u32;
+            for (input, &source) in program.inputs.iter().enumerate() {
+                if inputs & (1 << input) != 0 {
+                    buffer_dependency_masks[index] |=
+                        if input < usize::from(program.f32_input_count) {
+                            f32_input_dependency(source)
+                        } else {
+                            u32_input_dependency(source)
+                        };
+                }
+            }
         }
         Ok(Self {
             store_buffer_indices,
@@ -717,38 +725,13 @@ impl ExecutableProgram {
     }
 }
 
-fn operation_buffer_masks(program: &ProgramDescriptor) -> Result<Vec<u32>, CodecError> {
-    let mut masks = Vec::new();
-    masks
-        .try_reserve_exact_cold(program.operations.len())
+fn filled<T: Clone>(value: T, length: usize) -> Result<Vec<T>, CodecError> {
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact_cold(length)
         .map_err(|_| CodecError::AllocationFailed)?;
-    masks.resize(program.operations.len(), 0);
-    let mut register_consumers = [0_u32; MAX_REGISTERS];
-    for (operation_index, operation) in program.operations.iter().enumerate().rev() {
-        if let Some(buffer) = store_buffer(operation) {
-            let buffer_index = program
-                .buffers
-                .iter()
-                .position(|schema| schema.id == buffer)
-                .ok_or(CodecError::UnknownBuffer)?;
-            let mask = 1_u32 << buffer_index;
-            masks[operation_index] = mask;
-            register_consumers[usize::from(operation_sources(operation)[0])] |= mask;
-            continue;
-        }
-        let Some(target) = operation_target(operation) else {
-            continue;
-        };
-        let mask = register_consumers[usize::from(target)];
-        masks[operation_index] = mask;
-        register_consumers[usize::from(target)] = 0;
-        for source in operation_sources(operation) {
-            if source != u8::MAX {
-                register_consumers[usize::from(source)] |= mask;
-            }
-        }
-    }
-    Ok(masks)
+    values.resize(length, value);
+    Ok(values)
 }
 
 fn operation_target(operation: &Operation) -> Option<u8> {
@@ -790,152 +773,6 @@ fn operation_sources(operation: &Operation) -> [u8; 3] {
         | Operation::ConstantF32 { .. }
         | Operation::ConstantU32 { .. } => [u8::MAX; 3],
     }
-}
-
-fn propagate_input_dependencies(
-    program: &ProgramDescriptor,
-    operation: &Operation,
-    f32_registers: &mut [u32; MAX_REGISTERS],
-    u32_registers: &mut [u32; MAX_REGISTERS],
-    f32_buffers: &mut [u32],
-    u32_buffers: &mut [u32],
-) -> Result<(), CodecError> {
-    match *operation {
-        Operation::LoadF32 { target, field } => {
-            f32_registers[usize::from(target)] = 1_u32 << field;
-            u32_registers[usize::from(target)] = 0;
-        }
-        Operation::LoadU32 { target, field } => {
-            f32_registers[usize::from(target)] = 0;
-            u32_registers[usize::from(target)] = 1_u32 << field;
-        }
-        Operation::ConstantF32 { target, .. } | Operation::ConstantU32 { target, .. } => {
-            f32_registers[usize::from(target)] = 0;
-            u32_registers[usize::from(target)] = 0;
-        }
-        Operation::AddF32 {
-            target,
-            left,
-            right,
-        }
-        | Operation::SubtractF32 {
-            target,
-            left,
-            right,
-        }
-        | Operation::MultiplyF32 {
-            target,
-            left,
-            right,
-        }
-        | Operation::LessThanF32 {
-            target,
-            left,
-            right,
-        } => {
-            f32_registers[usize::from(target)] =
-                f32_registers[usize::from(left)] | f32_registers[usize::from(right)];
-            u32_registers[usize::from(target)] =
-                u32_registers[usize::from(left)] | u32_registers[usize::from(right)];
-        }
-        Operation::SelectF32 {
-            target,
-            condition,
-            when_true,
-            when_false,
-        } => {
-            f32_registers[usize::from(target)] = f32_registers[usize::from(condition)]
-                | f32_registers[usize::from(when_true)]
-                | f32_registers[usize::from(when_false)];
-            u32_registers[usize::from(target)] = u32_registers[usize::from(condition)]
-                | u32_registers[usize::from(when_true)]
-                | u32_registers[usize::from(when_false)];
-        }
-        Operation::ConvertU32ToF32 { target, source } => {
-            f32_registers[usize::from(target)] = f32_registers[usize::from(source)];
-            u32_registers[usize::from(target)] = u32_registers[usize::from(source)];
-        }
-        Operation::StoreF32 { source, buffer, .. }
-        | Operation::StoreU32 { source, buffer, .. }
-        | Operation::StoreU16 { source, buffer, .. } => {
-            let index = program
-                .buffers
-                .iter()
-                .position(|schema| schema.id == buffer)
-                .ok_or(CodecError::UnknownBuffer)?;
-            f32_buffers[index] |= f32_registers[usize::from(source)];
-            u32_buffers[index] |= u32_registers[usize::from(source)];
-        }
-    }
-    Ok(())
-}
-
-fn propagate_dependencies(
-    program: &ProgramDescriptor,
-    operation: &Operation,
-    registers: &mut [u16; MAX_REGISTERS],
-    buffers: &mut [u16],
-) -> Result<(), CodecError> {
-    match *operation {
-        Operation::LoadF32 { target, field } => {
-            registers[usize::from(target)] =
-                f32_input_dependency(program.inputs[usize::from(field)]);
-        }
-        Operation::LoadU32 { target, field } => {
-            let input = usize::from(program.f32_input_count) + usize::from(field);
-            registers[usize::from(target)] = u32_input_dependency(program.inputs[input]);
-        }
-        Operation::ConstantF32 { target, .. } | Operation::ConstantU32 { target, .. } => {
-            registers[usize::from(target)] = 0;
-        }
-        Operation::AddF32 {
-            target,
-            left,
-            right,
-        }
-        | Operation::SubtractF32 {
-            target,
-            left,
-            right,
-        }
-        | Operation::MultiplyF32 {
-            target,
-            left,
-            right,
-        }
-        | Operation::LessThanF32 {
-            target,
-            left,
-            right,
-        } => {
-            registers[usize::from(target)] =
-                registers[usize::from(left)] | registers[usize::from(right)];
-        }
-        Operation::SelectF32 {
-            target,
-            condition,
-            when_true,
-            when_false,
-        } => {
-            registers[usize::from(target)] = registers[usize::from(condition)]
-                | registers[usize::from(when_true)]
-                | registers[usize::from(when_false)];
-        }
-        Operation::ConvertU32ToF32 { target, source } => {
-            registers[usize::from(target)] = registers[usize::from(source)];
-        }
-        Operation::StoreF32 { source, buffer, .. }
-        | Operation::StoreU32 { source, buffer, .. }
-        | Operation::StoreU16 { source, buffer, .. } => {
-            let index = program
-                .buffers
-                .iter()
-                .position(|schema| schema.id == buffer)
-                .ok_or(CodecError::UnknownBuffer)?;
-            buffers[index] |= registers[usize::from(source)];
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn f32_input_dependency(source: InputSource) -> u16 {
@@ -993,7 +830,6 @@ pub enum CodecExecutionError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CodecError {
     AllocationFailed,
-    TooManyBuffers,
     UnknownBuffer,
 }
 
