@@ -6,7 +6,7 @@
 mod support;
 
 use pmndrs_glyph_harfbuzz_oracle as oracle;
-use pmndrs_glyph_shaper_vm::compiler::sound;
+use pmndrs_glyph_shaper_vm::compiler::{program::compile, sound, Refused};
 use read_fonts::{types::Tag, FontRef};
 use std::{env, fs};
 use support::*;
@@ -117,6 +117,15 @@ fn broken_tables_are_those_harfbuzz_does_not_read() {
                 let is_read = is_sound(&table, glyphs as usize) && has_any;
                 tried += 1;
                 broken += !is_read as usize;
+                // A part that cannot be read is left out of a table that is, and no reason to refuse
+                // the font.
+                if is_read && which < 2 && (1..=4).contains(&change) {
+                    let font = with_tables(&font, &[(**tag, &table)]);
+                    let made = compile(&FontRef::new(&font).unwrap(), PROGRAM_OPTIONS);
+                    if let Err(e @ Refused::Unreadable(_)) = made {
+                        panic!("{face} {which}, {what}: {e}");
+                    }
+                }
                 if is_read == reads {
                     continue;
                 }

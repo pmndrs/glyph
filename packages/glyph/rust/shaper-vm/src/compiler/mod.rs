@@ -25,24 +25,37 @@ use read_fonts::tables::gdef::Gdef;
 use read_fonts::tables::layout::{ClassDef, CoverageTable};
 use read_fonts::types::{GlyphId, Tag};
 pub use read_fonts::FontRef;
-use read_fonts::TableProvider;
+use read_fonts::{ReadError, TableProvider};
 use std::borrow::Cow;
 
 /// Why a font was refused.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Refused(pub Cow<'static, str>);
+#[derive(Debug, Clone)]
+pub enum Refused {
+    /// A part that cannot be read, where nothing can be left out for it.
+    Unreadable(ReadError),
+    Limit(Cow<'static, str>),
+}
 
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "font cannot be compiled: {}", self.0)
+        f.write_str("font cannot be compiled: ")?;
+        match self {
+            Self::Unreadable(error) => error.fmt(f),
+            Self::Limit(limit) => limit.fmt(f),
+        }
     }
 }
 impl std::error::Error for Refused {}
+impl From<ReadError> for Refused {
+    fn from(error: ReadError) -> Self {
+        Self::Unreadable(error)
+    }
+}
 
 type Result<T> = std::result::Result<T, Refused>;
 
 fn refuse<T>(reason: impl Into<Cow<'static, str>>) -> Result<T> {
-    Err(Refused(reason.into()))
+    Err(Refused::Limit(reason.into()))
 }
 
 trait OrRefuse<T> {
@@ -50,7 +63,7 @@ trait OrRefuse<T> {
 }
 impl<T> OrRefuse<T> for Option<T> {
     fn or_refuse(self, reason: &'static str) -> Result<T> {
-        self.ok_or(Refused(Cow::Borrowed(reason)))
+        self.ok_or(Refused::Limit(Cow::Borrowed(reason)))
     }
 }
 impl<T, E> OrRefuse<T> for std::result::Result<T, E> {
