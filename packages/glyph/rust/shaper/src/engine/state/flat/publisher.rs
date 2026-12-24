@@ -12,6 +12,7 @@ use super::{
 use crate::engine::{
     codec::{BATCH_TRANSFORM, BUFFER_USAGE_COPY_DST, BUFFER_USAGE_STORAGE, ScalarType},
     codec_gather::{PAINT_LAYER_GLYPH, PAINT_LAYER_OVER_DECORATION, PAINT_LAYER_UNDER_DECORATION},
+    plan_draw::independent_draw_sort_key,
     plan_packing::record_alignment_for_stride,
     render_plan::{
         BUFFER_ORDERED_DIRECT, BUFFER_SESSION_SHARED, BufferRecord, CODEC_BUFFER_PLACEMENT,
@@ -70,25 +71,31 @@ impl Shared {
     /// of a font are one draw whatever stands between them. The keys come in the order that they
     /// first do. Says whether that is another order than before.
     fn sort(&mut self, texts: &[(u32, &mut FlatParagraph)], order: &[u32]) -> Flat<bool> {
-        let (mut keys, mut pairs): (Vec<DrawKey>, _) = (Vec::new(), Vec::new());
+        let (mut keys, mut pairs) = (Vec::new(), Vec::new());
+        grow(&mut keys, order.len())?;
         sort::prepare_pairs(&mut pairs, order.len())?;
-        let mut last = usize::MAX;
+        let mut key: Option<DrawKey> = None;
         for (place, at) in (0..).zip(order) {
             let text = &texts[*at as usize].1;
-            if let Some((draw, _)) = self.program.draws_of(text).next() {
-                let key = draw.key(text);
-                if keys.get(last) != Some(&key) {
-                    last = keys
-                        .iter()
-                        .position(|own| *own == key)
-                        .unwrap_or(keys.len());
-                    if last == keys.len() {
-                        grow(&mut keys, 1)?;
-                        keys.push(key);
-                    }
-                }
+            key =
+                (self.program.draws_of(text).next()).map_or(key, |(draw, _)| Some(draw.key(text)));
+            let prefix = key.map_or(0, |(material, resource, _)| {
+                sort::pack2(material, resource.id)
+            });
+            keys.push(key);
+            pairs.push((prefix, place));
+        }
+        sort::sort_pairs_by(&mut pairs, &mut |one, other| {
+            keys[one as usize].cmp(&keys[other as usize])
+        });
+        let (mut first, mut last) = (0, None);
+        for pair in &mut pairs {
+            let place = pair.1;
+            let key = Some(keys[place as usize]);
+            if core::mem::replace(&mut last, key) != key {
+                first = place;
             }
-            pairs.push((sort::pack2(last as u32, place), *at));
+            *pair = (sort::pack2(first, place), order[place as usize]);
         }
         sort::sort_pairs(&mut pairs);
         let sorted = pairs.iter().map(|(_, at)| *at);
@@ -364,7 +371,7 @@ impl FlatPublisher {
     /// `published` then says that the renderer was sent it. Without that, or after an error, only a
     /// new publisher and a checkpoint go on.
     /// `order` has the places in `texts` in the order that they paint: of two that begin with the same
-    /// key, the later one covers the other. Between keys, like two fonts, nothing is promised.
+    /// key, the later one covers the other. All texts of a key, like a font, paint with the first.
     /// `changed` are the places in `texts` of those that changed since the last publication, by
     /// ascending place. It is for the same texts in the same order as then; `None` is
     /// for others.
@@ -390,7 +397,7 @@ impl FlatPublisher {
         self.place_slots(context, texts, changed, least)?;
         // Records name their slots, so a text whose slots moved wrote all of them again.
         let changed = changed.filter(|_| !self.slots.is_fitted());
-        let mut is_same = !self.replaced && !self.slots.is_fitted();
+        let mut is_same = !self.replaced && changed.is_some();
         let mut is_sorted = changed.is_some();
         for at in places(changed, texts.len()) {
             let differs = texts[at].1.see()?;
@@ -420,7 +427,7 @@ impl FlatPublisher {
         self.write_placements(context, texts, changed, (&mut dirty, &mut ranges))?;
         self.is_bound = !is_same;
         if self.is_bound {
-            self.bind(context, texts)?;
+            self.bind(context, texts, order)?;
         }
         self.same_draws = !self.replaced && (is_same || self.next.draws_like(&self.live));
         Ok(())
@@ -608,39 +615,49 @@ impl FlatPublisher {
             })
     }
 
-    /// The resources, primitives and draws of all texts: layer by layer, and in a layer by the order
-    /// of its table, where one draw goes on over the next text if that one's rows follow and it can
-    /// draw them.
-    fn bind(&mut self, context: &FlatContext<'_>, texts: &[(u32, &mut FlatParagraph)]) -> Flat<()> {
+    /// The resources, primitives and draws of all texts: layer by layer, and in a layer by the first
+    /// text of each. One draw goes on over the next text of its table if that one's rows follow and
+    /// it can draw them.
+    fn bind(
+        &mut self,
+        context: &FlatContext<'_>,
+        texts: &[(u32, &mut FlatParagraph)],
+        order: &[u32],
+    ) -> Flat<()> {
+        let mut places = Vec::new();
+        grow(&mut places, order.len())?;
+        places.resize(order.len(), 0);
+        for (place, at) in (0..).zip(order) {
+            places[*at as usize] = place;
+        }
         let tables = core::mem::take(&mut self.tables);
-        let layers = [
-            PAINT_LAYER_UNDER_DECORATION,
-            PAINT_LAYER_GLYPH,
-            PAINT_LAYER_OVER_DECORATION,
-        ];
-        let bound = layers.into_iter().try_for_each(|layer| {
-            let mut buffer_start = 0;
-            for table in &tables {
-                if table.program.2 == layer {
-                    let program = table.program.find(context)?;
-                    let (mut last, mut next) = (None, 0);
-                    for at in &table.order {
-                        let Some((index, block)) = table.blocks.of(*at) else {
-                            continue;
-                        };
-                        if core::mem::replace(&mut next, index + 1) != index {
-                            last = None;
-                        }
-                        let text = &texts[*at as usize].1;
-                        self.bind_text(table, text, block, (program, buffer_start), &mut last)?;
-                    }
+        let mut buffer_start = 0;
+        let bound = tables.iter().try_for_each(|table| {
+            let program = table.program.find(context)?;
+            let (mut last, mut next) = (None, 0);
+            for at in &table.order {
+                let Some((index, block)) = table.blocks.of(*at) else {
+                    continue;
+                };
+                if core::mem::replace(&mut next, index + 1) != index {
+                    last = None;
                 }
-                buffer_start += table.held.len() as u32;
+                let text = (&*texts[*at as usize].1, places[*at as usize]);
+                self.bind_text(table, text, block, (program, buffer_start), &mut last)?;
             }
+            buffer_start += table.held.len() as u32;
             Ok(())
         });
         self.tables = tables;
         bound?;
+        let (draws, mut pairs) = (&mut self.next.draws, Vec::new());
+        sort::prepare_pairs(&mut pairs, draws.len())?;
+        pairs.extend((draws.iter().map(independent_draw_sort_key)).zip(0..));
+        sort::sort_pairs(&mut pairs);
+        sort::apply_pair_order(draws, &mut pairs);
+        for (token, draw) in (0..).zip(draws) {
+            draw.order_token = token;
+        }
         self.drop_resources()
     }
 
@@ -649,7 +666,7 @@ impl FlatPublisher {
     fn bind_text(
         &mut self,
         table: &Shared,
-        text: &FlatParagraph,
+        (text, place): (&FlatParagraph, u32),
         block: &Block,
         (program, buffer_start): (&ProgramDescriptor, u32),
         last: &mut Option<(DrawKey, u32)>,
@@ -718,7 +735,7 @@ impl FlatPublisher {
                 buffer_count: table.held.len() as u32,
                 resource_start,
                 resource_count: u32::from(glyphs),
-                order_token: order,
+                order_token: place,
                 ..DrawRecord::default()
             });
         }

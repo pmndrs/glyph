@@ -268,6 +268,7 @@ export type ResourceUpdate<Resource extends object> =
   | Readonly<{ kind: 'update'; resource: Resource }>
   | Readonly<{ kind: 'retain'; resource: Resource }>;
 
+/** A buffer that the renderer does not hold yet begins as zeros: the patches state only what differs from them. */
 export type BufferUpdate<Buffer extends object, Program extends object> = Readonly<{
   kind: 'ensure';
   buffer: Buffer;

@@ -35,6 +35,7 @@ use pmndrs_glyph_shaper::engine::{
         rng::Rng,
         session::{HostBuffers, Route, Session},
     },
+    render_plan::{DrawRecord, PrimitiveRecord},
 };
 
 const FONT_SIZE: f32 = 24.0;
@@ -1405,7 +1406,7 @@ fn holds_decorations(host: &HostBuffers, flat: &FlatParagraph) -> Result<(), Str
             }
         }
         let mut next = 0;
-        let sent = host.draws().iter().zip(host.primitives());
+        let sent = draws_of(host);
         let sent: Vec<_> = sent.filter(|(draw, _)| draw.depth_key == layer).collect();
         if sent.len() != draws.len() {
             return Err(format!("{} draws in layer {layer}", sent.len()));
@@ -1517,7 +1518,7 @@ fn holds(host: &HostBuffers, flat: &FlatParagraph) -> Result<(), String> {
     if host.draws().len() != host.primitives().len() {
         return Err(format!("{} draws", host.draws().len()));
     }
-    let glyphs = host.draws().iter().zip(host.primitives());
+    let glyphs = draws_of(host);
     for (draw, primitive) in glyphs.filter(|(draw, _)| draw.depth_key == 1) {
         let rows = primitive.record_index..primitive.record_index + primitive.record_count;
         // One draw goes on over what another program draws, whose rows are zeros in its buffers.
@@ -2772,6 +2773,12 @@ fn a_change_of_everything_equals_a_cold_layout() {
     }
 }
 
+/// The draws in the order that they paint, each with what it draws.
+fn draws_of(host: &HostBuffers) -> impl Iterator<Item = (&DrawRecord, &PrimitiveRecord)> {
+    let own = |draw: &DrawRecord| &host.primitives()[draw.primitive_start as usize];
+    host.draws().iter().map(move |draw| (draw, own(draw)))
+}
+
 /// Every row drawn of these texts, with what draws it: the program, the resource, the material, the
 /// layer and the clip.
 type Rows = Vec<([u32; 6], Vec<u8>)>;
@@ -2834,11 +2841,16 @@ fn rows_of(texts: &[(u32, &mut FlatParagraph)], order: &[u32]) -> Rows {
         .collect()
 }
 
+/// By key, and the rows of a key as its buffers hold them: a draw is made for each run of them, and
+/// then takes its place among the others.
 fn rows_drawn(host: &HostBuffers) -> Rows {
     let held: BTreeMap<u32, &[u8]> = host.iter().collect();
     let mut rows = Rows::new();
-    for draw in host.draws() {
-        let primitive = &host.primitives()[draw.primitive_start as usize];
+    let paints = |draw: &DrawRecord| (draw.depth_key, draw.order_token);
+    assert!(host.draws().is_sorted_by_key(paints));
+    let mut draws: Vec<_> = draws_of(host).collect();
+    draws.sort_by_key(|(draw, _)| draw.primitive_start);
+    for (draw, primitive) in draws {
         let buffers = &host.bindings()[draw.buffer_start as usize..][..draw.buffer_count as usize];
         let key = [
             primitive.technique_id,
@@ -3027,6 +3039,50 @@ fn texts_that_share_buffers_draw_what_each_of_them_holds() {
             }
         }
         assert!(told > 20, "{told}");
+    }
+}
+
+/// The draws of a layer paint in the order of the first text of each, whichever font was drawn first,
+/// and a new order alone puts them in another.
+#[test]
+fn draws_paint_in_the_order_of_their_first_texts() {
+    let library = library(&["inter", "amiri"]);
+    let mut own = Session::with_pages(&library, &[&["inter"], &["amiri"]], 1).unwrap();
+    let context = &mut own.flat_context().unwrap();
+    let mut texts: Vec<_> = (0..4)
+        .map(|id| {
+            let config = FlatConfig {
+                font_stack: FIRST_STACK_HANDLE + id % 2,
+                ..plain_config(300.0)
+            };
+            let mut text = FlatParagraph::new(context, config).unwrap();
+            text.set_text(context, &utf16("overlapping")).unwrap();
+            text
+        })
+        .collect();
+    let mut publisher = FlatPublisher::default();
+    let mut host = HostBuffers::default();
+    for order in [[0, 1, 2, 3], [3, 0, 2, 1], [2, 0, 3, 1]] {
+        let mut all: Vec<_> = (0..).zip(&mut texts).collect();
+        publisher
+            .publish(context, &mut all, &order, None, false, false)
+            .unwrap();
+        host.receive(&publisher).unwrap();
+        // Each font where its first text stands. A font has two draws while its texts keep their rows.
+        let firsts = |resources: Vec<u32>| {
+            let mut firsts = Vec::new();
+            for own in resources {
+                if !firsts.contains(&own) {
+                    firsts.push(own);
+                }
+            }
+            firsts
+        };
+        let drawn = draws_of(&host).map(|(_, own)| own.resource_id).collect();
+        let stand = order.map(|at| texts[at as usize].draws()[0].resource.id);
+        assert_eq!(firsts(drawn), firsts(stand.to_vec()), "{order:?}");
+        publisher.published();
+        texts.iter_mut().for_each(FlatParagraph::clear_dirty);
     }
 }
 
