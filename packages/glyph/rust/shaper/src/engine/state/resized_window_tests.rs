@@ -720,31 +720,49 @@ fn a_flat_root_follows_the_wire() {
     let refusal = host.root.prepare(&engine, &mut shaper, request).unwrap_err();
     assert_eq!((refusal.fault.paragraph_id, refusal.is_confined), (0, false));
 
-    // A second text is at fault itself, and the first keeps its own.
-    let bytes = paragraph_mutation_bytes(&[
-        (PARAGRAPH_MUTATION_UPSERT, 1, 1),
-        (PARAGRAPH_MUTATION_UPSERT, 2, 2),
-    ]);
+    // Whoever asks for a second text, or for one that is gone, is at fault, and the first keeps its own.
     request.semantic_view_mask = 0;
-    request.paragraph_mutations =
-        parse_paragraph_mutations(&bytes, ENGINE_UPDATE_REQUEST_HEADER_SIZE, 2).unwrap();
-    let refusal = host.root.prepare(&engine, &mut shaper, request).unwrap_err();
-    assert_eq!(refusal.error, EngineError::Unsupported("several texts in a root"));
-    assert_eq!((refusal.fault.paragraph_id, refusal.is_confined), (2, false));
-    request.paragraph_mutations = parse_paragraph_mutations(&bytes, 0, 0).unwrap();
-    // So is one that only its text names.
-    let bytes = paragraph_text_mutation_bytes(&[(1, 0, 0, &[]), (2, 0, 0, &[0x61])]);
-    request.text_mutations =
-        parse_text_mutations(&bytes, ENGINE_UPDATE_REQUEST_HEADER_SIZE, 2).unwrap();
-    let refusal = host.root.prepare(&engine, &mut shaper, request).unwrap_err();
-    assert_eq!((refusal.fault.paragraph_id, refusal.is_confined), (2, false));
-    same(&host, &mut shaper, &text);
+    let several = EngineError::Unsupported("several texts in a root");
+    let (add, remove) = (PARAGRAPH_MUTATION_UPSERT, PARAGRAPH_MUTATION_REMOVE);
+    let refused: [(&[_], &[u32], _, _); 7] = [
+        (&[(add, 1, 1), (add, 2, 2)], &[], 2, several),
+        (&[(add, 2, 1), (remove, 1, 0)], &[], 2, several),
+        (&[(remove, 1, 0), (add, 3, 1), (add, 4, 1)], &[], 4, several),
+        (&[(remove, 1, 0), (add, 3, 1)], &[4], 4, EngineError::InvalidRequest),
+        (&[(remove, 1, 0)], &[1], 1, EngineError::InvalidRequest),
+        (&[(remove, 0, 0)], &[], 0, EngineError::InvalidRequest),
+        (&[], &[1, 2], 2, EngineError::InvalidRequest),
+    ];
+    let start = |count: usize| if count == 0 { 0 } else { ENGINE_UPDATE_REQUEST_HEADER_SIZE };
+    for (texts, edited, fault, error) in refused {
+        let mut request = request;
+        let bytes = paragraph_mutation_bytes(texts);
+        request.paragraph_mutations =
+            parse_paragraph_mutations(&bytes, start(texts.len()), texts.len() as u32).unwrap();
+        let edits: Vec<_> = edited.iter().map(|id| (*id, 0, 0, &[0x61][..])).collect();
+        let bytes = paragraph_text_mutation_bytes(&edits);
+        request.text_mutations =
+            parse_text_mutations(&bytes, start(edits.len()), edits.len() as u32).unwrap();
+        let refusal = host.root.prepare(&engine, &mut shaper, request).unwrap_err();
+        assert_eq!((refusal.error, refusal.fault.paragraph_id), (error, fault));
+        assert!(!refusal.is_confined);
+        same(&host, &mut shaper, &text);
+        assert_eq!(host.root.too_large().fault.paragraph_id, 1);
+        // A root without a text gets no name from it either.
+        let mut fresh = FlatHost::default();
+        assert!(fresh.root.prepare(&engine, &mut shaper, request).is_err());
+        assert_eq!(fresh.root.too_large().fault.paragraph_id, 0);
+    }
 
     // An edit past the end empties the paragraph; the renderer is told, and the host starts over.
+    let style = root_style_bytes_for_text(7, 900);
+    request.style_mutations =
+        parse_style_mutations(&style, ENGINE_UPDATE_REQUEST_HEADER_SIZE, 1).unwrap();
     let bytes = text_mutation_bytes(&[(90, 1, &[])]);
     request.text_mutations =
         parse_text_mutations(&bytes, ENGINE_UPDATE_REQUEST_HEADER_SIZE, 1).unwrap();
     let refusal = host.root.prepare(&engine, &mut shaper, request).unwrap_err();
+    assert_eq!(refusal.error, EngineError::InvalidRequest);
     assert_eq!((refusal.fault.paragraph_id, refusal.is_confined), (1, true));
     let sent = host.send((&engine, &mut shaper), &[], 0, |_| ()).unwrap();
     assert!(sent == (false, 0));

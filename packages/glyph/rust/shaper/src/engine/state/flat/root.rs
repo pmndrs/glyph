@@ -262,18 +262,22 @@ impl FlatRoot {
     /// Settles which paragraph `request` is about.
     fn name(&mut self, request: UpdateRequest<'_>) -> Result<(), Refusal> {
         let mutations = request.paragraph_mutations;
+        let (mut id, mut is_removed) = (self.id(), false);
+        // A host says what it removes first.
         for index in 0..mutations.len() {
             match mutations.get(index).ok_or(EngineError::InvalidRequest)? {
-                ParagraphMutation::Remove { paragraph_id } if self.id() == paragraph_id => {
-                    self.paragraph.empty();
-                    self.paragraph.owner = FlatOwner::default();
+                ParagraphMutation::Remove { paragraph_id } if id == paragraph_id => {
+                    (id, is_removed) = (0, true);
                 }
                 ParagraphMutation::Remove { paragraph_id } => {
                     return Err(Refusal::of(paragraph_id, EngineError::InvalidRequest));
                 }
+                ParagraphMutation::Upsert { paragraph_id, .. } if id == 0 || id == paragraph_id => {
+                    id = paragraph_id;
+                }
                 ParagraphMutation::Upsert { paragraph_id, .. } => {
                     let several = EngineError::Unsupported("several texts in a root");
-                    self.claim(paragraph_id, several)?;
+                    return Err(Refusal::of(paragraph_id, several));
                 }
             }
         }
@@ -282,25 +286,22 @@ impl FlatRoot {
         let boxes = 0..geometry.constraint_count() + geometry.inline_object_count();
         let ids = (0..texts.len()).map(|index| texts.paragraph_id(index));
         let ids = ids.chain((0..styles.len()).map(|index| styles.paragraph_id(index)));
-        for id in ids.chain(boxes.map(|index| geometry.paragraph_id(index))) {
-            self.claim(
-                id.ok_or(EngineError::InvalidRequest)?,
-                EngineError::InvalidRequest,
-            )?;
+        for used in ids.chain(boxes.map(|index| geometry.paragraph_id(index))) {
+            let used = used.ok_or(EngineError::InvalidRequest)?;
+            // A request that declares nothing is about the only text there is.
+            if id == 0 && mutations.len() == 0 {
+                id = used;
+            }
+            if used == 0 || used != id {
+                return Err(Refusal::of(used, EngineError::InvalidRequest));
+            }
         }
+        if is_removed {
+            self.paragraph.empty();
+            self.paragraph.owner = FlatOwner::default();
+        }
+        self.paragraph.owner.paragraph_id = id;
         Ok(())
-    }
-
-    /// Takes `id` for its paragraph, or fails with `other` if it has another.
-    fn claim(&mut self, id: u32, other: EngineError) -> Result<(), Refusal> {
-        if self.id() == 0 {
-            self.paragraph.owner.paragraph_id = id;
-        }
-        if self.id() == id {
-            Ok(())
-        } else {
-            Err(Refusal::of(id, other))
-        }
     }
 
     fn lay_out(&mut self, context: &mut FlatContext<'_>, request: UpdateRequest<'_>) -> Flat<()> {
@@ -319,6 +320,10 @@ impl FlatRoot {
             inserted = old.to_vec();
             apply_text_mutations(&mut inserted, edits)?;
         }
+        let end = start
+            .checked_add(removed)
+            .filter(|end| *end <= old.len())
+            .ok_or(EngineError::InvalidRequest)?;
         // A range of a style is a range of the new text, whoever moved it.
         let styles = if edits.len() == 0 && changes.len() == 0 {
             None
@@ -329,19 +334,19 @@ impl FlatRoot {
             } else {
                 &none
             };
-            let units = old.len().saturating_sub(removed) + inserted.len();
+            let units = old.len() - removed + inserted.len();
             let units = u32::try_from(units).map_err(|_| EngineError::ResultTooLarge)?;
             // The new text, which is not written anywhere yet: an edit costs no copy of a long one.
             let unit = |at: usize| match at.checked_sub(start) {
                 None => old.get(at).copied(),
                 Some(at) => {
-                    let kept = || old.get(start + removed + at - inserted.len());
+                    let kept = || old.get(end + at - inserted.len());
                     inserted.get(at).or_else(kept).copied()
                 }
             };
             let is_boundary = |at: u32| {
-                let before = at.checked_sub(1).and_then(|before| unit(before as usize));
-                at <= units && valid_utf16_boundary_pair(before, unit(at as usize))
+                let before = || unit(at.checked_sub(1)? as usize);
+                at <= units && valid_utf16_boundary_pair(before(), unit(at as usize))
             };
             Some(FlatStyles::after(
                 held,
