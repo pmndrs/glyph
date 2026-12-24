@@ -732,6 +732,12 @@ fn a_flat_root_follows_the_wire() {
     assert_eq!(refusal.error, EngineError::Unsupported("several texts in a root"));
     assert_eq!((refusal.fault.paragraph_id, refusal.is_confined), (2, false));
     request.paragraph_mutations = parse_paragraph_mutations(&bytes, 0, 0).unwrap();
+    // So is one that only its text names.
+    let bytes = paragraph_text_mutation_bytes(&[(1, 0, 0, &[]), (2, 0, 0, &[0x61])]);
+    request.text_mutations =
+        parse_text_mutations(&bytes, ENGINE_UPDATE_REQUEST_HEADER_SIZE, 2).unwrap();
+    let refusal = host.root.prepare(&engine, &mut shaper, request).unwrap_err();
+    assert_eq!((refusal.fault.paragraph_id, refusal.is_confined), (2, false));
     same(&host, &mut shaper, &text);
 
     // An edit past the end empties the paragraph; the renderer is told, and the host starts over.
@@ -754,10 +760,10 @@ fn a_flat_root_follows_the_wire() {
     let mut send = || FlatHost::default().send((&engine, &mut shaper), &[(0, 0, &long)], long.len(), |_| ());
     send().unwrap();
     let used = engine.next_flat_id.get() - next;
-    for (left, is_confined) in [(0, true), (used - 1, false)] {
+    for left in [0, used - 1] {
         engine.next_flat_id.set(u32::MAX - left);
         let refusal = send().unwrap_err();
-        assert_eq!((refusal.fault.paragraph_id, refusal.is_confined), (1, is_confined));
+        assert_eq!((refusal.fault.paragraph_id, refusal.is_confined), (1, false));
     }
     engine.next_flat_id.set(next + used);
 

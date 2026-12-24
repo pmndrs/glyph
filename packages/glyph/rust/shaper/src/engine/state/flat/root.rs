@@ -1,7 +1,12 @@
 //! A root as its host drives it: updates and preparations off the wire, one paragraph, and what
 //! the renderer was sent of it.
 
-use super::{super::text_mutation::apply_text_mutations, *};
+use super::{
+    super::text_mutation::{
+        apply_text_mutations, decoded_inserted_units, valid_utf16_boundary_pair,
+    },
+    *,
+};
 use crate::engine::{
     frame::{
         ALIGN_START, AXIS_EXACT, AXIS_UNCONSTRAINED, BLOCK_ALIGN_START, CommittedUpdate,
@@ -31,7 +36,8 @@ pub(crate) struct Refusal {
     pub error: EngineError,
     /// The paragraph and the style at fault, 0 where none is.
     pub fault: FrameFault,
-    /// Whether only that paragraph is lost, which draws nothing until its host says all of it again.
+    /// Whether a preparation failed, which loses that paragraph alone: it draws nothing until its host
+    /// says all of it again. An update that fails loses the root.
     pub is_confined: bool,
 }
 
@@ -271,10 +277,18 @@ impl FlatRoot {
                 }
             }
         }
-        match request_semantic_paragraph_id(request)? {
-            Some(id) => self.claim(id, EngineError::InvalidRequest),
-            None => Ok(()),
+        let (texts, styles) = (request.text_mutations, request.style_mutations);
+        let geometry = request.geometry;
+        let boxes = 0..geometry.constraint_count() + geometry.inline_object_count();
+        let ids = (0..texts.len()).map(|index| texts.paragraph_id(index));
+        let ids = ids.chain((0..styles.len()).map(|index| styles.paragraph_id(index)));
+        for id in ids.chain(boxes.map(|index| geometry.paragraph_id(index))) {
+            self.claim(
+                id.ok_or(EngineError::InvalidRequest)?,
+                EngineError::InvalidRequest,
+            )?;
         }
+        Ok(())
     }
 
     /// Takes `id` for its paragraph, or fails with `other` if it has another.
@@ -292,38 +306,56 @@ impl FlatRoot {
     fn lay_out(&mut self, context: &mut FlatContext<'_>, request: UpdateRequest<'_>) -> Flat<()> {
         let paragraph = &mut self.paragraph;
         let (edits, changes) = (request.text_mutations, request.style_mutations);
-        let units = paragraph.text().len();
-        let mut text = Vec::new();
-        let mut styles = None;
-        if edits.len() != 0 || changes.len() != 0 {
-            grow(&mut text, units)?;
-            text.extend_from_slice(paragraph.text());
-            apply_text_mutations(&mut text, edits)?;
+        let old = paragraph.text();
+        let mut inserted = Vec::new();
+        let (mut start, mut removed) = (0, 0);
+        if edits.len() == 1 {
+            let edit = edits.get(0).ok_or(EngineError::InvalidRequest)?;
+            (start, removed) = (edit.text_start as usize, edit.delete_count as usize);
+            grow(&mut inserted, edit.insert_utf16_le.len() / 2)?;
+            inserted.extend(decoded_inserted_units(edit.insert_utf16_le));
+        } else if edits.len() > 1 {
+            removed = old.len();
+            inserted = old.to_vec();
+            apply_text_mutations(&mut inserted, edits)?;
+        }
+        // A range of a style is a range of the new text, whoever moved it.
+        let styles = if edits.len() == 0 && changes.len() == 0 {
+            None
+        } else {
             let none = StyleArena::default();
             let held = if paragraph.valid {
                 &paragraph.styles.arena
             } else {
                 &none
             };
-            // A range of a style is a range of the new text, whoever moved it.
-            styles = Some(FlatStyles::after(held, changes, &text, context.stacks)?);
-        }
-        let text = match edits.get(0) {
-            Some(edit) if edits.len() == 1 => {
-                let start = edit.text_start as usize;
-                Some(FlatText {
-                    start,
-                    removed: edit.delete_count as usize,
-                    inserted: &text[start..start + edit.insert_utf16_le.len() / 2],
-                })
-            }
-            Some(_) => Some(FlatText {
-                start: 0,
-                removed: units,
-                inserted: &text,
-            }),
-            None => None,
+            let units = old.len().saturating_sub(removed) + inserted.len();
+            let units = u32::try_from(units).map_err(|_| EngineError::ResultTooLarge)?;
+            // The new text, which is not written anywhere yet: an edit costs no copy of a long one.
+            let unit = |at: usize| match at.checked_sub(start) {
+                None => old.get(at).copied(),
+                Some(at) => {
+                    let kept = || old.get(start + removed + at - inserted.len());
+                    inserted.get(at).or_else(kept).copied()
+                }
+            };
+            let is_boundary = |at: u32| {
+                let before = at.checked_sub(1).and_then(|before| unit(before as usize));
+                at <= units && valid_utf16_boundary_pair(before, unit(at as usize))
+            };
+            Some(FlatStyles::after(
+                held,
+                changes,
+                units,
+                is_boundary,
+                context.stacks,
+            )?)
         };
+        let text = Some(FlatText {
+            start,
+            removed,
+            inserted: &inserted,
+        });
         let (settings, owner) = settings(request.geometry)?.unzip();
         let owner = owner.unwrap_or(paragraph.owner);
         if !paragraph.valid {
@@ -363,7 +395,11 @@ impl FlatRoot {
         }
         self.is_lost = true;
         self.acknowledged = request.acknowledged_publication_generation;
-        self.prepare(engine, shaper, request)?;
+        self.prepare(engine, shaper, request)
+            .map_err(|refusal| Refusal {
+                is_confined: false,
+                ..refusal
+            })?;
         let context = engine
             .flat_context(shaper, request.codec_handle, request.capability_set)
             .ok_or(EngineError::CodecMissing)?;

@@ -60,11 +60,12 @@ impl FlatStyles {
         }
     }
 
-    /// The styles `held` after `changes`, over `text`.
+    /// The styles `held` after `changes`, over a text of `units` UTF-16 units.
     pub(super) fn after(
         held: &StyleArena,
         changes: StyleMutationBatch<'_>,
-        text: &[u16],
+        units: u32,
+        is_boundary: impl FnMut(u32) -> bool,
         stacks: &[RegisteredFontStack],
     ) -> Flat<Self> {
         let mut arena = StyleArena::default();
@@ -72,8 +73,6 @@ impl FlatStyles {
         let (mut pairs, mut pass) = (Vec::new(), Vec::new());
         // Their ends move to graphemes when the paragraph adopts them.
         arena.prepare_from(held, changes, &[], &mut Vec::new(), &mut pairs)?;
-        let units = u32::try_from(text.len()).map_err(|_| EngineError::ResultTooLarge)?;
-        let is_boundary = |at| valid_utf16_boundary(text, at);
         arena.validate_text(units, is_boundary, |handle| {
             find_font_stack(stacks, handle).is_ok()
         })?;
