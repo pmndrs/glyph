@@ -92,10 +92,12 @@ impl ClusterArena {
         Ok(())
     }
 
-    /// Records a UAX #14 optional opportunity that ends cluster `preceding`. A shaping-safe boundary is an allowed break outright. An unsafe boundary
-    /// is still a legal break — dropping it produces the short lines of #216 — so it is
-    /// allowed with a correction the fitter charges, provided one font owns both sides so
-    /// the island can be reshaped; across owners it is dropped.
+    /// Records a UAX #14 optional opportunity that ends cluster `preceding`. A shaping-safe
+    /// boundary is an allowed break outright. An unsafe boundary is still a legal break —
+    /// dropping it produces the short lines of #216 — so it is allowed with a correction the
+    /// fitter charges, provided one font owns both sides so the island can be reshaped; across
+    /// owners it is dropped. In text with right-to-left characters it is dropped too: corrections
+    /// price left-to-right edges only, so a line there may end one word early.
     pub(super) fn mark_optional_break(&mut self, preceding: usize) {
         if self.boundary_is_shaping_safe(preceding) {
             self.flags[preceding] |= CLUSTER_ALLOWED_BREAK;
