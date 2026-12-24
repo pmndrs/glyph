@@ -12,20 +12,22 @@ const completeRustTargets = [
   { manifest: 'rust/slug-baker/Cargo.toml' },
 ] as const;
 
-const libraryRustManifests = [
+const libraryRustTargets = [
   // raster-artifact defines fingerprint128 and every domain seed. Its tests were linted but
   // never executed until it was listed here.
-  'rust/raster-artifact/Cargo.toml',
+  { manifest: 'rust/raster-artifact/Cargo.toml' },
   // The vendored unicode-segmentation: its trie is proved against its own range tables.
-  '../../vendor/unicode-segmentation/Cargo.toml',
-  'rust/mtsdf-core/Cargo.toml',
-  'rust/mtsdf-baker/Cargo.toml',
-  'rust/mtsdf-admission/Cargo.toml',
-  'rust/mtsdf-fontations/Cargo.toml',
-  'rust/slug-core/Cargo.toml',
-  'rust/slug-fontations/Cargo.toml',
-  'rust/wasm-abi/Cargo.toml',
-  'rust/zstd-decoder/Cargo.toml',
+  { manifest: '../../vendor/unicode-segmentation/Cargo.toml' },
+  { manifest: 'rust/mtsdf-core/Cargo.toml' },
+  // The phase-profiling test compiles only with its feature.
+  { manifest: 'rust/mtsdf-baker/Cargo.toml', features: 'profiling' },
+  // The font-evidence and fuzzing modules, and their tests, compile only with these.
+  { manifest: 'rust/mtsdf-admission/Cargo.toml', features: 'full-font-evidence,fuzzing' },
+  { manifest: 'rust/mtsdf-fontations/Cargo.toml' },
+  { manifest: 'rust/slug-core/Cargo.toml' },
+  { manifest: 'rust/slug-fontations/Cargo.toml' },
+  { manifest: 'rust/wasm-abi/Cargo.toml' },
+  { manifest: 'rust/zstd-decoder/Cargo.toml' },
 ] as const;
 
 /**
@@ -52,20 +54,15 @@ async function runGlyphBuildTests(): Promise<void> {
   await runNodeTests(['tests/font-baker/build/*.test.mjs']);
 }
 
+function cargoTest(target: { manifest: string; features?: string }, selection: readonly string[] = []) {
+  const features = target.features === undefined ? [] : ['--features', target.features];
+  return runNativeCargo(['test', '--manifest-path', target.manifest, '--locked', ...selection, ...features]);
+}
+
 /** The native Rust tests. Every crate builds into one shared target directory, so common dependencies build once. */
 async function runGlyphRustTests(): Promise<void> {
-  for (const target of completeRustTargets) {
-    await runNativeCargo([
-      'test',
-      '--manifest-path',
-      target.manifest,
-      '--locked',
-      ...('features' in target ? ['--features', target.features] : []),
-    ]);
-  }
-  for (const manifest of libraryRustManifests) {
-    await runNativeCargo(['test', '--manifest-path', manifest, '--lib', '--locked']);
-  }
+  for (const target of completeRustTargets) await cargoTest(target);
+  for (const target of libraryRustTargets) await cargoTest(target, ['--lib']);
   await runHarfrustForkTests();
 }
 

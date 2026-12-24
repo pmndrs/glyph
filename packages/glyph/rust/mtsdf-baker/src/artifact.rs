@@ -633,13 +633,13 @@ mod tests {
     use super::*;
     use crate::model::{
         MAX_MTSDF_EM_SIZE, MAX_MTSDF_PIXEL_RANGE, MSDF_GENERATOR_VERSION, MTSDF_EM_SIZE,
-        MTSDF_PIXEL_RANGE, MTSDF_PLANE_UNITS_PER_EM,
+        MTSDF_PIXEL_RANGE,
     };
 
     const INTER: &[u8] =
         include_bytes!("../../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
+    #[cfg(feature = "profiling")]
     const SHAPING_FINGERPRINT: &str = "0c522d6ea0db73ba74bcc389dc50263b";
-    const SOURCE_FINGERPRINT: &str = "14fa0a34f3783dd4f131d5b546e453b7";
 
     fn descriptor(em_size: Option<u16>, pixel_range: Option<u16>) -> MtsdfDescriptorV0 {
         MtsdfDescriptorV0 {
@@ -870,71 +870,5 @@ mod tests {
         assert_eq!(extension["emSize"], 32);
         assert_eq!(extension["pixelRange"], 5);
         assert_eq!(extension["planeUnitsPerEm"], 32);
-    }
-
-    #[test]
-    #[ignore = "full Inter generation is the deterministic integration fixture"]
-    fn inter_mtsdf_is_deterministic_and_pages_are_always_embedded() {
-        let settings = MtsdfBakeSettingsV0::DEFAULT;
-        let rasterized = rasterize_font(
-            INTER,
-            0,
-            2937,
-            settings,
-            None,
-            #[cfg(feature = "profiling")]
-            &mut BakeProfiler::start(),
-        )
-        .expect("rasterize Inter");
-        assert_eq!(rasterized.records.len(), 2937 * 20);
-        let descriptor = descriptor(None, None);
-        let raster_key = descriptor_raster_key(&descriptor);
-        let embedded = build_mtsdf_glb(
-            &raster_key,
-            SOURCE_FINGERPRINT,
-            SHAPING_FINGERPRINT,
-            2937,
-            settings,
-            None,
-            &rasterized,
-            #[cfg(feature = "profiling")]
-            &mut BakeProfiler::start(),
-        )
-        .expect("embedded");
-        let repeat = build_mtsdf_glb(
-            &raster_key,
-            SOURCE_FINGERPRINT,
-            SHAPING_FINGERPRINT,
-            2937,
-            settings,
-            None,
-            &rasterized,
-            #[cfg(feature = "profiling")]
-            &mut BakeProfiler::start(),
-        )
-        .expect("repeat");
-        assert_eq!(embedded.pages.len(), repeat.pages.len());
-        assert!(!embedded.pages.is_empty());
-        for (first, second) in embedded.pages.iter().zip(&repeat.pages) {
-            assert_eq!(first.bytes, second.bytes);
-        }
-        assert_eq!(record_bytes(&embedded.bytes), record_bytes(&repeat.bytes));
-    }
-
-    fn record_bytes(glb: &[u8]) -> Vec<u8> {
-        let json_length = u32::from_le_bytes(glb[12..16].try_into().expect("JSON length")) as usize;
-        let root: serde_json::Value =
-            serde_json::from_slice(&glb[20..20 + json_length]).expect("JSON");
-        let extension = &root["extensions"][MSDF_EXTENSION];
-        assert_eq!(extension["encoding"], "mtsdf");
-        assert_eq!(extension["emSize"], MTSDF_EM_SIZE);
-        assert_eq!(extension["pixelRange"], MTSDF_PIXEL_RANGE);
-        assert_eq!(extension["planeUnitsPerEm"], MTSDF_PLANE_UNITS_PER_EM);
-        let view_index = extension["recordBufferView"].as_u64().expect("view") as usize;
-        let view = &root["bufferViews"][view_index];
-        let offset = view["byteOffset"].as_u64().expect("offset") as usize;
-        let length = view["byteLength"].as_u64().expect("length") as usize;
-        let binary_start = 20 + json_length + 8;
-        glb[binary_start + offset..binary_start + offset + length].to_vec()
     }
 }
