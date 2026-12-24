@@ -339,7 +339,7 @@ export interface DisplayList<Bindings extends GlyphBindingSet> {
 
 export interface DisplayListTransform<Transform extends object> {
   readonly value: Transform;
-  /** Physical transform-table record selected by the Codec. */
+  /** Physical record in this root's transform table, selected by the Codec. */
   readonly recordIndex: number;
 }
 

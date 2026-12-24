@@ -7,7 +7,7 @@ test('worker request preparation failures preserve the asynchronous API contract
   const failure = new RangeError('request preparation failed');
   const host = new SerialWorkerHost({
     name: 'preparation-failure-test',
-    workerUrl: new URL('data:text/javascript,', import.meta.url),
+    createWorker: () => new Worker(new URL('data:text/javascript,')),
     prepare() {
       throw failure;
     },
@@ -44,7 +44,7 @@ test('worker progress is reported without completing the active request', async 
     const observed = [];
     const host = new SerialWorkerHost({
       name: 'progress-test',
-      workerUrl: new URL('data:text/javascript,', import.meta.url),
+      createWorker: () => new Worker(new URL('data:text/javascript,')),
       prepare: (_request, id) => ({ message: { id }, transfer: [] }),
       isResponse: (value) => value?.type === 'result',
       responseId: (response) => response.id,

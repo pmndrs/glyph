@@ -382,6 +382,38 @@ interface ResolvedSpan {
   readonly style: TextStyle | undefined;
 }
 
+interface ResolvedTransform extends HandleBindingLease<HandleTransformBinding> {
+  readonly recordIndex: number;
+}
+
+/** A binding can be shared by paragraphs and flow regions, but each root owns its renderer table. */
+class TransformRecords {
+  readonly #records = new Map<number, { readonly index: number; references: number }>();
+  readonly #free: number[] = [];
+
+  retain(lease: HandleBindingLease<HandleTransformBinding>): ResolvedTransform {
+    const { handle, binding } = lease;
+    let record = this.#records.get(handle);
+    if (record === undefined) {
+      // Index zero denotes a draw without a transform.
+      record = { index: this.#free.pop() ?? this.#records.size + 1, references: 0 };
+      this.#records.set(handle, record);
+    }
+    record.references += 1;
+    return {
+      handle,
+      binding,
+      recordIndex: record.index,
+      dispose: () => {
+        lease.dispose();
+        if (--record.references !== 0) return;
+        this.#records.delete(handle);
+        this.#free.push(record.index);
+      },
+    };
+  }
+}
+
 interface ResolvedTextOptions {
   readonly source: RetainedTextOptions;
   readonly ownership: ResolvedTextOwnership;
@@ -389,8 +421,8 @@ interface ResolvedTextOptions {
   readonly spans: readonly ResolvedSpan[];
   readonly font: ReturnType<GlyphHandleState['_retainFontStackBinding']>;
   readonly material: HandleBindingLease<HandleMaterialBinding> | undefined;
-  readonly transform: HandleBindingLease<HandleTransformBinding>;
-  readonly flowTransforms: readonly HandleBindingLease<HandleTransformBinding>[];
+  readonly transform: ResolvedTransform;
+  readonly flowTransforms: readonly ResolvedTransform[];
   readonly inlineMaterials: readonly HandleBindingLease<HandleMaterialBinding>[];
   readonly inlineResources: readonly HandleBindingLease<HandleResourceBinding>[];
 }
@@ -696,6 +728,7 @@ class RenderPlannerImpl {
   /** Paragraphs whose last read trapped the engine. */
   readonly #trappedReads = new WeakSet<RetainedTextState>();
   #stagedPreparation: StagedPreparation | undefined;
+  readonly #transformRecords = new TransformRecords();
   #transforms: readonly ResolvedPlanTransform[] | undefined;
   /**
    * The transform table of the publication the renderer last accepted. A renderer learns the table only from a
@@ -818,7 +851,7 @@ class RenderPlannerImpl {
     this.#assertPublicationMutationAllowed();
     const ordinal = this.#nextTextOrdinal;
     const nextOrdinal = checkedNextOrdinal(ordinal);
-    const desired = resolveTextOptions(this.#handleState, options);
+    const desired = resolveTextOptions(this.#handleState, this.#transformRecords, options);
     try {
       this.#assertTextUnits(desired.text);
     } catch (error) {
@@ -924,6 +957,7 @@ class RenderPlannerImpl {
       textOnly === undefined
         ? resolveTextOptions(
             this.#handleState,
+            this.#transformRecords,
             mergeRetainedTextOptions(state.desired.source, state.metrics.order, update),
             state.desired,
           )
@@ -2191,30 +2225,18 @@ class RenderPlannerImpl {
       RenderPlanTransformId,
       { readonly binding: HandleTransformBinding; readonly instanceIds: ParagraphId[] }
     >();
-    const retain = (
-      transformIndex: RenderPlanTransformId,
-      binding: HandleTransformBinding,
-      instanceId?: ParagraphId,
-    ): void => {
-      let retained = transforms.get(transformIndex);
+    const retain = ({ handle, recordIndex }: ResolvedTransform, instanceId?: ParagraphId): void => {
+      let retained = transforms.get(recordIndex);
       if (retained === undefined) {
-        retained = { binding, instanceIds: [] };
-        transforms.set(transformIndex, retained);
+        retained = { binding: this.#handleState._resolveOpaqueBinding('transform', handle), instanceIds: [] };
+        transforms.set(recordIndex, retained);
       }
       if (instanceId !== undefined) retained.instanceIds.push(instanceId);
     };
     for (const state of this.#texts) {
       if (state.removed) continue;
-      const rootIndex = state.desired.transform.handle;
-      retain(
-        rootIndex,
-        this.#handleState._resolveOpaqueBinding('transform', state.desired.transform.handle),
-        state.paragraphId,
-      );
-      for (const transform of state.desired.flowTransforms) {
-        const transformIndex = transform.handle;
-        retain(transformIndex, this.#handleState._resolveOpaqueBinding('transform', transform.handle));
-      }
+      retain(state.desired.transform, state.paragraphId);
+      for (const transform of state.desired.flowTransforms) retain(transform);
     }
     const resolved = Object.freeze(
       [...transforms].map(([transformIndex, { binding, instanceIds }]) =>
@@ -2775,6 +2797,7 @@ function normalizePublishOptions(value: RenderPlannerPublishOptions | undefined)
 
 function resolveTextOptions(
   handleState: GlyphHandleState,
+  transformRecords: TransformRecords,
   value: RetainedTextOptions,
   previous?: ResolvedTextOptions,
 ): ResolvedTextOptions {
@@ -2816,7 +2839,7 @@ function resolveTextOptions(
     const material = value.material === undefined ? undefined : retainMaterial(value.material);
     const createdTransform = value.transform === undefined;
     const transformBinding = value.transform ?? handleState.createTransformBinding();
-    const transform = handleState._retainOpaqueBinding(transformBinding, 'transform');
+    const transform = transformRecords.retain(handleState._retainOpaqueBinding(transformBinding, 'transform'));
     leases.push(transform);
     if (createdTransform) transformBinding.dispose();
     const spans = formattedText.spans.map((span, spanIndex) => {
@@ -2850,9 +2873,11 @@ function resolveTextOptions(
       [font, ...spans.flatMap((span) => span.font ?? [])].flatMap((binding) => binding.layoutFeatureGaps),
       ['style'],
     );
-    const flowTransforms: HandleBindingLease<HandleTransformBinding>[] = [];
+    const flowTransforms: ResolvedTransform[] = [];
     for (const flowRegion of value.flow?.regions ?? []) {
-      const retained = handleState._retainOpaqueBinding(flowRegion.region.transform, 'transform');
+      const retained = transformRecords.retain(
+        handleState._retainOpaqueBinding(flowRegion.region.transform, 'transform'),
+      );
       leases.push(retained);
       flowTransforms.push(retained);
     }
@@ -3302,7 +3327,7 @@ function compileGeometry(
   const ordinary = compileEngineGeometry(
     ids,
     state.paragraphId,
-    state.desired.transform.handle,
+    state.desired.transform.recordIndex,
     revision,
     state.desired.source.layout,
     state.desired.source.constraints,
@@ -3332,7 +3357,7 @@ function compileGeometry(
       ...region,
       id: regionId,
       geometryRevision: regionRevision,
-      transformIndex: transform.handle,
+      transformIndex: transform.recordIndex,
       exclusionStart: firstExclusion,
       exclusionCount: input.exclusions?.length ?? 0,
     });

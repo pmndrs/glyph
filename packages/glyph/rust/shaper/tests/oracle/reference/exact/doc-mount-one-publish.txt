@@ -40,17 +40,17 @@ class identity 27 2f789cd18acc795d
 class repr 44 76000b489026ad6d
 class wire 1 fbb592b5158a9110
 step 03 order paragraph 1 at 200 + add paragraph 2
-class value 427 9d4ba3e87548e4e3
+class value 427 411228320d5d7ef1
 class identity 40 cc35abd88213db2b
 class repr 88 d4b95d392f55c622
-class wire 1 0b91dabb9ec862b4
+class wire 1 a525ffed6b5171f9
 step 04 paragraph 2: replace 3 at 91
-class value 427 e9038d26fde9537f
+class value 427 1b29ddd9a45535d7
 class identity 40 6317f2850a6561a7
 class repr 88 a36e7ab46ab02935
-class wire 1 4e7d021ada738d93
+class wire 1 e784eecedaf14fb8
 step 05 paragraph 1: insert Word (1 units) at 325 + paragraph 2: insert Word (3 units) at 98 + add span 107..132 + width 420.01563 + paragraph 1: direction 1 + delete 6 at 352 + add span 423..424 + paragraph 2: add span 157..159 + metrics size 16 spacing 0 line 1.2 word 0 + align 1 + restyle span 3
-class value 451 69ed803922b5c2b0
+class value 451 d49836bdb9e27af7
 class identity 40 0ac849d9e6faba7e
 class repr 88 1bbbc36a2ff33c47
-class wire 1 dbbad229c1e48b9f
+class wire 1 4a4488be387d106f

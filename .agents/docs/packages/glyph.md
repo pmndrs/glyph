@@ -942,6 +942,11 @@ and feeds those exact prepared bytes to the shaping bake and every requested Bit
 composes and validates one canonical GLB before transferring it. Its `asset.generator` is the publishing package identity
 `@pmndrs/glyph`, independent of whether the producer was the CLI, Node API, or runtime Worker.
 
+Each of the four Worker hosts writes `new Worker(new URL('…', import.meta.url), …)` itself and gives the shared
+`SerialWorkerHost` a function that starts it. Bundlers recognize only that whole expression as a Worker entry. With the
+address alone they copy the entry file as an asset, without its modules and Wasm files. A Worker may not use `import()`:
+Vite 6 and 7 bundle it into one file and refuse to split it, which fails the build of every app that imports the package.
+
 The Worker caches only that final validated GLB in `CacheStorage`; partial preparation and raster outputs never become
 cache entries. Identity covers source bytes, face, normalized ranges, ordered raster descriptors and keys, and all
 relevant format/baker versions. Persistence is inherited from the source response: `no-store`, `no-cache`, missing
