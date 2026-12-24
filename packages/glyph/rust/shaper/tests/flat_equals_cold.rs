@@ -10,6 +10,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    ops::Range,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -953,17 +954,16 @@ fn has_a_ligature_at_an_edge(flat: &FlatParagraph, cold: &Capture) -> bool {
     })
 }
 
-/// Whether `text` holds letters or controls that can turn some of it right to left.
+/// Whether `text` holds letters or controls that turn some of it right to left.
 fn holds_right_to_left(text: &[u16]) -> bool {
-    text.iter().any(|unit| {
-        matches!(unit, 0x590..=0x8ff | 0x200f | 0x202b | 0x202e | 0x2067 | 0xfb1d..=0xfdff
-            | 0xfe70..=0xfefc)
-    })
+    text.iter().any(
+        |unit| matches!(unit, 0x590..=0x8ff | 0x200f | 0x202e | 0xfb1d..=0xfdff | 0xfe70..=0xfefc),
+    )
 }
 
 /// Whether the retained engine places the space that ends a line otherwise.
 ///
-/// UAX 9 gives the space that ends a line of left-to-right text the paragraph's level, so in a
+/// UAX 9 gives the space or control that ends a line of left-to-right text the paragraph's level, so in a
 /// right-to-left paragraph it stands left of the text, as in Chromium and WebKit (table in the
 /// decision `flat-line-edges`). The retained engine puts it right of the text.
 fn has_spaces_of_its_own(flat: &FlatParagraph, text: &[u16], direction: u8) -> bool {
@@ -973,11 +973,13 @@ fn has_spaces_of_its_own(flat: &FlatParagraph, text: &[u16], direction: u8) -> b
             .get(cluster as usize)
             .map_or(text.len(), |at| *at as usize)
     };
-    let control = |unit: &&u16| matches!(**unit, 0x200e | 0x202a..=0x202e | 0x2066..=0x2069);
+    // Among them what breaks a line.
+    let control = |unit: &&u16| matches!(**unit, 0x0a..=0x0d | 0x85 | 0x200e | 0x2028..=0x202e | 0x2066..=0x2069);
     let hangs = |line: &FlatLine| {
         let line = &text[at(line.cluster_start)..at(line.cluster_end)];
         let last = line.iter().rev().find(|unit| !control(unit));
         matches!(last, Some(0x09 | 0x20 | 0x3000))
+            || matches!(line.last(), Some(0x202a..=0x202e | 0x2066..=0x2069))
     };
     direction == 2 && !holds_right_to_left(text) && flat.lines().iter().any(hangs)
 }
@@ -1714,14 +1716,73 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
                     let mut set = FlatParagraph::new(&mut context, config).unwrap();
                     set_whole(&mut set, &mut context, &text, whole.clone()).map(|()| set)
                 };
-                let own_edges = has_edges_of_its_own(&flat, &cold)
+                let mut own_edges = has_edges_of_its_own(&flat, &cold)
                     || has_spaces_of_its_own(&flat, &text, direction)
                     || spacing.0 != 0.0 && has_a_ligature_at_an_edge(&flat, &cold);
-                let compared = if own_edges {
+                let mut compared = if own_edges {
                     Ok(())
                 } else {
                     compare(&flat, &cold).and_then(|()| compare_draws(&flat, &cold))
                 };
+                // The retained engine ends a line's edge where only the paragraph's rules let it:
+                // it draws a dash that starts a line as after the capital before it.
+                if compared.is_err() && direction != 2 {
+                    let mut context = own.flat_context().unwrap();
+                    let mut alone = |line: Range<usize>| {
+                        // Wide enough that no word is broken again.
+                        let config = FlatConfig {
+                            width: 4096.0,
+                            ..config
+                        };
+                        let mut alone = FlatParagraph::new(&mut context, config).unwrap();
+                        let (from, to) = (line.start as u32, line.end as u32);
+                        let mut spans = spans.clone();
+                        // Of two that are cut to the same range the inner one needs the later id.
+                        spans.sort_by_key(|span| (span.start, core::cmp::Reverse(span.end)));
+                        for (at, span) in spans.iter_mut().enumerate() {
+                            span.id = 2 + at as u32;
+                        }
+                        spans.retain_mut(|span| {
+                            span.start = span.start.max(from) - from;
+                            span.end = span.end.min(to).saturating_sub(from);
+                            span.start < span.end
+                        });
+                        let line = &text[line];
+                        let mut session = session();
+                        let model = styled(model(line, width, spacing, direction), &spans);
+                        session.step(&model, &[], Route::FULL).expect("a line");
+                        let styles = with_spans.then(|| session.flat_styles().unwrap());
+                        let styles = styles.unwrap_or(config.styles(line.len()));
+                        set_whole(&mut alone, &mut context, line, styles).unwrap();
+                        drawn_lines(&alone).concat()
+                    };
+                    // A span's own height sets its glyphs apart from the others of the line.
+                    let lines = drawn_lines(&flat).concat();
+                    let starts = flat.cluster_starts();
+                    let at = |cluster: u32| {
+                        starts
+                            .get(cluster as usize)
+                            .map_or(text.len(), |at| *at as usize)
+                    };
+                    let mut drawn = 0;
+                    let other = flat.lines().iter().find_map(|line| {
+                        let line = at(line.cluster_start)..at(line.cluster_end);
+                        let alone = alone(line.clone());
+                        let end = drawn + alone.len();
+                        let own = lines.get(core::mem::replace(&mut drawn, end)..end)?;
+                        (!same_line(own, &alone)).then(|| String::from_utf16_lossy(&text[line]))
+                    });
+                    match other {
+                        None if drawn == lines.len() => {
+                            own_edges = true;
+                            compared = Ok(());
+                        }
+                        other => {
+                            compared = compared
+                                .map_err(|error| format!("{error}; not as alone: {other:?}"));
+                        }
+                    }
+                }
                 let compared = compared.and_then(|()| {
                     let set = set
                         .as_ref()
@@ -1797,6 +1858,15 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
                                 *counts.entry(name.into()).or_default() += count;
                             }
                         }
+                    }
+                    Err(error) if error.starts_with("prepare") => {
+                        println!(
+                            "{name} {length} step {step} {action}: the retained engine: {error}"
+                        );
+                        *counts
+                            .entry("retained engine refuses an edit".into())
+                            .or_default() += 1;
+                        identities = Identities::new(session());
                     }
                     Err(error) => {
                         failures.push(format!("{} {length} step {step} {action}: {error}", name));
@@ -2168,7 +2238,8 @@ fn corrected_edges_in_a_right_to_left_paragraph() {
 }
 
 /// What a line draws: a glyph's row without its place, and where it starts.
-type LineGlyphs = Vec<([u32; FIELDS], f32)>;
+type LineGlyph = ([u32; FIELDS], f32);
+type LineGlyphs = Vec<LineGlyph>;
 
 /// The lines of a paragraph that draw something.
 fn drawn_lines(flat: &FlatParagraph) -> Vec<LineGlyphs> {
@@ -2177,12 +2248,15 @@ fn drawn_lines(flat: &FlatParagraph) -> Vec<LineGlyphs> {
     let lines = glyphs.chunk_by(|a, b| a.1[1] == b.1[1]);
     let glyph = |(row, [left, _]): &(&[u32; FIELDS], &[f32; 2])| {
         let mut shape = **row;
-        for place in [0, 1, INLINE_ORIGIN, INLINE_ORIGIN + 1] {
-            shape[place] = 0;
-        }
+        (shape[0], shape[INLINE_ORIGIN]) = (0, 0);
         (shape, left + f32::from_bits(row[INLINE_ORIGIN]))
     };
     lines.map(|line| line.iter().map(glyph).collect()).collect()
+}
+
+fn same_line(line: &[LineGlyph], other: &[LineGlyph]) -> bool {
+    let same = |(a, b): (&LineGlyph, &LineGlyph)| a.0 == b.0 && (a.1 - b.1).abs() < 1e-2;
+    line.len() == other.len() && line.iter().zip(other).all(same)
 }
 
 /// A line draws what its text draws alone, whichever way it runs and wherever it is broken.
@@ -2191,6 +2265,8 @@ fn a_line_is_drawn_as_its_text_alone() {
     const KERNED: &[&str] = &[
         "To ", "Wa", "AV ", "AVA", "fi", "ffi", "office ", "T", "y ", "  ", "(12) ", "a",
     ];
+    // Signs that are raised beside capitals and digits.
+    const RAISED: &[&str] = &["T—2/3 ", "1—a", "-T ", "a "];
     const JOINED: &[&str] = &[
         "\u{64a}\u{629} ",
         "\u{643}\u{62a}",
@@ -2219,6 +2295,7 @@ fn a_line_is_drawn_as_its_text_alone() {
         ("fredoka", KERNED, 2),
         ("source-serif", KERNED, 1),
         ("inter", KERNED, 1),
+        ("inter", RAISED, 1),
         ("amiri", JOINED, 2),
         ("amiri", JOINED, 1),
         ("amiri", LOOKING_AHEAD, 2),
@@ -2276,15 +2353,10 @@ fn a_line_is_drawn_as_its_text_alone() {
                 if (direction == 2) != (font == "amiri") && own[0] == 0x20 {
                     continue;
                 }
-                let same = drawn.len() == alone.len()
-                    && drawn
-                        .iter()
-                        .zip(&alone)
-                        .all(|(a, b)| a.0 == b.0 && (a.1 - b.1).abs() < 1e-2);
                 let places =
                     |line: &LineGlyphs| line.iter().map(|glyph| glyph.1).collect::<Vec<_>>();
                 assert!(
-                    same,
+                    same_line(&drawn, &alone),
                     "{font} {direction} round {round}, {config:?}: {:?} in {:?}: {:?}, alone {:?}",
                     String::from_utf16_lossy(own),
                     String::from_utf16_lossy(&text),
