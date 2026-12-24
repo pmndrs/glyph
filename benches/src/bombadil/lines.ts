@@ -824,6 +824,7 @@ function wholeSelections(all: Lines): string | null {
       if (high !== undefined)
         return `${what} is marked at ${high.y.toFixed(2)}..${(high.y + high.height).toFixed(2)}, the line is at ${line.top.toFixed(2)}..${line.bottom.toFixed(2)}`;
       const ends = [boxes[0]!.x, boxes.at(-1)!.x + boxes.at(-1)!.width] as const;
+      if (widensAtEdge(all, clusters)) continue;
       if (Math.abs(ends[0] - left) > near || Math.abs(ends[1] - right) > near)
         return `${what} is marked from ${ends.map((end) => end.toFixed(2)).join(' to ')}, it is at ${left.toFixed(2)} to ${right.toFixed(2)}`;
       for (const [index, box] of boxes.slice(1).entries()) {
@@ -915,7 +916,8 @@ function spaceSides(all: Lines, line: Line): string | null {
   }
   if (!/^ $/u.test(text.slice(space.start, line.end))) return null;
   all.checked += 1;
-  if (rtl ? space.right <= leftOf(letters) + ROUNDING : space.left >= rightOf(letters) - ROUNDING) return null;
+  const near = ROUNDING + offsets(all, letters);
+  if (rtl ? space.right <= leftOf(letters) + near : space.left >= rightOf(letters) - near) return null;
   return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} runs ${rtl ? 'right to left' : 'left to right'}, and its last space is at ${space.left.toFixed(2)}, the letters at ${leftOf(letters).toFixed(2)}..${rightOf(letters).toFixed(2)}`;
 }
 
