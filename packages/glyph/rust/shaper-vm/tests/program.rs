@@ -542,6 +542,32 @@ fn hebrew_without_positions_of_its_own() {
     assert_eq!(tally.first, None);
 }
 
+/// A Thai font without substitutions keeps shifted marks in the private use area, where Windows or the Mac had them.
+/// Its program is for its own scripts alone, as the baker makes it, and still has to know them.
+#[test]
+fn thai_marks_shift_without_substitutions() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let text = "\u{E1B}\u{E48}\u{E0D}\u{E38}\u{E1B}\u{E33}\u{E01}\u{E48}\u{E0F}\u{E39}";
+    let request = Request::new(text, 0, b"Thai");
+    for shifted in [0xF700..=0xF71A, 0xF884..=0xF89E] {
+        // One table at 12, of format 12 with two groups.
+        let mut map: Vec<u32> = vec![1, 0x3_000A, 12, 0xC_0000, 40, 0, 2];
+        map.extend([0xE01, 0xE5B, 100, *shifted.start(), *shifted.end(), 300]);
+        let map: Vec<u8> = map.iter().flat_map(|word| word.to_be_bytes()).collect();
+        let changed = with_tables(&font, &[(*b"cmap", &map), (*b"GSUB", &[])]);
+        let compiled = load_with(&FontRef::new(&changed).unwrap(), false).unwrap();
+        let plan = program_plan(&compiled, &request).unwrap();
+        let mut run = program::Run::default();
+        program::shape(&compiled, &plan, &program_text(&request, &[], 0), &mut run).unwrap();
+        let actual = program_shaped(&run);
+        let reference = oracle::Font::new(&changed, 0).unwrap();
+        let expected = harfbuzz(&reference, &request, &actual);
+        let of = |shaped: &Shaped| shaped.glyphs.iter().map(|g| g.id).collect::<Vec<_>>();
+        assert_eq!(of(&actual), of(&expected));
+    }
+}
+
 /// Old and broken fonts: characters mapped to glyph 0, which are missing; segments that overlap;
 /// and symbols of which the font says that they are really Arabic ones. All text is as if Latin, since
 /// this is not about how letters join.
