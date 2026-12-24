@@ -100,10 +100,9 @@ pub(super) fn prepare_drop_cap(
     {
         return Ok(None);
     }
-    let envelope = drop_cap_envelope(clusters, runs, cluster_end)?;
-    if envelope.advance <= 0.0 {
+    let Some(envelope) = drop_cap_envelope(clusters, runs, cluster_end)? else {
         return Ok(None);
-    }
+    };
     let body_style = line_style(clusters, styles, cluster_end)?;
     let body_metrics = line_metrics_for_style(body_style, metrics_for, first_font_for_stack)?;
     let body_extents = positive_extents_for_style(body_metrics.extents, body_style)?;
@@ -188,6 +187,7 @@ pub(super) fn prepare_drop_cap(
         },
         slot_start: pen,
         slot_end: pen + envelope.advance,
+        indent: 0.0,
         flexible_end: false,
         boundary_index: NO_BOUNDARY,
         lead_index: NO_BOUNDARY,
@@ -210,11 +210,21 @@ pub(super) fn prepare_drop_cap(
     }))
 }
 
+/// What the first `cluster_end` clusters cover, or none when they show nothing, as a direction mark:
+/// it is the first letter, as for `::first-letter`, so the letter behind it stays in the body.
 pub(super) fn drop_cap_envelope(
     clusters: &ClusterArena,
     runs: &[ShapingRun],
     cluster_end: usize,
-) -> Result<DropCapEnvelope, EngineError> {
+) -> Result<Option<DropCapEnvelope>, EngineError> {
+    let advance = clusters.advances[..cluster_end].iter().sum::<f64>();
+    if advance <= 0.0
+        || clusters.glyph_counts[..cluster_end]
+            .iter()
+            .all(|count| *count == 0)
+    {
+        return Ok(None);
+    }
     let mut inline_start = 0.0_f64;
     let mut inline_end = 0.0_f64;
     let mut block_start = f64::INFINITY;
@@ -274,10 +284,6 @@ pub(super) fn drop_cap_envelope(
         negative_prefix += advance.min(0.0);
         positive_prefix += advance.max(0.0);
     }
-    let advance = clusters.advances[..cluster_end]
-        .iter()
-        .copied()
-        .sum::<f64>();
     if !inline_start.is_finite()
         || !inline_end.is_finite()
         || !block_start.is_finite()
@@ -288,13 +294,13 @@ pub(super) fn drop_cap_envelope(
     {
         return Err(EngineError::InvalidRequest);
     }
-    Ok(DropCapEnvelope {
+    Ok(Some(DropCapEnvelope {
         inline_start,
         inline_end,
         block_start,
         block_end,
         advance,
-    })
+    }))
 }
 impl FlowLayoutArena {
     pub(super) fn append_reconciled_drop_caps(

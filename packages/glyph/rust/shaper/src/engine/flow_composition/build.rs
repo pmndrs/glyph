@@ -123,9 +123,7 @@ impl FlowLayoutArena {
                             .and_then(|start| start.checked_add(usize::from(line.fragment_count)))
                             .and_then(|end| end.checked_sub(1))
                             .and_then(|index| self.fragments.get(index))
-                            .is_some_and(|fragment| {
-                                fragment.line.advance > fragment.slot_end - fragment.slot_start
-                            })
+                            .is_some_and(|fragment| fragment.line.advance > fragment.room())
                 });
                 if (!cursor.is_complete(clusters.starts.len()) || final_fragment_overflows)
                     && self.lines.len() > thread_line_start
@@ -133,13 +131,7 @@ impl FlowLayoutArena {
                     self.ellipsis_threads.push(constraint.flow_thread_id);
                 }
             }
-            if constraint.width_mode != AXIS_EXACT {
-                self.resolve_flexible_inline_end(
-                    constraint.flow_thread_id,
-                    f64::from(constraint.first_line_indent),
-                    flexible_inline_limit(&constraint),
-                )?;
-            }
+            self.resolve_flexible_inline_end(&constraint)?;
             if self.lines.len() > thread_line_start
                 && let Some(cap) = drop_cap
             {

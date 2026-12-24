@@ -16,7 +16,7 @@ use super::{
     frame::{AXIS_AT_MOST, AXIS_EXACT, AXIS_UNCONSTRAINED},
     placement_state::SegmentTranslation,
     positioning::{
-        LineInk, LineInkState, PositionedSemanticGlyph, ThreadTypography, constraint_typography,
+        JustifyControls, LineInk, LineInkState, PositionedSemanticGlyph, justify_controls,
         positioned_fragment_advance,
     },
     retained_rope::{RopeCursor, RopeCursorRange, RopeIter},
@@ -330,7 +330,7 @@ impl<'a> MeasurementSource<'a> {
                     first_thread_line,
                     final_line,
                     clusters,
-                    constraint_typography(constraint),
+                    justify_controls(constraint),
                 )
             }
             (
@@ -997,7 +997,7 @@ pub(crate) fn flow_extents(
     flow_thread_id: u32,
     flow: &FlowLayoutArena,
     clusters: &ClusterArena,
-    typography: ThreadTypography,
+    justify: JustifyControls,
 ) -> Result<LayoutExtents, EngineError> {
     let mut extents = LayoutExtents::default();
     let mut fragment_cursor = flow
@@ -1027,7 +1027,7 @@ pub(crate) fn flow_extents(
             first_thread_line,
             next_line.is_none_or(|next| next.flow_thread_id != line.flow_thread_id),
             clusters,
-            typography,
+            justify,
         )?);
         extents.height = extents.height.max(line.block_start + line.height);
         if first_thread_line
@@ -1080,7 +1080,7 @@ fn line_inline_extent(
     first_thread_line: bool,
     final_line: bool,
     clusters: &ClusterArena,
-    typography: ThreadTypography,
+    justify: JustifyControls,
 ) -> Result<f64, EngineError> {
     if fragments.is_empty() {
         return Ok(0.0);
@@ -1100,21 +1100,9 @@ fn line_inline_extent(
         inline_end = inline_end.max(cap.fragment.slot_start + cap.fragment.line.advance);
     }
     for fragment in fragments.iter().copied() {
-        let indent = if fragment.line.cluster_start == 0 {
-            typography.first_line_indent
-        } else {
-            0.0
-        };
         inline_end = inline_end.max(
             fragment.slot_start
-                + positioned_fragment_advance(
-                    line,
-                    fragment,
-                    final_line,
-                    clusters,
-                    indent,
-                    typography.justify,
-                )?,
+                + positioned_fragment_advance(line, fragment, final_line, clusters, justify)?,
         );
     }
     Ok((inline_end - inline_start).max(0.0))
@@ -1196,7 +1184,6 @@ mod tests {
     fn measurement_carries_space_after_and_first_line_indent() {
         let mut spaced = constraint(AXIS_AT_MOST, 40.0, AXIS_AT_MOST, 30.0);
         spaced.space_after = 6.0;
-        spaced.first_line_indent = 4.0;
         let geometry = FlowGeometryArena {
             constraints: vec![spaced],
             ..FlowGeometryArena::default()
@@ -1230,6 +1217,7 @@ mod tests {
                 },
                 slot_start: 0.0,
                 slot_end: 20.0,
+                indent: 4.0,
                 flexible_end: false,
                 boundary_index: NO_BOUNDARY,
                 lead_index: NO_BOUNDARY,
@@ -1275,7 +1263,7 @@ mod tests {
             11,
             &flow,
             &ClusterArena::default(),
-            constraint_typography(&spaced),
+            justify_controls(&spaced),
         )
         .unwrap();
         assert_eq!(extents.width, 11.0);
@@ -1338,6 +1326,7 @@ mod tests {
                 },
                 slot_start: 0.0,
                 slot_end: 20.0,
+                indent: 0.0,
                 flexible_end: false,
                 boundary_index: NO_BOUNDARY,
                 lead_index: NO_BOUNDARY,
@@ -1486,6 +1475,7 @@ mod tests {
                 },
                 slot_start: 0.0,
                 slot_end: 140.64,
+                indent: 0.0,
                 flexible_end: false,
                 boundary_index: NO_BOUNDARY,
                 lead_index: NO_BOUNDARY,

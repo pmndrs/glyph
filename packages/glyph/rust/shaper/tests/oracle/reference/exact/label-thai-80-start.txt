@@ -27,17 +27,17 @@ stage gather value 36 e7c6b223f38eb28f
 stage gpu identity 2 5e9eebcd40a7a6b1
 stage gpu value 3 ace69c0844d616c6
 step 01 direction 2
-class value 230 b915c30fad1f7dfd
-class identity 22 a708ec8bb3ea8ff6
-class repr 43 96cc69e9ea941fc8
-class wire 1 5d326666886b41c1
+class value 230 75201aa267586720
+class identity 22 728ccb883a26aa6e
+class repr 43 a05b75234a0cffc8
+class wire 1 dbbe3054f78cbddc
 step 02 insert SpacedWord (192 units) at 43 + insert SpacedWord (11 units) at 0 + width 267 + delete 1 at 179
-class value 230 47b9ce521c65fea7
-class identity 22 6bdbd8e01e8469de
-class repr 43 b1fec0aced93a13e
-class wire 1 d68213acca3c8afa
+class value 230 bea1707b94acee7d
+class identity 22 c585bb0708902945
+class repr 43 e03f8c40a6b7c014
+class wire 1 f2c56158b1ec5fb5
 step 03 insert Word (4 units) at 141 + insert HardBreak (1 units) at 142
 class value 230 f32fce298112f8ef
-class identity 22 8bc1c6c16efa41c4
+class identity 22 275d7dbce67f943b
 class repr 43 082c734f24a06c24
-class wire 1 c73dd7c1a3628497
+class wire 1 d5afdafda9adb51f

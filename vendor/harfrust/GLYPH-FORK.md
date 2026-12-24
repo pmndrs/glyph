@@ -258,21 +258,24 @@ A run set against its script's direction, such as Latin under U+202E, is reverse
 shaped. At cluster level 1 the release merges the clusters of each of its graphemes there. Our clusters are the
 graphemes of the text already, and the release's are larger: it joins a tab and a mark, and a letter, a joiner
 and an emoji. The fork reverses without merging, so the clusters of such a group may be out of order. The shaper
-still merges clusters for ligatures, reordering and deleted invisible characters.
+puts the glyphs in order when it takes them over (`ShapeArena::order_by_text`) and leaves each where HarfBuzz
+draws it. It still merges clusters for ligatures, reordering and deleted invisible characters.
 
-Two known differences follow, both only in text that an override turns around:
+| File                  | Change                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------ |
+| `src/hb/buffer.rs`    | `reverse_groups` has no `merge_clusters` parameter; `GlyphBuffer::turned_direction`. |
+| `src/hb/ot_layout.rs` | `_hb_ot_layout_reverse_graphemes` passes the group rule only.                        |
+| `src/hb/ot_shape.rs`  | `ensure_native_direction` sets `HB_BUFFER_SCRATCH_FLAG_TURNED`.                      |
 
-- A mark after a tab is a cluster of its own. HarfBuzz counts the offset of the mark from behind the tab, and the
-  layout places the mark's cluster on the other side of it, so a mark that the font attaches to the space is drawn
-  one tab's width away. The offset would have to be corrected in both directions where the glyphs are put in cluster
-  order, which this case does not justify.
-- When kerning reaches from such a group to the letter beside it, only the last member of the group is flagged as
-  unsafe to break.
+### Text beside a run that is turned around (backport)
 
-| File                  | Change                                                           |
-| --------------------- | ---------------------------------------------------------------- |
-| `src/hb/buffer.rs`    | `reverse_groups` has no `merge_clusters` parameter and no merge. |
-| `src/hb/ot_layout.rs` | `_hb_ot_layout_reverse_graphemes` passes the group rule only.    |
+The release reverses such a run but leaves the text before and after it where it is, so a letter at one end joins
+the text at the other. Upstream swaps the two in [harfrust#732](https://github.com/harfbuzz/harfrust/pull/732),
+ported to HarfBuzz after 15.2.0 in [harfbuzz#7022](https://github.com/harfbuzz/harfbuzz/pull/7022).
+
+| File                 | Change                                            |
+| -------------------- | ------------------------------------------------- |
+| `src/hb/ot_shape.rs` | `ensure_native_direction` swaps the two contexts. |
 
 ### `would_apply` of context lookups (backport)
 

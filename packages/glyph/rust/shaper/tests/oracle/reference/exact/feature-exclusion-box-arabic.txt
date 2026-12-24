@@ -9,35 +9,39 @@ stage bidi value 8 af0e549dc355ed1f
 stage style value 26 97310a081f23d310
 stage shaping_run value 5 2a2ab56d69b0ec95
 stage shape value 14 ccc84c9d892ecf3f
-stage cluster value 29 c2edf279e64c9970
-stage cluster identity 4 f9f8257276357680
-stage cluster repr 11 a1380a68830d7541
+stage cluster value 29 25880d4848c0f476
+stage cluster identity 4 09178f29e74ac809
+stage cluster repr 11 1c783fa393fde75a
+stage cluster cache 3 d6afe9aee46bd2c8
 stage run_local repr 16 01f1c13c9fd9e69e
 stage flow value 35 8b33f6030213076c
-stage positioned identity 3 8a789b6b47f79859
+stage positioned identity 3 01fc455d0d8624d9
 stage positioned value 13 70098110a67cba5b
-stage positioned repr 16 56580061a7fc466a
+stage positioned repr 16 fa0c78332d9a2e94
 stage public value 13 00947abdd1023785
 stage public identity 1 185db9e4dcb44deb
 stage view identity 4 a3311bf4fc78c9cb
 stage view value 40 1cf59fe2c983e304
-stage wire wire 1 1cc8a84687afe398
-stage gather identity 7 67da272b359b7c3f
+stage wire wire 1 43dda3d7971d47cd
+stage gather identity 7 8cf080d14899d9db
 stage gather value 36 6291c48a32edc62f
-stage gpu identity 2 11a821a4844d03b6
+stage gpu identity 2 999f90d44fe909c9
 stage gpu value 3 e37912e2286190ef
 step 01 insert HardBreak (1 units) at 2478 + replace 4 at 42
-class value 230 f8d70c66478cd11c
-class identity 22 3f041c4b9c5aafc0
-class repr 43 3cade532726cfce4
-class wire 1 c9b6f42f5c92aec3
+class value 230 0fe2c40e3e975156
+class identity 22 87dc8ef59589098a
+class repr 43 3e93020171715e6b
+class cache 3 127628e51d39441f
+class wire 1 9caba4996047b328
 step 02 insert Foreign (7 units) at 927
-class value 230 59c881099944b34b
-class identity 22 12ade72cd5ee5ea2
-class repr 43 3180479a4c3c64a5
-class wire 1 d05e6d2cf7b84762
+class value 230 4d5eb93820bd8149
+class identity 22 2e8d382e0633b960
+class repr 43 a4f401d178d8f124
+class cache 3 d6c46f81e4e49db7
+class wire 1 d7bcf35c90daa769
 step 03 width 354.75
-class value 230 7cd155baf9ac7bbf
-class identity 22 cc19fb37a6e32b5e
-class repr 43 e656f75944a24117
-class wire 1 8c9a3a5261f178d3
+class value 230 8960a6f9b227ef86
+class identity 22 96528f3329c66479
+class repr 43 8ec1e905960b4e72
+class cache 3 d6c46f81e4e49db7
+class wire 1 7ae4395cbe2ce085

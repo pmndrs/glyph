@@ -58,12 +58,14 @@ class repr 43 15d3edb175c10359
 class cache 3 cb18201ad8c33652
 class wire 1 ee63f0268c8c4d1c
 step 06 insert Word (215 units) at 1546 + direction 1
-class value 230 bfe784b83eb19195
-class identity 22 9c6b755dbc8d5fb9
-class repr 43 1a5170dd10dbbc95
-class wire 1 f505cf4287d891c8
+class value 230 112258b598b854f2
+class identity 22 d0c7d107ab46af15
+class repr 43 d617115a698f24e0
+class cache 3 f1d5434f3d4b74e3
+class wire 1 165cc48097936186
 step 07 flip case at 996
-class value 230 5c7a928e3fbc5eb3
-class identity 22 c1ea0c20d2404574
-class repr 43 7c81c5ee3f1b82f4
-class wire 1 2dc1d592dac5076f
+class value 230 3cec33405ba2427a
+class identity 22 971bb7978d648f68
+class repr 43 85a63f838e2cdd4a
+class cache 3 f1d5434f3d4b74e3
+class wire 1 6dcd96e55aea2712

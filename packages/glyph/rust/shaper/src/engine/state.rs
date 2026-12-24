@@ -853,17 +853,17 @@ fn placement_slot_error(error: PlacementSlotError) -> EngineError {
     }
 }
 
-/// The typography for one flow thread; absent threads carry defaults so
+/// The justification of one flow thread; absent threads carry defaults so
 /// retained lines from removed constraints position unchanged.
-fn thread_typography(
+fn thread_justify(
     geometry: &FlowGeometryArena,
     flow_thread_id: u32,
-) -> super::positioning::ThreadTypography {
+) -> super::positioning::JustifyControls {
     geometry
         .constraints
         .iter()
         .find(|constraint| constraint.flow_thread_id == flow_thread_id)
-        .map_or_else(Default::default, super::positioning::constraint_typography)
+        .map_or_else(Default::default, super::positioning::justify_controls)
 }
 
 fn gather_error(error: GatherError) -> EngineError {
@@ -1772,7 +1772,7 @@ mod tests {
             1,
             paragraph.flow_layout.committed(),
             paragraph.clusters.committed(),
-            thread_typography(paragraph.geometry.committed(), 1),
+            thread_justify(paragraph.geometry.committed(), 1),
         )
         .unwrap();
         assert!(visible_extents.consumed_clusters < paragraph.clusters.committed().starts.len());

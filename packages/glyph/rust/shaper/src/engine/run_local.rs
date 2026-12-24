@@ -772,6 +772,15 @@ impl RunLocalArena {
         &self.index.cluster_blocks
     }
 
+    /// Whether the clusters at two lanes lie in one block. One in no block is placed by itself.
+    #[inline]
+    pub(crate) fn share_block(&self, lane: usize, next: usize) -> bool {
+        let blocks = &self.index.cluster_blocks;
+        blocks
+            .get(lane)
+            .is_some_and(|block| *block != u32::MAX && blocks.get(next) == Some(block))
+    }
+
     pub(crate) fn cluster_prefixes(&self) -> &[f64] {
         &self.index.cluster_prefixes
     }

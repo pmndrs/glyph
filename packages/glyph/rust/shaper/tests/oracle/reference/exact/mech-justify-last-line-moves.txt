@@ -47,7 +47,8 @@ class identity 22 85173d9a0687a0b2
 class repr 43 6e7c04b23f855bf7
 class wire 1 46d81bc2bc1bf27f
 step 05 insert Foreign (201 units) at 180
-class value 230 c7e4f4b4717fdd09
-class identity 22 a019b5e05a9ea39b
-class repr 43 b8c3c86bfde88fd7
-class wire 1 d1bf9e1abbc5fe60
+class value 230 9d0983b76ea72e1c
+class identity 22 ef21da739a79a72d
+class repr 43 f6a64e1543a2bda6
+class cache 3 e898144f04bc3af4
+class wire 1 d268768664dc45ea

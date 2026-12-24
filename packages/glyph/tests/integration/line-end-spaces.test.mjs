@@ -88,3 +88,45 @@ test('justification widens a no-break space', async (t) => {
   const second = (align) => lay(`n\u00a0n ${'n'.repeat(20)}`, 200, { layout: { align } }).x[2];
   assert.ok(second('justify') > second('start') + 100);
 });
+
+for (const [text, wrap] of [
+  ['nn nn nn', 'word'],
+  ['nn nn nn\nn', 'word'],
+  ['nn nn nn', 'character'],
+]) {
+  test(`a last line that fits only with narrower spaces is drawn with them: ${JSON.stringify(text)}, ${wrap}`, async (t) => {
+    const lay = await layout(t);
+    const layoutOptions = { align: 'justify', justify: { minWordSpaceRatio: 0.5 }, wrap };
+    const natural = lay('nn nn nn').contentWidth;
+    const end = (room) => {
+      const { x, glyphAdvances } = lay(text, natural + room, { layout: layoutOptions });
+      return x[7] + glyphAdvances[7];
+    };
+    assert.ok(Math.abs(end(-2) - (natural - 2)) < 0.1, `${end(-2)} of ${natural - 2}`);
+    assert.ok(Math.abs(end(20) - natural) < 0.1, 'a last line with room to spare is not stretched');
+  });
+}
+
+test('without wrapping no line shrinks its spaces', async (t) => {
+  const lay = await layout(t);
+  const at = (layoutOptions) => [...lay('nn nn', 30, { layout: { wrap: 'none', ...layoutOptions } }).x];
+  assert.deepEqual(at({ align: 'justify', justify: { minWordSpaceRatio: 0.5 } }), at({}));
+});
+
+test('justification does not stretch spaces that word spacing made negative', async (t) => {
+  const lay = await layout(t);
+  const style = { wordSpacing: -10 };
+  const width = lay('nn nn', undefined, { style }).contentWidth + 30;
+  const at = (align) => [
+    ...lay('nn nn', width, { style, layout: { align, justify: { maxWordSpaceRatio: 2 }, lastLine: 'justify' } }).x,
+  ];
+  assert.deepEqual(at('justify'), at('start'));
+});
+
+test('a word that is wider than its line breaks inside, also right before a newline', async (t) => {
+  const lay = await layout(t);
+  const room = lay('nnn').contentWidth + 1;
+  for (const end of ['', ' n', '\nn']) {
+    assert.deepEqual([...lay(`nnnnn${end}`, room).lineTextStarts].slice(0, 2), [0, 3], JSON.stringify(end));
+  }
+});

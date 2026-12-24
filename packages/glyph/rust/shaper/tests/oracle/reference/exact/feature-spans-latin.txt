@@ -28,17 +28,20 @@ stage gather value 36 553e29b885bce012
 stage gpu identity 2 c83e32cf10a4dabc
 stage gpu value 3 217a717913e9db01
 step 01 direction 2 + replace 3 at 2308
-class value 242 2f6cd0f537e1ddeb
-class identity 22 fa316bd93b759e84
-class repr 43 7128c05585418959
-class wire 1 5aa2b89cd98b2884
+class value 242 800300d6a404dbc9
+class identity 22 2286a75af42e71c4
+class repr 43 2bc5f206f33caaba
+class cache 3 cb18201ad8c33652
+class wire 1 a1cf27421f2d8178
 step 02 remove span 5
-class value 242 644897ef515134af
-class identity 22 82da1a8ede5f194b
-class repr 43 52ba47b45ee7a676
-class wire 1 12cfdb2a082e9516
+class value 242 84e1fff3f410ed4a
+class identity 22 aedb401c6cec844d
+class repr 43 b2f565bbc690888f
+class cache 3 cb18201ad8c33652
+class wire 1 7c4e9c2340a38c85
 step 03 delete 3 at 1880
-class value 242 a02b2a0f0d873c85
-class identity 22 d9a5d086d2dd7e36
-class repr 43 445e5fc78535d102
-class wire 1 7abcb758f9157887
+class value 242 1cd227554e4248c8
+class identity 22 701802a9103707ce
+class repr 43 81be935d35aaf5dd
+class cache 3 6abb103abe091558
+class wire 1 32d8e6e43fa5c246

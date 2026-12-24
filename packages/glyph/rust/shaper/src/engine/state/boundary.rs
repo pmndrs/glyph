@@ -54,6 +54,7 @@ pub(super) fn prepare_boundary_candidate(
         if clusters.source_runs.get(previous) != Some(&(source_run as u32))
             || clusters.binding_handles.get(previous) != Some(&source_binding_handle)
             || clusters.font_handles.get(previous) != Some(&source_font_handle)
+            || clusters.is_tab(text, previous)
         {
             break;
         }
@@ -183,15 +184,6 @@ pub(super) fn prepare_boundary_candidate(
         source_advance,
         ellipsis_advance,
     })
-}
-
-/// Whether the glyphs `alone` draws are the `paragraph` ones, in order: a ligature or a contextual form
-/// changes the ids, and a reorder or a repeat changes the sequence while keeping every id present.
-pub(super) fn same_glyphs(alone: impl ExactSizeIterator<Item = u32>, paragraph: &[u16]) -> bool {
-    alone.len() == paragraph.len()
-        && alone
-            .zip(paragraph)
-            .all(|(id, &drawn)| id == u32::from(drawn))
 }
 
 /// Gives every fragment of `flow` the records shaping its corrected line start and end alone (or none),

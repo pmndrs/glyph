@@ -30,13 +30,14 @@ stage gather value 36 e1dbdc1869d3ace2
 stage gpu identity 2 aa04158024f68d3f
 stage gpu value 3 e52f82856502fec2
 step 01 one Arabic letter in paragraph two
-class value 230 46e302d05014657f
-class identity 22 acab1c04615b07f6
-class repr 43 4a9b73eb6750e5a9
-class wire 1 ece2548d08e8c699
+class value 265 3cae94b2a8284794
+class identity 24 a23669aff40cf191
+class repr 63 5daf5fb978261b37
+class cache 5 0aa7acb8b23771eb
+class wire 1 6780852c6af9374a
 step 02 restore
 class value 265 a30dfc74e47f7a63
-class identity 24 a104ea8fae698cae
+class identity 24 5b2cd9456cd47f00
 class repr 63 524eb6d11a6289c1
 class cache 5 8aa735c8a2972aa1
-class wire 1 386d1d310c20bfb0
+class wire 1 7920afc859100402

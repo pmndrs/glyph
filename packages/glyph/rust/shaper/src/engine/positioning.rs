@@ -16,9 +16,11 @@ use super::{
         LayoutRunSourceKind, PlacementCluster, RunCanonicalRevision,
     },
     codec_gather::{LayoutGlyph, PAINT_LAYER_GLYPH},
-    flow_composition::{FlowDropCap, FlowFragment, FlowLayoutArena, FlowLine},
+    flow_composition::{
+        FlowDropCap, FlowFragment, FlowLayoutArena, FlowLine, constraint_word_space_shrink,
+    },
     frame::{ALIGN_CENTER, ALIGN_END, ALIGN_JUSTIFY},
-    line_composition::{hanging_run, hanging_start},
+    line_composition::{elastic_space, hanging_run, hanging_start},
     placement_slot_arena::PlacementHandle,
     reserve_vec as reserve,
     retained_rope::{RopeCursor, RopeCursorRange},
@@ -57,7 +59,7 @@ use occurrence::*;
 pub(super) use pen::apply_opacity;
 use pen::*;
 pub(crate) use pen::{
-    constraint_typography, fragment_pen_origin, placed_f32, positioned_fragment_advance,
+    fragment_pen_origin, justify_controls, placed_f32, positioned_fragment_advance,
     style_has_text_effects,
 };
 #[cfg(test)]
@@ -455,6 +457,8 @@ struct PlacementOccurrence {
 /// The two things a line's cut draws besides the retained clusters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CutUnit {
+    /// The first clusters of a line that begins where shaping reached across, shaped alone.
+    Lead,
     /// The clusters before the cut, reshaped alone.
     Island,
     /// The glyphs the cut inserts: an ellipsis.
@@ -491,18 +495,18 @@ struct ActiveFallbackPlacement {
     occurrence: PlacementOccurrence,
 }
 
-/// Where a line's cut units are drawn among its visual clusters, and the next one to draw.
+/// Where a line's cut units are drawn among its visual clusters, and the next one to draw. The
+/// island is one unit at its run's level, and the marker ends the line at the paragraph's level,
+/// so it stands at the line's end edge whatever the direction of the text it follows.
+#[derive(Default)]
 struct CutStops {
-    stops: [Option<(usize, CutUnit)>; 2],
+    stops: [Option<(usize, CutUnit)>; 3],
     next: usize,
 }
 
-/// A fragment body walked in visual order: `count` clusters from `body_start` when the
-/// line is visually left-to-right, otherwise the reordered clusters from `visual_start`.
+/// A fragment body walked in visual order: `count` reordered clusters from `visual_start`.
 #[derive(Clone, Copy)]
 struct VisualSpan {
-    visually_ltr: bool,
-    body_start: usize,
     visual_start: usize,
     count: usize,
 }
@@ -576,7 +580,6 @@ const FRAGMENT_HUNG_LEADS: u8 = 1 << 3;
 #[derive(Clone, Copy)]
 struct BodyLine<'a> {
     line: FlowLine,
-    text_start: u32,
     clusters: &'a ClusterArena,
     runs: &'a [ShapingRun],
     styles: &'a [StyleSegment],
@@ -584,7 +587,8 @@ struct BodyLine<'a> {
 }
 
 /// One segment's clusters in visual order: `count` clusters from `first`, descending when the
-/// run is right-to-left. `levels` indexes the reordered line's levels at `first`.
+/// run is right-to-left. `levels` indexes the reordered line's levels at `first`; a line
+/// in the order of the text has none and takes the level of the run.
 #[derive(Clone, Copy)]
 struct SegmentWalk {
     segment_index: u32,
@@ -761,8 +765,8 @@ struct PositioningSource<'a> {
     previous_boundary_shape: &'a BoundaryShapeArena,
     styles: &'a [StyleSegment],
     bidi: &'a BidiAnalysis,
-    typography_for: &'a dyn Fn(u32) -> ThreadTypography,
-    retained_typography_for: &'a dyn Fn(u32) -> ThreadTypography,
+    justify_for: &'a dyn Fn(u32) -> JustifyControls,
+    retained_justify_for: &'a dyn Fn(u32) -> JustifyControls,
     metrics_for: &'a dyn Fn(u32) -> Option<FontMetrics>,
     extents_for: &'a dyn Fn(u32, u32) -> Option<FontGlyphExtents>,
 }
@@ -833,19 +837,13 @@ struct RetainedLineMatch {
 // pipeline rather than hidden mutable state, and D-244 measured outlining these
 // bodies as size-neutral. Arity is the shape, not a smell.
 
-/// One flow thread's typography, resolved from its constraint record.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct ThreadTypography {
-    pub first_line_indent: f64,
-    pub justify: JustifyControls,
-}
-
 /// Per-thread justification controls carried by the constraint record. Zero
 /// ratio fields mean unbounded on that side; the default reproduces the
 /// pre-tier equal-space distribution exactly.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct JustifyControls {
-    pub minimum_word_space_ratio: f32,
+    /// The fraction of its word spaces an overfull line may take back.
+    pub word_space_shrink: f64,
     pub maximum_word_space_ratio: f32,
     pub letter_space_expansion: f32,
     pub last_line_justify: bool,
@@ -1429,6 +1427,7 @@ mod tests {
             },
             slot_start: 1_000_000.125,
             slot_end: 1_000_512.125,
+            indent: 0.0,
             flexible_end: false,
             boundary_index: NO_BOUNDARY,
             lead_index: NO_BOUNDARY,
@@ -1449,7 +1448,6 @@ mod tests {
                 &styles,
                 &BidiAnalysis::default(),
                 true,
-                0.0,
                 JustifyControls::default(),
                 |_| None,
             )
@@ -1489,6 +1487,7 @@ mod tests {
             },
             slot_start: 0.0,
             slot_end: 100.0,
+            indent: 0.0,
             flexible_end: false,
             boundary_index: NO_BOUNDARY,
             lead_index: NO_BOUNDARY,
@@ -1512,7 +1511,6 @@ mod tests {
                 &styles,
                 &bidi,
                 false,
-                0.0,
                 JustifyControls::default(),
                 |_| None,
             )
@@ -1586,10 +1584,7 @@ mod tests {
     fn resize_equivalence_admits_only_position_identical_flows() {
         let (_text, clusters, line, fragment) = justify_fixture();
         let bidi = BidiAnalysis::default();
-        let typography = |_: u32| ThreadTypography {
-            first_line_indent: 0.0,
-            justify: JustifyControls::default(),
-        };
+        let justify = |_: u32| JustifyControls::default();
         let arena = |align: u8, slot_end: f64| FlowLayoutArena {
             lines: vec![FlowLine { align, ..line }].into(),
             fragments: vec![FlowFragment {
@@ -1609,8 +1604,8 @@ mod tests {
                 committed,
                 &clusters,
                 &bidi,
-                typography,
-                typography,
+                justify,
+                justify,
                 (
                     &BoundaryShapeArena::default(),
                     &BoundaryShapeArena::default(),
@@ -1621,8 +1616,8 @@ mod tests {
         let retained_equivalent =
             |pending: &FlowLayoutArena,
              committed: &FlowLayoutArena,
-             pending_typography: ThreadTypography,
-             committed_typography: ThreadTypography| {
+             pending_justify: JustifyControls,
+             committed_justify: JustifyControls| {
                 let mut cursor = RetainedFlowLineCursor::new(committed).unwrap();
                 let mut fragments = pending.fragments.cursor_from(0).unwrap();
                 let line = pending.lines[0];
@@ -1635,8 +1630,8 @@ mod tests {
                     &mut cursor,
                     &clusters,
                     &bidi,
-                    pending_typography,
-                    committed_typography,
+                    pending_justify,
+                    committed_justify,
                     (
                         &BoundaryShapeArena::default(),
                         &BoundaryShapeArena::default(),
@@ -1656,22 +1651,20 @@ mod tests {
             retained_equivalent(
                 &arena(ALIGN_START, 17.0),
                 &arena(ALIGN_START, 25.0),
-                typography(0),
-                typography(0),
+                justify(0),
+                justify(0),
             ),
             Some(0),
         );
-        let indented = ThreadTypography {
-            first_line_indent: 2.0,
-            justify: JustifyControls::default(),
-        };
+        let mut indented = arena(ALIGN_START, 17.0);
+        assert!(
+            indented
+                .fragments
+                .update(0, |fragment| fragment.indent = 2.0)
+                .unwrap()
+        );
         assert_eq!(
-            retained_equivalent(
-                &arena(ALIGN_START, 17.0),
-                &arena(ALIGN_START, 17.0),
-                indented,
-                typography(0),
-            ),
+            retained_equivalent(&indented, &arena(ALIGN_START, 17.0), justify(0), justify(0),),
             None,
             "a changed first-line indent cannot reuse positioned glyphs"
         );
@@ -1693,8 +1686,8 @@ mod tests {
             retained_equivalent(
                 &shifted_start,
                 &arena(ALIGN_END, 17.0),
-                typography(0),
-                typography(0),
+                justify(0),
+                justify(0),
             ),
             None,
             "a moved slot start changes the published semantic line extent",
@@ -1711,12 +1704,9 @@ mod tests {
         ));
         // With the last line justified, the distribution tracks the slot span:
         // not a no-op when the span differs, a no-op when it matches exactly.
-        let justified = |_: u32| ThreadTypography {
-            first_line_indent: 0.0,
-            justify: JustifyControls {
-                last_line_justify: true,
-                ..JustifyControls::default()
-            },
+        let justified = |_: u32| JustifyControls {
+            last_line_justify: true,
+            ..JustifyControls::default()
         };
         let justified_equivalent = |pending: &FlowLayoutArena, committed: &FlowLayoutArena| {
             flow_positioning_equivalent(
@@ -1746,7 +1736,7 @@ mod tests {
                 &arena(ALIGN_JUSTIFY, 17.0),
                 &arena(ALIGN_JUSTIFY, 17.0),
                 justified(0),
-                typography(0),
+                justify(0),
             ),
             None,
             "changed justification controls cannot reuse a prior distribution"
@@ -1797,7 +1787,7 @@ mod tests {
              committed: &FlowLayoutArena,
              boundaries: (&BoundaryShapeArena, &BoundaryShapeArena)| {
                 flow_positioning_equivalent(
-                    pending, committed, &clusters, &bidi, typography, typography, boundaries,
+                    pending, committed, &clusters, &bidi, justify, justify, boundaries,
                 )
                 .unwrap()
             };
@@ -1892,8 +1882,7 @@ mod tests {
             letter_space_expansion: 0.75,
             ..JustifyControls::default()
         };
-        let justify =
-            justification_adjustment(line, fragment, false, &clusters, 0, 7, 0.0, controls);
+        let justify = justification_adjustment(line, fragment, false, &clusters, 0, 7, controls);
         let mut positioned = PositionedGlyphArena::default();
         let mut cursor = 0.0;
         let mut space_ordinal = 0_i64;
@@ -1951,7 +1940,6 @@ mod tests {
             &clusters,
             0,
             7,
-            0.0,
             JustifyControls::default(),
         );
         assert!(exact.is_zero());
@@ -1969,7 +1957,6 @@ mod tests {
                 &styles,
                 &BidiAnalysis::default(),
                 true,
-                0.0,
                 controls,
                 |_| None,
             )
@@ -1992,7 +1979,6 @@ mod tests {
                 &styles,
                 &BidiAnalysis::default(),
                 true,
-                0.0,
                 JustifyControls::default(),
                 |_| None,
             )
@@ -2048,6 +2034,7 @@ mod tests {
             },
             slot_start: 0.0,
             slot_end: 17.0,
+            indent: 0.0,
             flexible_end: false,
             boundary_index: NO_BOUNDARY,
             lead_index: NO_BOUNDARY,
@@ -2063,16 +2050,19 @@ mod tests {
         // total), so shrink clamps at -0.25 and the line stays 0.5 overfull.
         fragment.slot_end = 6.0;
         let controls = JustifyControls {
-            minimum_word_space_ratio: 0.75,
+            word_space_shrink: 0.25,
             maximum_word_space_ratio: 0.0,
             letter_space_expansion: 0.0,
             last_line_justify: false,
         };
-        let shrunk =
-            justification_adjustment(line, fragment, false, &clusters, 0, 7, 0.0, controls);
+        let shrunk = justification_adjustment(line, fragment, false, &clusters, 0, 7, controls);
         assert_eq!(shrunk.per_space_units, -16_384);
         assert_eq!(shrunk.extra_space_units, 0);
         assert_eq!(shrunk.per_gap_units, 0);
+        // The spaces of a line's edges count at the width they are drawn with, as in the fit.
+        fragment.line.end_correction.space = -65_536;
+        let edge = justification_adjustment(line, fragment, true, &clusters, 0, 7, controls);
+        assert_eq!(edge.per_space_units, -8_192);
         // Without a declared minimum an overfull line never shrinks.
         let rigid = justification_adjustment(
             line,
@@ -2081,7 +2071,6 @@ mod tests {
             &clusters,
             0,
             7,
-            0.0,
             JustifyControls::default(),
         );
         assert_eq!(rigid.per_space_units, 0);
@@ -2224,6 +2213,7 @@ mod tests {
                 },
                 slot_start: 0.0,
                 slot_end: 20.0,
+                indent: 0.0,
                 flexible_end: false,
                 boundary_index: NO_BOUNDARY,
                 lead_index: NO_BOUNDARY,
@@ -2277,8 +2267,8 @@ mod tests {
                 &mut index,
                 &mut next_revision,
                 &mut next_run_revision,
-                |_| ThreadTypography::default(),
-                |_| ThreadTypography::default(),
+                |_| JustifyControls::default(),
+                |_| JustifyControls::default(),
                 metrics,
                 extents,
             )
@@ -2352,8 +2342,8 @@ mod tests {
                 &mut index,
                 &mut next_revision,
                 &mut next_run_revision,
-                |_| ThreadTypography::default(),
-                |_| ThreadTypography::default(),
+                |_| JustifyControls::default(),
+                |_| JustifyControls::default(),
                 metrics,
                 extents,
             )
@@ -2386,8 +2376,8 @@ mod tests {
                 &mut index,
                 &mut next_revision,
                 &mut next_run_revision,
-                |_| ThreadTypography::default(),
-                |_| ThreadTypography::default(),
+                |_| JustifyControls::default(),
+                |_| JustifyControls::default(),
                 metrics,
                 extents,
             )
@@ -2527,6 +2517,7 @@ mod tests {
                 },
                 slot_start: 0.0,
                 slot_end: 500.0,
+                indent: 0.0,
                 flexible_end: false,
                 boundary_index: 0,
                 lead_index: NO_BOUNDARY,
@@ -2580,8 +2571,8 @@ mod tests {
                 &mut index,
                 &mut next_revision,
                 &mut next_run_revision,
-                |_| ThreadTypography::default(),
-                |_| ThreadTypography::default(),
+                |_| JustifyControls::default(),
+                |_| JustifyControls::default(),
                 metrics,
                 extents,
             )
@@ -2650,7 +2641,10 @@ mod tests {
         let length = u32::try_from(text.len()).unwrap();
         let mut unicode = UnicodeAnalysis::default();
         unicode.analyze(&text).unwrap();
-        let style = ResolvedStyle::test_typography(10.0, 0.0, 0.0);
+        let mut style = ResolvedStyle::test_typography(10.0, 0.0, 0.0);
+        if paragraph_level & 1 != 0 {
+            style.direction = crate::bidi::DIRECTION_RTL;
+        }
         let styles = [StyleSegment {
             text_start: 0,
             text_end: length,
@@ -2826,6 +2820,7 @@ mod tests {
                 },
                 slot_start: 0.0,
                 slot_end: 40.0,
+                indent: 0.0,
                 flexible_end: false,
                 boundary_index: 0,
                 lead_index: NO_BOUNDARY,
@@ -2855,8 +2850,8 @@ mod tests {
                 &mut index,
                 &mut next_revision,
                 &mut next_run_revision,
-                |_| ThreadTypography::default(),
-                |_| ThreadTypography::default(),
+                |_| JustifyControls::default(),
+                |_| JustifyControls::default(),
                 metrics,
                 extents,
             )
@@ -3100,6 +3095,7 @@ mod tests {
                     },
                     slot_start: 0.0,
                     slot_end: 20.0,
+                    indent: 0.0,
                     flexible_end: false,
                     boundary_index: 0,
                     lead_index: NO_BOUNDARY,
@@ -3119,6 +3115,7 @@ mod tests {
                     },
                     slot_start: 0.0,
                     slot_end: 20.0,
+                    indent: 0.0,
                     flexible_end: false,
                     boundary_index: NO_BOUNDARY,
                     lead_index: NO_BOUNDARY,
@@ -3173,8 +3170,8 @@ mod tests {
                 &mut index,
                 &mut next_revision,
                 &mut next_run_revision,
-                |_| ThreadTypography::default(),
-                |_| ThreadTypography::default(),
+                |_| JustifyControls::default(),
+                |_| JustifyControls::default(),
                 metrics,
                 extents,
             )
@@ -3253,6 +3250,7 @@ mod tests {
                 },
                 slot_start: 0.0,
                 slot_end: 20.0,
+                indent: 0.0,
                 flexible_end: false,
                 boundary_index: 0,
                 lead_index: NO_BOUNDARY,
@@ -3282,8 +3280,8 @@ mod tests {
                 &mut ellipsis_index,
                 &mut ellipsis_revision,
                 &mut ellipsis_run_revision,
-                |_| ThreadTypography::default(),
-                |_| ThreadTypography::default(),
+                |_| JustifyControls::default(),
+                |_| JustifyControls::default(),
                 metrics,
                 extents,
             )
@@ -3321,8 +3319,8 @@ mod tests {
             &mut index,
             &mut next_revision,
             &mut next_run_revision,
-            |_| ThreadTypography::default(),
-            |_| ThreadTypography::default(),
+            |_| JustifyControls::default(),
+            |_| JustifyControls::default(),
             metrics,
             extents,
         )
@@ -3377,8 +3375,8 @@ mod tests {
                 &mut index,
                 &mut next_revision,
                 &mut next_run_revision,
-                |_| ThreadTypography::default(),
-                |_| ThreadTypography::default(),
+                |_| JustifyControls::default(),
+                |_| JustifyControls::default(),
                 metrics,
                 extents,
             )
@@ -3477,6 +3475,7 @@ mod tests {
                 },
                 slot_start: 0.0,
                 slot_end: 20.0,
+                indent: 0.0,
                 flexible_end: false,
                 boundary_index: NO_BOUNDARY,
                 lead_index: NO_BOUNDARY,
@@ -3531,8 +3530,8 @@ mod tests {
                 &mut index,
                 &mut next_revision,
                 &mut next_run_revision,
-                |_| ThreadTypography::default(),
-                |_| ThreadTypography::default(),
+                |_| JustifyControls::default(),
+                |_| JustifyControls::default(),
                 metrics,
                 extents,
             )
@@ -3597,8 +3596,8 @@ mod tests {
                 &mut index,
                 &mut next_revision,
                 &mut next_run_revision,
-                |_| ThreadTypography::default(),
-                |_| ThreadTypography::default(),
+                |_| JustifyControls::default(),
+                |_| JustifyControls::default(),
                 metrics,
                 extents,
             )
@@ -3646,8 +3645,8 @@ mod tests {
                 &mut index,
                 &mut next_revision,
                 &mut next_run_revision,
-                |_| ThreadTypography::default(),
-                |_| ThreadTypography::default(),
+                |_| JustifyControls::default(),
+                |_| JustifyControls::default(),
                 metrics,
                 extents,
             )
@@ -3703,8 +3702,8 @@ mod tests {
                 &mut index,
                 &mut next_revision,
                 &mut next_run_revision,
-                |_| ThreadTypography::default(),
-                |_| ThreadTypography::default(),
+                |_| JustifyControls::default(),
+                |_| JustifyControls::default(),
                 metrics,
                 extents,
             )

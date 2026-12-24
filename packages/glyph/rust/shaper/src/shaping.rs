@@ -69,6 +69,9 @@ pub(crate) struct Lanes {
     /// `None` when no legacy kern table was consulted, else whether one of its subtables could
     /// match a glyph here, in which case every glyph is unsafe to concatenate.
     pub kern_table: Option<bool>,
+    /// Whether the text runs right to left, if that is against its script. The core turns it by its
+    /// own graphemes then, which can hold several of the text's.
+    pub turned: Option<bool>,
 }
 
 impl Lanes {
@@ -84,6 +87,9 @@ impl Lanes {
         self.x_offsets.clear();
         self.y_offsets.clear();
         self.kern_table = shaped.kern_table_flagged();
+        self.turned = shaped
+            .turned_direction()
+            .map(|direction| direction == harfrust::Direction::RightToLeft);
         let count = shaped.len();
         self.reserve(count).ok_or(STATUS_RESULT_TOO_LARGE)?;
         for (info, position) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {

@@ -63,10 +63,7 @@ impl ClusterArena {
         limit: usize,
     ) -> Result<(PlacementCluster, usize), EngineError> {
         let placement = self.placement_cluster_at(run, direction, cluster)?;
-        if direction & 1 != 0
-            || self.flags[cluster] & CLUSTER_HARD_BREAK != 0
-            || placement.numeric_block_ordinal == u32::MAX
-        {
+        if direction & 1 != 0 || self.flags[cluster] & CLUSTER_HARD_BREAK != 0 {
             return Ok((placement, cluster + 1));
         }
         let run_end = usize::try_from(run.cluster_end)
@@ -82,20 +79,13 @@ impl ClusterArena {
         let block_lane = block_lane_start
             .checked_add(cluster - run_start)
             .ok_or(EngineError::ResultTooLarge)?;
-        let block = *self
-            .run_local
-            .cluster_blocks()
-            .get(block_lane)
-            .ok_or(EngineError::InvalidRequest)?;
         let mut block_end = cluster + 1;
         while block_end < run_end
             && self.placement_segment_anchors[block_end] == placement.segment_anchor
             && (!stop_after_space || self.flags[block_end - 1] & CLUSTER_SPACE == 0)
             && self
                 .run_local
-                .cluster_blocks()
-                .get(block_lane_start + (block_end - run_start))
-                == Some(&block)
+                .share_block(block_lane, block_lane_start + (block_end - run_start))
         {
             #[cfg(test)]
             crate::engine::work_attribution::record(|work| {
