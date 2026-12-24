@@ -715,7 +715,7 @@ impl HostBuffers {
         &mut self,
         publisher: &crate::engine::flat::FlatPublisher,
     ) -> Result<(), String> {
-        let plan = publisher.plan(FLAT_CODEC_HANDLE);
+        let plan = publisher.plan();
         let layout = publication_layout(plan, &[]).map_err(status)?;
         let mut encoded = vec![0; layout.byte_length as usize];
         crate::engine::render_plan_wire::encode_publication(plan, &[], layout, &mut encoded)

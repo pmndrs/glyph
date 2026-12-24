@@ -1994,33 +1994,6 @@ fn text_set_again_keeps_its_draws() {
     assert!(paragraph.draws().is_empty());
 }
 
-/// A publication the renderer was never sent is made up for by the next.
-#[test]
-fn a_lost_publication_is_followed_by_a_checkpoint() {
-    let library = library(&["inter"]);
-    let mut own = Session::with_pages(&library, &[&["inter"]], 1).expect("session");
-    let mut paragraph =
-        FlatParagraph::new(&mut own.flat_context().unwrap(), plain_config(200.0)).unwrap();
-    let mut renderer = Renderer::default();
-    let context = &mut own.flat_context().unwrap();
-    paragraph.set_text(context, &utf16("lorem ipsum")).unwrap();
-    renderer.read(&mut paragraph, &mut own, 0).unwrap();
-    assert!(!renderer.publisher.is_checkpoint());
-    let context = &mut own.flat_context().unwrap();
-    let text = utf16(&"dolor ".repeat(100));
-    paragraph.replace(context, 5, 0, &text).unwrap();
-    renderer
-        .publisher
-        .publish(context, &paragraph, false, false)
-        .unwrap();
-    renderer.read(&mut paragraph, &mut own, 1).unwrap();
-    assert!(renderer.publisher.is_checkpoint());
-    let context = &mut own.flat_context().unwrap();
-    paragraph.replace(context, 5, 1, &[]).unwrap();
-    renderer.read(&mut paragraph, &mut own, 2).unwrap();
-    assert!(!renderer.publisher.is_checkpoint());
-}
-
 #[test]
 fn a_letter_keeps_its_id_when_it_gains_a_mark() {
     for (font, letter, mark) in [("amiri", "\u{628}", "\u{64e}"), ("inter", "x", "\u{301}")] {

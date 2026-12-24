@@ -79,7 +79,7 @@ use levels::{Levels, VisualRun};
 use names::{Kept, Names};
 pub use publisher::FlatPublisher;
 #[cfg(any(target_arch = "wasm32", test))]
-pub(crate) use root::FlatRoot;
+pub(crate) use root::{FlatRoot, Refusal};
 pub use styles::{FlatStyle, FlatStyles};
 use styles::{Restyle, Styles, join};
 

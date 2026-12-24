@@ -62,13 +62,10 @@ pub struct FlatPublisher {
     held_decorations: Vec<Held>,
     placements: Held,
     next_buffer: u32,
-    codec: Option<(u64, u32)>,
     /// Ids of draws too long for one record: the draw's, the part's place, and the part's.
     parts: Vec<(u32, u32, u32)>,
     /// The bindings the renderer has.
     live: Bindings,
-    /// Whether what was prepared last never reached the renderer, which then needs everything.
-    unsent: bool,
     checkpoint: bool,
 
     next: Bindings,
@@ -254,8 +251,8 @@ impl FlatPublisher {
     /// Prepares what `paragraph` has to tell the renderer: everything for a `checkpoint`, which
     /// needs nothing of the renderer, and what changed since the last publication otherwise. With
     /// `bindings` it names the draws even if they are the same.
-    /// `published` then says that the renderer was sent it. Without that, or after an error, the
-    /// next publication is a checkpoint.
+    /// `published` then says that the renderer was sent it. Without that, or after an error, only a
+    /// new publisher and a checkpoint go on.
     pub fn publish(
         &mut self,
         context: &FlatContext<'_>,
@@ -269,14 +266,7 @@ impl FlatPublisher {
         self.session_buffers.clear();
         self.retirements.clear();
         self.session_retirements.clear();
-        let checkpoint = checkpoint || core::mem::replace(&mut self.unsent, true);
         self.checkpoint = checkpoint;
-        let codec = (context.codec.fingerprint(), context.capability_set.0);
-        // The records are what another codec wrote.
-        if self.codec.is_some_and(|before| before != codec) {
-            return Err(EngineError::InvalidRequest);
-        }
-        self.codec = Some(codec);
         self.replaced = checkpoint || bindings;
         let mut ranges = Vec::new();
         self.write_tables(context, paragraph, checkpoint, &mut ranges)?;
@@ -640,13 +630,10 @@ impl FlatPublisher {
         self.checkpoint
     }
 
-    pub(crate) fn plan(&self, codec_handle: u32) -> RenderPlanView<'_> {
-        let (codec_fingerprint, capability_set) = self.codec.unwrap_or_default();
+    /// What was prepared, without the codec that its host knows.
+    pub(crate) fn plan(&self) -> RenderPlanView<'_> {
         let plan = RenderPlanView {
             retained_host_topology: self.same_draws,
-            codec_handle,
-            capability_set,
-            codec_fingerprint,
             patches: &self.writes.patches,
             payload: &self.writes.payload,
             retirements: &self.retirements,
@@ -672,7 +659,6 @@ impl FlatPublisher {
     /// asks for a checkpoint.
     pub fn published(&mut self, paragraph: &mut FlatParagraph) {
         core::mem::swap(&mut self.live, &mut self.next);
-        self.unsent = false;
         paragraph.clear_dirty();
     }
 }

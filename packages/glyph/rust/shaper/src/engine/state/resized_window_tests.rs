@@ -636,7 +636,7 @@ impl FlatHost {
         edits: &[(u32, u32, &[u16])],
         length: usize,
         change: impl FnOnce(&mut UpdateRequest<'_>),
-    ) -> Result<(bool, usize), EngineError> {
+    ) -> Result<(bool, usize), super::flat::Refusal> {
         let revision = self.root.revision().unwrap().engine;
         let (bytes, style) = (text_mutation_bytes(edits), window_style(length));
         let mut geometry = multiline_root_geometry_bytes();
@@ -717,21 +717,49 @@ fn a_flat_root_follows_the_wire() {
     let mut request = update(0, 0, 0);
     window_limits(&mut request);
     request.semantic_view_mask = super::super::frame::SEMANTIC_VIEW_MEASUREMENT;
-    assert!(host.root.prepare(&engine, &mut shaper, request).is_err());
-    assert_eq!(host.root.refused(), None);
+    let refusal = host.root.prepare(&engine, &mut shaper, request).unwrap_err();
+    assert_eq!((refusal.fault.paragraph_id, refusal.is_confined), (0, false));
+
+    // A second text is at fault itself, and the first keeps its own.
+    let bytes = paragraph_mutation_bytes(&[
+        (PARAGRAPH_MUTATION_UPSERT, 1, 1),
+        (PARAGRAPH_MUTATION_UPSERT, 2, 2),
+    ]);
+    request.semantic_view_mask = 0;
+    request.paragraph_mutations =
+        parse_paragraph_mutations(&bytes, ENGINE_UPDATE_REQUEST_HEADER_SIZE, 2).unwrap();
+    let refusal = host.root.prepare(&engine, &mut shaper, request).unwrap_err();
+    assert_eq!(refusal.error, EngineError::Unsupported("several texts in a root"));
+    assert_eq!((refusal.fault.paragraph_id, refusal.is_confined), (2, false));
+    request.paragraph_mutations = parse_paragraph_mutations(&bytes, 0, 0).unwrap();
+    same(&host, &mut shaper, &text);
 
     // An edit past the end empties the paragraph; the renderer is told, and the host starts over.
     let bytes = text_mutation_bytes(&[(90, 1, &[])]);
-    request.semantic_view_mask = 0;
     request.text_mutations =
         parse_text_mutations(&bytes, ENGINE_UPDATE_REQUEST_HEADER_SIZE, 1).unwrap();
-    assert!(host.root.prepare(&engine, &mut shaper, request).is_err());
-    assert_eq!(host.root.refused(), Some(1));
+    let refusal = host.root.prepare(&engine, &mut shaper, request).unwrap_err();
+    assert_eq!((refusal.fault.paragraph_id, refusal.is_confined), (1, true));
     let sent = host.send((&engine, &mut shaper), &[], 0, |_| ()).unwrap();
     assert!(sent == (false, 0));
     let sent = host.send((&engine, &mut shaper), &[(0, 0, &text)], text.len(), |_| ()).unwrap();
     assert!(!sent.0 && sent.1 > 0);
     same(&host, &mut shaper, &text);
+
+    // What cannot be sent names the paragraph too: too large a result, and no ids left for it.
+    assert_eq!(host.root.too_large().fault.paragraph_id, 1);
+    // The last id is for the second part of a draw, which only its publication cuts.
+    let long = units(&"a".repeat(40_000));
+    let next = engine.next_flat_id.get();
+    let mut send = || FlatHost::default().send((&engine, &mut shaper), &[(0, 0, &long)], long.len(), |_| ());
+    send().unwrap();
+    let used = engine.next_flat_id.get() - next;
+    for (left, is_confined) in [(0, true), (used - 1, false)] {
+        engine.next_flat_id.set(u32::MAX - left);
+        let refusal = send().unwrap_err();
+        assert_eq!((refusal.fault.paragraph_id, refusal.is_confined), (1, is_confined));
+    }
+    engine.next_flat_id.set(next + used);
 
     // A failed update loses the root until its host resets it.
     let lost = host.send((&engine, &mut shaper), &[(90, 1, &[])], text.len(), |_| ());

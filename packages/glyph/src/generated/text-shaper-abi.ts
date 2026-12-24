@@ -998,8 +998,7 @@ export const textShaperAbi = {
     "flow",
     "inlineObjects",
     "measure()",
-    "glyph and caret queries",
-    "cluster order"
+    "glyph and caret queries"
   ],
   "version": 2,
   "versions": {

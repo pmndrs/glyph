@@ -194,7 +194,7 @@ export function engineFrameUpdateBytes(
     view.setUint32(constraintOffset + constraint.maxLines, geometry.maxLines, true);
     view.setUint16(constraintOffset + constraint.regionCount, 1, true);
     view.setUint8(constraintOffset + constraint.widthMode, abi.engine.axisModes.exact);
-    view.setUint8(constraintOffset + constraint.heightMode, abi.engine.axisModes.exact);
+    view.setUint8(constraintOffset + constraint.heightMode, abi.engine.axisModes[geometry.heightMode ?? 'exact']);
     view.setUint8(constraintOffset + constraint.wrap, abi.engine.wrapModes.word);
     view.setUint8(constraintOffset + constraint.align, abi.engine.inlineAlignments[geometry.align ?? 'start']);
     view.setUint8(constraintOffset + constraint.overflow, abi.engine.overflowModes.visible);
