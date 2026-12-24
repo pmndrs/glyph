@@ -95,36 +95,31 @@ impl Glyph {
 
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Position {
-    pub x_advance: i32,
-    pub y_advance: i32,
-    pub x_offset: i32,
-    pub y_offset: i32,
+    /// Right and up.
+    pub advance: [i32; 2],
+    pub offset: [i32; 2],
     /// How many glyphs ahead the one this is attached to is, doubled, and one more when they are
     /// joined in a cursive line; zero for none.
     pub(super) link: i32,
 }
 
 impl Position {
-    /// Adds to all four, which stay at the ends of what a number holds.
-    pub(super) fn add(&mut self, [advance, offset]: [[i32; 2]; 2]) {
-        self.x_advance = self.x_advance.saturating_add(advance[0]);
-        self.y_advance = self.y_advance.saturating_add(advance[1]);
-        self.x_offset = self.x_offset.saturating_add(offset[0]);
-        self.y_offset = self.y_offset.saturating_add(offset[1]);
+    /// Adds to the offset. Sums stay at the ends of what a number holds.
+    pub(super) fn shift(&mut self, by: [i32; 2]) {
+        self.offset = [0, 1].map(|axis| self.offset[axis].saturating_add(by[axis]));
     }
-    /// Adds to the advance and the offset along the line.
-    #[inline(never)]
-    pub(super) fn space(&mut self, horizontal: bool, advance: i32, offset: i32) {
-        let along = |by| if horizontal { [by, 0] } else { [0, by] };
-        self.add([along(advance), along(offset)]);
+    /// Adds to the advance and the offset along an axis.
+    pub(super) fn space(&mut self, down: bool, advance: i32, offset: i32) {
+        let axis = down as usize;
+        self.advance[axis] = self.advance[axis].saturating_add(advance);
+        self.offset[axis] = self.offset[axis].saturating_add(offset);
     }
     /// Takes no room any more. `back` keeps the glyph where it was, over the one before.
     pub(super) fn flatten(&mut self, back: bool) {
+        let advance = core::mem::take(&mut self.advance);
         if back {
-            self.x_offset = self.x_offset.saturating_sub(self.x_advance);
-            self.y_offset = self.y_offset.saturating_sub(self.y_advance);
+            self.offset = [0, 1].map(|axis| self.offset[axis].saturating_sub(advance[axis]));
         }
-        (self.x_advance, self.y_advance) = (0, 0);
     }
 }
 
@@ -241,9 +236,8 @@ impl Run {
         let advances = lanes.x_advances.get_mut(..n)?;
         let (xs, ys) = (lanes.x_offsets.get_mut(..n)?, lanes.y_offsets.get_mut(..n)?);
         for (i, position) in self.positions.iter().enumerate() {
-            advances[i] = position.x_advance;
-            xs[i] = position.x_offset;
-            ys[i] = position.y_offset;
+            advances[i] = position.advance[0];
+            [xs[i], ys[i]] = position.offset;
         }
         Some(n)
     }
@@ -457,17 +451,13 @@ impl Run {
     }
 
     /// The offset of a glyph across the line, with those of the glyphs it is joined to in one.
-    fn across_all(&self, mut at: usize, is_turned: bool, horizontal: bool) -> i32 {
+    fn across_all(&self, mut at: usize, is_turned: bool, down: bool) -> i32 {
         let mut sum = 0i32;
         for _ in 0..self.positions.len() {
             let Some(position) = self.positions.get(at) else {
                 break;
             };
-            sum = sum.saturating_add(if horizontal {
-                position.y_offset
-            } else {
-                position.x_offset
-            });
+            sum = sum.saturating_add(position.offset[!down as usize]);
             let ahead = (position.link >> 1) as isize;
             if position.link & 1 == 0 || ahead == 0 {
                 break;
@@ -483,9 +473,9 @@ impl Run {
         &mut self,
         [at, on]: [usize; 2],
         ahead: i32,
-        offset: (i32, i32),
+        offset: [i32; 2],
         is_turned: bool,
-        horizontal: bool,
+        down: bool,
     ) {
         let position = &mut self.positions[at];
         if i16::try_from(ahead).is_err() {
@@ -493,16 +483,11 @@ impl Run {
             position.link = 0;
             return;
         }
-        (position.x_offset, position.y_offset) = offset;
+        position.offset = offset;
         // A glyph can hang on itself, and then moves by its own offset too.
-        let across = self.across_all(on, is_turned, horizontal);
+        let across = self.across_all(on, is_turned, down);
         let position = &mut self.positions[at];
-        let offset = if horizontal {
-            &mut position.y_offset
-        } else {
-            &mut position.x_offset
-        };
-        *offset = offset.saturating_add(across);
+        position.space(!down, 0, across);
         position.link = ahead * 2;
         self.attached = true;
     }
@@ -692,23 +677,43 @@ impl Run {
     }
 
     /// Fills advances, and origins of vertical text.
-    pub(super) fn place_glyphs(&mut self, program: &Program, horizontal: bool) {
+    pub(super) fn place_glyphs(&mut self, program: &Program, down: bool) {
         self.positions.clear();
         self.positions.extend(self.glyphs.iter().map(|glyph| {
             let glyph = (glyph.glyph() as usize).min(program.advances.len() - 1);
             let advance = program.advances[glyph];
-            if horizontal {
+            if !down {
                 return Position {
-                    x_advance: advance,
+                    advance: [advance, 0],
                     ..Position::default()
                 };
             }
             Position {
-                y_advance: program.numbers.heights[glyph].wrapping_neg(),
-                x_offset: -(advance / 2),
-                y_offset: program.numbers.origins[glyph].wrapping_neg(),
+                advance: [0, program.numbers.heights[glyph].wrapping_neg()],
+                offset: [
+                    -(advance / 2),
+                    program.numbers.origins[glyph].wrapping_neg(),
+                ],
                 ..Position::default()
             }
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The smallest number has no negative, so taking it away is not adding its opposite.
+    #[test]
+    fn flattens_the_smallest_advance() {
+        let mut position = Position {
+            advance: [i32::MIN; 2],
+            offset: [-5, 5],
+            ..Position::default()
+        };
+        position.flatten(true);
+        assert_eq!(position.advance, [0; 2]);
+        assert_eq!(position.offset, [i32::MAX - 4, i32::MAX]);
     }
 }

@@ -1107,8 +1107,8 @@ pub fn program_shaped(run: &vm::program::Run) -> Shaped {
                 id: glyph.glyph() as u32,
                 cluster: glyph.cluster,
                 flags: glyph.flags() as u32,
-                advance: (position.x_advance, position.y_advance),
-                offset: (position.x_offset, position.y_offset),
+                advance: position.advance.into(),
+                offset: position.offset.into(),
             })
             .collect(),
     }

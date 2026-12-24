@@ -47,7 +47,7 @@ pub(super) fn classify(run: &mut Run) {
     }
 }
 
-pub(super) fn place(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
+pub(super) fn place(program: &Program, plan: &Plan, run: &mut Run, down: bool) {
     let is_mark = |g: &Glyph| g.props & CHARACTER_MARK != 0;
     let mut base = 0;
     while base < run.glyphs.len() {
@@ -59,21 +59,14 @@ pub(super) fn place(program: &Program, plan: &Plan, run: &mut Run, horizontal: b
             continue;
         }
         if end > base + 1 {
-            around(program, plan, run, base, end, horizontal);
+            around(program, plan, run, base, end, down);
         }
         base = end;
     }
 }
 
 /// Stacks the marks after `base` around it.
-fn around(
-    program: &Program,
-    plan: &Plan,
-    run: &mut Run,
-    base: usize,
-    end: usize,
-    horizontal: bool,
-) {
+fn around(program: &Program, plan: &Plan, run: &mut Run, base: usize, end: usize, down: bool) {
     run.unsafe_to_break(base, end);
     let (on, at) = (run.glyphs[base], run.positions[base]);
     let marks = run.glyphs[base + 1..end].iter();
@@ -88,8 +81,8 @@ fn around(
     // The advance centers marks better than the outline does, and serves empty glyphs too.
     let advance = program.advances[on.glyph() as usize];
     let whole = [
-        at.x_offset,
-        top.saturating_add(at.y_offset),
+        at.offset[0],
+        top.saturating_add(at.offset[1]),
         advance,
         height,
     ];
@@ -97,14 +90,14 @@ fn around(
     // Marks are placed from the pen, which has moved past the base already in text that runs on.
     let sign = if run.backward { 1 } else { -1 };
     let mut pen = if run.backward {
-        (0, 0)
+        [0; 2]
     } else {
-        (at.x_advance.saturating_neg(), at.y_advance.saturating_neg())
+        at.advance.map(i32::saturating_neg)
     };
     let (mut last_part, mut last_class) = (-1, 255);
     let (mut part, mut stack) = (whole, whole);
     // Parts go by the direction asked for, even in text that is turned around for it.
-    let leftward = if horizontal {
+    let leftward = if !down {
         plan.direction == Direction::RightToLeft
     } else {
         plan.style.way == BACKWARD
@@ -112,12 +105,7 @@ fn around(
     for (mark, position) in marks {
         let class = class(mark);
         if class == 0 {
-            pen.0 = pen
-                .0
-                .saturating_add(position.x_advance.saturating_mul(sign));
-            pen.1 = pen
-                .1
-                .saturating_add(position.y_advance.saturating_mul(sign));
+            pen = [0, 1].map(|i| pen[i].saturating_add(position.advance[i].saturating_mul(sign)));
             continue;
         }
         if count > 1 {
@@ -141,19 +129,18 @@ fn around(
             (last_class, stack) = (class, part);
         }
         if let Some(mark) = program.extents(mark.glyph()) {
-            let double = horizontal.then_some(!run.backward);
-            (position.x_offset, position.y_offset) =
-                stack_mark(&mut stack, mark, class, program.upem / 16, double);
+            let double = (!down).then_some(!run.backward);
+            position.offset = stack_mark(&mut stack, mark, class, program.upem / 16, double);
         }
-        position.add([[0; 2], pen.into()]);
-        (position.x_advance, position.y_advance) = (0, 0);
+        position.shift(pen);
+        position.advance = [0; 2];
     }
 }
 
 /// Where a mark goes on the box of what is there already, which grows by the mark. `forward` is
 /// for marks over two letters across: whether the second comes to the right. Boxes of painted
 /// glyphs can be as large as numbers get, so sums stop there.
-fn stack_mark(on: &mut Box, mark: Box, class: u32, gap: i32, forward: Option<bool>) -> (i32, i32) {
+fn stack_mark(on: &mut Box, mark: Box, class: u32, gap: i32, forward: Option<bool>) -> [i32; 2] {
     let ([left, mut top, width, mut height], mark) = (on.map(i64::from), mark.map(i64::from));
     let x = match (class, forward) {
         (DOUBLE_BELOW | DOUBLE_ABOVE, Some(forward)) => {
@@ -194,7 +181,7 @@ fn stack_mark(on: &mut Box, mark: Box, class: u32, gap: i32, forward: Option<boo
         _ => {}
     }
     *on = [left, top, width, height].map(|side| side as i32);
-    (fit(left - mark[0] + x) as i32, y as i32)
+    [fit(left - mark[0] + x) as i32, y as i32]
 }
 
 /// The nearest number that a position can be.

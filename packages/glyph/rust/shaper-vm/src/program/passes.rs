@@ -14,8 +14,8 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 /// Whether a pass is for lines across, or down.
-fn is_along(says: u32, horizontal: bool) -> bool {
-    says & (DOWN >> horizontal as u32) != 0
+fn is_along(says: u32, down: bool) -> bool {
+    says & (DOWN >> !down as u32) != 0
 }
 
 /// Whether it reads a run from its end, by whether the text runs backward.
@@ -162,7 +162,7 @@ impl Seen {
 }
 
 /// Runs the passes that substitute glyphs. Those they delete keep their records.
-pub(super) fn rewrite(program: &Program, run: &mut Run, horizontal: bool) {
+pub(super) fn rewrite(program: &Program, run: &mut Run, down: bool) {
     let count = run.glyphs.len();
     if count == 0 {
         return;
@@ -185,7 +185,7 @@ pub(super) fn rewrite(program: &Program, run: &mut Run, horizontal: bool) {
         };
         let is_even = switched.starts.len() == 1;
         if is_even && !gate.is_open(None)
-            || !is_along(says, horizontal)
+            || !is_along(says, down)
             || !run.seen.wants(program, &run.glyphs, [starts, says])
         {
             continue;
@@ -198,7 +198,7 @@ pub(super) fn rewrite(program: &Program, run: &mut Run, horizontal: bool) {
         let op = &program.ops[op as usize];
         let transducer = &program.transducers[op.starts];
         let moves = automaton::Moves {
-            horizontal,
+            down,
             crosses: false,
             is_turned,
             mask: 0,
@@ -218,7 +218,7 @@ pub(super) fn rewrite(program: &Program, run: &mut Run, horizontal: bool) {
 }
 
 /// Runs the passes that place glyphs.
-pub(super) fn position(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
+pub(super) fn position(program: &Program, plan: &Plan, run: &mut Run, down: bool) {
     let count = run.glyphs.len();
     if count == 0 {
         return;
@@ -231,12 +231,12 @@ pub(super) fn position(program: &Program, plan: &Plan, run: &mut Run, horizontal
         // Beside lookups only pairs along the line count.
         let op = &program.ops[op as usize];
         let is_simple = op.kind == KERN && op.at as u32 & CROSSES == 0;
-        if is_along(says, horizontal)
+        if is_along(says, down)
             && (is_simple || !plan.adds_kerning)
             && run.seen.wants(program, &run.glyphs, [starts, says])
         {
             let is_turned = is_turned(says, run.backward);
-            machine::place_pass(program, run, op, is_turned, plan.kern_mask, horizontal);
+            machine::place_pass(program, run, op, is_turned, plan.kern_mask, down);
         }
     }
 }

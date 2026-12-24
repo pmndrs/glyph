@@ -184,9 +184,9 @@ impl Steps<'_> {
                 let position = self.run.positions.get(at);
                 let of = |p: &Position| {
                     if field == ADVANCE {
-                        p.x_advance
+                        p.advance[0]
                     } else {
-                        p.x_offset
+                        p.offset[0]
                     }
                 };
                 return position.map_or(0, of);
@@ -204,9 +204,9 @@ impl Steps<'_> {
             ADVANCE | OFFSET => {
                 if let Some(position) = self.run.positions.get_mut(at) {
                     *(if field == ADVANCE {
-                        &mut position.x_advance
+                        &mut position.advance[0]
                     } else {
-                        &mut position.x_offset
+                        &mut position.offset[0]
                     }) = value as i32;
                 }
                 return;

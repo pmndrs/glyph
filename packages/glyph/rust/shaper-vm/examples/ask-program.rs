@@ -77,10 +77,10 @@ fn main() {
                     write(&[
                         glyph.glyph() as i32,
                         glyph.cluster as i32,
-                        position.x_advance,
-                        position.y_advance,
-                        position.x_offset,
-                        position.y_offset,
+                        position.advance[0],
+                        position.advance[1],
+                        position.offset[0],
+                        position.offset[1],
                     ]);
                 }
             }

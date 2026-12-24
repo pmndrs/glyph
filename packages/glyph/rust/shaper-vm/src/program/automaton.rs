@@ -298,7 +298,7 @@ const TURNED: usize = 64;
 /// How a transducer moves glyphs.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Moves {
-    pub horizontal: bool,
+    pub down: bool,
     /// Across the line.
     pub crosses: bool,
     /// The run is read from its end.
@@ -471,7 +471,7 @@ impl Acting<'_> {
                     let points = point(self.mark, words[2]).zip(point(here, words[3]));
                     if let Some((on, by)) = points {
                         let [x, y] = [words[0], words[1]].map(|by| by as i32);
-                        self.hang((x + on.0 - by.0, y + on.1 - by.1));
+                        self.hang([x + on.0 - by.0, y + on.1 - by.1]);
                     }
                 }
                 _ => {}
@@ -619,18 +619,14 @@ impl Acting<'_> {
 
     fn shift_one(&mut self, at: usize, by: i32) {
         let Moves {
-            horizontal,
+            down,
             crosses,
             mask,
             ..
         } = self.moves;
         let position = &mut self.run.positions[at];
         if crosses {
-            let across = if horizontal {
-                &mut position.y_offset
-            } else {
-                &mut position.x_offset
-            };
+            let across = &mut position.offset[!down as usize];
             if by == BACK {
                 (*across, position.link) = (0, 0);
             } else if position.link != 0 {
@@ -638,21 +634,19 @@ impl Acting<'_> {
                 self.run.attached = true;
             }
         } else if self.run.glyphs[at].mask & mask != 0 {
-            position.space(horizontal, by, by);
+            position.space(down, by, by);
         }
     }
 
-    fn hang(&mut self, offset: (i32, i32)) {
+    fn hang(&mut self, offset: [i32; 2]) {
         let Moves {
-            horizontal,
-            is_turned,
-            ..
+            down, is_turned, ..
         } = self.moves;
         self.recall(self.mark);
         let run = &mut *self.run;
         // Links count in the order of the text.
         let ahead = self.mark as i32 - run.read as i32;
         let ahead = if is_turned { -ahead } else { ahead };
-        run.hang([run.read, self.mark], ahead, offset, is_turned, horizontal);
+        run.hang([run.read, self.mark], ahead, offset, is_turned, down);
     }
 }
