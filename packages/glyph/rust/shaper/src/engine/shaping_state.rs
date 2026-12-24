@@ -352,7 +352,36 @@ impl ShapeArena {
         self.x_offsets.extend_from_slice(&shaped.x_offsets);
         self.y_offsets.extend_from_slice(&shaped.y_offsets);
         self.glyph_flags.extend_from_slice(&shaped.flags);
+        if let Some(backward) = shaped.turned {
+            self.order_by_text(glyph_start as usize, backward);
+        }
         Ok(())
+    }
+
+    /// Puts the glyphs from `start` on in the order of the text, which runs `backward` or not. Text laid out
+    /// against its script's direction is turned around by graphemes of the shaper, and one of those
+    /// can hold several of the text's, a tab and a mark for one. Every glyph stays where it was
+    /// drawn, so two that trade places need each other.
+    fn order_by_text(&mut self, start: usize, backward: bool) {
+        for glyph in start + 1..self.clusters.len() {
+            for b in (start + 1..=glyph).rev() {
+                let a = b - 1;
+                if self.clusters[a] == self.clusters[b]
+                    || (self.clusters[a] > self.clusters[b]) == backward
+                {
+                    break;
+                }
+                self.x_offsets[a] -= self.x_advances[b];
+                self.x_offsets[b] += self.x_advances[a];
+                self.glyph_flags[a..=b].fill(GLYPH_FLAGS_PRODUCED | GLYPH_FLAG_BEYOND_PAIRS);
+                self.glyph_ids.swap(a, b);
+                self.clusters.swap(a, b);
+                self.x_advances.swap(a, b);
+                self.y_advances.swap(a, b);
+                self.x_offsets.swap(a, b);
+                self.y_offsets.swap(a, b);
+            }
+        }
     }
 
     pub(crate) fn append_from(

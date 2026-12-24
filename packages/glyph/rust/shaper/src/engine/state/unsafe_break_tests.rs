@@ -177,6 +177,7 @@ fn lay_out(
             line,
             slot_start: 0.0,
             slot_end: 0.0,
+            indent: 0.0,
             flexible_end: false,
             boundary_index: NO_BOUNDARY,
             lead_index: NO_BOUNDARY,

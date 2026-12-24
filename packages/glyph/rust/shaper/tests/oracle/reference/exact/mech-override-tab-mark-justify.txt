@@ -1,0 +1,38 @@
+# glyph layout oracle reference v1
+case mech-override-tab-mark-justify
+step cold
+stage owner value 1 c7f92b4235467a6a
+stage text value 1 5654b765dbbbc68a
+stage text identity 1 e02081f85097284f
+stage unicode value 6 a237caaa74c94ecd
+stage bidi value 8 d47619f1dfd4fd6e
+stage style value 26 2ee1953897324c91
+stage shaping_run value 5 419d1d378036b078
+stage shape value 14 41ea334d2ed1f7b9
+stage cluster value 29 a921f45ab1b0c2be
+stage cluster identity 4 865093180ee1fb94
+stage cluster repr 8 4224201bdd3a6cc3
+stage run_local repr 16 b9027efa337ca46d
+stage flow value 35 187651c7a1219865
+stage positioned identity 3 723d6c8dae681519
+stage positioned value 13 dcc7587966379d0e
+stage positioned repr 16 bb98d7709927c0b0
+stage public value 13 b678b07463f350e9
+stage public identity 1 1f3209f117f12392
+stage view identity 4 34e8db82775ff5c2
+stage view value 40 48da6ffa9b75ed15
+stage wire wire 1 b525a7572fba5a23
+stage gather identity 7 2f882491a0aaa022
+stage gather value 36 8139ff91f2fd826c
+stage gpu identity 2 b226c30d8b1a50d7
+stage gpu value 3 01d3ffe274d17794
+step 01 replace the mark and the letter
+class value 230 6d70a6b7198bcb7e
+class identity 22 c82bea92019652f9
+class repr 40 7b6b5fea0c186a55
+class wire 1 0505c310c4c04744
+step 02 restore
+class value 230 767770e1a665f2e5
+class identity 22 ac736ee072339b31
+class repr 40 3c63fabf53ed0304
+class wire 1 9c918975b06f488d

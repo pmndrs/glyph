@@ -166,6 +166,35 @@ fn mechanisms() -> Vec<Mechanism> {
         ("open a bracket", 3, 0, "("),
     );
 
+    // An override sets text against the direction of its script, and the shaper turns such a run
+    // around. A mark after a tab is a character of its own there.
+    add(
+        "override-tab-mark",
+        &["amiri"],
+        Script::Overrides,
+        "\u{202e}a\t\u{301}b".repeat(6),
+        120.0,
+        ("replace the mark and the letter", 13, 2, "to "),
+    );
+    // The text beside the part that is reshaped is turned around with it, and Arabic joins to it.
+    add(
+        "override-arabic",
+        &["amiri"],
+        Script::Overrides,
+        "\u{202d}\u{64a}   \u{60c} \u{628}\u{644}\u{627} \u{643}\u{62a}\u{627}\u{628}".into(),
+        90.0,
+        ("insert a letter that joins", 2, 0, "\u{644}"),
+    );
+    // The shaper turns this around without an override, and it is short enough for the leaf.
+    add(
+        "turned-leaf",
+        &["amiri"],
+        Script::Overrides,
+        "\u{6e9}\u{200d}\u{a9}b".into(),
+        200.0,
+        ("delete the letter", 3, 1, ""),
+    );
+
     // Script resolution carries through Common characters and across hard breaks.
     add(
         "script-common-carry",

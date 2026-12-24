@@ -60,6 +60,9 @@ pub(crate) struct Lanes {
     /// `None` when no legacy kern table was consulted, else whether one of its subtables could
     /// match a glyph here, in which case every glyph is unsafe to concatenate.
     pub kern_table: Option<bool>,
+    /// Whether the text runs right to left, if that is against its script. The core turns it by its
+    /// own graphemes then, which can hold several of the text's.
+    pub turned: Option<bool>,
 }
 
 impl Lanes {
@@ -220,6 +223,7 @@ impl Core {
             });
         }
         let Font { program, plans, .. } = font;
+        let is_backward = plan.direction != 0;
         let plan = find_plan(program, plans, plan, &self.features)?;
         let text = Text {
             units: [window.units, &[]],
@@ -239,7 +243,9 @@ impl Core {
             program::Error::TooLong => STATUS_RESULT_TOO_LARGE,
             _ => STATUS_INVALID_REQUEST,
         })?;
-        lanes.fill(&self.run)
+        lanes.fill(&self.run)?;
+        lanes.turned = (self.run.is_backward() != is_backward).then_some(is_backward);
+        Ok(())
     }
 }
 

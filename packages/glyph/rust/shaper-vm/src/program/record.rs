@@ -222,6 +222,10 @@ impl Run {
     pub fn positions(&self) -> &[Position] {
         &self.positions
     }
+    /// Whether the glyphs were in the order of right-to-left text until they were done.
+    pub fn is_backward(&self) -> bool {
+        self.backward
+    }
     /// `None` when no legacy kern table was consulted, else whether one of its subtables could
     /// match a glyph here, in which case every glyph is unsafe to concatenate.
     pub fn kern_table(&self) -> Option<bool> {

@@ -460,29 +460,14 @@ fn shift(lane: &mut [u32], by: u32) {
 
 /// Puts the glyphs of a run, from `from` on, from drawing order into text order.
 fn order_by_text(shape: &mut ShapeArena, from: usize, direction: u8) {
-    macro_rules! each_lane {
-        ($change:ident($($at:expr),*)) => {
-            shape.glyph_ids[from..].$change($($at),*);
-            shape.clusters[from..].$change($($at),*);
-            shape.x_advances[from..].$change($($at),*);
-            shape.y_advances[from..].$change($($at),*);
-            shape.x_offsets[from..].$change($($at),*);
-            shape.y_offsets[from..].$change($($at),*);
-            shape.glyph_flags[from..].$change($($at),*);
-        };
-    }
     if direction != 0 {
-        each_lane!(reverse());
-    }
-    // Text laid out against its script's direction is turned around by the shaper's own graphemes.
-    // Those can hold several of the text's, a tab and a mark for one, which then stand reversed.
-    for glyph in 1..shape.clusters.len() - from {
-        for at in (1..=glyph).rev() {
-            if shape.clusters[from + at - 1] <= shape.clusters[from + at] {
-                break;
-            }
-            each_lane!(swap(at - 1, at));
-        }
+        shape.glyph_ids[from..].reverse();
+        shape.clusters[from..].reverse();
+        shape.x_advances[from..].reverse();
+        shape.y_advances[from..].reverse();
+        shape.x_offsets[from..].reverse();
+        shape.y_offsets[from..].reverse();
+        shape.glyph_flags[from..].reverse();
     }
 }
 

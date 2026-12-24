@@ -28,8 +28,8 @@ impl PositionedGlyphArena {
         _identity_index: &mut IdentityIndex,
         _next_content_revision: &mut u32,
         next_run_canonical_revision: &mut u32,
-        typography_for: impl Fn(u32) -> ThreadTypography + Copy,
-        retained_typography_for: impl Fn(u32) -> ThreadTypography + Copy,
+        justify_for: impl Fn(u32) -> JustifyControls + Copy,
+        retained_justify_for: impl Fn(u32) -> JustifyControls + Copy,
         metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
         extents_for: impl Fn(u32, u32) -> Option<FontGlyphExtents> + Copy,
     ) -> Result<(), EngineError> {
@@ -47,8 +47,8 @@ impl PositionedGlyphArena {
             styles,
             bidi,
             next_run_canonical_revision,
-            typography_for,
-            retained_typography_for,
+            justify_for,
+            retained_justify_for,
             metrics_for,
             extents_for,
         )
@@ -70,15 +70,15 @@ impl PositionedGlyphArena {
         styles: &[StyleSegment],
         bidi: &BidiAnalysis,
         next_run_canonical_revision: &mut u32,
-        typography_for: impl Fn(u32) -> ThreadTypography + Copy,
-        retained_typography_for: impl Fn(u32) -> ThreadTypography + Copy,
+        justify_for: impl Fn(u32) -> JustifyControls + Copy,
+        retained_justify_for: impl Fn(u32) -> JustifyControls + Copy,
         metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
         extents_for: impl Fn(u32, u32) -> Option<FontGlyphExtents> + Copy,
     ) -> Result<(), EngineError> {
         // The callbacks are read per line, per decoration and per island glyph, never per
         // body glyph, so every caller shares one copy of the build behind trait objects.
-        let typography_for: &dyn Fn(u32) -> ThreadTypography = &typography_for;
-        let retained_typography_for: &dyn Fn(u32) -> ThreadTypography = &retained_typography_for;
+        let justify_for: &dyn Fn(u32) -> JustifyControls = &justify_for;
+        let retained_justify_for: &dyn Fn(u32) -> JustifyControls = &retained_justify_for;
         let metrics_for: &dyn Fn(u32) -> Option<FontMetrics> = &metrics_for;
         let extents_for: &dyn Fn(u32, u32) -> Option<FontGlyphExtents> = &extents_for;
         self.build_lines(
@@ -95,8 +95,8 @@ impl PositionedGlyphArena {
                 previous_boundary_shape,
                 styles,
                 bidi,
-                typography_for,
-                retained_typography_for,
+                justify_for,
+                retained_justify_for,
                 metrics_for,
                 extents_for,
             },
@@ -327,7 +327,7 @@ impl PositionedGlyphArena {
             inline_start = inline_start.min(cap.fragment.slot_start);
             inline_end = inline_end.max(cap.fragment.slot_start + cap_advance);
         }
-        let typography = (src.typography_for)(line.flow_thread_id);
+        let justify = (src.justify_for)(line.flow_thread_id);
         self.current_source_line =
             SourceLine::Body(u32::try_from(line_index).map_err(|_| EngineError::ResultTooLarge)?);
         self.placement_fragment_index = head.fragment_start;
@@ -340,7 +340,7 @@ impl PositionedGlyphArena {
                     (line_index, line),
                     fragments,
                     head.final_line,
-                    typography,
+                    justify,
                     src.clusters,
                     src.bidi,
                     head.fragment_start,
@@ -351,7 +351,7 @@ impl PositionedGlyphArena {
                 (line_index, line),
                 fragments,
                 head.final_line,
-                typography,
+                justify,
                 src.clusters,
                 head.fragment_start,
             )?,
@@ -372,7 +372,7 @@ impl PositionedGlyphArena {
                 src,
                 head,
                 fragments,
-                typography,
+                justify,
                 visually_ltr,
                 inline_end,
             )?;
@@ -395,16 +395,11 @@ impl PositionedGlyphArena {
         src: PositioningSource<'_>,
         head: &LineBuildHead,
         fragments: &RopeCursorRange<'_, FlowFragment>,
-        typography: ThreadTypography,
+        justify: JustifyControls,
         visually_ltr: bool,
         mut inline_end: f64,
     ) -> Result<f64, EngineError> {
         for fragment in fragments.iter().copied() {
-            let indent = if fragment.line.cluster_start == 0 {
-                typography.first_line_indent
-            } else {
-                0.0
-            };
             let fragment_advance = self.position_fragment(
                 head.line,
                 fragment,
@@ -415,8 +410,7 @@ impl PositionedGlyphArena {
                 src.styles,
                 src.bidi,
                 visually_ltr,
-                indent,
-                typography.justify,
+                justify,
                 src.metrics_for,
             )?;
             inline_end = inline_end.max(fragment.slot_start + fragment_advance);

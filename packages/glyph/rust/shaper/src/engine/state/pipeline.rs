@@ -378,8 +378,8 @@ impl ParagraphState {
                         self.flow_layout.committed(),
                         self.clusters.committed(),
                         self.bidi.committed(),
-                        |thread| thread_typography(self.geometry.pending(), thread),
-                        |thread| thread_typography(self.geometry.committed(), thread),
+                        |thread| thread_justify(self.geometry.pending(), thread),
+                        |thread| thread_justify(self.geometry.committed(), thread),
                         (&self.pending_boundary_shape, &self.boundary_shape),
                     )?
                 {

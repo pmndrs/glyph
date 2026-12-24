@@ -188,6 +188,7 @@ pub(super) fn prepare_drop_cap(
         },
         slot_start: pen,
         slot_end: pen + envelope.advance,
+        indent: 0.0,
         flexible_end: false,
         boundary_index: NO_BOUNDARY,
         lead_index: NO_BOUNDARY,

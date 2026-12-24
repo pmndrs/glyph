@@ -36,7 +36,7 @@ impl FlowLayoutArena {
         // every cluster and fits can still be followed by one that did not fit.
         let consumed =
             usize::try_from(fragment.line.cluster_end).map_err(|_| EngineError::InvalidRequest)?;
-        let available = fragment.slot_end - fragment.slot_start;
+        let available = fragment.room();
         let cluster_start = usize::try_from(fragment.line.cluster_start)
             .map_err(|_| EngineError::InvalidRequest)?;
         let mut cluster_end = consumed.min(cluster_count);

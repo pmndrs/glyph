@@ -463,6 +463,10 @@ dac99dcc911e8233 mech-nastaliq-delete-space-justify
 d5cc1f85d7c95ca6 mech-nastaliq-long-word
 8ba13afabbd7eaaa mech-nastaliq-long-word-justify
 9cda79784dfdb1bb mech-negative-spacing-lone-mark
+920e010b7dfc4f66 mech-override-arabic
+261913f2b46d075d mech-override-arabic-justify
+e0702abb87702956 mech-override-tab-mark
+f56d44d4920fd41e mech-override-tab-mark-justify
 c111b1a7e4e71302 mech-regional-indicators-3
 751cbfa39b84c19f mech-regional-indicators-3-justify
 a74af97c35d7086d mech-regional-indicators-5
@@ -507,6 +511,8 @@ bf4504694209dd8b mech-span-restyle-paragraph-full
 aff6dd764b219cbe mech-span-restyle-paragraph-measure-first
 55e592dbf92afd21 mech-span-restyle-paragraph-silent
 cd02125f27f8d641 mech-span-restyle-paragraph-silent-then-measure
+2436381892b7e0df mech-turned-leaf
+98b06be9a28d0e3c mech-turned-leaf-justify
 501c8016f03e5c44 mech-virama-bengali
 fe31a7e6b9f2ea45 mech-virama-bengali-justify
 0d55ae1ece2442a6 mech-virama-devanagari
@@ -603,4 +609,4 @@ c82710fa6958924e rg-columns-3-justify-latin-full
 dbb7871fbae50822 rg-columns-3-justify-latin-silent
 a2efb752d2950f90 rg-columns-3-justify-latin-silent-then-measure
 1e2f37ed70dad23b rg-columns-3-paragraph-latin-full
-f0009eb97dde5fd6 set
+7d1cd834ef9b3d45 set
