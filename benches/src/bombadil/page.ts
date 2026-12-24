@@ -23,6 +23,7 @@ import {
   comparePixels,
   compareLayouts,
   missingLetter,
+  linePlaces,
   whiteSpace,
   type LayoutDifference,
 } from './checks';
@@ -30,7 +31,7 @@ import type { Backend, Format, Op, PageState, RendererName, Resources, TextModel
 import { plantedFault } from './faults';
 import { loadStacks } from './fonts';
 import type { KnownFault } from './known-faults';
-import { boundaries, editSpans, stopInConjuncts, random, textModel } from './model';
+import { boundaries, editSpans, random, textModel } from './model';
 import {
   isFlat,
   limitToFlat,
@@ -58,7 +59,6 @@ const known = new Map(
     .filter((name) => name !== '')
     .map((name) => [name as KnownFault, 0]),
 );
-if (known.has('conjunct-caret')) stopInConjuncts(() => void avoids('conjunct-caret'));
 if (query.get('engine') === 'flat') limitToFlat();
 const freshIsRetained = query.get('fresh') === 'retained';
 const sendsLog = query.get('log') === '1';
@@ -124,6 +124,7 @@ let state: PageState = {
   caret: { checked: 0, problem: null },
   fonts: { checked: 0, problem: null },
   spaces: { checked: 0, problem: null },
+  places: { checked: 0, problem: null },
   selection: null,
   errors: { uncaught: [], gpu: [], unexpected: [] },
   failures: { provoked: 0, problem: null },
@@ -372,6 +373,7 @@ async function frame(batch: readonly Pending[]): Promise<void> {
     publishState({ layout });
     checkFonts();
     checkSpaces();
+    checkPlaces();
   } finally {
     fresh.dispose();
     drawFlat(true);
@@ -482,6 +484,23 @@ function checkFonts(): void {
   publishState({ fonts: { checked, problem } });
 }
 
+function checkPlaces(): void {
+  let { checked, problem } = state.places;
+  const gap = known.has('gap-under-box') ? () => void avoids('gap-under-box') : undefined;
+  for (const { model, text } of texts.values()) {
+    if (model.flow === undefined || model.layout.dropCap !== undefined || isFlat()) continue;
+    let layout = text.object.glyphs();
+    if (fault === 'low-line') {
+      const lines = layout.lines.map((line) => ({ ...line, baseline: line.baseline + line.index / 2 }));
+      layout = { ...layout, lines };
+    }
+    const found = linePlaces(layout, model.text, model.flow, gap);
+    checked += found.checked;
+    if (found.problem !== null) problem ??= `text ${String(model.id)} ${JSON.stringify(model.text)}: ${found.problem}`;
+  }
+  publishState({ places: { checked, problem } });
+}
+
 function checkSpaces(): void {
   let { checked, problem } = state.spaces;
   const boxedTab = known.has('tab-is-a-box') ? () => void avoids('tab-is-a-box') : undefined;
@@ -515,9 +534,6 @@ function checkCarets(): void {
       const found = judgeCarets(asked, model.text, checking, {
         every: everyCaret,
         mayOverlap: model.flow !== undefined || model.layout.dropCap !== undefined,
-        passedInvisible: known.has('invisible-caret') ? () => void avoids('invisible-caret') : undefined,
-        passedJoined: known.has('joined-caret') ? () => void avoids('joined-caret') : undefined,
-        passedJoiner: known.has('joiner-emoji-caret') ? () => void avoids('joiner-emoji-caret') : undefined,
       });
       if (found !== null) problem ??= `text ${String(model.id)} ${JSON.stringify(model.text)}: ${found}`;
     } catch (error) {

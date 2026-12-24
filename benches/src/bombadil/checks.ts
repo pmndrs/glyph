@@ -1,6 +1,6 @@
 // Comparisons between what is on screen and a fresh copy, and the caret questions. Each returns what it found; the
 // specification, not this file, decides what is allowed.
-import type { GlyphLayoutInspection } from '@pmndrs/glyph';
+import type { GlyphLayoutInspection, TextFlow } from '@pmndrs/glyph';
 
 import type { PageState } from './contract';
 import { boundaries, type Random } from './model';
@@ -109,14 +109,6 @@ const sameCaret = (left: Rect, right: Rect): boolean =>
   near(left.x, right.x) && near(left.y, right.y) && near(left.height, right.height);
 
 const AFFINITIES = ['downstream', 'upstream'] as const;
-const INVISIBLE_BEFORE = /\p{Default_Ignorable_Code_Point}$/u;
-const INVISIBLE_AFTER = /^\p{Default_Ignorable_Code_Point}/u;
-
-// A grapheme of marks alone, as after a tab, a break, a space or an emoji.
-const MARKS_BEFORE = /(?:^|[^\p{L}\p{M}\u200c\u200d])\p{M}[\p{M}\u200c\u200d]*$/u;
-const MARK_AFTER = /^\p{M}/u;
-/** Before a joiner, after which the shaper takes an emoji into the same cluster. Other letters are right. */
-const JOINER_BEFORE = /(?:[\p{M}\p{Co}]|(?![\p{sc=Latn}\p{sc=Grek}\p{sc=Cyrl}\p{sc=Arab}\p{sc=Hebr}])\p{L})\u200d$/u;
 const EMOJI_AFTER = /^\p{Extended_Pictographic}/u;
 
 /**
@@ -180,23 +172,71 @@ export function whiteSpace(
   return { checked, problem: null };
 }
 
+/** More than the rounding of a line's place and height. */
+const PLACE_ROUNDING = 0.01;
+
+/**
+ * Lines stand as high as they fit, which one layout shows by itself: no line could move up in its column without
+ * touching a box, with its margin, or the line above. Asked where every box is a rectangle as wide as its column and all
+ * lines have one height. It does not say that a line ends inside its column. `gap` is told of a line that stands lower
+ * under a box (known fault `gap-under-box`).
+ */
+export function linePlaces(
+  { lines, clusters, x }: GlyphLayoutInspection,
+  text: string,
+  { regions }: TextFlow,
+  gap: (() => void) | undefined,
+): { readonly checked: number; readonly problem: string | null } {
+  let checked = 0;
+  const none = { checked, problem: null };
+  if (lines.some(({ lineHeight }) => Math.abs(lineHeight - lines[0]!.lineHeight) > PLACE_ROUNDING)) return none;
+  const columns: { left: number; right: number; top: number; boxes: (readonly [number, number])[] }[] = [];
+  for (const { shape, exclusions = [] } of regions) {
+    if (shape.kind !== 'rectangle') return none;
+    const [left, top, right] = shape.bounds;
+    const boxes: (readonly [number, number])[] = [];
+    for (const { shape: box, marginBlock = 0 } of exclusions) {
+      if (box.kind !== 'rectangle' || box.bounds[0] > left || box.bounds[2] < right) return none;
+      boxes.push([box.bounds[1] - marginBlock, box.bounds[3] + marginBlock]);
+    }
+    columns.push({ left, right, top, boxes });
+  }
+  // The column and the end of the line above, or undefined after an empty line, which does not show its column.
+  let above: { readonly column: number; readonly bottom: number } | undefined = { column: -1, bottom: 0 };
+  for (const line of lines) {
+    const drawn = Array.from({ length: line.glyphCount }, (_, index) => line.glyphStart + index).find((index) =>
+      /\S/u.test(text[clusters[index]!] ?? ''),
+    );
+    const column =
+      drawn === undefined ? -1 : columns.findIndex(({ left, right }) => x[drawn]! >= left && x[drawn]! < right);
+    const before = above;
+    const top = line.baseline - line.ascent;
+    above = column === -1 ? undefined : { column, bottom: top + line.lineHeight };
+    if (before === undefined || column < before.column || column === -1) continue;
+    const from = column === before.column ? before.bottom : columns[column]!.top;
+    const { boxes } = columns[column]!;
+    checked += 1;
+    const higher = [from, ...boxes.map(([, bottom]) => bottom)].filter(
+      (place) =>
+        place >= from &&
+        place < top - PLACE_ROUNDING &&
+        boxes.every(([start, end]) => end <= place || start >= place + line.lineHeight),
+    );
+    if (higher.length === 0) continue;
+    if (gap === undefined || higher.includes(from)) {
+      const [stands, fits] = [top.toFixed(2), Math.min(...higher).toFixed(2)];
+      return { checked, problem: `line ${String(line.index)} stands at ${stands} and fits at ${fits}` };
+    }
+    gap();
+  }
+  return { checked, problem: null };
+}
+
 export interface CaretQuestions {
   /** Ask about every position, not about one. */
   readonly every: boolean;
-  /**
-   * Accepts that a step passes over a stop beside a character no font draws, and is told each time (known fault
-   * `invisible-caret`). A hit there may find the other side as well, so that is not asked either.
-   */
-  readonly passedInvisible?: (() => void) | undefined;
-  /**
-   * The same beside a mark without a letter, only where the shaper joined both sides (known fault `joined-caret`). A
-   * click does not find the stop either.
-   */
-  readonly passedJoined?: (() => void) | undefined;
   /** Pieces of a line may lie over each other, as beside a box narrower than a word: a click there has two answers. */
   readonly mayOverlap?: boolean;
-  /** The same for a joiner between a letter, mark or icon and an emoji (known fault `joiner-emoji-caret`). */
-  readonly passedJoiner?: (() => void) | undefined;
 }
 
 /** Asks a text about one caret position, or about every one. Returns the first broken answer. */
@@ -207,27 +247,9 @@ export function checkCarets(
   questions: CaretQuestions,
 ): string | null {
   const stops = boundaries(text);
-  let clusters: ReadonlySet<number> | undefined;
-  /** Who is told when a step passes over a stop, or undefined when none may. */
-  const passes = (stop: number): (() => void) | undefined => {
-    const [before, after] = [text.slice(0, stop), text.slice(stop)];
-    const joined =
-      JOINER_BEFORE.test(before) && EMOJI_AFTER.test(after)
-        ? questions.passedJoiner
-        : MARKS_BEFORE.test(before) || MARK_AFTER.test(after)
-          ? questions.passedJoined
-          : undefined;
-    if (joined !== undefined) {
-      clusters ??= new Set(object.glyphs().clusters);
-      if (!clusters.has(stop)) return joined;
-    }
-    // Last, because it is the widest: a joiner is an invisible character as well.
-    return INVISIBLE_BEFORE.test(before) || INVISIBLE_AFTER.test(after) ? questions.passedInvisible : undefined;
-  };
   for (const offset of questions.every ? stops : [choose.pick(stops)]) {
     for (const affinity of questions.every ? AFFINITIES : [choose.pick(AFFINITIES)]) {
-      const mayMissHit = questions.mayOverlap === true || passes(offset) !== undefined;
-      const found = checkCaret(object, stops, passes, offset, affinity, choose, mayMissHit);
+      const found = checkCaret(object, stops, offset, affinity, choose, questions.mayOverlap === true);
       if (found !== null) return found;
     }
   }
@@ -237,11 +259,10 @@ export function checkCarets(
 function checkCaret(
   object: Queries,
   stops: readonly number[],
-  passes: (stop: number) => (() => void) | undefined,
   offset: number,
   affinity: (typeof AFFINITIES)[number],
   choose: Random,
-  mayMissHit: boolean,
+  mayOverlap: boolean,
 ): string | null {
   const position = { offset, affinity } as const;
   const at = `${affinity} ${String(offset)}`;
@@ -250,22 +271,10 @@ function checkCaret(
 
   const next = object.move(position, 'forward', 'grapheme').position.offset;
   const nearest = stops.find((stop) => stop > offset) ?? offset;
-  if (next !== nearest) {
-    const passed = stops.filter((stop) => stop > offset && stop < next).map(passes);
-    if (!stops.includes(next) || next < offset || passed.length === 0 || passed.includes(undefined)) {
-      return `forward from ${at} is ${String(next)}, not ${String(nearest)}`;
-    }
-    passed[0]!();
-  }
+  if (next !== nearest) return `forward from ${at} is ${String(next)}, not ${String(nearest)}`;
   if (next !== offset) {
     const back = object.move({ offset: next, affinity: 'downstream' }, 'backward', 'grapheme').position.offset;
-    if (back !== offset) {
-      const passed = stops.filter((stop) => stop > back && stop <= offset).map(passes);
-      if (!stops.includes(back) || back > offset || passed.includes(undefined)) {
-        return `forward and back from ${at} is ${String(back)}`;
-      }
-      passed[0]!();
-    }
+    if (back !== offset) return `forward and back from ${at} is ${String(back)}`;
   }
 
   for (const direction of ['left', 'right', 'up', 'down', 'forward', 'backward'] as const) {
@@ -275,7 +284,7 @@ function checkCaret(
   }
 
   // A clipped caret is parked where its text is not, so a hit there finds other text.
-  if (!caret.clipped && !mayMissHit) {
+  if (!caret.clipped && !mayOverlap) {
     const hit = object.hitTest({ x: caret.rect.x, y: caret.rect.y + caret.rect.height / 2 });
     if (!stops.includes(hit.offset)) return `a hit on caret ${at} is ${String(hit.offset)}, inside a grapheme`;
     const found = object.caret(hit);

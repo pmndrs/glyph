@@ -19,6 +19,8 @@ export const FAULTS = {
   'lost-letter': 'fonts',
   /** Property 8: the first white space of a text has ink. */
   'boxed-space': 'spaces',
+  /** Every line but the first stands half a pixel low. */
+  'low-line': 'places',
   /** Property 4 */
   'uncaught-error': 'errors',
   'rejected-promise': 'errors',

@@ -74,6 +74,7 @@ const SPECIFIED = {
   caret: 'caretAnswersAreValid',
   fonts: 'lettersFindTheirFont',
   spaces: 'whiteSpaceIsAGap',
+  places: 'linesStandAsHighAsTheyFit',
   selection: 'selectionIsInsideText',
   errors: 'noErrors',
   failures: 'failuresAreReported',

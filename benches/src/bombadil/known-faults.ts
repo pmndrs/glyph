@@ -12,31 +12,17 @@ interface Known {
 const EVERY = ['three', 'typegpu', 'pixi3d'] as const;
 
 export const KNOWN_FAULTS = {
-  'invisible-caret': {
-    renderers: EVERY,
-    avoids: 'a move passed over the caret stop beside a character no font draws, such as a joiner or a direction mark',
-  },
-  'joined-caret': {
-    renderers: EVERY,
-    avoids:
-      'a move or a click missed a caret stop beside a mark without a letter, which the shaper had joined to its neighbour',
-  },
-  'joiner-emoji-caret': {
-    renderers: EVERY,
-    avoids:
-      'a move or a click missed the caret stop of a joiner between a letter, mark or icon and an emoji, which the shaper had joined',
-  },
   'joiner-emoji-font': {
     renderers: EVERY,
     avoids: 'a letter before a joiner and an emoji was drawn as the missing glyph, although a loaded font has it',
   },
-  'conjunct-caret': {
-    renderers: EVERY,
-    avoids: 'the caret stopped inside a Kannada or Punjabi conjunct',
-  },
   'tab-is-a-box': {
     renderers: EVERY,
     avoids: 'a tab was drawn as the missing glyph',
+  },
+  'gap-under-box': {
+    renderers: EVERY,
+    avoids: 'a line under a box as wide as its column stood lower than the first place it fits',
   },
   'flat-format-change': {
     renderers: ['three'],

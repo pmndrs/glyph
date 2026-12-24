@@ -106,6 +106,8 @@ export interface PageState {
   readonly fonts: { readonly checked: number; readonly problem: string | null };
   /** White-space glyphs seen, and the first that is drawn or takes no room. */
   readonly spaces: { readonly checked: number; readonly problem: string | null };
+  /** Lines asked whether they could stand higher, and the first that could. */
+  readonly places: { readonly checked: number; readonly problem: string | null };
   readonly selection: {
     readonly id: number;
     readonly anchor: number;

@@ -31,17 +31,11 @@ const KANNADA = /\p{sc=Knda}\p{M}*\u0ccd[\p{M}\u200d]*$/u;
 const GURMUKHI = /\p{sc=Guru}\p{M}*\u0a4d[\p{M}\u200d]*$/u;
 const KANNADA_LETTER = /^(?=\p{sc=Knda})\p{L}/u;
 const GURMUKHI_LETTER = /^(?=\p{sc=Guru})\p{L}/u;
-let stopsInside: (() => void) | undefined;
-/** Known fault `conjunct-caret`: Kannada and Punjabi conjuncts have a stop inside, and `told` hears of each. */
-export const stopInConjuncts = (told: () => void): void => void (stopsInside = told);
-function inConjunct(before: string, after: string): boolean {
-  const inside =
-    (KANNADA.test(before) && KANNADA_LETTER.test(after)) || (GURMUKHI.test(before) && GURMUKHI_LETTER.test(after));
-  if (inside) stopsInside?.();
-  return inside && stopsInside === undefined;
-}
+const inConjunct = (before: string, after: string): boolean =>
+  (KANNADA.test(before) && KANNADA_LETTER.test(after)) || (GURMUKHI.test(before) && GURMUKHI_LETTER.test(after));
 
-/** Every caret stop of `text`, 0 and its length included: the grapheme boundaries of the browser's own Unicode data. */
+/** Every caret stop of `text`, 0 and its length included: the grapheme boundaries of the browser's own
+ * Unicode data, except those inside a Kannada or Punjabi conjunct. */
 export function boundaries(text: string): number[] {
   const offsets = Array.from(graphemes.segment(text), (segment) => segment.index).filter(
     (index) => !inConjunct(text.slice(0, index), text.slice(index)),
@@ -216,18 +210,26 @@ export function flowing(
     if (choose.chance(0.33)) spans.push({ start, end: text.length, style: { fontSize: 32 } });
     text += choose.chance(0.33) ? '\n' : ' ';
   }
+  // With one size and boxes as wide as the column, the place of every line is known (`linePlaces`).
+  const plain = choose.chance(0.4);
+  if (plain) spans.length = 0;
   const stops = new Set(boundaries(text));
   const count = 1 + choose.below(2);
   const inline = 60 + 10 * choose.below(8);
   const block = choose.pick([150, 400]);
   const regions = Array.from({ length: count }, (_, index) => {
     const left = index * (inline + 8);
+    let last: number | undefined;
     const box = (key: string) => {
-      const inset = choose.pick([0, 0, 20]);
-      const top = 8 * choose.below(12);
-      const bounds = [left + inset, top, left + inline - inset, top + 10 + 30 * choose.below(3)] as const;
+      const inset = plain ? 0 : choose.pick([0, 0, 20]);
+      // The second box may leave room for about one line under the first.
+      const top: number = plain && last !== undefined ? last + choose.pick([19, 19.2, 20]) : 8 * choose.below(12);
+      const bottom = top + 10 + 30 * choose.below(3);
+      const bounds = [left + inset, top, left + inline - inset, bottom] as const;
+      const marginBlock = plain ? choose.pick([0, 0, 6]) : 0;
+      last = bottom + 2 * marginBlock;
       const wrapSide = choose.pick(['both', 'both', 'inline-start', 'inline-end', 'largest'] as const);
-      return { key, shape: { kind: 'rectangle' as const, bounds }, wrapSide };
+      return { key, shape: { kind: 'rectangle' as const, bounds }, wrapSide, marginBlock };
     };
     return {
       key: `column ${String(index)}`,
@@ -241,7 +243,7 @@ export function flowing(
     width: count * (inline + 8) - 8,
     layout: {
       ...(choose.chance(0.1) ? { firstLineIndent: choose.pick([12, 40]) } : {}),
-      ...(choose.chance(0.25)
+      ...(!plain && choose.chance(0.4)
         ? {
             dropCap: {
               lines: 2 + choose.below(2),
