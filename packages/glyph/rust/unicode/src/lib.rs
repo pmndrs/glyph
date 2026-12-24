@@ -71,6 +71,9 @@ pub struct Unicode {
     composed: Vec<u16>,
 }
 
+/// The bit of `Row::shaping` of a character that is hidden.
+pub const IGNORABLE: u32 = 1 << 5;
+
 /// The one table, unpacked by whoever asks first.
 #[inline]
 pub fn unicode() -> &'static Unicode {
@@ -272,6 +275,13 @@ impl Unicode {
         let c = if c < LIMIT { c as usize } else { 0xFFFF };
         let block = self.blocks[c / BLOCK] as usize;
         &self.rows[self.leaves[block][c % BLOCK] as usize]
+    }
+
+    /// Whether shaping hides a character that no glyph is drawn for (`Default_Ignorable_Code_Point`,
+    /// without the fillers of Hangul, as HarfBuzz has it).
+    #[inline]
+    pub fn is_ignorable(&self, c: u32) -> bool {
+        self.row(c).shaping & IGNORABLE != 0
     }
 
     /// The scripts a character can be in.

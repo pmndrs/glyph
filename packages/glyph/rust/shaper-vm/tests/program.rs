@@ -1699,7 +1699,7 @@ fn clusters_start_where_the_text_says() {
             "\u{644}\u{64E}\u{627} \u{628}\u{650}\u{633}\u{652}\u{645}",
         ),
     ];
-    let mut merged = 0;
+    let (mut merged, mut kept_apart) = (0, 0);
     for (name, script, text) in texts {
         let data = fs::read(repository(&format!("benches/fixtures/fonts/{name}"))).unwrap();
         let program = load_program(&FontRef::new(&data).unwrap()).unwrap();
@@ -1740,7 +1740,7 @@ fn clusters_start_where_the_text_says() {
                 };
                 program::shape(&program, &plan, &given, &mut run).unwrap();
                 let actual = program_shaped(&run);
-                let glyphs: Vec<_> = actual
+                let mut glyphs: Vec<_> = actual
                     .glyphs
                     .iter()
                     .map(|g| oracle::Glyph {
@@ -1751,6 +1751,9 @@ fn clusters_start_where_the_text_says() {
                         offset: g.offset,
                     })
                     .collect();
+                if level == 1 && reference.is_turned(&asked) {
+                    kept_apart += merge_as_turned(&reference.shape(&asked), &mut glyphs);
+                }
                 assert_eq!(
                     reference.check(&asked, &glyphs).err(),
                     None,
@@ -1768,7 +1771,25 @@ fn clusters_start_where_the_text_says() {
             }
         }
     }
-    assert!(merged > 1000);
+    assert!(merged > 1000 && kept_apart > 0);
+}
+
+/// A deliberate difference: HarfBuzz merges the clusters of a grapheme when it turns text around at level 1,
+/// also ones it was given. Does the same to a result, flags included, and returns how many glyphs had another.
+fn merge_as_turned(expected: &[oracle::Glyph], actual: &mut [oracle::Glyph]) -> usize {
+    let (mut from, mut apart) = (0, 0);
+    for cluster in expected.chunk_by(|a, b| a.cluster == b.cluster) {
+        let end = actual.len().min(from + cluster.len());
+        let parts = &mut actual[from..end];
+        from = end;
+        let flags = parts.iter().fold(0, |flags, part| flags | part.flags);
+        for part in parts {
+            assert!(part.cluster >= cluster[0].cluster);
+            apart += (part.cluster != cluster[0].cluster) as usize;
+            (part.cluster, part.flags) = (cluster[0].cluster, flags);
+        }
+    }
+    apart
 }
 
 /// A flag stays with its cluster when the glyph that had it goes into a ligature.

@@ -500,6 +500,18 @@ impl Program {
         }
     }
 
+    /// The program with one character of ASCII shaped as another. Only for one that has no clones.
+    pub fn showing(mut self, character: u8, other: u8) -> Self {
+        let shared = Arc::get_mut(&mut self.shared).filter(|shared| !shared.pages.is_empty());
+        if let Some(shared) = shared {
+            let page = shared.pages[0] as usize * PAGE;
+            for lane in [&mut shared.chars, &mut shared.props] {
+                lane[page + usize::from(character)] = lane[page + usize::from(other)];
+            }
+        }
+        self
+    }
+
     pub fn facts(&self) -> Facts {
         let at = |i: usize| self.numbers.facts[i];
         Facts {

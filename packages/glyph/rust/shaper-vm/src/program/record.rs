@@ -14,7 +14,7 @@ use super::{Lanes, Text};
 pub(crate) const JOINING: u32 = 7;
 pub(crate) const SUBSTITUTED: u32 = 8;
 pub(crate) const LIGATED: u32 = 16;
-pub(crate) const IGNORABLE: u32 = 1 << 5;
+pub(crate) use pmndrs_glyph_unicode::IGNORABLE;
 /// Ignorable, but visible to substitution rules.
 pub(crate) const HIDDEN: u32 = 1 << 6;
 pub(crate) const NON_JOINER: u32 = 1 << 7;

@@ -159,7 +159,8 @@ pub(super) fn load(
             if start > 0 {
                 run.glyphs[start - 1].props &= !CONTINUES;
             }
-            if run.level == 1 {
+            // Clusters the caller gave stay as they are.
+            if run.level == 1 && text.starts.is_empty() {
                 run.merge(start, end);
             }
             run.glyphs[start..end].reverse();
