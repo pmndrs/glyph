@@ -2154,6 +2154,8 @@ fn a_line_is_drawn_as_its_text_alone() {
         "\u{648}",
         "  ",
     ];
+    // Broken before its last two letters, the word has a rule that looks two words ahead.
+    const LOOKING_AHEAD: &[&str] = &["\u{627}\u{644}\u{644}\u{647} ", "\u{643}\u{62a}"];
     const CONJUNCTS: &[&str] = &[
         "\u{915}\u{94d}\u{937}",
         "\u{928}\u{92e}\u{938}\u{94d}\u{924}\u{947} ",
@@ -2169,6 +2171,7 @@ fn a_line_is_drawn_as_its_text_alone() {
         ("inter", KERNED, 1),
         ("amiri", JOINED, 2),
         ("amiri", JOINED, 1),
+        ("amiri", LOOKING_AHEAD, 2),
         ("devanagari", CONJUNCTS, 1),
     ] {
         let fetched = font_spec(font).unwrap().root != FontRoot::Repository;
@@ -2220,7 +2223,7 @@ fn a_line_is_drawn_as_its_text_alone() {
                 let drawn = lines.next().unwrap();
                 // At the start of a text such a space has the paragraph's level. After a word
                 // too long for its line it has the level of the words around it.
-                if (direction == 2) != (pieces == JOINED) && own[0] == 0x20 {
+                if (direction == 2) != (font == "amiri") && own[0] == 0x20 {
                     continue;
                 }
                 let same = drawn.len() == alone.len()
