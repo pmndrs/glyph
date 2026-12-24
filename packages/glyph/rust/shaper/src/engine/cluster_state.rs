@@ -54,8 +54,8 @@ pub(crate) const CHUNK_NEGATIVE_ADVANCE: u8 = 1 << 5;
 /// starting at this cluster boundary instead of dropping the opportunity. The chunk
 /// summaries exclude this bit; corrections are paid only where a break is evaluated.
 pub(crate) const CLUSTER_BREAK_CORRECTION: u8 = 1 << 6;
-/// Every character of the cluster is invisible: it takes no letter spacing.
-pub(crate) const CLUSTER_INVISIBLE: u8 = 1 << 7;
+/// The cluster takes no letter spacing: every character of it is invisible.
+pub(crate) const CLUSTER_NO_LETTER_SPACING: u8 = 1 << 7;
 /// What the text of a cluster alone decides. Its first character says whether it is a space, with or without marks.
 pub(crate) fn text_flags(cluster: &[u16]) -> u8 {
     match cluster[0] {
@@ -63,7 +63,7 @@ pub(crate) fn text_flags(cluster: &[u16]) -> u8 {
         0x09 | 0x20 => CLUSTER_SPACE | CLUSTER_HANGS,
         0xa0 => CLUSTER_SPACE,
         0x3000 => CLUSTER_HANGS,
-        _ if is_invisible(cluster) => CLUSTER_INVISIBLE,
+        _ if is_invisible(cluster) => CLUSTER_NO_LETTER_SPACING,
         _ => 0,
     }
 }

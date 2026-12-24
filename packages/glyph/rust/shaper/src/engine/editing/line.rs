@@ -6,7 +6,7 @@
 //! advance: by the font's ligature carets when it has them, evenly otherwise.
 
 use crate::cold_growth::ColdGrowth as _;
-use harfrust::CharExt as _;
+use harfrust::is_default_ignorable;
 
 use alloc::{rc::Rc, vec::Vec};
 
@@ -22,9 +22,8 @@ pub const fn is_hard_break_unit(unit: u16) -> bool {
 /// Whether the text holds only characters that draw nothing, as the shaper hides them.
 pub fn is_invisible(units: &[u16]) -> bool {
     units.first().is_some_and(|unit| *unit >= 0xad)
-        && char::decode_utf16(units.iter().copied()).all(|character| {
-            character.is_ok_and(|character| u32::from(character).is_default_ignorable())
-        })
+        && char::decode_utf16(units.iter().copied())
+            .all(|character| character.is_ok_and(is_default_ignorable))
 }
 
 /// One drawn grapheme.
