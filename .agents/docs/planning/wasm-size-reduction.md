@@ -994,7 +994,9 @@ depend on the next glyph. What it cannot say is that the dependence stops there.
 
 What was built. HarfRust (fork, behind a buffer flag the shaper sets; `vendor/harfrust/GLYPH-FORK.md`) marks every
 range a stage examines as "beyond pairs" on all its clusters but the first, unless the range is a simple pair: a
-`PairPos` match or miss with no second value record whose second glyph directly follows the first. The mark is kept
+`PairPos` match or miss with no second value record whose second glyph directly follows the first. (The shaper
+VM also leaves out an attempt that changed nothing and looked at two glyphs only, since the clusters compared at a
+boundary are at least those two.) The mark is kept
 beside the shape's flags (`ShapeArena::beyond_pairs`), not in them, so published flags and oracle lanes are what they
 were. One edit's window may then end at a boundary between two clusters outside the edit that stand alone: nothing
 but simple pairs reaches into or out of either. The fresh shape must show the same two clusters standing alone with
