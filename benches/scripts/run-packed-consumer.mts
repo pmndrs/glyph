@@ -1,6 +1,6 @@
 /* @workflow {
   "name": "benchmark:packed-consumer",
-  "summary": "Pack Glyph or install a frozen archive and prove direct browser ESM import and runtime font baking from an isolated browser consumer.",
+  "summary": "Pack Glyph or install a frozen archive and prove direct browser ESM import and runtime font baking from an isolated browser consumer, which loads a baker only when it bakes.",
   "requirements": "Built Glyph package, pnpm offline cache, and Playwright Chromium. For a frozen archive pass --artifact, --expected-sha256, and --output together.",
   "writes": "Ignored temporary files under benches/.cache, removed before exit; optional JSON receipt at --output."
 } */
@@ -23,6 +23,7 @@ import {
   installedDistResponseSource,
   sha256,
 } from './support/archive-dist-proof.mts';
+import { assertBakersLoadOnDemand } from './support/bakers-on-demand.mts';
 import { packedArchiveDependency } from './support/packed-archive.mts';
 import { installedCoreDependencies } from './support/package-labs-dependencies.mts';
 
@@ -427,6 +428,7 @@ try {
       `packed module Worker returned ${result.hash}/${result.bytes}; expected ${expectedHash}/${expectedBytes}`,
     );
   }
+  await assertBakersLoadOnDemand(browser, consumerDirectory);
   receipt.status = 'completed';
   completedResult = result;
 } catch (error) {
