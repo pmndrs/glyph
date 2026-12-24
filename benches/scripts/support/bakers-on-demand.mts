@@ -92,7 +92,11 @@ export async function assertBakersLoadOnDemand(browser: Browser, consumer: strin
     const workers: string[] = [];
     context.on('request', (request) => filesOf(request.url()).forEach((file) => requested.add(file)));
     const page = await context.newPage();
-    page.on('worker', (worker) => workers.push(...filesOf(worker.url())));
+    page.on('worker', (worker) => {
+      // One from elsewhere, such as a blob, counts by its address.
+      const files = filesOf(worker.url());
+      workers.push(...(files.length === 0 ? [worker.url()] : files));
+    });
     await page.goto(`${origin}/on-demand/${directory}${name}.html`);
     await page.waitForFunction(() => 'done' in globalThis);
     const result = await page.evaluate(() => (globalThis as unknown as { done: Promise<string> }).done);
@@ -106,6 +110,7 @@ export async function assertBakersLoadOnDemand(browser: Browser, consumer: strin
     assert.ok(requested.has('loader.js'), `${app}: requests were not recognised`);
     assert.deepEqual(workers, expected.workers, `${app} starts other workers`);
     if (expected.workers.length === 0) assert.deepEqual(loaded, [], `${app} loads files of a baker`);
+    else assert.ok(loaded.includes('runtime-bake.js'), `${app}: baker modules were not recognised`);
     assert.deepEqual(
       loaded.filter((file) => file.endsWith('.wasm')),
       expected.wasm,
