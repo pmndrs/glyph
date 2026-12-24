@@ -245,8 +245,6 @@ function fullLines(lines: Lines, avoids: Avoids): string | null {
         next.clusters.some(({ start, safe }) => start >= space.start && start <= space.start + 1 && !safe);
       if (mixed && unsafe && avoids('rtl-space-break')) continue;
       // Known fault `ideographic-space`: with that space at the end of the line, the word did not fit.
-      // Before the end of a paragraph the browsers disagree on an ideographic space that does not fit.
-      if (after !== undefined && /^\u3000+(?:[\n\v\f\r\u0085\u2028\u2029]|$)/u.test(text.slice(after.start))) continue;
       if (after !== undefined && text[after.start] === '\u3000' && avoids('ideographic-space')) continue;
       const word = quote(text.slice(next.start, hung(text, next.start, (piece.at(-1)?.start ?? next.start) + 1)));
       return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} has room for ${word} and ${left.toFixed(2)} px more`;
