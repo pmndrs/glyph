@@ -12,7 +12,7 @@ stage shape value 14 e01a224a2f52a3a8
 stage cluster value 29 ef02563e12dedaea
 stage cluster identity 4 d2a5616eb254969a
 stage cluster repr 11 a66e5cfab3346158
-stage cluster cache 5 8dcb3f9f6dd34138
+stage cluster cache 5 ebcbf69aee724e00
 stage run_local repr 16 ff0b2d293fe5806c
 stage flow value 35 5580276aca752f56
 stage boundary value 28 61838584776f0cc7
@@ -45,5 +45,5 @@ step 03 width 607
 class value 230 fd360325498d886d
 class identity 22 e553ea7a8d70648c
 class repr 43 b9887ebd0fb31cf8
-class cache 5 e52ad0a18a3d95db
+class cache 5 a79fc05b75ed2fea
 class wire 1 9180dd5ec2248897

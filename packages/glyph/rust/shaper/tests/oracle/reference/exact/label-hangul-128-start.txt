@@ -12,7 +12,7 @@ stage shape value 14 7b84465fc36506d1
 stage cluster value 29 01320b50e6a71890
 stage cluster identity 4 c3fe8e3acf7295cc
 stage cluster repr 11 2415c1f4b7e3b329
-stage cluster cache 5 9e104a28625e1b07
+stage cluster cache 5 49610352933104b9
 stage run_local repr 16 7f79ff03ae604dd4
 stage flow value 35 5fccf0ac71a0e26c
 stage boundary value 28 60ac62941701ae4d
@@ -33,17 +33,17 @@ step 01 insert SpacedWord (5 units) at 40 + max lines 12 + insert Bidi (1 units)
 class value 265 ac5fc88cc3a9261c
 class identity 24 c48f196b53548306
 class repr 63 268718aa60dfddc7
-class cache 5 745b2fa2d1cd88e0
+class cache 5 0f2395fcc0180829
 class wire 1 6f0068a862cfb1c9
 step 02 insert HardBreak (1 units) at 25
 class value 265 3c0998b4c624abc4
 class identity 24 ac1407f0019d5ffe
 class repr 63 a1333f18400e1c71
-class cache 5 0dcd9970ecd288ee
+class cache 5 bf8b76b08e806107
 class wire 1 d3510024fc724a9d
 step 03 insert SpacedWord (3 units) at 80
 class value 265 421257712852f809
 class identity 24 35f8af0e9106a3eb
 class repr 63 2e0ef3c46f2fb659
-class cache 5 0f121b62a18c30c8
+class cache 5 9534fde306e86236
 class wire 1 632c86d2867f9365

@@ -37,7 +37,7 @@ step 02 insert HardBreak (199 units) at 198 + align 2
 class value 265 e27f20101be2b0c6
 class identity 24 33e35dca878c5844
 class repr 63 d56e919c6981473d
-class cache 5 f42adac8f119f68d
+class cache 5 36fc91d668c38fd7
 class wire 1 4efdd2b53a4f48b6
 step 03 metrics size 16 spacing 0 line 1.2 word 0 + width 347.5 + replace 1 at 237
 class value 230 3eed871649aea591

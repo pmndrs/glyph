@@ -12,7 +12,7 @@ stage shape value 14 f11c55b9781c1967
 stage cluster value 29 adb7fcb806f83774
 stage cluster identity 4 cd945b1c630d9ea7
 stage cluster repr 11 1e126dd49cb732be
-stage cluster cache 5 895e03733dc25efc
+stage cluster cache 5 11269fab0a8dbca6
 stage run_local repr 16 ad97798dd341638b
 stage flow value 35 0b8d5f7ba006fd57
 stage boundary value 28 8078d3a8c15bf90e
@@ -33,41 +33,41 @@ step 01 width 417
 class value 265 f0d64b98fdb97a48
 class identity 24 b288ef8270235485
 class repr 63 65efb06b550083a2
-class cache 5 5da28f72a0d994a5
+class cache 5 f42699087f3522cc
 class wire 1 80ca2f5d5ffea5ec
 step 02 width 418
 class value 265 84cfc95a98077b1d
 class identity 24 23efaee4e725948b
 class repr 63 7f6ec269372da36c
-class cache 5 6344d5ca38cc073f
+class cache 5 d57c5fc4e5c327c2
 class wire 1 f12df0124ae2598f
 step 03 width 233.5
 class value 265 73f796c108491da6
 class identity 24 36bdbba808bf4924
 class repr 63 942583ac14711040
-class cache 5 5296960532a9015a
+class cache 5 e1d9012bb95221e7
 class wire 1 f7d7bfca139d7041
 step 04 width 600
 class value 265 75ba655421945b41
 class identity 24 a09143f21cda5d0c
 class repr 63 cc982120312b496d
-class cache 5 5296960532a9015a
+class cache 5 e1d9012bb95221e7
 class wire 1 2f1f232dadbf6d6a
 step 05 delete 1 at 1434
 class value 265 c1cdedd67f0a0b43
 class identity 24 2e13d005c6bd0639
 class repr 63 194b2e1609d642da
-class cache 5 c6a2941b580a1fdd
+class cache 5 c6e666e6b0f7cb0b
 class wire 1 fa9dd32fba8e1db3
 step 06 width 634.75 + insert Mark (1 units) at 2286
 class value 265 8a0c32128dad7eba
 class identity 24 daa03bfb530843ce
 class repr 63 9038679b7d833379
-class cache 5 bbd7be3638e33f51
+class cache 5 6f46e5fbcc55d6ec
 class wire 1 8c9f24bea1254a84
 step 07 insert HardBreak (1 units) at 846
 class value 265 28441313976770f6
 class identity 24 42f1fea056df1be1
 class repr 63 0632d20d7db24408
-class cache 5 b733f5de70058d08
+class cache 5 07f8d1e4db65f532
 class wire 1 c80ff743c9df6ac1

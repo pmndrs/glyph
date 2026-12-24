@@ -12,7 +12,7 @@ stage shape value 14 7f659a2bfdf64c25
 stage cluster value 29 6a88d570ac0c021b
 stage cluster identity 4 79e79f4aee9ee823
 stage cluster repr 11 1c1d9253f6ebf2cf
-stage cluster cache 5 d7722ecb860e4481
+stage cluster cache 5 b118d1526b2435cd
 stage run_local repr 16 77338b2b7d6df25b
 stage flow value 71 7091435f397403cd
 stage boundary value 28 0b28180a08bfc879
@@ -33,17 +33,17 @@ step 01 insert Word (3 units) at 665
 class value 301 74eb687628fed45c
 class identity 24 98e49e764530ce08
 class repr 63 17cfa491dad8f88c
-class cache 5 c94629db999d2614
+class cache 5 9602f68b87db533e
 class wire 1 fd636c9adde62ff6
 step 02 delete 7 at 2129 + insert Foreign (4 units) at 335 + add span 1382..1420
 class value 313 edf7d1ea3fc610a4
 class identity 24 051f0101a836d6cb
 class repr 63 286ff45c3aa6c80f
-class cache 5 0529f8665443ef13
+class cache 5 878a00fe6c8fa972
 class wire 1 f3ab88728676979b
 step 03 delete 2013 at 451
 class value 266 7c97ed1f1373ab12
 class identity 22 314c904d9162523c
 class repr 43 620bac7800cd6c50
-class cache 5 3b6c9c0ec39c3d52
+class cache 3 359490bcbb5ed5c5
 class wire 1 19133f194539172b
