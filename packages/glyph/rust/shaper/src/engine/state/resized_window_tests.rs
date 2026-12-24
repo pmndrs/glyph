@@ -636,7 +636,7 @@ impl FlatHost {
         edits: &[(u32, u32, &[u16])],
         length: usize,
         change: impl FnOnce(&mut UpdateRequest<'_>),
-    ) -> Result<(bool, usize), super::flat::FlatError> {
+    ) -> Result<(bool, usize), EngineError> {
         let revision = self.root.revision().unwrap().engine;
         let (bytes, style) = (text_mutation_bytes(edits), window_style(length));
         let mut geometry = multiline_root_geometry_bytes();

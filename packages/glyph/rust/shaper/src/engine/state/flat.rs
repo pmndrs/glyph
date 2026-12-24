@@ -12,9 +12,9 @@
 //! Glyphs lie in text order whichever way they were shaped, and a segment of right-to-left ones
 //! is drawn from its last to its first.
 //!
-//! Scope: one horizontal column, start aligned. Anything
-//! else is refused as `FlatError::Unsupported`. A refusal can arrive after the lanes moved, so the
-//! paragraph is then invalid until `set_text`: the text is the source and the rest is derived.
+//! Scope: one horizontal column, start aligned; `root.rs` refuses the rest by name. An error can
+//! arrive after the lanes moved, so the paragraph is then invalid until `set_text`: the text is
+//! the source and the rest is derived.
 
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -88,24 +88,7 @@ const LINE_BATCH: usize = 128;
 /// Records gathered per codec execution.
 const RECORD_BATCH: usize = 256;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Unsupported {
-    ClusterOrder,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FlatError {
-    Unsupported(Unsupported),
-    Engine(EngineError),
-}
-
-impl From<EngineError> for FlatError {
-    fn from(error: EngineError) -> Self {
-        Self::Engine(error)
-    }
-}
-
-type Flat<T> = Result<T, FlatError>;
+type Flat<T> = Result<T, EngineError>;
 
 /// `removed` UTF-16 units at `start` give way to `inserted`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -444,7 +427,7 @@ pub struct FlatParagraph {
 
 fn grow<T>(lane: &mut Vec<T>, additional: usize) -> Flat<()> {
     lane.try_reserve_cold(additional)
-        .map_err(|_| FlatError::Engine(EngineError::ResultTooLarge))
+        .map_err(|_| EngineError::ResultTooLarge)
 }
 
 /// Replaces `old` values at `at` by `new` values left for the caller to write.
@@ -585,13 +568,13 @@ impl FlatParagraph {
         let end = start.checked_add(text.removed);
         let end = end.filter(|end| *end <= self.text.len() && !splits(*end) && !splits(start));
         let (Some(end), true) = (end, self.valid || styles.is_some()) else {
-            return Err(EngineError::InvalidRequest.into());
+            return Err(EngineError::InvalidRequest);
         };
         if char::decode_utf16(inserted.iter().copied()).any(|unit| unit.is_err())
             || !(settings.width.is_finite() && settings.width >= 0.0)
             || !(WRAP_NONE..=WRAP_CHARACTER).contains(&settings.wrap)
         {
-            return Err(EngineError::InvalidRequest.into());
+            return Err(EngineError::InvalidRequest);
         }
         let old = core::mem::replace(&mut self.settings, settings);
         self.work = FlatWork::default();
@@ -642,7 +625,7 @@ impl FlatParagraph {
     pub fn set_owner(&mut self, context: &FlatContext<'_>, owner: FlatOwner) -> Flat<()> {
         if !self.valid {
             self.owner = owner;
-            return Err(EngineError::InvalidRequest.into());
+            return Err(EngineError::InvalidRequest);
         }
         if core::mem::replace(&mut self.owner, owner) == owner {
             return Ok(());
@@ -1644,7 +1627,6 @@ impl FlatParagraph {
         let (mut scale, mut plain, mut spaced, mut rtl) = (0.0, 0.0, 0.0, false);
         let mut glyph = glyph_base;
         let total = self.shape.glyph_ids.len();
-        let mut floor = 0;
         for cluster in clusters {
             let end = self.bounds[cluster + 1];
             let first = glyph;
@@ -1674,10 +1656,6 @@ impl FlatParagraph {
             };
             let mut unsafe_before = 0;
             while glyph < total && self.shape.clusters[glyph] < end {
-                if self.shape.clusters[glyph] < floor {
-                    return Err(FlatError::Unsupported(Unsupported::ClusterOrder));
-                }
-                floor = self.shape.clusters[glyph];
                 unsafe_before |= self.shape.glyph_flags[glyph] & GLYPH_FLAG_UNSAFE_TO_BREAK;
                 glyph += 1;
             }
@@ -2531,7 +2509,7 @@ impl FlatTable {
                 start,
                 &mut outputs,
             )
-            .map_err(|_| EngineError::InvalidRequest.into())
+            .map_err(|_| EngineError::InvalidRequest)
     }
 
     fn program<'a>(&self, context: &'a FlatContext<'_>) -> Flat<&'a ProgramDescriptor> {
@@ -2539,7 +2517,7 @@ impl FlatTable {
         context
             .codec
             .program(context.capability_set, technique, self.program_variant)
-            .ok_or(EngineError::InvalidRequest.into())
+            .ok_or(EngineError::InvalidRequest)
     }
 
     /// Makes room for records up to `end`, twice as many as before or more, so that a renderer
@@ -2822,7 +2800,7 @@ impl Rows {
             SEMANTIC_F32_SHADOW_OFFSET_Y_EM => {
                 out.fill(style.shadow_offset_y * (1.0 / style.font_size));
             }
-            _ => return Err(EngineError::InvalidRequest.into()),
+            _ => return Err(EngineError::InvalidRequest),
         }
         Ok(())
     }
@@ -2871,7 +2849,7 @@ impl Rows {
             SEMANTIC_U32_TRANSFORM_INDEX => out.fill(owner.transform_index),
             SEMANTIC_U32_REGION_ID => out.fill(owner.region_id),
             SEMANTIC_U32_FLOW_THREAD_ID => out.fill(owner.flow_thread_id),
-            _ => return Err(EngineError::InvalidRequest.into()),
+            _ => return Err(EngineError::InvalidRequest),
         }
         Ok(())
     }

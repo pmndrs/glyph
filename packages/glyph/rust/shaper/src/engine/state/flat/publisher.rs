@@ -125,13 +125,12 @@ impl Bindings {
     }
 }
 
-fn too_large<T>(_: T) -> FlatError {
-    EngineError::ResultTooLarge.into()
+fn too_large<T>(_: T) -> EngineError {
+    EngineError::ResultTooLarge
 }
 
 fn bytes_of(rows: u32, stride: u32) -> Flat<u32> {
-    rows.checked_mul(stride)
-        .ok_or(EngineError::ResultTooLarge.into())
+    rows.checked_mul(stride).ok_or(EngineError::ResultTooLarge)
 }
 
 impl Writes {
@@ -275,7 +274,7 @@ impl FlatPublisher {
         let codec = (context.codec.fingerprint(), context.capability_set.0);
         // The records are what another codec wrote.
         if self.codec.is_some_and(|before| before != codec) {
-            return Err(EngineError::InvalidRequest.into());
+            return Err(EngineError::InvalidRequest);
         }
         self.codec = Some(codec);
         self.replaced = checkpoint || bindings;

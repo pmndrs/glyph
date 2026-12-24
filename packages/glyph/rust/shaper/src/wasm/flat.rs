@@ -3,8 +3,8 @@
 use super::*;
 use crate::engine::{
     flat::{
-        Dirty, FlatChange, FlatError, FlatParagraph, FlatPublisher, FlatRoot, FlatSettings,
-        FlatStyle, FlatText,
+        Dirty, FlatChange, FlatParagraph, FlatPublisher, FlatRoot, FlatSettings, FlatStyle,
+        FlatText,
     },
     frame::{CommittedUpdate, RootRevision},
     render_plan_wire::publication_layout,
@@ -29,15 +29,8 @@ pub(super) struct FlatHost {
     report: [u32; 12],
 }
 
-fn engine_error(error: FlatError) -> EngineError {
-    match error {
-        FlatError::Unsupported(_) => EngineError::Unsupported("cluster order"),
-        FlatError::Engine(error) => error,
-    }
-}
-
-fn status(result: Result<(), FlatError>) -> u32 {
-    result.map_or_else(|error| engine_status(engine_error(error)), |()| STATUS_OK)
+fn status(result: Result<(), EngineError>) -> u32 {
+    result.map_or_else(|error| engine_status(error), |()| STATUS_OK)
 }
 
 /// Writes what a root's update made where its host reads it, or why there is nothing.
@@ -45,7 +38,7 @@ pub(super) fn send(
     state: &mut WasmState,
     root_id: u32,
     revision: RootRevision,
-    made: Result<(), FlatError>,
+    made: Result<(), EngineError>,
     most_bytes: u32,
     grow_output: bool,
 ) -> u32 {
@@ -57,10 +50,7 @@ pub(super) fn send(
     };
     let mut bytes = 0;
     let staged = match made {
-        Err(error) => {
-            let error = engine_error(error);
-            Err((engine_status(error), error.fault()))
-        }
+        Err(error) => Err((engine_status(error), error.fault())),
         Ok(()) => (|| {
             let plan = root.plan();
             let layout = publication_layout(plan, &[])?;
@@ -94,7 +84,7 @@ pub(super) fn answer(
     state: &mut WasmState,
     root_id: u32,
     revision: RootRevision,
-    made: Result<(), FlatError>,
+    made: Result<(), EngineError>,
 ) -> u32 {
     let (Some(root), Some(transport)) = (
         state.flat.roots.get(&root_id),
@@ -106,7 +96,6 @@ pub(super) fn answer(
         let pointer = transport.stage_query(root_id, revision, &[]);
         return pointer.map_or(0, |pointer| u32::try_from(pointer).unwrap_or(0));
     };
-    let error = engine_error(error);
     let (mut fault, mut flags) = (error.fault(), 0);
     if let Some(paragraph_id) = root.refused() {
         fault.paragraph_id = paragraph_id;
@@ -131,7 +120,7 @@ fn update(
         &mut FlatParagraph,
         &mut crate::engine::flat::FlatContext<'_>,
         &[u16],
-    ) -> Result<(), FlatError>,
+    ) -> Result<(), EngineError>,
 ) -> u32 {
     with_state(|state| {
         let Some(bytes) = state

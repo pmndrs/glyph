@@ -34,7 +34,7 @@ const UNBOUNDED: f32 = 16_777_216.0;
 /// What the paragraph is laid out in and who draws it, or the name of what is missing here.
 fn settings(geometry: GeometryBatch<'_>) -> Flat<Option<(FlatSettings, FlatOwner)>> {
     if geometry.inline_object_count() != 0 {
-        return Err(EngineError::Unsupported("inlineObjects").into());
+        return Err(EngineError::Unsupported("inlineObjects"));
     }
     let Some(constraint) = geometry.constraint(0) else {
         return Ok(None);
@@ -42,7 +42,7 @@ fn settings(geometry: GeometryBatch<'_>) -> Flat<Option<(FlatSettings, FlatOwner
     let region = geometry.region(constraint.region_start as usize);
     let region = region.ok_or(EngineError::InvalidRequest)?;
     if let Some(name) = missing_setting(&constraint, &region) {
-        return Err(EngineError::Unsupported(name).into());
+        return Err(EngineError::Unsupported(name));
     }
     let settings = FlatSettings {
         width: constraint.width,
@@ -201,11 +201,11 @@ impl FlatRoot {
         request: UpdateRequest<'_>,
     ) -> Flat<()> {
         if request.semantic_view_mask & SEMANTIC_VIEW_MASK != 0 {
-            return Err(EngineError::Unsupported("measure()").into());
+            return Err(EngineError::Unsupported("measure()"));
         }
         let codec = (request.codec_handle, request.capability_set);
         if !request.limits.all_nonzero() || *self.codec.get_or_insert(codec) != codec {
-            return Err(EngineError::InvalidRequest.into());
+            return Err(EngineError::InvalidRequest);
         }
         let mut context = engine
             .flat_context(shaper, codec.0, codec.1)
@@ -213,9 +213,9 @@ impl FlatRoot {
         self.name(request)?;
         self.lay_out(&mut context, request).map_err(|error| {
             self.paragraph.empty();
-            match (error, self.id) {
-                (FlatError::Engine(error), Some(id)) => error.in_paragraph(id).into(),
-                _ => error,
+            match self.id {
+                Some(id) => error.in_paragraph(id),
+                None => error,
             }
         })
     }
@@ -229,16 +229,16 @@ impl FlatRoot {
                     self.id = None;
                     self.paragraph.empty();
                 }
-                ParagraphMutation::Remove { .. } => return Err(EngineError::InvalidRequest.into()),
+                ParagraphMutation::Remove { .. } => return Err(EngineError::InvalidRequest),
                 ParagraphMutation::Upsert { paragraph_id, .. } => {
                     if *self.id.get_or_insert(paragraph_id) != paragraph_id {
-                        return Err(EngineError::Unsupported("several texts in a root").into());
+                        return Err(EngineError::Unsupported("several texts in a root"));
                     }
                 }
             }
         }
         match request_semantic_paragraph_id(request)? {
-            Some(id) if *self.id.get_or_insert(id) != id => Err(EngineError::InvalidRequest.into()),
+            Some(id) if *self.id.get_or_insert(id) != id => Err(EngineError::InvalidRequest),
             _ => Ok(()),
         }
     }
@@ -261,7 +261,7 @@ impl FlatRoot {
             apply_text_mutations(&mut inserted, texts)?;
         }
         if start > end || end > old.len() {
-            return Err(EngineError::InvalidRequest.into());
+            return Err(EngineError::InvalidRequest);
         }
         let removed = end - start;
         let units = old.len() - removed + inserted.len();
@@ -333,10 +333,10 @@ impl FlatRoot {
             || !(self.acknowledged..generation)
                 .contains(&request.acknowledged_publication_generation)
         {
-            return Err(EngineError::RevisionConflict.into());
+            return Err(EngineError::RevisionConflict);
         }
         if self.revision.engine == u32::MAX {
-            return Err(EngineError::RevisionExhausted.into());
+            return Err(EngineError::RevisionExhausted);
         }
         self.is_lost = true;
         self.acknowledged = request.acknowledged_publication_generation;

@@ -270,7 +270,7 @@ impl Styles {
     pub fn adopt(&mut self, next: FlatStyles, bounds: &[u32]) -> Flat<Restyle> {
         let end = |segments: &[StyleSegment]| segments.last().map(|segment| segment.text_end);
         if end(&self.segments) != end(&next.segments) {
-            return Err(EngineError::InvalidRequest.into());
+            return Err(EngineError::InvalidRequest);
         }
         let mut next = Self {
             arena: next.arena,
