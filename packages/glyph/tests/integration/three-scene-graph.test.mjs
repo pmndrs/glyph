@@ -164,6 +164,21 @@ test('Three Text and TextGroup late-bind, synchronize, reparent, and dispose thr
   assert.equal(displayedGlyphs?.length, measurement.glyphCount);
   assert.ok(displayedGlyphs?.every((entry) => entry.drawnOrigin.equals(entry.shapedOrigin)));
   assert.ok(displayedGlyphs?.[0].localAdvanceBounds.getSize(new THREE.Vector3()).x > 0);
+  const [shown] = displayedGlyphs;
+  const { localInkBounds: ink, localAdvanceBounds: advance } = shown;
+  assert.deepEqual(shown.anchorPoint({ x: 'min', y: 'max' }, 'advance').toArray(), [advance.min.x, advance.max.y, 0]);
+  assert.deepEqual(shown.anchorPoint({ x: 'max', y: 'center' }).toArray(), [ink.max.x, (ink.min.y + ink.max.y) / 2, 0]);
+  const rightAnchored = three.createText({
+    font,
+    text: label.text,
+    style: label.style,
+    constraints: { ...label.constraints, anchor: { x: 'right' } },
+  });
+  const [moved] = rightAnchored.measureGlyphs();
+  const shift = -rightAnchored.measure().width;
+  assert.equal(moved.shapedOrigin.x, shown.shapedOrigin.x + shift, 'the anchor moves each measured origin');
+  assert.ok(Math.abs(moved.localInkBounds.min.x - ink.min.x - shift) < 1e-4, 'and its measured bounds with it');
+  rightAnchored.dispose();
 
   group.renderOrder = 20;
   scene.updateMatrixWorld(true);
