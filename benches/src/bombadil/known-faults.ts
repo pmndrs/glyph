@@ -28,6 +28,22 @@ export const KNOWN_FAULTS = {
     renderers: EVERY,
     avoids: 'a word was broken inside, not at the space before it, because a direction mark came after that space',
   },
+  'space-starts-line': {
+    renderers: EVERY,
+    avoids: 'a line started with a space, after a line that ended where no break is allowed',
+  },
+  'justified-end-at-left': {
+    renderers: EVERY,
+    avoids: 'the last line of a justified right-to-left paragraph stood at the left',
+  },
+  'ellipsis-ignores-indent': {
+    renderers: EVERY,
+    avoids: 'the ellipsis of an indented first line stood outside the column',
+  },
+  'empty-line-left-out': {
+    renderers: EVERY,
+    avoids: 'a line limit left out an empty last line, and the layout did not count it',
+  },
   'gap-under-box': {
     renderers: EVERY,
     avoids: 'a line under a box as wide as its column stood lower than the first place it fits',

@@ -40,6 +40,11 @@ export const RULES = {
   boxes: ({ lines }) => lines.boxes.problem,
   words: ({ lines }) => lines.words.problem,
   high: ({ lines }) => lines.high.problem,
+  aligned: ({ lines }) => lines.aligned.problem,
+  sizes: ({ lines }) => lines.sizes.problem,
+  selected: ({ lines }) => lines.selected.problem,
+  limit: ({ lines }) => lines.limit.problem,
+  starts: ({ lines }) => lines.starts.problem,
   selection: ({ selection }) =>
     selection === null || (selection.onBoundary && Math.max(selection.anchor, selection.focus) <= selection.units)
       ? null

@@ -33,6 +33,11 @@ export const linesFitTheirColumn = holds('narrow');
 export const lettersStayOutOfBoxes = holds('boxes');
 export const wordsStayWhole = holds('words');
 export const linesStandAsHighAsTheyFit = holds('high');
+export const linesAreAligned = holds('aligned');
+export const sizesAreTrue = holds('sizes');
+export const selectionCoversLines = holds('selected');
+export const linesStayWithinLimit = holds('limit');
+export const linesStartWithoutSpace = holds('starts');
 /** 4. No uncaught error, rejected promise, GPU error or unexpected exception. */
 export const noErrors = holds('errors');
 // Bombadil's own watch over the same page, which does not depend on what the page reports.

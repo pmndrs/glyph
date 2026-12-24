@@ -26,6 +26,13 @@ export const FAULTS = {
   'shifted-line': 'narrow',
   'line-in-box': 'boxes',
   'low-line': 'high',
+  /** `lines.ts`: the same shift against the alignment, a content width or selection rectangles a pixel too small. */
+  'misaligned-line': 'aligned',
+  'narrow-content': 'sizes',
+  'narrow-selection': 'selected',
+  /** `lines.ts`: the last line ends a letter early, or a line starts with the space that hangs above it. */
+  'early-end': 'limit',
+  'space-at-start': 'starts',
   /** Property 4 */
   'uncaught-error': 'errors',
   'rejected-promise': 'errors',
@@ -52,6 +59,11 @@ export const FAULTS_OF_LINES = {
   narrow: 'shifted-line',
   boxes: 'line-in-box',
   high: 'low-line',
+  aligned: 'misaligned-line',
+  sizes: 'narrow-content',
+  selected: 'narrow-selection',
+  limit: 'early-end',
+  starts: 'space-at-start',
 } as const satisfies Record<string, Fault>;
 
 export function plantedFault(name: string | null): Fault | undefined {

@@ -1,7 +1,6 @@
-// Lays out random texts of the Bombadil model in Node, each once, and asks the questions of `src/bombadil/lines.ts`.
-// It reaches many more layouts a minute than the browser suite, which asks the same of its edited texts.
-//
-// node scripts/check-lines.mts [--seed=N] [--texts=N] [--show=N] [--strict] [--known=<names>] [--plant=<question>]
+/* @workflow { "name": "benchmark:lines", "summary": "Ask of many fresh random layouts whether each is right by itself: full lines, whole words, alignment, sizes, selection, boxes and limits.", "requirements": "Built @pmndrs/glyph. --seed, --texts and --show=<faults of each question>, which are shortened first. --known=<names> are counted instead of reported, --strict knows none. --plant=<question> spoils every layout for that question of src/bombadil/lines.ts and requires that it is found.", "writes": "none" } */
+// The questions are those of `src/bombadil/lines.ts`, which the browser suite asks of its edited texts. This lays each
+// text of the same model out once, in Node, and reaches many more layouts a minute.
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
@@ -10,7 +9,7 @@ import { bitmap, createFontStack, glyph, type GlyphLayoutInspection } from '@pmn
 import { ThreeConfig } from '@pmndrs/glyph/three';
 
 import type { FontOrder, TextModel } from '../src/bombadil/contract.ts';
-import { ask, linesOf, QUESTIONS, spoil, type Question } from '../src/bombadil/lines.ts';
+import { ask, linesOf, QUESTIONS, spoil, type Lines, type Question } from '../src/bombadil/lines.ts';
 import { column, flowing, random, sizes, textModel } from '../src/bombadil/model.ts';
 import { properties } from '../src/bombadil/stage.ts';
 
@@ -19,7 +18,11 @@ const { values: options } = parseArgs({
     seed: { type: 'string', default: '1' },
     texts: { type: 'string', default: '20000' },
     show: { type: 'string', default: '3' },
-    known: { type: 'string', default: 'rtl-space-break,gap-under-box,marked-space-hangs,invisible-hides-break' },
+    known: {
+      type: 'string',
+      default:
+        'rtl-space-break,gap-under-box,marked-space-hangs,invisible-hides-break,space-starts-line,justified-end-at-left,ellipsis-ignores-indent,empty-line-left-out',
+    },
     strict: { type: 'boolean', default: false },
     plant: { type: 'string' },
   },
@@ -58,28 +61,38 @@ const avoids = (name: string): boolean => {
 };
 const found = new Map<Question, { model: TextModel; detail: string }[]>();
 const asked = new Map<Question, number>();
+const planted = options.plant as Question | undefined;
 let lines = 0;
 let refused = 0;
 
-function layoutOf(model: TextModel): GlyphLayoutInspection | undefined {
+/** Calls `read` with the lines of a fresh text, or answers undefined when the engine refuses the text. */
+function withLines<Result>(
+  model: TextModel,
+  read: (lines: Lines | undefined, layout: GlyphLayoutInspection) => Result,
+): Result | undefined {
+  let text;
+  let layout;
   try {
-    const text = handle.createText(
+    text = handle.createText(
       properties(model, ((_: string, order: FontOrder) => stacks.get(order)!) as never) as never,
     );
-    try {
-      return text.glyphs();
-    } finally {
-      text.dispose();
-    }
+    layout = text.glyphs();
   } catch {
+    text?.dispose();
     return undefined;
+  }
+  try {
+    return read(linesOf(model, layout, text.rangeRects.bind(text)), layout);
+  } finally {
+    text.dispose();
   }
 }
 
 function problemOf(question: Question, model: TextModel): string | null {
-  const layout = layoutOf(model);
-  const read = layout && linesOf(model, layout);
-  return read === undefined ? null : ask(question, read, (name) => known.has(name)).problem;
+  return (
+    withLines(model, (read) => (read === undefined ? null : ask(question, read, (name) => known.has(name)).problem)) ??
+    null
+  );
 }
 
 /** The smallest model that keeps the same question broken: fewer characters, spans, and settings. */
@@ -120,19 +133,18 @@ for (let id = 1; id <= Number(options.texts); id += 1) {
   const made = textModel(choose, id, ['bitmap']);
   const change = choose.pick([undefined, flowing, flowing, column, (one: typeof choose) => sizes(one, 'bitmap')]);
   const model: TextModel = { ...made, ...change?.(choose, made) };
-  const layout = layoutOf(model);
-  if (layout === undefined) {
-    refused += 1;
-    continue;
-  }
-  lines += layout.lineCount;
-  const read = linesOf(model, options.plant === undefined ? layout : spoil(options.plant as Question, layout));
-  if (read === undefined) continue;
-  for (const question of QUESTIONS) {
-    const { checked, problem } = ask(question, read, avoids);
-    asked.set(question, (asked.get(question) ?? 0) + checked);
-    if (problem !== null) found.set(question, [...(found.get(question) ?? []), { model, detail: problem }]);
-  }
+  const read = withLines(model, (own, layout) => {
+    lines += layout.lineCount;
+    if (own === undefined) return true;
+    const all = planted === undefined ? own : linesOf(model, ...spoil(planted, layout, own.select))!;
+    for (const question of QUESTIONS) {
+      const { checked, problem } = ask(question, all, avoids);
+      asked.set(question, (asked.get(question) ?? 0) + checked);
+      if (problem !== null) found.set(question, [...(found.get(question) ?? []), { model, detail: problem }]);
+    }
+    return true;
+  });
+  if (read === undefined) refused += 1;
 }
 
 process.stdout.write(

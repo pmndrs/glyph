@@ -5,7 +5,7 @@
 // - The space that ends a line hangs and takes no room (D-257).
 // - A break that is legal but reaches into shaping is taken, and its two sides are shaped again (0.2.0).
 // Each question is asked only where these rules leave one answer; `null` means nothing is wrong.
-import { glyphFlags, type GlyphLayoutInspection } from '@pmndrs/glyph';
+import { glyphFlags, type GlyphLayoutInspection, type LayoutBox } from '@pmndrs/glyph';
 
 import type { TextModel } from './contract';
 
@@ -42,7 +42,15 @@ interface Line {
 }
 /** Is told of a known fault, and says whether the run avoids it. */
 export type Avoids = (
-  name: 'rtl-space-break' | 'gap-under-box' | 'marked-space-hangs' | 'invisible-hides-break',
+  name:
+    | 'rtl-space-break'
+    | 'gap-under-box'
+    | 'marked-space-hangs'
+    | 'invisible-hides-break'
+    | 'space-starts-line'
+    | 'justified-end-at-left'
+    | 'ellipsis-ignores-indent'
+    | 'empty-line-left-out',
 ) => boolean;
 export interface Lines {
   /** How many lines, letters or words a question looked at. */
@@ -52,7 +60,10 @@ export interface Lines {
   readonly lines: readonly Line[];
   readonly columns: readonly Column[];
   readonly layout: GlyphLayoutInspection;
+  /** The selection rectangles of a range of the text. */
+  readonly select: Select;
 }
+export type Select = (start: number, end: number) => readonly LayoutBox[];
 
 /** The columns of a text, or undefined when a shape is not a rectangle or the text has no width. */
 function columnsOf({ flow, layout, width }: TextModel): readonly Column[] | undefined {
@@ -81,10 +92,11 @@ function columnsOf({ flow, layout, width }: TextModel): readonly Column[] | unde
   return columns;
 }
 
+const MARKED_SPACE = /\s[\p{M}\u200d]+\s*$/u;
 const HARD_BREAK = /[\n\v\f\r\u0085\u2028\u2029]/u;
 
 /** One layout as lines of clusters, or undefined when no question here has one answer for it. */
-export function linesOf(model: TextModel, layout: GlyphLayoutInspection): Lines | undefined {
+export function linesOf(model: TextModel, layout: GlyphLayoutInspection, select: Select): Lines | undefined {
   const { text } = model;
   if (model.layout.dropCap !== undefined) return undefined;
   const columns = columnsOf(model);
@@ -120,7 +132,7 @@ export function linesOf(model: TextModel, layout: GlyphLayoutInspection): Lines 
     const ordered = [...clusters.values()].sort((one, other) => one.start - other.start);
     for (const [index, cluster] of ordered.entries())
       cluster.advance += spacing(text.slice(cluster.start, ordered[index + 1]?.start ?? line.textEnd));
-    const inked = ordered.find(({ start }) => /\S/u.test(text[start] ?? ''));
+    const inked = ordered.find(({ start }) => /[^\s\p{Default_Ignorable_Code_Point}]/u.test(text[start] ?? ''));
     const top = line.baseline - line.ascent;
     return {
       index: line.index,
@@ -135,7 +147,7 @@ export function linesOf(model: TextModel, layout: GlyphLayoutInspection): Lines 
           : columns.findIndex(({ bounds }) => inked.left >= bounds[0] - 1 && inked.left < bounds[2]),
     };
   });
-  return { checked: 0, text, model, lines, columns, layout };
+  return { checked: 0, text, model, lines, columns, layout, select };
 }
 
 const sum = (clusters: readonly Cluster[]): number => clusters.reduce((total, { advance }) => total + advance, 0);
@@ -224,11 +236,11 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
       left - Math.min(...seen.map((one) => one.left)),
       Math.max(...seen.map((one) => one.right)) - right,
     );
-    // Closer letters move the last edge, once more for each invisible one after it.
-    const closer = Math.max(0, -(model.style.letterSpacing ?? 0)) * (1 + line.end - inked);
+    // Closer letters move the last edge, once more for each letter without a glyph of its own.
+    const closer = Math.max(0, -(model.style.letterSpacing ?? 0)) * (1 + line.end - line.start - seen.length);
     if (outside <= ROUNDING + closer) continue;
     // Known fault `marked-space-hangs`: a space with a mark on it, which draws, hangs like one without.
-    if (/\s[\p{M}\u200d]+\s*$/u.test(text.slice(line.start, inked)) && avoids('marked-space-hangs')) continue;
+    if (MARKED_SPACE.test(text.slice(line.start, inked)) && avoids('marked-space-hangs')) continue;
     const places =
       model.layout.wrap === 'character'
         ? seen.slice(1).flatMap(({ start, safe }) => (safe ? [start] : []))
@@ -327,12 +339,248 @@ function highLines(all: Lines, avoids: Avoids): string | null {
   return null;
 }
 
+/** What a line draws, without an ellipsis and what hangs after it: only word spaces and tabs do. */
+const drawn = ({ text }: Lines, line: Line): readonly Cluster[] => {
+  const inked = line.start + text.slice(line.start, line.end).replace(HANGING, '').length;
+  return line.clusters.filter(({ start }) => start < inked);
+};
+const HANGING = /[ \t\p{Default_Ignorable_Code_Point}]+$/u;
+/** The text after the last line, but for spaces that hang there; an empty last line is a line too. */
+const leftOut = ({ text, lines }: Lines): string => text.slice(lines.at(-1)?.end).replace(/^[ \t]+$/u, '');
+const leftOf = (clusters: readonly Cluster[]): number => Math.min(...clusters.map(({ left }) => left));
+const rightOf = (clusters: readonly Cluster[]): number => Math.max(...clusters.map(({ right }) => right));
+/** The most that the space between letters and words can add at one place of a text. */
+const spacingOf = ({ model }: Lines): number =>
+  Math.max(
+    ...[model.style, ...model.spans.map(({ style }) => style)].map(
+      ({ letterSpacing = 0, wordSpacing = 0 }) => Math.abs(letterSpacing) + Math.abs(wordSpacing),
+    ),
+  );
+
+/** Whether a line's paragraph runs right to left: what the style says, or its first letter with a direction. */
+function rightToLeft({ text, model, layout }: Lines, line: Line): boolean | undefined {
+  if (model.style.direction === 'ltr') return false;
+  if (model.style.direction === 'rtl') return true;
+  const start = Math.max(
+    0,
+    ...Array.from(text.slice(0, line.start).matchAll(/[\n\v\f\r\u0085\u2028\u2029]/gu), ({ index }) => index + 1),
+  );
+  const levels = line.clusters.map(({ glyph }) => layout.glyphBidiLevels[glyph]!);
+  if (levels.includes(0)) return false;
+  return /^\P{L}*(?=[\p{sc=Arab}\p{sc=Hebr}])\p{L}/u.test(text.slice(start)) ? true : undefined;
+}
+
+/** 5. Lines stand where their alignment puts them, and a justified line reaches both edges with equal spaces. */
+function alignedLines(all: Lines, avoids: Avoids): string | null {
+  const { text, model, columns, lines } = all;
+  const width = lineWidth(all);
+  if (width === undefined || (model.layout.firstLineIndent ?? 0) !== 0) return null;
+  const near = ROUNDING + spacingOf(all);
+  for (const [index, line] of lines.entries()) {
+    const seen = drawn(all, line);
+    const rtl = rightToLeft(all, line);
+    // An ellipsis takes part in the width of its line.
+    if (seen.length === 0 || line.column === -1 || rtl === undefined || line.clusters.at(-1)!.start >= line.end)
+      continue;
+    const { bounds } = columns[line.column]!;
+    const before = leftOf(seen) - bounds[0];
+    const after = bounds[2] - rightOf(seen);
+    if (before + after < ROUNDING) continue;
+    if (MARKED_SPACE.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs')) continue;
+    all.checked += 1;
+    const next = lines[index + 1];
+    const last = next === undefined || HARD_BREAK.test(text.slice(line.start, next.start));
+    const align = model.layout.align ?? 'start';
+    const what = `line ${String(line.index)} ${quote(text.slice(line.start, line.end))}, ${align}, ${rtl ? 'right to left' : 'left to right'}, leaves ${before.toFixed(2)} px before and ${after.toFixed(2)} px after it`;
+    if (align === 'justify' && !last) {
+      const spaces = seen.filter(({ start }) => text[start] === ' ');
+      if (spaces.length > 0 && Math.max(Math.abs(before), Math.abs(after)) > near) return what;
+      if (spacingOf(all) > 0) continue;
+      const visual = seen.toSorted((one, other) => one.left - other.left);
+      const added = spaces.map((space) => visual[visual.indexOf(space) + 1]!.left - space.right);
+      if (Math.max(...added) - Math.min(...added) > ROUNDING)
+        return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} has spaces widened by ${added.map((one) => one.toFixed(2)).join(', ')} px`;
+      continue;
+    }
+    const left = align === 'center' ? undefined : (align === 'end') === rtl;
+    const off = left === undefined ? before - after : left ? before : after;
+    if (Math.abs(off) <= near) continue;
+    // Known fault `justified-end-at-left`: the last line of a justified right-to-left paragraph stands at the left.
+    if (align === 'justify' && rtl && Math.abs(before) <= near && avoids('justified-end-at-left')) continue;
+    return what;
+  }
+  return null;
+}
+
+/** 6. The sizes a layout reports are those of its lines and glyphs. */
+function trueSizes(all: Lines, avoids: Avoids): string | null {
+  const { layout, lines, model } = all;
+  if (lines.length === 0) return null;
+  all.checked += 1;
+  // Once more for a letter without a glyph of its own.
+  const near = ROUNDING + 2 * spacingOf(all);
+  const differ = (what: string, one: number, other: number, by = ROUNDING): string | null =>
+    Math.abs(one - other) > by ? `${what} is ${one.toFixed(2)}, its lines give ${other.toFixed(2)}` : null;
+  const inks = (start: number, count: number): Rect | undefined => {
+    if (count === 0) return undefined;
+    const at = Array.from({ length: count }, (_, index) => start + index);
+    return [
+      Math.min(...at.map((glyph) => layout.glyphInkX[glyph]!)),
+      Math.min(...at.map((glyph) => layout.glyphInkY[glyph]!)),
+      Math.max(...at.map((glyph) => layout.glyphInkX[glyph]! + layout.glyphInkWidths[glyph]!)),
+      Math.max(...at.map((glyph) => layout.glyphInkY[glyph]! + layout.glyphInkHeights[glyph]!)),
+    ];
+  };
+  const inkOf = (what: string, box: LayoutBox | undefined, ink: Rect | undefined): string | null => {
+    if (box === undefined || ink === undefined) return null;
+    const found = [box.x, box.y, box.x + box.width, box.y + box.height];
+    return found.every((edge, side) => Math.abs(edge - ink[side]!) <= ROUNDING)
+      ? null
+      : `${what} is ${found.map((edge) => edge.toFixed(2)).join(', ')}, its glyphs give ${ink.map((edge) => edge.toFixed(2)).join(', ')}`;
+  };
+  const cut = leftOut(all) !== '';
+  return (
+    differ('firstBaseline', layout.firstBaseline, layout.lines[0]!.baseline) ??
+    differ('lastBaseline', layout.lastBaseline, layout.lines.at(-1)!.baseline) ??
+    // With an ellipsis it is the width of the whole text.
+    (cut
+      ? null
+      : differ('contentWidth', layout.contentWidth, Math.max(...layout.lines.map(({ advance }) => advance)))) ??
+    (model.flow === undefined && model.layout.columns === undefined && !cut
+      ? differ('contentHeight', layout.contentHeight, lines.at(-1)!.bottom)
+      : null) ??
+    inkOf('inkBounds', layout.inkBounds, inks(0, layout.glyphCount)) ??
+    layout.lines.reduce<string | null>((problem, line, index) => {
+      if (problem !== null) return problem;
+      const seen = drawn(all, lines[index]!);
+      if (MARKED_SPACE.test(all.text.slice(line.textStart, line.textEnd)) && avoids('marked-space-hangs')) return null;
+      const plain =
+        seen.length > 0 && lines[index]!.clusters.at(-1)!.start < line.textEnd && lineWidth(all) !== undefined;
+      const indent = index === 0 ? (model.layout.firstLineIndent ?? 0) : 0;
+      return (
+        inkOf(`inkBounds of line ${String(index)}`, line.inkBounds, inks(line.glyphStart, line.glyphCount)) ??
+        (plain
+          ? differ(`advance of line ${String(index)}`, line.advance, rightOf(seen) - leftOf(seen) + indent, near)
+          : null)
+      );
+    }, null)
+  );
+}
+
+/** 7. The selection rectangles of a line, and of its two halves, cover each part of it once. */
+function wholeSelections(all: Lines): string | null {
+  const { text, columns, lines, select } = all;
+  const near = ROUNDING + spacingOf(all);
+  for (const line of lines) {
+    const clusters = line.clusters.filter(({ start }) => start < line.end);
+    // Beside a box a line has gaps.
+    if (clusters.length === 0 || columns[line.column]?.boxes.some(({ wide }) => !wide) === true) continue;
+    // A joiner alone takes no room.
+    if (rightOf(clusters) - leftOf(clusters) < ROUNDING || line.column === -1) continue;
+    all.checked += 1;
+    const middle = clusters[clusters.length >> 1]!.start;
+    const ranges =
+      middle > line.start
+        ? [
+            [line.start, middle],
+            [middle, line.end],
+          ]
+        : [[line.start, line.end]];
+    for (const parts of [[[line.start, line.end]], ranges]) {
+      const boxes = parts.flatMap(([start, end]) => select(start!, end!)).toSorted((one, other) => one.x - other.x);
+      const what = `line ${String(line.index)} ${quote(text.slice(line.start, line.end))}, selected as ${JSON.stringify(parts)},`;
+      const [left, right] = [leftOf(clusters), rightOf(clusters)];
+      if (boxes.length === 0) return `${what} has no rectangle`;
+      const high = boxes.find(
+        ({ y, height }) => Math.abs(y - line.top) > ROUNDING || Math.abs(y + height - line.bottom) > ROUNDING,
+      );
+      if (high !== undefined)
+        return `${what} is marked at ${high.y.toFixed(2)}..${(high.y + high.height).toFixed(2)}, the line is at ${line.top.toFixed(2)}..${line.bottom.toFixed(2)}`;
+      const ends = [boxes[0]!.x, boxes.at(-1)!.x + boxes.at(-1)!.width] as const;
+      if (Math.abs(ends[0] - left) > near || Math.abs(ends[1] - right) > near)
+        return `${what} is marked from ${ends.map((end) => end.toFixed(2)).join(' to ')}, it is at ${left.toFixed(2)} to ${right.toFixed(2)}`;
+      for (const [index, box] of boxes.slice(1).entries()) {
+        const gap = box.x - boxes[index]!.x - boxes[index]!.width;
+        if (Math.abs(gap) > ROUNDING)
+          return `${what} has a${gap > 0 ? ' gap' : 'n overlap'} of ${Math.abs(gap).toFixed(2)} px at ${box.x.toFixed(2)}`;
+      }
+    }
+  }
+  return null;
+}
+
+/** 8. No more lines than allowed; text is left out only at that limit, and an ellipsis stands only where it is. */
+function linesWithinLimit(all: Lines, avoids: Avoids): string | null {
+  const { text, model, layout, lines, columns } = all;
+  const { maxLines = Infinity, overflow = 'visible' } = model.layout;
+  const line = lines.at(-1);
+  if (line === undefined) return null;
+  if (maxLines !== Infinity || model.flow !== undefined) all.checked += 1;
+  if (lines.length > maxLines) return `${String(lines.length)} lines, ${String(maxLines)} are allowed`;
+  const cut = leftOut(all) !== '';
+  // An ellipsis also stands where the last line is wider than its column.
+  if (cut && lines.length < maxLines && model.flow === undefined && overflow !== 'ellipsis')
+    return `${quote(text.slice(line.end))} is left out after ${String(lines.length)} lines`;
+  // Known fault `empty-line-left-out`: `overflowed` and `contentHeight` do not count an empty last line, an ellipsis does.
+  const empty = /^(?:\r\n|[\n\v\f\r\u0085\u2028\u2029])$/u.test(leftOut(all));
+  if (cut && !layout.overflowed && empty && avoids('empty-line-left-out')) return null;
+  if (cut && !layout.overflowed) return `${quote(text.slice(line.end))} is left out and nothing says so`;
+  const inserted = line.clusters.filter(({ start }) => start >= line.end);
+  const expected = cut && overflow === 'ellipsis';
+  if (inserted.length > 0 !== expected)
+    return expected
+      ? `${quote(text.slice(line.end))} is left out without an ellipsis`
+      : 'an ellipsis stands after the whole text';
+  const width = lineWidth(all);
+  // `lineWidth` leaves the indent of the first line out for every line.
+  const indent = model.layout.firstLineIndent ?? 0;
+  const own = width === undefined ? Infinity : width + (lines.length === 1 ? 0 : indent);
+  const reach = expected && line.clusters.length > 2 ? rightOf(line.clusters) - leftOf(line.clusters) - own : 0;
+  // Known fault `ellipsis-ignores-indent`: the ellipsis of a first line stands too far by the indent of that line.
+  if (
+    lines.length === 1 &&
+    reach > ROUNDING &&
+    reach <= indent + ROUNDING + spacingOf(all) &&
+    avoids('ellipsis-ignores-indent')
+  )
+    return null;
+  if (reach > ROUNDING + spacingOf(all) && columns.length === 1)
+    return `the line with the ellipsis is ${reach.toFixed(2)} px wider than its column`;
+  return null;
+}
+
+/** 9. No line starts with a space but the first of a paragraph: the space hangs after the line above (LB7, D-257). */
+function lineStarts(all: Lines, avoids: Avoids): string | null {
+  const { text, lines, model } = all;
+  for (const [index, line] of lines.entries()) {
+    const above = lines[index - 1];
+    if (above === undefined || HARD_BREAK.test(text.slice(above.start, line.start))) continue;
+    all.checked += 1;
+    if (text[line.start] !== ' ') continue;
+    // Known fault `space-starts-line`: where a line ends without a place to break, as before a closing mark or in a word
+    // wider than its line.
+    const width = lineWidth(all);
+    const seen = drawn(all, above);
+    const wide =
+      width === undefined || (seen.length > 0 && rightOf(seen) - leftOf(seen) > width - ROUNDING - spacingOf(all));
+    const closed = /^ +[^ \p{L}\p{N}]/u.test(text.slice(line.start));
+    if ((wide || closed) && model.layout.wrap !== 'none' && avoids('space-starts-line')) continue;
+    return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} starts with a space`;
+  }
+  return null;
+}
+
 const ASK = {
   full: fullLines,
   narrow: narrowLines,
   boxes: lettersOutsideBoxes,
   words: wholeWords,
   high: highLines,
+  aligned: alignedLines,
+  sizes: trueSizes,
+  selected: wholeSelections,
+  limit: linesWithinLimit,
+  starts: lineStarts,
 } as const satisfies Record<string, (lines: Lines, avoids: Avoids) => string | null>;
 export type Question = keyof typeof ASK;
 export const QUESTIONS = Object.keys(ASK) as Question[];
@@ -347,15 +595,36 @@ export function ask(
   return { checked: lines.checked, problem };
 }
 
-/** The layout with the fault planted that `question` must find. */
-export function spoil(question: Question, layout: GlyphLayoutInspection): GlyphLayoutInspection {
-  // Letters a tenth as wide leave room on every line, and in every word.
-  if (question === 'full' || question === 'words')
-    return { ...layout, glyphAdvances: layout.glyphAdvances.map((advance) => advance / 10) };
-  if (question === 'narrow') return { ...layout, x: layout.x.map((x) => x - 1) };
-  if (question === 'boxes') {
-    const lines = layout.lines.map((line) => ({ ...line, baseline: line.baseline + line.lineHeight / 2 }));
-    return { ...layout, lines };
+/** The layout and its selection with the fault planted that `question` must find. */
+export function spoil(
+  question: Question,
+  layout: GlyphLayoutInspection,
+  select: Select,
+): readonly [GlyphLayoutInspection, Select] {
+  const lines = (change: (line: GlyphLayoutInspection['lines'][number]) => object): GlyphLayoutInspection => ({
+    ...layout,
+    lines: layout.lines.map((line) => ({ ...line, ...change(line) })),
+  });
+  switch (question) {
+    // Letters a tenth as wide leave room on every line, and in every word.
+    case 'full':
+    case 'words':
+      return [{ ...layout, glyphAdvances: layout.glyphAdvances.map((advance) => advance / 10) }, select];
+    case 'narrow':
+    case 'aligned':
+      return [{ ...layout, x: layout.x.map((x) => x - 1) }, select];
+    case 'boxes':
+      return [lines(({ baseline, lineHeight }) => ({ baseline: baseline + lineHeight / 2 })), select];
+    case 'high':
+      return [lines(({ baseline, index }) => ({ baseline: baseline + index / 2 })), select];
+    case 'sizes':
+      return [{ ...layout, contentWidth: layout.contentWidth - 1 }, select];
+    case 'selected':
+      return [layout, (start, end) => select(start, end).map((box) => ({ ...box, width: box.width - 1 }))];
+    // The space above, which hangs there.
+    case 'starts':
+      return [lines(({ index, textStart }) => ({ textStart: textStart - Math.min(index, 1) })), select];
+    case 'limit':
+      return [lines(({ index, textEnd }) => (index === layout.lineCount - 1 ? { textEnd: textEnd - 1 } : {})), select];
   }
-  return { ...layout, lines: layout.lines.map((line) => ({ ...line, baseline: line.baseline + line.index / 2 })) };
 }

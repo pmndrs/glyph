@@ -16,6 +16,9 @@ sources:
   - id: wrapped-lines
     resource: ../../../benches/scripts/check-wrapped-lines.mts
     title: HarfBuzz check of wrapped lines
+  - id: lines
+    resource: ../../../benches/src/bombadil/lines.ts
+    title: Questions about a single layout
   - id: known-faults
     resource: ../../../benches/src/bombadil/known-faults.ts
     title: Known faults
@@ -30,13 +33,14 @@ generated:
 after every frame the page compares its texts with new ones made from the same state. The page uses only the public API
 of `@pmndrs/glyph`, so the same suite judges today's engine, the flat engine, the shaping VM and refactored renderers.
 
-Two checks answer two questions, and a release needs both:
+Three checks answer two questions, and a release needs all of them:
 
 - **Is an edited text the same as a fresh one?** The browser suite answers that, together with drawing, carets, failures
   and release. **It cannot see a text that is wrong from the start:** both sides come from the same engine, so when both
   are wrong in the same way, it passes. A clean run does not say that the shaping is right.
 - **Is a fresh text right?** `check-wrapped-lines.mts` lays texts out in Node and asks HarfBuzz 15.2.0 for the glyphs of
-  every line.
+  every line. `check-lines.mts` asks each layout whether its lines break and stand where the rules say. The browser
+  suite asks the same of its edited texts.
 
 ## Run it
 
@@ -47,29 +51,32 @@ Two checks answer two questions, and a release needs both:
 | `pnpm scripts run benchmark:bombadil -- --mode=faults`                | Plants each fault and requires that its property breaks                                |
 | `pnpm scripts run benchmark:bombadil-replay -- --log=<file> --shrink` | Repeats a failed run without Bombadil and shortens it                                  |
 | `pnpm scripts run benchmark:wrapped-lines -- --bengali=<ttf>`         | Compares fresh wrapped lines with HarfBuzz; needs `hb-shape` 15.2.0 and no browser     |
+| `pnpm scripts run benchmark:lines -- --texts=100000`                  | Asks fresh random layouts the ten questions below, and shortens what fails; no browser |
 
 Build `@pmndrs/glyph` first. Each run writes a trace without screenshots, Bombadil's output, and the page's own log of
 every operation, which is enough to repeat it.
 
 `known-faults.ts` lists faults that are not fixed yet. A run avoids what triggers them, so that it can reach other
 faults, and prints each one with how often it came up. `--strict` avoids nothing, and `--mode=long` refuses to start
-without `--strict` or the names to avoid, as in `--known=joined-caret,joiner-emoji-caret`. Such a run is
+without `--strict` or the names to avoid, as in `--known=joiner-emoji-font,gap-under-box`. Such a run is
 not a strict one, and the avoidance covers only that answer at that stop. An entry leaves the list together with its fix.
 
 ## Properties
 
-| Name                                   | What must hold                                                                                                                                    |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `layoutEqualsFresh`                    | After any actions, glyphs, clusters, lines and sizes equal those of a new text made from the same state, and positions differ by at most 0.001 px |
-| `pixelsEqualFresh`                     | The frame on screen equals the first frame of a new scene: exactly for Slug and bitmap, within 1 step of 255 for a run with MSDF                  |
-| `caretAnswersAreValid`                 | A caret is accepted exactly on grapheme boundaries, moving forward and back returns, and a hit on a caret finds its place                         |
-| `lettersFindTheirFont`                 | A letter group that is drawn on its own is never the missing glyph in a longer text of the same fonts                                             |
-| `selectionIsInsideText`                | The selection stays on boundaries inside the text                                                                                                 |
-| `noErrors`, and four of Bombadil's own | No uncaught error, rejected promise, console error, failed request or GPU error                                                                   |
-| `failuresAreReported`                  | A refused input, or a layout callback that throws, reaches the caller exactly once; the first two properties show that nothing else changed       |
-| `idleDoesNothing`                      | Drawing an unchanged scene makes no engine call and no upload                                                                                     |
-| `releaseReturnsEverything`             | After a handle is disposed, the count and bytes of GPU buffers and textures are at most what they were the first time                             |
-| `framesFinish`, `pageStarts`           | The page finishes every frame within 20 s and starts within 60 s                                                                                  |
+| Name                                   | What must hold                                                                                                                                                                            |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `layoutEqualsFresh`                    | After any actions, glyphs, clusters, lines and sizes equal those of a new text made from the same state, and positions differ by at most 0.001 px                                         |
+| `pixelsEqualFresh`                     | The frame on screen equals the first frame of a new scene: exactly for Slug and bitmap, within 1 step of 255 for a run with MSDF                                                          |
+| `caretAnswersAreValid`                 | A caret is accepted exactly on grapheme boundaries, except inside a Kannada or Punjabi conjunct, which stays whole; moving forward and back returns, and a hit on a caret finds its place |
+| `lettersFindTheirFont`                 | A letter group that is drawn on its own is never the missing glyph in a longer text of the same fonts                                                                                     |
+| `whiteSpaceIsAGap`                     | A tab, a space or another white space takes room and draws nothing                                                                                                                        |
+| `selectionIsInsideText`                | The selection stays on boundaries inside the text                                                                                                                                         |
+| `noErrors`, and four of Bombadil's own | No uncaught error, rejected promise, console error, failed request or GPU error                                                                                                           |
+| `failuresAreReported`                  | A refused input, or a layout callback that throws, reaches the caller exactly once; the first two properties show that nothing else changed                                               |
+| `idleDoesNothing`                      | Drawing an unchanged scene makes no engine call and no upload                                                                                                                             |
+| `releaseReturnsEverything`             | After a handle is disposed, the count and bytes of GPU buffers and textures are at most what they were the first time                                                                     |
+| Ten questions about one layout         | See the next section                                                                                                                                                                      |
+| `framesFinish`, `pageStarts`           | The page finishes every frame within 20 s and starts within 60 s                                                                                                                          |
 
 Pixels are compared in every frame while a run is at its normal pace. The MSDF tolerance exists because its atlas packs
 glyphs in the order they first appear: after edits a glyph is sampled at another place than in a fresh atlas, and the
@@ -77,22 +84,46 @@ GPU rounds its filter differently. Giving a retained text the fresh atlas remove
 tolerance, 649 of 2,400 frames differed, each by exactly 1 step. It cannot hide a wrong position: a white letter moved by
 1/512 px already differs by 2 steps on all five renderer and backend pairs.
 
+## Questions about one layout
+
+`src/bombadil/lines.ts` asks these without a second layout, so it finds what an edited and a fresh text get wrong alike.
+The rules come from the decision register (D-043, D-187, D-189, D-257), UAX #14 and the public documentation, not from
+the engine's code. Each is asked only where they leave one answer.
+
+| Property                    | What must hold                                                                                                                           | Not asked for                                                                                                |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `linesAreFull`              | What the next line starts with would not have fitted on this one                                                                         | Justified text, columns of several widths, lines beside a box, and a word that would fit by less than 0.2 em |
+| `linesFitTheirColumn`       | No line is wider than its column unless nothing in it can break                                                                          | Lines beside a box, `wrap: 'none'`                                                                           |
+| `lettersStayOutOfBoxes`     | No letter is in a box or its margin                                                                                                      | Letters that cannot be parted from the one before                                                            |
+| `wordsStayWhole`            | A word is broken inside only if it does not fit on a line                                                                                | `character` wrap, justified text                                                                             |
+| `linesStandAsHighAsTheyFit` | No line could stand higher without touching a box or the line above                                                                      | Lines of several heights, boxes narrower than the column                                                     |
+| `linesAreAligned`           | A line stands where its alignment puts it; a justified one reaches both edges and widens all spaces alike                                | Texts with an indent, lines beside a box                                                                     |
+| `sizesAreTrue`              | Baselines, content size, line widths and ink boxes equal those of the lines and glyphs                                                   |                                                                                                              |
+| `selectionCoversLines`      | The selection of a line, and of its two halves, covers it once, without a gap or an overlap                                              | Lines beside a box                                                                                           |
+| `linesStayWithinLimit`      | No more lines than allowed; text is left out only there, `overflowed` says so, and an ellipsis stands exactly then and inside the column |                                                                                                              |
+| `linesStartWithoutSpace`    | Only the first line of a paragraph starts with a space                                                                                   |                                                                                                              |
+
+Polygons and drop caps are left out everywhere, and a line may end below its column. `sizesAreTrue` compares numbers; it does
+not look at the picture.
+
 ## Each property can fail
 
-`--mode=faults` plants 17 faults, one at a time, and each must break the property it is meant for.
+`--mode=faults` plants 28 faults, one at a time, and each must break the property it is meant for.
 
-| Planted fault                                                                                                         | Property that caught it    |
-| --------------------------------------------------------------------------------------------------------------------- | -------------------------- |
-| A style change keeps the old size; an edit loses its last unit; a refused update changes the text                     | `layoutEqualsFresh`        |
-| The frame is one pixel off; one MSDF letter is 1/64 px off; a removed text stays; a failing text moves its neighbours | `pixelsEqualFresh`         |
-| A hit answers with the next grapheme                                                                                  | `caretAnswersAreValid`     |
-| The first glyph of a text is reported missing                                                                         | `lettersFindTheirFont`     |
-| The caret lands one unit too far                                                                                      | `selectionIsInsideText`    |
-| An uncaught error; a rejected promise; an invalid GPU call                                                            | `noErrors`                 |
-| A refused input is reported as accepted                                                                               | `failuresAreReported`      |
-| An idle frame restates a text                                                                                         | `idleDoesNothing`          |
-| A handle is never disposed                                                                                            | `releaseReturnsEverything` |
-| The page stops finishing frames                                                                                       | `framesFinish`             |
+| Planted fault                                                                                                         | Property that caught it       |
+| --------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| A style change keeps the old size; an edit loses its last unit; a refused update changes the text                     | `layoutEqualsFresh`           |
+| The frame is one pixel off; one MSDF letter is 1/64 px off; a removed text stays; a failing text moves its neighbours | `pixelsEqualFresh`            |
+| A hit answers with the next grapheme                                                                                  | `caretAnswersAreValid`        |
+| The first glyph of a text is reported missing                                                                         | `lettersFindTheirFont`        |
+| A tab is drawn as a box                                                                                               | `whiteSpaceIsAGap`            |
+| The caret lands one unit too far                                                                                      | `selectionIsInsideText`       |
+| An uncaught error; a rejected promise; an invalid GPU call                                                            | `noErrors`                    |
+| A refused input is reported as accepted                                                                               | `failuresAreReported`         |
+| An idle frame restates a text                                                                                         | `idleDoesNothing`             |
+| A handle is never disposed                                                                                            | `releaseReturnsEverything`    |
+| The page stops finishing frames                                                                                       | `framesFinish`                |
+| Letters or lines look narrower, shifted, lower or cut, one fault for each question about one layout                   | The property of that question |
 
 ## The HarfBuzz check
 
@@ -125,25 +156,68 @@ gives when each word is shaped alone.
 
 ## Faults found
 
-| Fault                                                                                                                                                      | Found by              | In 0.1.0           | State                                                                                                                                                                                       |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A text loses glyphs on screen when its placement buffer is replaced, as after many line breaks                                                             | Browser               | yes                | Fixed in `e5b87e105`                                                                                                                                                                        |
-| After an engine crash the next frame loses texts or keeps old styles                                                                                       | Browser               | does not apply     | Fixed in `758659c20`                                                                                                                                                                        |
-| Three.js draws the last removed text once more when the page never calls `glyph.shape()`                                                                   | Browser               | no                 | Fixed in `3ad2ef62a`                                                                                                                                                                        |
-| The caret skips the stop beside an invisible character                                                                                                     | Browser               | no `caret()` there | Known fault `invisible-caret`; the caret rule waits for a decision                                                                                                                          |
-| TypeGPU uploads 8 bytes in every idle frame                                                                                                                | Browser               | not checked        | Stays on main on purpose: harmless, and `spike/render-device` already has it right. The entry `viewport-upload` stays, and that branch must pass without avoiding it                        |
-| Three.js on WebGL2 keeps textures of a disposed handle                                                                                                     | Browser               | not checked        | Fixed in `1925f010d`                                                                                                                                                                        |
-| A step or a click misses the caret stop beside a mark without a letter, as in `"a\t\u0301"`                                                                | Browser               | no `caret()` there | Known fault `joined-caret`; the flat engine must be right                                                                                                                                   |
-| A step or a click misses the caret stop of a joiner between an emoji and a CJK, Indic, Hangul or Thai letter, a lone mark or an icon, as in `"点\u200d👍"` | Browser               | no `caret()` there | Known fault `joiner-emoji-caret`; the flat engine must be right                                                                                                                             |
-| A letter before a joiner and an emoji is drawn as the missing glyph, as in `"文\u200d👍"`                                                                  | Pictures of the suite | not checked        | Known fault `joiner-emoji-font`; the flat engine must be right                                                                                                                              |
-| A line that wraps after a letter whose form depends on the next word keeps that form, as `)` in Inter's `(12) apples`                                      | HarfBuzz check        | not checked        | Known fault `unsafe-line-end`. It stays on main on purpose, because Chrome 159 draws the same; the flat engine is to follow HarfBuzz                                                        |
-| A right-to-left paragraph with a line break draws the glyphs at the start of a line twice                                                                  | HarfBuzz check        | not checked        | Known fault `rtl-line-start-twice`, until the owner decides                                                                                                                                 |
-| With `character` wrap no line breaks before a letter group of several shaped clusters, as in `ककन्दी`                                                      | HarfBuzz check        | yes                | Known fault `wide-letter-group`; the flat engine must be right. A group takes the unsafe-to-break flags of all its glyphs, also of those inside it, so the place before it counts as unsafe |
+| Fault                                                                                                                                                      | Found by                                                | In 0.1.0           | State                                                                                                                                                                |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A text loses glyphs on screen when its placement buffer is replaced, as after many line breaks                                                             | Browser                                                 | yes                | Fixed in `e5b87e105`                                                                                                                                                 |
+| After an engine crash the next frame loses texts or keeps old styles                                                                                       | Browser                                                 | does not apply     | Fixed in `758659c20`                                                                                                                                                 |
+| Three.js draws the last removed text once more when the page never calls `glyph.shape()`                                                                   | Browser                                                 | no                 | Fixed in `3ad2ef62a`                                                                                                                                                 |
+| The caret skips the stop beside an invisible character                                                                                                     | Browser                                                 | no `caret()` there | Fixed in `f93ef392b`: every grapheme boundary is a stop, except inside Kannada and Punjabi conjuncts                                                                 |
+| TypeGPU uploads 8 bytes in every idle frame                                                                                                                | Browser                                                 | not checked        | Stays on main on purpose: harmless, and `spike/render-device` already has it right. The entry `viewport-upload` stays, and that branch must pass without avoiding it |
+| Three.js on WebGL2 keeps textures of a disposed handle                                                                                                     | Browser                                                 | not checked        | Fixed in `1925f010d`                                                                                                                                                 |
+| A step or a click misses the caret stop beside a mark without a letter, as in `"a\t\u0301"`                                                                | Browser                                                 | no `caret()` there | Fixed in `f93ef392b`                                                                                                                                                 |
+| A step or a click misses the caret stop of a joiner between an emoji and a CJK, Indic, Hangul or Thai letter, a lone mark or an icon, as in `"点\u200d👍"` | Browser                                                 | no `caret()` there | Fixed in `f93ef392b`                                                                                                                                                 |
+| A letter before a joiner and an emoji is drawn as the missing glyph, as in `"文\u200d👍"`                                                                  | Pictures of the suite                                   | not checked        | Known fault `joiner-emoji-font`; the flat engine must be right                                                                                                       |
+| A line that wraps after a letter whose form depends on the next word keeps that form, as `)` in Inter's `(12) apples`                                      | HarfBuzz check                                          | not checked        | Known fault `unsafe-line-end`. It stays on main on purpose, because Chrome 159 draws the same; the flat engine is to follow HarfBuzz                                 |
+| A right-to-left paragraph with a line break draws the glyphs at the start of a line twice                                                                  | HarfBuzz check                                          | not checked        | Fixed in `cd5e8813e`                                                                                                                                                 |
+| With `character` wrap no line breaks before a letter group of several shaped clusters, as in `ककन्दी`                                                      | HarfBuzz check                                          | yes                | Fixed in `41a733987`                                                                                                                                                 |
+| An edited line keeps the height of a word that left it                                                                                                     | Tests of `fix/foundations`                              | not checked        | Fixed in `5fb238d01`; the browser suite finds it when the fix is left out                                                                                            |
+| A word broken over several lines stays broken after a letter before it goes, in columns or beside a box                                                    | Tests of `fix/foundations`, then browser                | not checked        | Fixed in `73daefdb0`                                                                                                                                                 |
+| A line below a box stays at the wrong height when the size of its first word changed                                                                       | Tests of `fix/foundations`, then browser                | not checked        | Fixed in `aa5487e38`                                                                                                                                                 |
+| The space between two Korean words is 0.224 em wide, not 0.28                                                                                              | HarfBuzz check                                          | not checked        | Fixed in `2ded67dec` for texts with a language                                                                                                                       |
+| A right-to-left line does not break at a space whose neighbours were shaped together, as in `"ية كت"`, and leaves its column                               | HarfBuzz check                                          | not checked        | Known fault `rtl-space-break`                                                                                                                                        |
+| A tab is drawn as the missing glyph                                                                                                                        | Pictures of the suite                                   | not checked        | Fixed in `08a1a70c7`: a tab is laid out as a space                                                                                                                   |
+| Under a box as wide as its column, a line stands at a multiple of its own height, not at the edge of the box, as at 38.4 px under a box of 10 px           | A picture of the suite, now `linesStandAsHighAsTheyFit` | not checked        | Known fault `gap-under-box`                                                                                                                                          |
+| The space after a word that is wider than its line, or before a closing mark that may not start a line, goes to the next line, as in `aa WWWW bb`          | `linesStartWithoutSpace`                                | not checked        | Known fault `space-starts-line`                                                                                                                                      |
+| The last line of a justified right-to-left paragraph stands at the left                                                                                    | `linesAreAligned`                                       | not checked        | Known fault `justified-end-at-left`                                                                                                                                  |
+| The ellipsis of an indented first line ends outside the column, by up to the indent                                                                        | `linesStayWithinLimit`                                  | not checked        | Known fault `ellipsis-ignores-indent`                                                                                                                                |
+| A line limit leaves out an empty last line, and `overflowed` and `contentHeight` do not say so; an ellipsis does                                           | `linesStayWithinLimit`                                  | not checked        | Known fault `empty-line-left-out`                                                                                                                                    |
+| A space with a mark on it, which draws, hangs outside the column                                                                                           | `linesFitTheirColumn`                                   | not checked        | Known fault `marked-space-hangs`                                                                                                                                     |
+| A right-to-left mark after a space, without a glyph in its font, keeps the line from breaking at that space, and the word is broken inside                 | `wordsStayWhole`                                        | not checked        | Known fault `invisible-hides-break`                                                                                                                                  |
+| Without a language, the space between two Korean words is still 0.224 em wide                                                                              | HarfBuzz check                                          | not checked        | Known, reported                                                                                                                                                      |
+| The caret stops inside a Kannada or Punjabi conjunct                                                                                                       | Decision on caret stops                                 | no `caret()` there | Fixed in `f93ef392b`                                                                                                                                                 |
 
 Both checks were also run on plain main (`7dd3586a0`), to show that they find faults first found in other ways: a dotted
 circle that differs after an edit (browser), and Bengali conjuncts, letters missing at a line's edge and a last letter
 outside the column (HarfBuzz). `fix/foundations` fixes these four in `eacc7ec3e`, `3edce02af`, `1768029ed` and
 `ad33b0b53`. Reduced tests are in `benches/bombadil/faults`.
+
+## The flat engine
+
+`--engine=flat` runs the same page and model with the flat engine drawing. It needs a build with the `flat` feature of
+the shaper. An edited flat text is compared with a fresh flat text, without a tolerance. `--fresh=retained` compares it
+with today's engine instead, and then allows 8 steps of 255, because the two place glyphs a little differently (less than
+1/512 px).
+
+| Fault or difference                                                                                                                                                     | State                                                                       |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| After a text changes its raster format, its next change fails with status 13 (font stack missing), or Three.js throws that a draw is missing its transform-index buffer | Known fault `flat-format-change`, reported                                  |
+| Where a mark lies over a letter of the line above, the two engines can draw them in another order                                                                       | Open. Seen only with `--fresh=retained`, and neither order is plainly wrong |
+
+Missing before flat can pass the whole suite:
+
+- Renderers: only Three.js draws it. TypeGPU and PixiJS 3D do not.
+- Layout: one text in a root, always with a width. Alignment, line and height limits, columns, boxes, drop caps, indents
+  and extra spacing are refused, so the page leaves them out.
+- Answers: `measure()`, `glyphs()` and the caret still come from today's engine. On flat only drawing, errors, uploads
+  and release are judged; the layout, caret and white space properties say nothing about it.
+- The stand-in is switched on again after each engine restart, and reports every failure as status 11. The real status is
+  in `pmndrs_glyph_flat_publish_status`.
+
+## The shaping VM
+
+Nothing in the suite has to change for it. The fonts do: on `spike/integration-0.3` the engine accepts only fonts that
+hold a compiled shaping program, so the fixtures of both checks must be baked again once the baker writes programs.
+Then the browser suite and the HarfBuzz check run as they are.
 
 ## Known gaps
 
@@ -153,9 +227,6 @@ outside the column (HarfBuzz). `fix/foundations` fixes these four in `eacc7ec3e`
   counted there. Elsewhere its own uniform writes and geometry atlas are left out by name.
 - WebGL2 counts objects, not bytes. Wasm memory is reported and not judged.
 - There is no colour emoji font and no Hebrew font, so emoji and Hebrew are drawn as missing glyphs.
-- No font of the browser suite has Hangul and nothing types it, so a fault there is not met. It would take a small subset of
-  `NotoSansCJKjp-Regular.otf`, which is in the repository and has Hangul, baked in each format, and Hangul texts in
-  `model.ts`.
 - MSDF has no icon font, and its Arabic font holds only the letters the suite types: the whole one is larger than
   `glyph.fontFace()` loads. Japanese uses the showcase subset.
 - A wrong choice of font is seen only when it gives a missing glyph (`lettersFindTheirFont`). A letter drawn with another

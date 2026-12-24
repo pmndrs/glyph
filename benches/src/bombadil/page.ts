@@ -30,7 +30,7 @@ import type { Backend, Format, Op, PageState, RendererName, Resources, TextModel
 import { FAULTS_OF_LINES, plantedFault } from './faults';
 import { loadStacks } from './fonts';
 import type { KnownFault } from './known-faults';
-import { ask, linesOf, QUESTIONS, spoil } from './lines';
+import { ask, linesOf, QUESTIONS, spoil, type Select } from './lines';
 import { boundaries, editSpans, random, textModel } from './model';
 import {
   isFlat,
@@ -493,8 +493,12 @@ function checkLines(): void {
   const lines = { ...state.lines };
   for (const { model, text } of texts.values()) {
     const layout = text.object.glyphs();
+    const marked: Select = (start, end) => text.object.rangeRects(start, end);
     for (const question of QUESTIONS) {
-      const read = linesOf(model, FAULTS_OF_LINES[question] === fault ? spoil(question, layout) : layout);
+      const read = linesOf(
+        model,
+        ...(FAULTS_OF_LINES[question] === fault ? spoil(question, layout, marked) : ([layout, marked] as const)),
+      );
       if (read === undefined) break;
       const { checked, problem } = ask(question, read, avoids);
       const before = lines[question];
