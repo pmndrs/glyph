@@ -12,7 +12,6 @@ use super::{
 use crate::engine::{
     codec::{BATCH_TRANSFORM, BUFFER_USAGE_COPY_DST, BUFFER_USAGE_STORAGE, ScalarType},
     codec_gather::{PAINT_LAYER_GLYPH, PAINT_LAYER_OVER_DECORATION, PAINT_LAYER_UNDER_DECORATION},
-    plan_draw::independent_draw_sort_key,
     plan_packing::record_alignment_for_stride,
     render_plan::{
         BUFFER_ORDERED_DIRECT, BUFFER_SESSION_SHARED, BufferRecord, CODEC_BUFFER_PLACEMENT,
@@ -237,11 +236,17 @@ impl Bindings {
     }
 }
 
-/// Gives the draws of a program that have the same key the place of the first of them: where a text
-/// outgrew its rows there are several, and that must not show.
-fn paint_together(draws: &mut [DrawRecord]) -> Flat<()> {
+/// Where the first draw of its key begins, and where a draw does: the place of the text and the
+/// first record there.
+type Stand = [(u32, u32); 2];
+
+/// Orders the draws layer by layer, and in a layer by where each key first draws. Where a text
+/// outgrew its rows its key has several, which stay one after another.
+fn order_draws(draws: &mut Vec<DrawRecord>, stands: &mut [Stand]) -> Flat<()> {
     let key = |draw: &DrawRecord| {
         [
+            draw.depth_key,
+            draw.program_id,
             draw.material_id,
             draw.resource_start,
             draw.clip_id,
@@ -253,16 +258,25 @@ fn paint_together(draws: &mut [DrawRecord]) -> Flat<()> {
     let prefixes = draws.iter().map(|draw| u64::from(draw.material_id));
     pairs.extend(prefixes.zip(0..));
     sort::sort_pairs_by(&mut pairs, &mut |one, other| {
-        let [one, other] = [one, other].map(|at| &draws[at as usize]);
-        (key(one), one.order_token).cmp(&(key(other), other.order_token))
+        let [one, other] = [one, other].map(|at| (key(&draws[at as usize]), stands[at as usize]));
+        one.cmp(&other)
     });
-    let (mut held, mut place) = (None, 0);
-    for (_, at) in pairs {
-        let draw = &mut draws[at as usize];
-        if held.replace(key(draw)) != Some(key(draw)) {
-            place = draw.order_token;
-        }
-        draw.order_token = place;
+    let mut first = None;
+    for (prefix, at) in &mut pairs {
+        let (key, own) = (key(&draws[*at as usize]), &mut stands[*at as usize]);
+        let (_, stand) = first
+            .filter(|(held, _)| *held == key)
+            .unwrap_or((key, own[0]));
+        first = Some((key, stand));
+        own[0] = stand;
+        *prefix = sort::pack2(key[0], stand.0);
+    }
+    sort::sort_pairs_by(&mut pairs, &mut |one, other| {
+        stands[one as usize].cmp(&stands[other as usize])
+    });
+    sort::apply_pair_order(draws, &mut pairs);
+    for (token, draw) in (0..).zip(draws) {
+        draw.order_token = token;
     }
     Ok(())
 }
@@ -645,9 +659,9 @@ impl FlatPublisher {
             })
     }
 
-    /// The resources, primitives and draws of all texts: layer by layer, and in a layer by the first
-    /// text of each key. One draw goes on over the next text of its table if that one's rows follow and
-    /// it can draw them.
+    /// The resources, primitives and draws of all texts, in the order they paint. One draw goes on
+    /// over the next text of its table if that one's rows follow, it can draw them, and no text of
+    /// several draws has its place between the two, whose own might have to paint there.
     fn bind(
         &mut self,
         context: &FlatContext<'_>,
@@ -656,50 +670,51 @@ impl FlatPublisher {
     ) -> Flat<()> {
         let mut places = Vec::new();
         grow(&mut places, order.len())?;
-        places.resize(order.len(), 0);
+        places.resize(order.len(), (0, 0, 0));
+        let mut mixed = 0;
         for (place, at) in (0..).zip(order) {
-            places[*at as usize] = place;
+            let text = &*texts[*at as usize].1;
+            let [under, over] = text.decoration_layers();
+            let draws = [text.draws(), &under.draws, &over.draws];
+            let before = mixed;
+            mixed += u32::from(draws.iter().any(|draws| draws.len() > 1));
+            places[*at as usize] = (place, before, mixed);
         }
         let tables = core::mem::take(&mut self.tables);
-        let mut buffer_start = 0;
+        let (mut buffer_start, mut stands) = (0, Vec::new());
         let bound = tables.iter().try_for_each(|table| {
             let program = table.program.find(context)?;
-            let (mut last, mut next, made) = (None, 0, self.next.draws.len());
+            let (mut last, mut next) = (None, (0, 0));
             for at in &table.order {
                 let Some((index, block)) = table.blocks.of(*at) else {
                     continue;
                 };
-                if core::mem::replace(&mut next, index + 1) != index {
+                let (place, before, mixed) = places[*at as usize];
+                if core::mem::replace(&mut next, (index + 1, mixed)) != (index, before) {
                     last = None;
                 }
-                let text = (&*texts[*at as usize].1, places[*at as usize]);
-                self.bind_text(table, text, block, (program, buffer_start), &mut last)?;
+                let text = (&*texts[*at as usize].1, place);
+                let last = (&mut last, &mut stands);
+                self.bind_text(table, text, block, (program, buffer_start), last)?;
             }
             buffer_start += table.held.len() as u32;
-            paint_together(&mut self.next.draws[made..])
+            Ok(())
         });
         self.tables = tables;
         bound?;
-        let (draws, mut pairs) = (&mut self.next.draws, Vec::new());
-        sort::prepare_pairs(&mut pairs, draws.len())?;
-        pairs.extend((draws.iter().map(independent_draw_sort_key)).zip(0..));
-        sort::sort_pairs(&mut pairs);
-        sort::apply_pair_order(draws, &mut pairs);
-        for (token, draw) in (0..).zip(draws) {
-            draw.order_token = token;
-        }
+        order_draws(&mut self.next.draws, &mut stands)?;
         self.drop_resources()
     }
 
     /// Binds the draws that read `block` of `table`, and joins them to the last draw where
-    /// that one, whose key and transform are `last`, can draw them too.
+    /// that one, whose key and transform are `last`, can draw them too. The rest get a stand.
     fn bind_text(
         &mut self,
         table: &Shared,
         (text, place): (&FlatParagraph, u32),
         block: &Block,
         (program, buffer_start): (&ProgramDescriptor, u32),
-        last: &mut Option<(DrawKey, u32)>,
+        (last, stands): (&mut Option<(DrawKey, u32)>, &mut Vec<Stand>),
     ) -> Flat<()> {
         let layer = table.program.2;
         let glyphs = layer == PAINT_LAYER_GLYPH;
@@ -750,6 +765,8 @@ impl FlatPublisher {
                 block_extent: ink[3] - ink[1],
                 ..PrimitiveRecord::default()
             });
+            grow(stands, 1)?;
+            stands.push([(place, draw.record_start); 2]);
             grow(&mut self.next.draws, 1)?;
             self.next.draws.push(DrawRecord {
                 id: draw.id,
@@ -765,7 +782,6 @@ impl FlatPublisher {
                 buffer_count: table.held.len() as u32,
                 resource_start,
                 resource_count: u32::from(glyphs),
-                order_token: place,
                 ..DrawRecord::default()
             });
         }
