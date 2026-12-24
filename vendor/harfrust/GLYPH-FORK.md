@@ -1,7 +1,7 @@
 # HarfRust fork carried by pmndrs/glyph
 
 This directory is the published `harfrust` 0.12.0 crate with four cargo features, one constructor,
-three inlining attributes, three keyed plan-compile sorts, a per-property split of the generated Unicode table, one additive module (`SimpleTextPlan`) and one additive glyph flag (`UNSAFE_TO_CONCAT_BEYOND_PAIRS`) added, two differences in shaping and two upstream fixes backported. It is wired into `packages/glyph/rust/shaper` and `packages/glyph/rust/font-baker`
+three inlining attributes, three keyed plan-compile sorts, a per-property split of the generated Unicode table, one additive module (`SimpleTextPlan`), one function made public (`is_gdef_blocklisted`) and one additive glyph flag (`UNSAFE_TO_CONCAT_BEYOND_PAIRS`) added, two differences in shaping and two upstream fixes backported. It is wired into `packages/glyph/rust/shaper` and `packages/glyph/rust/font-baker`
 with `[patch.crates-io]`, so both manifests still ask for `harfrust = "0.12.0"`.
 
 ## Base
@@ -301,6 +301,18 @@ release that has it.
 | ---------------------------- | ----------------------------------------------------------------------------------------- |
 | `src/hb/ot_shaper_hangul.rs` | `calt` stays on, and `setup_masks_hangul` clears it for leading, vowel and trailing jamo. |
 
+### `is_gdef_blocklisted` is public
+
+The release keeps the function private. It knows wrong GDEF tables, such as the one that calls `"` a mark in Times New
+Roman Italic, by the lengths of GDEF, GSUB and GPOS. A subset has other lengths, so the font baker asks it about the
+source and leaves the table out. Nothing changes in shaping.
+
+| File               | Change                   |
+| ------------------ | ------------------------ |
+| `src/hb/ot/mod.rs` | The function is `pub`.   |
+| `src/hb/mod.rs`    | `ot` is `pub(crate)`.    |
+| `src/lib.rs`       | Re-exports the function. |
+
 ## Checks
 
 ```sh
@@ -326,7 +338,7 @@ the published crate and is not vendored.
 2. In `harfrust/Cargo.toml` add `aat = []`, `language-tags = []`, `rand = []` and `variations = []`
    under `[features]` and add all four to `default`.
 3. Drop this file, `src/hb/simple_text.rs`, its `mod` and re-export lines,
-   `SubtableInfo::primary_coverage` and the `UNSAFE_TO_CONCAT_BEYOND_PAIRS` changes. Restore `src/hb/ucd_table.rs` from `ucd_table_upstream.rs`
+   `SubtableInfo::primary_coverage`, the re-export of `is_gdef_blocklisted` and the `UNSAFE_TO_CONCAT_BEYOND_PAIRS` changes. Restore `src/hb/ucd_table.rs` from `ucd_table_upstream.rs`
    (the split belongs in upstream's generator, `gen-ucd-table.py`, if it is offered at all) and drop
    `tools/`. The `shape` dead-code attribute is independent and can be sent
    separately.

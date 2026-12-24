@@ -127,7 +127,15 @@ pub fn prepare_font(
             glyphs.insert(GlyphId::new(count - 1));
         }
     }
-    let drop_tables = DEFAULT_DROP_TABLES.iter().copied().collect::<IntSet<Tag>>();
+    let mut drop_tables = DEFAULT_DROP_TABLES.iter().copied().collect::<IntSet<Tag>>();
+    // The shaper knows a wrong GDEF by the lengths of these tables, which a subset changes.
+    let len = |tag: &[u8; 4]| {
+        font.table_data(Tag::new(tag))
+            .map_or(0, |data| data.len() as u32)
+    };
+    if harfrust::is_gdef_blocklisted(len(b"GDEF"), len(b"GSUB"), len(b"GPOS")) {
+        drop_tables.insert(Tag::new(b"GDEF"));
+    }
     let mut layout_scripts = IntSet::<Tag>::empty();
     layout_scripts.invert();
     let ResolvedLayoutFeatures {

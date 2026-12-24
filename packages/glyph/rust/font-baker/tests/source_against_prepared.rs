@@ -9,7 +9,7 @@ use std::path::Path;
 use harfrust::{Direction, Script, ShapeOptions, Shaper, ShaperData, UnicodeBuffer};
 use pmndrs_glyph_font_baker::{BakeError, FontSelectionV0, UnicodeRangeV0, prepare_font};
 use skrifa::MetadataProvider;
-use write_fonts::read::FontRef;
+use write_fonts::{FontBuilder, read::FontRef, types::Tag};
 
 type Placed = Vec<(u32, u32, [i32; 4])>;
 
@@ -193,5 +193,34 @@ fn a_rule_is_kept_or_the_font_refused() {
                 "{name}"
             );
         }
+    }
+}
+
+/// Some old fonts call `"` a mark. HarfBuzz knows their GDEF by its length and those of GSUB and GPOS, and leaves it
+/// out; no subset has these lengths. The lengths are those of Times New Roman Italic, the rules are none.
+#[test]
+fn a_gdef_known_to_be_wrong_is_left_out() {
+    let font = read(".agents/docs/planning/lost-layout-rules/cursive-null-record.ttf");
+    let font = FontRef::new(&font).expect("font");
+    let quote = font.charmap().map('"').expect("glyph").to_u32() as u16;
+    // Version 1.0 with a class definition at 12: format 2, one range, class 3.
+    let marks = [1, 0, 12, 0, 0, 0, 2, 1, quote, quote, 3];
+    let mut builder = FontBuilder::new();
+    for (tag, words, length) in [
+        (b"GDEF", &marks[..], 490),
+        (b"GSUB", &[1], 3046),
+        (b"GPOS", &[1], 41638),
+    ] {
+        let mut table: Vec<u8> = words.iter().flat_map(|word| word.to_be_bytes()).collect();
+        table.resize(length, 0);
+        builder.add_raw(Tag::new(tag), table);
+    }
+    let source = builder.copy_missing_tables(font).build();
+    for ranges in [&[(0x20, 0x7e)][..], FULL] {
+        let prepared = prepare(&source, ranges).expect("prepared font");
+        assert_eq!(
+            difference(&source, &prepared, b"Latn", &["A\"B".into()]),
+            None
+        );
     }
 }
