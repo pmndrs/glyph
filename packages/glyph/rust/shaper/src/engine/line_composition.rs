@@ -399,30 +399,36 @@ impl<C: BreakCorrections> LineFit<'_, C> {
         } else {
             self.fits(end, base, hanging, EndCharge::NONE)
         };
-        if fits {
+        // The seed can be off when all of the line is shaped again, and nothing tests a line that
+        // ends with its paragraph later.
+        let starts_corrected = self.corrected(self.line_start);
+        let is_last = end == self.clusters.starts.len() || self.visible_end(end) < end;
+        if fits && !(is_last && starts_corrected) {
             return Ok(false);
         }
         // Once rescued, the line ends at the rescued candidate whichever later one overflows.
-        if self.rescued || !self.corrected(end) {
+        let is_candidate = self.corrected(end);
+        if !fits && (self.rescued || !(is_candidate || starts_corrected)) {
             return Ok(true);
         }
         // A refused break is no candidate, so it neither overflows nor spends the rescue.
         let Some(charge) = self.end_charge(end)? else {
             return Ok(false);
         };
-        self.rescued = self.fits(end, base, hanging, charge);
-        Ok(!self.rescued)
+        let fits = self.fits(end, base, hanging, charge);
+        self.rescued = fits && is_candidate;
+        Ok(!fits)
     }
 
     /// Rule 3: the selected candidate must fit with its end charged, else it steps back
     /// through the accepted candidates via `step_back` (one without a charge fits as it
-    /// stands; a refused one never does). Yields the end, base advance, charge, and fit; when none fit, the
+    /// stands; a refused one never does). Yields the end, base advance, and fit; when none fit, the
     /// earliest, and nothing when that is refused.
     fn settle(
         &mut self,
         first: (usize, Base),
         mut step_back: impl FnMut((usize, Base)) -> Option<(usize, Base)>,
-    ) -> Result<Option<(usize, i64, EndCharge, bool)>, EngineError> {
+    ) -> Result<Option<(usize, i64, bool)>, EngineError> {
         let (mut end, mut base) = first;
         loop {
             let charge = self.end_charge(end)?;
@@ -437,7 +443,7 @@ impl<C: BreakCorrections> LineFit<'_, C> {
             });
             match (!fits).then(|| step_back((end, base))).flatten() {
                 Some(previous) => (end, base) = previous,
-                None => return Ok(charge.map(|charge| (end, base.advance, charge, fits))),
+                None => return Ok(charge.map(|_| (end, base.advance, fits))),
             }
         }
     }
@@ -451,7 +457,6 @@ impl<C: BreakCorrections> LineFit<'_, C> {
         cursor: &mut LineCursor,
         end: usize,
         advance: i64,
-        charge: EndCharge,
     ) -> Result<Option<ComposedLine>, EngineError> {
         let clusters = self.clusters;
         let count = clusters.starts.len();
@@ -468,6 +473,7 @@ impl<C: BreakCorrections> LineFit<'_, C> {
             hung = hung.saturating_add(trimmed);
             visible_end -= 1;
         }
+        let charge = self.end_charge(end)?.unwrap_or(EndCharge::NONE);
         let charged = self.charged(end, charge);
         let last = end - 1;
         let hard_break = clusters.flags[last] & CLUSTER_HARD_BREAK != 0;
@@ -838,7 +844,6 @@ fn layout_next_line_integer_scalar<C: BreakCorrections>(
     let mut scan = ScalarScan::default();
     let mut selected_end = count;
     let mut selected_advance = 0_i64;
-    let mut charge = EndCharge::NONE;
     // Chunk-64 fast path (D-245, word wrap only): a chunk whose summary fits in
     // full is consumed with three loads instead of sixty-four iterations. The last
     // break candidate inside a skipped chunk is deferred — resolved only if a break
@@ -858,10 +863,9 @@ fn layout_next_line_integer_scalar<C: BreakCorrections>(
         }
         match scan.cluster(fit, index, wrap)? {
             ClusterOutcome::Next => index += 1,
-            ClusterOutcome::Break(end, break_advance, break_charge) => {
+            ClusterOutcome::Break(end, break_advance) => {
                 selected_end = end;
                 selected_advance = break_advance;
-                charge = break_charge;
                 break;
             }
         }
@@ -876,7 +880,7 @@ fn layout_next_line_integer_scalar<C: BreakCorrections>(
         selected_end = line_start + 1;
         selected_advance = clusters.advance_units[line_start];
     }
-    fit.compose(cursor, selected_end, selected_advance, charge)
+    fit.compose(cursor, selected_end, selected_advance)
 }
 
 /// The running sums and break candidates of one scalar line fit.
@@ -917,13 +921,13 @@ enum ClusterOutcome {
     /// The line continues past the cluster (an overflowing first word keeps only its advance).
     Next,
     /// The line ends here.
-    Break(usize, i64, EndCharge),
+    Break(usize, i64),
 }
 
 /// What an overflowing cluster decides.
 enum OverflowBreak {
-    /// Break at this end, with this advance and end charge.
-    At(usize, i64, EndCharge),
+    /// Break at this end, with this advance.
+    At(usize, i64),
     /// No legal break yet: keep the first word intact and move to the next cluster.
     Continue,
 }
@@ -1081,9 +1085,7 @@ impl ScalarScan {
         let step = self.step(clusters, index, wrap);
         if step.tests_overflow && index > line_start && step.overflows(fit, index, wrap)? {
             return match self.overflow_break(fit, index, &step)? {
-                OverflowBreak::At(end, advance, charge) => {
-                    Ok(ClusterOutcome::Break(end, advance, charge))
-                }
+                OverflowBreak::At(end, advance) => Ok(ClusterOutcome::Break(end, advance)),
                 OverflowBreak::Continue => {
                     self.advance = step.next_advance;
                     Ok(ClusterOutcome::Next)
@@ -1092,11 +1094,7 @@ impl ScalarScan {
         }
         self.adopt(&step);
         if step.hard_break {
-            return Ok(ClusterOutcome::Break(
-                index + 1,
-                self.advance,
-                EndCharge::NONE,
-            ));
+            return Ok(ClusterOutcome::Break(index + 1, self.advance));
         }
         if break_allowed_after(clusters, index, wrap) {
             self.record_allowed_after(index);
@@ -1160,40 +1158,32 @@ impl ScalarScan {
             .map(|first| fit.settle(first, step_back))
             .transpose()?
             .flatten();
-        if let Some((end, break_advance, break_charge, true)) = settled {
-            return Ok(OverflowBreak::At(end, break_advance, break_charge));
+        if let Some((end, break_advance, true)) = settled {
+            return Ok(OverflowBreak::At(end, break_advance));
         }
         if let Some((end, entry)) = self.pending_safe.and_then(|(chunk, entry)| {
             resolve_last_flagged(clusters, chunk, entry, CLUSTER_SAFE_BEFORE, line_start)
         }) {
-            return Ok(OverflowBreak::At(end, entry.advance, EndCharge::NONE));
+            return Ok(OverflowBreak::At(end, entry.advance));
         }
         if let Some(end) = self.last_safe.filter(|end| *end > line_start) {
-            return Ok(OverflowBreak::At(
-                end,
-                self.last_safe_advance,
-                EndCharge::NONE,
-            ));
+            return Ok(OverflowBreak::At(end, self.last_safe_advance));
         }
         if let Some(end) = self.first_safe.filter(|end| *end > line_start) {
             // If no shaping-safe boundary fits, break at the first one to minimize overflow.
-            return Ok(OverflowBreak::At(
-                end,
-                self.first_safe_advance,
-                EndCharge::NONE,
-            ));
+            return Ok(OverflowBreak::At(end, self.first_safe_advance));
         }
-        if let Some((end, break_advance, break_charge, false)) = settled {
-            return Ok(OverflowBreak::At(end, break_advance, break_charge));
+        if let Some((end, break_advance, false)) = settled {
+            return Ok(OverflowBreak::At(end, break_advance));
         }
         if !(step.word_segment_end || step.hard_break || index + 1 == clusters.starts.len()) {
             return Ok(OverflowBreak::Continue);
         }
         // With no earlier legal fallback, keep the first complete word intact.
-        let (end, break_advance, break_charge, _) = fit
+        let (end, break_advance, _) = fit
             .settle((index + 1, step.base), |_| None)?
             .ok_or(EngineError::InvalidRequest)?;
-        Ok(OverflowBreak::At(end, break_advance, break_charge))
+        Ok(OverflowBreak::At(end, break_advance))
     }
 }
 
@@ -1265,7 +1255,7 @@ fn layout_next_word_line_indexed<C: BreakCorrections>(
                 return Ok(None);
             };
             // Rule 3 retracts a selection one record at a time.
-            let Some((end, advance, charge, true)) = fit.settle((end, base), |(_, base)| {
+            let Some((end, advance, true)) = fit.settle((end, base), |(_, base)| {
                 (index > first_break).then(|| {
                     let record = clusters.word_breaks[index];
                     index -= 1;
@@ -1279,7 +1269,7 @@ fn layout_next_word_line_indexed<C: BreakCorrections>(
             else {
                 return Ok(None);
             };
-            return fit.compose(cursor, end, advance, charge);
+            return fit.compose(cursor, end, advance);
         }
         base = next;
         selected = Some((index, end));
@@ -1288,7 +1278,7 @@ fn layout_next_word_line_indexed<C: BreakCorrections>(
         }
     }
     let (_, selected_end) = selected.ok_or(EngineError::InvalidRequest)?;
-    fit.compose(cursor, selected_end, base.advance, EndCharge::NONE)
+    fit.compose(cursor, selected_end, base.advance)
 }
 
 fn trailing_space_units(clusters: &ClusterLineFacts<'_>, start: usize, mut end: usize) -> i64 {
@@ -2122,7 +2112,8 @@ mod tests {
     /// A prose-shaped corpus without safe flags: words of one to six clusters, a hung
     /// space at most word ends, some space-free word ends, a hard break now and then, and
     /// `CLUSTER_BREAK_CORRECTION` on about a third of the allowed boundaries. Advances are
-    /// whole layout units so quantization is exact.
+    /// whole layout units so quantization is exact. The text's end needs no correction: no
+    /// cluster follows that shaping could reach.
     fn corrected_corpus(seed: u64, target: usize) -> (alloc::vec::Vec<f64>, alloc::vec::Vec<u8>) {
         let mut random = Lcg(seed);
         let mut advances = alloc::vec::Vec::new();
@@ -2149,6 +2140,7 @@ mod tests {
                 flags.push(CLUSTER_HARD_BREAK);
             }
         }
+        *flags.last_mut().unwrap() &= !CLUSTER_BREAK_CORRECTION;
         (advances, flags)
     }
 
@@ -2156,6 +2148,7 @@ mod tests {
     /// word either way, occasionally far too wide to ever fit (exhaustion), plus whole-line
     /// totals for a sample of `(start, end)` pairs.
     fn random_table(seed: u64, clusters: &ClusterArena) -> TableCorrections {
+        assert!(!is_corrected(clusters, clusters.starts.len()));
         let mut random = Lcg(seed);
         let mut table = TableCorrections::default();
         let corrected: alloc::vec::Vec<usize> = (1..=clusters.starts.len())

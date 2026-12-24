@@ -2343,3 +2343,47 @@ fn a_line_breaks_at_a_space_that_shaping_reaches_across() {
         }
     }
 }
+
+#[test]
+fn resizes_and_edits_keep_no_more_edges_than_a_few_layouts_need() {
+    let library = library(&["fredoka"]);
+    let mut own = Session::new(&library, &[&["fredoka"]]).unwrap();
+    let config = FlatConfig {
+        font_stack: FIRST_STACK_HANDLE,
+        font_size: 16.0,
+        line_height: 1.2,
+        letter_spacing: 0.0,
+        word_spacing: 0.0,
+        raster_pixel_ratio: 1.0,
+        foreground_rgba: FOREGROUND,
+        width: 30.0,
+        wrap: 3,
+        direction: 1,
+    };
+    let text = utf16(&"AVATAR To Wave, office. ".repeat(40));
+    let mut flat = FlatParagraph::new(&mut own.flat_context().unwrap(), config).unwrap();
+    flat.set_text(&mut own.flat_context().unwrap(), &text)
+        .unwrap();
+    let first = flat.edge_clusters();
+    let mut most = first;
+    for step in 0..3000_u32 {
+        let width = 30.0 + (step * 7 % 3001) as f32 * 0.05;
+        flat.resize(&mut own.flat_context().unwrap(), width)
+            .unwrap();
+        most = most.max(flat.edge_clusters());
+    }
+    let resized = most;
+    for step in 0..3000 {
+        let (removed, inserted) = [(0, "V"), (1, "")][step / 40 % 2];
+        flat.replace(
+            &mut own.flat_context().unwrap(),
+            step % 13,
+            removed,
+            &utf16(inserted),
+        )
+        .unwrap();
+        most = most.max(flat.edge_clusters());
+    }
+    println!("first {first} resized {resized} most {most}");
+    assert!(first > 0 && most <= first * 4, "{first}, then {most}");
+}
