@@ -946,7 +946,8 @@ Each of the four Worker hosts writes `new Worker(new URL('…', import.meta.url)
 `SerialWorkerHost` a function that starts it. Bundlers recognize only that whole expression as a Worker entry. With the
 address alone they copy the entry file as an asset, without its modules and Wasm files.
 `benches/scripts/support/packed-workers.mts` runs all four Workers of the packed package from Vite's dev server, from a
-Vite build, and as plain modules.
+Vite build, and as plain modules. A Worker may not use `import()`: Vite 7 and older bundle it into one file and refuse
+to split it.
 
 The Worker caches only that final validated GLB in `CacheStorage`; partial preparation and raster outputs never become
 cache entries. Identity covers source bytes, face, normalized ranges, ordered raster descriptors and keys, and all

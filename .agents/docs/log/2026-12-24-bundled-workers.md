@@ -12,3 +12,7 @@ expression `new Worker(new URL('…', import.meta.url))` stands together, so it 
 its modules and Wasm files, and every bake in the browser failed with `Worker failed`. Each host now starts its own
 Worker. The packed-consumer check bakes in all four Workers from Vite's dev server, from a Vite build and as plain
 modules; the build part fails with the package as it was.
+
+The font's Worker imports the three raster bakers statically. Vite 7 and older write a Worker as one `iife` file and refuse
+one with dynamic imports, which would have stopped every build that imports the package. The Vite of this repository does
+not show that; a package test forbids `import()` in the Workers.

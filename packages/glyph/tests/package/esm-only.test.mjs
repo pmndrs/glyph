@@ -4,6 +4,7 @@ import test from 'node:test';
 
 import * as glyph from '@pmndrs/glyph';
 
+import { assertBundlerFindsWorkers } from '../support/bundled-workers.mjs';
 import { readJavaScriptModuleClosure } from '../support/javascript-module-closure.mjs';
 
 const manifestUrl = new URL('../../package.json', import.meta.url);
@@ -191,8 +192,7 @@ test('the public FontFace graph hides loader and mutable registration machinery'
   assert.doesNotMatch(initialGraph.source, /(?:\.\/node\/|\.\/bakers\/)/);
   assert.doesNotMatch(initialGraph.source, /(?:shaders\/tsl|shaders\/typegpu|slug-shaders)/);
   assert.doesNotMatch(entry, /(?:three\/|three["'])/, 'core entry must not import Three');
-  assert.match(runtimeGraph.source, /new Worker\(\s*new URL\(["'`]\.\.\/dist\/runtime-bake-worker\.js["'`]/);
-  assert.match(runtimeGraph.source, /type:\s*["'`]module["'`]/);
+  await assertBundlerFindsWorkers(new URL('../../dist/', import.meta.url));
   assert.match(
     runtimeWorker,
     /["'`]\.\/internal\/compile-wasm-response\.js["'`]/,
@@ -217,6 +217,7 @@ test('the public FontFace graph hides loader and mutable registration machinery'
     ].map((name) => new URL(`../../dist/${name}.js`, import.meta.url)),
   );
   assert.ok(rasterBakerGraph.paths.every((path) => !path.includes('/dist/node/')));
+  assert.doesNotMatch(rasterBakerGraph.source, /\bimport\(/, 'Vite 7 and older refuse a worker that imports later');
   assert.ok(
     [...rasterBakerGraph.staticImports, ...rasterBakerGraph.dynamicImports].every(
       (specifier) => !/raster-compress|node:zlib/.test(specifier),

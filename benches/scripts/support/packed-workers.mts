@@ -3,6 +3,7 @@ import { copyFile, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, join, normalize } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import type { Browser } from 'playwright';
 import { build, createServer } from 'vite';
@@ -102,7 +103,8 @@ globalThis.baked = bake('msdf', formats)
     try {
       await page.goto(url);
       await page.waitForFunction(() => 'baked' in globalThis);
-      const result = await page.evaluate(() => (globalThis as typeof globalThis & { baked: Promise<string> }).baked);
+      const baked = page.evaluate(() => (globalThis as typeof globalThis & { baked: Promise<string> }).baked);
+      const result = await Promise.race([baked, setTimeout(120_000, 'no answer after two minutes', { ref: false })]);
       const missing = workers.filter((worker) => ![...started].some((own) => own.includes(worker)));
       if (result !== 'baked' || errors.length > 0 || missing.length > 0) {
         throw new Error(
