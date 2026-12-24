@@ -1663,6 +1663,7 @@ fn what_waits_at_an_end_says_so() {
         (u32::from('f') as u16, first),
         (u32::from('x') as u16, second),
         (0x301, sign),
+        (0x302, one),
         (0x930, letter),
         (0x939, letter),
         (0x94D, sign),
@@ -1702,6 +1703,8 @@ fn what_waits_at_an_end_says_so() {
         [&first.concat()[..], &[4, 0, 1, 8], &ligature(b, other)].concat()
     };
     let apart = two(waits, joins);
+    // What waits in the second is before what the first joins, in turned text.
+    let before_joined = two([sign, second], [letter, first]);
     // What waits in the first is taken in by the second.
     let taken = two([second, letter], joins);
     let together = [
@@ -1837,6 +1840,14 @@ fn what_waits_at_an_end_says_so() {
             "bx \u{301}",
             true,
         ),
+        (
+            b"Latn",
+            [*b"la", *b"tn"],
+            &before_joined,
+            (0, 1),
+            "xb\u{302}\u{301}x",
+            true,
+        ),
         // A part of a ligature waits no more, nor does what is put in order.
         (b"Latn", [*b"la", *b"tn"], &taken, (0, 0), "fxf", false),
         (b"Latn", [*b"la", *b"tn"], &taken, (1, 0), "fxf", false),
@@ -1883,8 +1894,10 @@ fn what_waits_at_an_end_says_so() {
             wrong.push(("\u{301}ih", level));
         }
     }
-    assert!(wrong.is_empty(), "{wrong:?}");
-    assert!(other_than.is_empty(), "{other_than:?}");
+    assert!(
+        wrong.is_empty() && other_than.is_empty(),
+        "{wrong:?} {other_than:?}"
+    );
 }
 
 /// Pairs of a lookup leave the glyph after a cut as it was. Those of a `kern` table move it too.
