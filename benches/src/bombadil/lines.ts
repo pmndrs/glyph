@@ -249,7 +249,8 @@ function fullLines(lines: Lines, avoids: Avoids): string | null {
       continue;
     if (next === lines.lines.at(-1) && lines.layout.overflowed) continue;
     const room = (piece: readonly Cluster[] | undefined): number =>
-      piece === undefined || piece.length === 0
+      // Behind a no-break space that spacing made negative the pen stands before letters already drawn.
+      piece === undefined || piece.length === 0 || piece.some(({ advance }) => advance < 0)
         ? -Infinity
         : width - sum(line.clusters) - sum(piece) - slack([...piece, line.clusters.at(-1)!]);
     const over = model.layout.wrap === 'character' ? room(firstPiece(lines, next, true)) : -Infinity;
@@ -285,7 +286,10 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
     if (line.column === -1) continue;
     const [left, , right] = columns[line.column]!.bounds;
     const inked = hung(text, line.start, line.end);
-    const seen = line.clusters.filter(({ start }) => start < inked);
+    // A justified line may make a space at its edge narrower, which still says its own width.
+    const seen = line.clusters.filter(
+      ({ start }) => start < inked && (model.layout.align !== 'justify' || /\S/u.test(text[start] ?? '')),
+    );
     // Beside a box a line has several pieces, each with a width of its own.
     const beside = columns[line.column]!.boxes.some(
       ({ rect, wide }) => !wide && rect[1] < line.bottom && rect[3] > line.top,
