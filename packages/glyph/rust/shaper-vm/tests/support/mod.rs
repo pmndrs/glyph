@@ -652,7 +652,9 @@ impl Tally {
     }
 }
 
-/// Compiles a font and shapes seeded requests with both shapers on several threads.
+/// Compiles a font and shapes seeded requests with both shapers on several threads. Where they
+/// differ HarfBuzz judges: the vendored HarfRust and the programs give each mark without a letter its
+/// circle, and the port leaves out one that comes 15 syllables after another, as HarfBuzz does.
 pub fn fuzz(
     data: &[u8],
     index: u32,
@@ -665,14 +667,32 @@ pub fn fuzz(
     let words = vm::compiler::compile(&font, options).map_err(|e| e.to_string())?;
     let compiled_font = vm::Font::new(&words).ok_or("the compiled font does not load")?;
     let shaper_data = harfrust::ShaperData::new(&font);
+    let judge = hb::Font::new(data, index)?;
     let mut inventory = Inventory::new(&font);
     inventory.vertical = options.vertical;
     run(&inventory, seed, cases, extra, |r, buffer, gap| {
         let shaper = shaper_data.shaper(&font).build();
-        (
+        let (expected, actual) = (
             harfrust(&shaper, r),
             compiled(&compiled_font, buffer, r, gap),
-        )
+        );
+        if difference(&expected, &actual).is_none() {
+            return (expected, actual);
+        }
+        let glyphs = harfbuzz(&judge, r).into_iter().map(|g| Glyph {
+            id: g.id,
+            cluster: g.cluster,
+            flags: g.flags,
+            advance: g.advance,
+            offset: g.offset,
+        });
+        let judged = Shaped {
+            glyphs: glyphs.collect(),
+            ..actual.clone()
+        };
+        // The port has HarfRust's flags for joining, which are not all of HarfBuzz's.
+        let is_right = matches!(shortfall(&judged, &actual), None | Some("unsafe to concat"));
+        (if is_right { actual.clone() } else { expected }, actual)
     })
 }
 
