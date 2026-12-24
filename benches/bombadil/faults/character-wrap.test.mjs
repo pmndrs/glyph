@@ -11,8 +11,8 @@ import { createScene, face } from './support.mjs';
 for (const [text, starts] of [
   ['कककक', [0, 1, 2, 3]],
   ['ककन्दी', [0, 1, 2]],
-  // HarfBuzz calls the place before the second group unsafe, so that one stays on the line of the first.
-  ['कहिन्दीक', [0, 3, 7]],
+  // HarfBuzz calls the place before the second group unsafe, so both sides are shaped again.
+  ['कहिन्दीक', [0, 1, 3, 7]],
 ]) {
   test(`${text} breaks before every group it may in a column for one`, async () => {
     const font = await face('noto-sans-devanagari-bitmap-16-32.font.glb', bitmap({ strikes: [16, 32] }));

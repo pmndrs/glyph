@@ -1,5 +1,6 @@
 // Found by the check of wrapped lines. HarfBuzz 15.2.0 applies `calt` to Hangul syllables, and Noto Sans CJK uses it for
-// a wider space between them: 0.28 em, not 0.224 em. HarfRust still switches `calt` off for Hangul.
+// a wider space between them: 0.28 em, not 0.224 em. The baker drops that lookup without a warning, so HarfBuzz itself gives the
+// narrow space for the font inside the baked file, and the wide one for the file it was baked from.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 

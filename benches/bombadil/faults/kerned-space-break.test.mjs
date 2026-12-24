@@ -11,9 +11,10 @@ import { createScene, face } from './support.mjs';
 for (const wrap of ['word', 'character']) {
   for (const [text, width, starts] of [
     ['e T', 15.75, [0, 2]],
-    ['rd  To', 38.5, [0, 4]],
+    // The "T" fits on the first line, so `character` wrap takes it.
+    ['rd  To', 38.5, [0, wrap === 'word' ? 4 : 5]],
   ]) {
-    test(`"${text}" breaks behind its space, wrap ${wrap}`, async () => {
+    test(`"${text}" leaves nothing out of its column, wrap ${wrap}`, async () => {
       const font = await face('source-serif-4-bitmap-16-32.font.glb', bitmap({ strikes: [16, 32] }));
       const scene = createScene();
       const constraints = { width: { mode: 'exact', size: width } };

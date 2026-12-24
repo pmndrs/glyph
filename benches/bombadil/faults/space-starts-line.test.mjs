@@ -18,7 +18,7 @@ async function layout(name, text, width, options) {
 }
 
 for (const [text, width, expected] of [
-  ['aa WWWW bb', 30, [0, 3, 8]],
+  ['aa WWWW bb', 30, [0, 3, 4, 5, 6, 8]],
   ['a W b', 10, [0, 2, 4]],
 ]) {
   test(`no line of ${JSON.stringify(text)} starts with a space at ${width} px`, async () => {

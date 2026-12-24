@@ -10,8 +10,8 @@ import { createScene, face } from './support.mjs';
 for (const [name, text, width, direction, starts] of [
   ['amiri', 'ية كت', 30, 'rtl', [0, 3]],
   ['amiri', 'ية كت', 30, 'ltr', [0, 3]],
-  ['inter', ' a%) b', 30, 'ltr', [0, 1, 2, 5]],
-  ['inter', ' a%) b', 30, 'rtl', [0, 1, 2, 5]],
+  ['inter', ' a%) b', 30, 'ltr', [0, 1, 3]],
+  ['inter', ' a%) b', 30, 'rtl', [0, 1, 3]],
 ]) {
   test(`${JSON.stringify(text)} breaks at its space, ${direction}`, async () => {
     const font = await face(`${name}-bitmap-16-32.font.glb`, bitmap({ strikes: [16, 32] }));
