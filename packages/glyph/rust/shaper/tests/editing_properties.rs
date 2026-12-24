@@ -676,7 +676,7 @@ fn check_case(library: &FontLibrary, case: &Case) -> Checked {
         pen_order(tally, &mut checked.reversed, &case.name, &queries);
     }
     if case.fuzz {
-        edits_equal_cold(tally, library, &case, &start, &stacks, &mut warm);
+        edits_equal_cold(tally, library, case, &start, &stacks, &mut warm);
     }
     checked
 }
