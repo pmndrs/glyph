@@ -2,6 +2,7 @@
 import type { TgpuRoot, TgpuUniform, TgpuBindGroup, TgpuRenderPass } from 'typegpu';
 import { d } from 'typegpu';
 import type { CodecBufferId, CommandBufferView, GlyphRenderer, PreparedRendererCommit } from '../../index.js';
+import { scalarArray, WriteLog, type RecordBuffer } from '../../raster/internal/written-records.js';
 import type { DisplayList } from '../../config/glyph.js';
 import { pixelSnappedMaterial, type Bindings, type BufferBinding } from './bindings.js';
 import { decorationResource } from './decoration.js';
@@ -34,7 +35,8 @@ export class TypeGpuTransform {
     };
   }
 }
-interface RetainedBuffer {
+interface RetainedBuffer extends RecordBuffer {
+  /** The memory of `array`. */
   readonly bytes: Uint8Array;
   readonly gpu: GPUBuffer;
 }
@@ -107,8 +109,8 @@ export class Renderer implements GlyphRenderer<Bindings, void> {
   #spans: readonly Span[] = [];
   /** The shared bindings each span draws through. */
   #targets: readonly BatchDrawBinding[] = [];
-  /** Program variant of each span, read from committed lane bytes; undefined until read. */
-  #variants: (number | undefined)[] = [];
+  /** What each span keeps to know its program variant; undefined for a program with one. */
+  #variants: readonly (((start: number, end: number) => number) | undefined)[] = [];
   #ranges: readonly Range[] = [];
   #bindings = new Map<DrawOwner, readonly BindingEntry[]>();
   #table: TransformTable;
@@ -196,6 +198,7 @@ export class Renderer implements GlyphRenderer<Bindings, void> {
           // Decode only owns patches. Mutate retained storage after every participant accepts the frame.
           for (const mutation of mutations) commitMutation(mutation);
           for (const [target, ranges] of uploads) {
+            target.writes.add(ranges);
             for (const range of ranges) {
               this.#root.device.queue.writeBuffer(
                 target.gpu,
@@ -204,8 +207,6 @@ export class Renderer implements GlyphRenderer<Bindings, void> {
               );
             }
           }
-          const written = new Set<Uint8Array>();
-          for (const target of uploads.keys()) written.add(target.bytes);
           for (const [key, previous] of this.#buffers) if (buffers.get(key) !== previous) previous.gpu.destroy();
           const previousTable = this.#table;
           if (table !== previousTable) previousTable.gpu.destroy();
@@ -213,10 +214,12 @@ export class Renderer implements GlyphRenderer<Bindings, void> {
           this.#placementTable = placementTable;
           this.#table = table;
           this.#bindings = bindings;
-          this.#variants = spans === this.#spans ? this.#variants : [];
+          this.#variants = targets.map((binding, index) =>
+            binding === this.#targets[index] ? this.#variants[index] : binding.variants?.(),
+          );
           this.#spans = spans;
           this.#targets = targets;
-          this.#ranges = this.#mergeRanges(written);
+          this.#ranges = this.#mergeRanges();
           if (records !== this.#records || table !== previousTable) {
             this.#writeTransforms(records, table !== previousTable ? undefined : this.#records);
             this.#records = records;
@@ -281,7 +284,7 @@ export class Renderer implements GlyphRenderer<Bindings, void> {
     }
     const lanes: TextLanes = {
       buffers: new Map(Array.from(named, ([id, retained]) => [id, retained.gpu])),
-      bytes: new Map(Array.from(named, ([id, retained]) => [id, retained.bytes])),
+      records: named,
       transformTable: table.gpu,
       viewport: this.#viewport,
     };
@@ -294,18 +297,14 @@ export class Renderer implements GlyphRenderer<Bindings, void> {
   }
   /**
    * Paint-order draw ranges. Consecutive batched spans over the same bindings and program variant whose records are
-   * contiguous become one instanced draw; a span's variant is re-read only when the lane that selects it was written.
+   * contiguous become one instanced draw.
    */
-  #mergeRanges(written: ReadonlySet<Uint8Array>): Range[] {
+  #mergeRanges(): Range[] {
     const ranges: Range[] = [];
     let last: Range | undefined;
     for (const [index, span] of this.#spans.entries()) {
       const binding = this.#targets[index]!;
-      let variant = this.#variants[index];
-      if (variant === undefined || binding.watchedLanes.some((lane) => written.has(lane))) {
-        variant = binding.variant(span.start, span.count);
-        this.#variants[index] = variant;
-      }
+      const variant = this.#variants[index]?.(span.start, span.start + span.count) ?? 0;
       if (
         last?.binding === binding &&
         last.variant === variant &&
@@ -440,7 +439,8 @@ function stageBuffers(root: TgpuRoot, frame: CommandBufferView<Bindings>, staged
   for (const update of frame.updates.buffers) {
     const previous = buffers.get(update.buffer);
     if (previous?.bytes.byteLength === update.byteLength) continue;
-    const next = new Uint8Array(update.byteLength);
+    const array = scalarArray(update.scalarType, update.byteLength);
+    const next = new Uint8Array(array.buffer);
     if (previous !== undefined) next.set(previous.bytes.subarray(0, next.length));
     const gpu = root.device.createBuffer({
       size: Math.max(4, next.byteLength),
@@ -449,7 +449,7 @@ function stageBuffers(root: TgpuRoot, frame: CommandBufferView<Bindings>, staged
         : GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
     });
     allocated.push(gpu);
-    const target = { bytes: next, gpu };
+    const target = { bytes: next, array, vectorWidth: update.vectorWidth, writes: new WriteLog(), gpu };
     buffers.set(update.buffer, target);
     includeUpload(target, 0, next.byteLength);
   }

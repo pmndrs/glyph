@@ -3,7 +3,8 @@ import * as THREE from 'three/webgpu';
 import type { PortableResourceGroupPayload } from '../../config/resources.js';
 import { slugSchema } from '../../raster/slug.js';
 import { SLUG_RESIDENT_BAND_CURVE_WIDTH, SlugBandResidency } from '../../raster/internal/slug-residency.js';
-import { UnreadRecords, drawnRecords, type RetainedBuffer } from './host-buffer.js';
+import { UnreadRecords } from '../../raster/internal/written-records.js';
+import { drawnRecords, type RetainedBuffer } from './host-buffer.js';
 import { bufferMember, dataTexture, ownedUint32, textureMember } from './portable-resource.js';
 import type { RetainedSlugPage } from './renderer-resources.js';
 import { slugGlyphTable } from './slug-glyph-table.js';
@@ -75,14 +76,7 @@ export function registerSlugPageUse(material: THREE.NodeMaterial, page: Retained
   pageByMaterial.set(material, page);
 }
 
-/** What the publication pass reads for one Slug draw; the lane belongs to the draw, which is rebuilt with its buffers. */
-interface SlugDrawState {
-  readonly page: RetainedSlugPage;
-  /** `[glyph table row, placement slot]` per instance. */
-  readonly glyphs: UnreadRecords;
-}
-
-/** Remembers a new Slug draw's page and glyph lane. */
+/** Has a new Slug draw's page read its `[glyph table row, placement slot]` lane; both live as long as the draw. */
 export function attachSlugDrawState(
   mesh: THREE.Mesh,
   material: THREE.Material,
@@ -91,8 +85,7 @@ export function attachSlugDrawState(
   const page = pageByMaterial.get(material);
   const glyphs = lanes.get(slugSchema.buffers.glyph.id);
   if (page === undefined || glyphs === undefined) return;
-  const state: SlugDrawState = { page, glyphs: new UnreadRecords(glyphs) };
-  mesh.userData.pmndrsGlyphSlug = state;
+  mesh.userData.pmndrsGlyphSlug = new UnreadRecords(glyphs, page);
 }
 
 /**
@@ -101,12 +94,6 @@ export function attachSlugDrawState(
  */
 export function syncSlugDraws(draws: readonly THREE.Mesh[]): void {
   for (const mesh of draws) {
-    const state = mesh.userData.pmndrsGlyphSlug as SlugDrawState | undefined;
-    if (state === undefined) continue;
-    const { buffer } = state.glyphs;
-    const unread = state.glyphs.take(...drawnRecords(mesh));
-    for (let index = 0; index < unread.length; index += 2) {
-      state.page.use(buffer.array as Uint32Array, unread[index]!, unread[index + 1]!, buffer.vectorWidth);
-    }
+    (mesh.userData.pmndrsGlyphSlug as UnreadRecords<Uint32Array> | undefined)?.read(...drawnRecords(mesh));
   }
 }

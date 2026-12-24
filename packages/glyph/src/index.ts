@@ -231,6 +231,7 @@ export type {
   TextOffsetReason,
   TextPosition,
   TextRange,
+  TextReplacement,
   TextUnit,
 } from './text-editing.js';
 

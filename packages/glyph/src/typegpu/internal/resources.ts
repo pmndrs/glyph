@@ -2,6 +2,7 @@ import tgpu, { d, std, type TgpuRenderPipeline, type TgpuRoot } from 'typegpu';
 import type { CodecBufferId, PortableResource, PortableLeafResource } from '../../index.js';
 import { bitmapSchema } from '../../raster/bitmap.js';
 import { slugSchema } from '../../raster/slug.js';
+import { UnreadRecords } from '../../raster/internal/written-records.js';
 import { SLUG_RESIDENT_BAND_CURVE_WIDTH } from '../../raster/internal/slug-residency.js';
 import { ResidentSlugBands } from './slug-bands.js';
 import {
@@ -255,8 +256,6 @@ function bitmapResource(options: PipelineOptions, payload: PortableResource): Ty
         const drawn = withLanes(pipeline);
         let snappedDrawn: TgpuRenderPipeline | undefined;
         return {
-          watchedLanes: [],
-          variant: () => 0,
           draw(pass, bindGroups, _variant, first, count, pixelSnapping) {
             const selected = pixelSnapping
               ? (snappedDrawn ??= withLanes((snappedPipeline ??= program(snappedProjectText))))
@@ -426,16 +425,17 @@ function slugResource(
           return buffer;
         };
         const b = slugSchema.buffers;
-        const glyphLane = lanes.bytes.get(b.glyph.id)!;
         // Rebuilt whenever the band curves grow into a new texture.
         let generation = -1;
         let bound: TgpuRenderPipeline | undefined;
         return {
-          watchedLanes: [glyphLane],
-          variant(start, count) {
-            // Glyphs a frame publishes become resident at its commit, before the frame that draws them.
-            bands.use(glyphLane, start, count);
-            return 0;
+          variants() {
+            const glyphs = new UnreadRecords(lanes.records.get(b.glyph.id)!, bands);
+            return (start, end) => {
+              // Glyphs a frame publishes become resident at its commit, before the frame that draws them.
+              glyphs.read(start, end);
+              return 0;
+            };
           },
           draw(pass, bindGroups, _variant, first, count) {
             if (generation !== bands.generation || bound === undefined) {

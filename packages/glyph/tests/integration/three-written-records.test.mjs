@@ -5,7 +5,8 @@ import * as THREE from 'three/webgpu';
 
 import { msdfSchema } from '../../dist/raster/msdf.js';
 import { slugSchema } from '../../dist/raster/slug.js';
-import { bufferWrites, commitBufferMutations } from '../../dist/three/internal/host-buffer.js';
+import { WriteLog } from '../../dist/raster/internal/written-records.js';
+import { commitBufferMutations } from '../../dist/three/internal/host-buffer.js';
 import {
   attachMsdfDrawState,
   registerMsdfAtlasUse,
@@ -33,7 +34,7 @@ function lane(id, array, vectorWidth) {
     capacityRecords: array.length / vectorWidth,
     array: counted,
     attribute,
-    writes: bufferWrites(),
+    writes: new WriteLog(),
   };
   // The commit writes through the plain array: only the draws' reads are counted.
   return { buffer, written: { ...buffer, array }, array, read };
@@ -105,11 +106,15 @@ for (const count of [1_000, 200_000]) {
     seen.length = 0;
     colors.read.clear();
 
-    run(draw, 0, count - 3);
+    run(draw, 2, count - 4);
     syncMsdfDraws([draw], NONE);
     run(draw, 0, count);
     syncMsdfDraws([draw], NONE);
-    assert.deepEqual([...rows(seen)], [count - 3, count - 2, count - 1], 'a run reads what it gained at its end');
+    assert.deepEqual(
+      [...rows(seen)].sort((a, b) => a - b),
+      [0, 1, count - 2, count - 1],
+      'a run reads what it gained at its ends',
+    );
 
     const slug = lane(slugSchema.buffers.glyph.id, new Uint32Array(count * 2), 2);
     const material = new THREE.NodeMaterial();

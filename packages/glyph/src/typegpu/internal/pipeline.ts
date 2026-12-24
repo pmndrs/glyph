@@ -10,13 +10,14 @@ import tgpu, {
   type WithBinding,
 } from 'typegpu';
 import type { CodecBufferId } from '../../index.js';
+import type { RecordBuffer } from '../../raster/internal/written-records.js';
 import type { TypeGpuConfigOptions } from '../config.js';
 
 /** What every program binds: the lanes of one buffer set, and the table that places the texts they belong to. */
 export interface TextLanes {
   readonly buffers: ReadonlyMap<CodecBufferId, GPUBuffer>;
   /** The renderer's retained copy of each lane; current only from the frame's commit onwards. */
-  readonly bytes: ReadonlyMap<CodecBufferId, Uint8Array>;
+  readonly records: ReadonlyMap<CodecBufferId, RecordBuffer>;
   /** One `vec2f` text offset per transform record, indexed by the instance's transformIndex lane. */
   readonly transformTable: GPUBuffer;
   readonly viewport: TgpuUniform<d.Vec2f>;
@@ -30,13 +31,12 @@ export interface BatchLanes extends TextLanes {
  * ranges recorded against it; they own nothing.
  */
 export interface BatchDrawBinding {
-  /** Lanes whose contents `variant` reads (MSDF effect colors and glyph rows); a write to one re-reads its spans. */
-  readonly watchedLanes: readonly Uint8Array[];
   /**
-   * The program variant records `[start, start + count)` need. Runs at commit over committed lane bytes, and may
-   * prepare what those records draw (MSDF makes their glyphs resident).
+   * What one span keeps between frames to know the program variant that its records `[start, end)` need, for a program
+   * with several. It runs at commit over committed lane bytes, reads only what was written since, and may prepare
+   * what those records draw (MSDF makes their glyphs resident).
    */
-  variant(start: number, count: number): number;
+  variants?(): (start: number, end: number) => number;
   /**
    * `pixelSnapping` is the drawn texts' option; Bitmap and decorations read it, and each compiles its snapped program
    * on first use.

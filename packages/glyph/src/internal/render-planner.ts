@@ -445,7 +445,7 @@ interface RetainedTextState {
   created: boolean;
   prepared: boolean;
   /** The range the last `replace()` named, used when it still takes the prepared text to the desired one. */
-  statedReplacement?: StatedReplacement;
+  statedReplacement?: StatedReplacement | undefined;
   /**
    * The error of a preparation the engine refused for this paragraph alone. The engine emptied the paragraph, so
    * it is restated from nothing once its input changes; until then it is left out of every batch.
@@ -1788,6 +1788,7 @@ class RenderPlannerImpl {
       state.preparedDesired = state.desired;
       if (previous !== undefined) releaseResolvedText(previous);
     }
+    state.statedReplacement = undefined;
     state.created = true;
     state.prepared = true;
     state.geometryDirty = false;

@@ -1,5 +1,6 @@
 import tgpu, { d, std, type TgpuBindGroup, type TgpuRenderPipeline, type TgpuSampler } from 'typegpu';
 import type { CodecBufferId, PortableLeafResource } from '../../index.js';
+import { EffectsInUse, UnreadRecords } from '../../raster/internal/written-records.js';
 import { MSDF_GLYPH_TABLE_LAYER_STEP, msdfSchema } from '../../raster/msdf.js';
 import { MsdfCompositeInput, msdfComposite, msdfPosition } from '../../shaders/typegpu/msdf-shader.js';
 import {
@@ -89,18 +90,6 @@ function sampleAtlas(uv: d.v2f, layer: number): d.v4f {
 type EffectKey = 0 | 1 | 2 | 3;
 const OUTLINE = 1;
 const SHADOW = 2;
-
-/** Reads the packed `[outline, shadow]` sRGB colors of a record range; an alpha byte of zero means absent. */
-function effectsInUse(lane: Uint8Array, start: number, count: number): EffectKey {
-  const words = new Uint32Array(lane.buffer, lane.byteOffset, lane.byteLength >>> 2);
-  let outline = 0;
-  let shadow = 0;
-  for (let offset = start * 2; offset < (start + count) * 2; offset += 2) {
-    outline |= words[offset]! >>> 24;
-    shadow |= words[offset + 1]! >>> 24;
-  }
-  return ((outline === 0 ? 0 : OUTLINE) | (shadow === 0 ? 0 : SHADOW)) as EffectKey;
-}
 
 const MsdfGlyph = d.struct({
   position: d.vec4f,
@@ -564,17 +553,18 @@ export function msdfResource(
         let generation = -1;
         let group: TgpuBindGroup | undefined;
         let bound: (TgpuRenderPipeline | undefined)[] = [];
-        const effectColors = lanes.bytes.get(b.effectColor.id)!;
-        const effects = lanes.bytes.get(b.effect.id)!;
         return {
-          watchedLanes: [effectColors, effects],
-          variant(start, count) {
-            // Glyphs a frame publishes become resident at its commit, before the frame that draws them.
-            atlas.use(effects, start, count);
-            const key = effectsInUse(effectColors, start, count);
-            // Builds the program at commit, not in the caller's next draw.
-            programs.pipeline(key);
-            return key;
+          variants() {
+            const glyphs = new UnreadRecords(lanes.records.get(b.effect.id)!, atlas);
+            const effects = new EffectsInUse(lanes.records.get(b.effectColor.id)!);
+            return (start, end) => {
+              // Glyphs a frame publishes become resident at its commit, before the frame that draws them.
+              glyphs.read(start, end);
+              const key = effects.in(start, end);
+              // Builds the program at commit, not in the caller's next draw.
+              programs.pipeline(key as EffectKey);
+              return key;
+            };
           },
           draw(pass, bindGroups, variant, first, count) {
             if (generation !== atlas.generation || group === undefined) {

@@ -13,8 +13,6 @@ const RESIDENT_PAGE_SIZE = 256;
 /** Bytes per baked texel; the last one is the true distance. */
 const BAKED_TEXEL_BYTES = 4;
 const ROW_BYTES = MSDF_GLYPH_TABLE_STRIDE * 4;
-/** The effect lane holds `[shadowX, shadowY, outlineWidth, glyph]` per instance. */
-const EFFECT_LANE_WIDTH = 4;
 
 /**
  * One MSDF font's atlas on the GPU, holding only the glyphs that have been drawn; the rule of Three's
@@ -76,13 +74,11 @@ export class ResidentMsdfAtlas {
   get generation(): number {
     return this.#generation;
   }
-  /** Makes every glyph that records `[start, start + count)` of an effect lane draw resident. */
-  use(effectLane: Uint8Array, start: number, count: number): void {
-    const lane = new Float32Array(effectLane.buffer, effectLane.byteOffset, effectLane.byteLength >>> 2);
+  /** Makes every glyph that records `[start, end)` of an effect lane, `[shadowX, shadowY, outlineWidth, glyph]`, draw resident. */
+  use(lane: Float32Array, start: number, end: number, stride: number): void {
     let low = this.#rows;
     let high = -1;
-    const end = (start + count) * EFFECT_LANE_WIDTH;
-    for (let offset = start * EFFECT_LANE_WIDTH + EFFECT_LANE_WIDTH - 1; offset < end; offset += EFFECT_LANE_WIDTH) {
+    for (let offset = start * stride + stride - 1; offset < end * stride; offset += stride) {
       const row = lane[offset]!;
       if (row >= this.#rows || this.#resident[row] !== 0) continue;
       this.#admit(row);
