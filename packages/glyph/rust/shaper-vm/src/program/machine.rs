@@ -412,15 +412,8 @@ impl<'a> Machine<'a> {
     fn turn_away(&mut self, place: usize, next: usize, bits: u32) {
         let glyph = self.run.glyphs[place];
         let turned = |step: &&Step| step.bits & bits != 0 && step.mask & glyph.mask != 0;
-        let program = self.program;
-        let mut steps = self.steps.iter().filter(turned).peekable();
-        if steps.peek().is_some() {
-            if steps.all(|step| program.ops[step.op as usize].kind == PAIR) {
-                self.run.glyphs[place].mask |= CONCAT;
-                self.run.glyphs[next].mask |= CONCAT;
-            } else {
-                self.run.unsafe_to_concat(place, next + 1);
-            }
+        if self.steps.iter().any(|step| turned(&step)) {
+            self.run.unsafe_to_concat(place, next + 1);
         }
     }
 
