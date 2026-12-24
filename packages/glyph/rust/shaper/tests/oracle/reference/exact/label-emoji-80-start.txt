@@ -32,9 +32,9 @@ class identity 22 da57a46eec1b2cc0
 class repr 40 ac5be1b7b195ab15
 class wire 1 5c04d3545b55ce81
 step 02 insert Bidi (1 units) at 69
-class value 230 418e2d07fd757b38
+class value 230 06c59f115036144e
 class identity 22 4bb0489732ce45a4
-class repr 40 b1ef40fcc22e7d7b
+class repr 40 4179fd96ca8be855
 class wire 1 66250bea688d7039
 step 03 delete 27 at 50
 class value 230 e086b347e42fbb50

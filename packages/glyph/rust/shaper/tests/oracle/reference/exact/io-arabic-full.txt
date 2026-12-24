@@ -64,17 +64,17 @@ class identity 29 05b7e7525ee727ec
 class repr 43 670692b482158a42
 class wire 1 f4901e19207f4747
 step 08 insert Mark (1 units) at 84 + delete 8 at 17 + insert Bidi (1 units) at 0 + direction 1
-class value 253 1902821620dfb424
+class value 253 398d82e7e53729e6
 class identity 29 f04659f34fdcda75
-class repr 43 465cf1d126f6dfb7
+class repr 43 53e4c1ab85e7c5fe
 class wire 1 e47489dfb2f816e8
 step 09 remove an inline object + insert Foreign (5 units) at 0 + delete 3 at 114 + add an inline object at 64
-class value 253 4f2e9281fc08a151
+class value 253 b5e549dd5a54c7f2
 class identity 29 df827ac320708de3
-class repr 43 7b9834743d419010
+class repr 43 47ccd156d40da31b
 class wire 1 7d567abe4a4a4a32
 step 10 direction 1 + delete 16 at 148 + add span 31..59
-class value 253 20107a807a1bbdee
+class value 253 967b9a9cac7ea8f3
 class identity 29 400d623a93a0371e
-class repr 43 994ac8f8e45e771c
+class repr 43 ca717cb6d1c1a281
 class wire 1 c2a214e0062e9661

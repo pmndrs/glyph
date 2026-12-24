@@ -27,9 +27,9 @@ stage gather value 36 fd7ede9ddfd23f50
 stage gpu identity 2 a7c01ae63d5533df
 stage gpu value 3 aef77dc87b87373a
 step 01 space to right-to-left mark
-class value 230 f96a1bb99e06b9b0
+class value 230 161c77b4e81db05d
 class identity 22 742ef6df8e392fba
-class repr 40 afe00ac5f5bb1840
+class repr 40 78219200c0058b3d
 class wire 1 dfe383b9447deef4
 step 02 restore
 class value 230 f755801c94791ef9
@@ -37,19 +37,19 @@ class identity 22 9a9ef534fa51b65e
 class repr 40 19cf63993ae3b4ff
 class wire 1 793db8cc43d0b3b0
 step 03 delete 1 at 33 + insert Mark (1 units) at 0 + insert Word (6 units) at 25 + insert Word (2 units) at 28
-class value 230 e7f2c412e8cb5263
+class value 230 17b119ddbe7c6bf8
 class identity 22 b37ae222fdcbf1d1
-class repr 40 146bfc8354ca6de8
+class repr 40 273eea6669044a1e
 class wire 1 cf681d331c88aee3
 step 04 delete 8 at 1 + replace 2 at 0 + insert Space (1 units) at 34 + direction 0
-class value 230 0cebeefab2c8fd6f
+class value 230 29e5273817b645fb
 class identity 22 c0e763a830795bb3
-class repr 40 5d334bf9e0ae7da8
+class repr 40 8bd41bff28b6efac
 class cache 5 f4e2a96ea4533e5a
 class wire 1 a3c419458a56bff7
 step 05 width 57
-class value 230 637fe1cf622c56ec
+class value 230 634369b55539f384
 class identity 22 f3e7806ee3046770
-class repr 40 4d9b0891b1d6a32b
+class repr 40 5eadad9a0825ed09
 class cache 5 f4e2a96ea4533e5a
 class wire 1 bc6e7e3795169dcc
