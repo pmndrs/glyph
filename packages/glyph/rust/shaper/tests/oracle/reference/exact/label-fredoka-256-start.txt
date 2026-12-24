@@ -9,32 +9,32 @@ stage bidi value 8 5faaf5fdfb4fe7ad
 stage style value 26 c0b168f1618587e4
 stage shaping_run value 5 e5d9945f35a47f48
 stage shape value 14 96d8d93bd730c793
-stage cluster value 29 8e48e5cfbddaf15e
+stage cluster value 29 ff9f4cb5aba49ec2
 stage cluster identity 4 a56000fb19192132
-stage cluster repr 11 c96713df274317ea
-stage cluster cache 5 ddd694f9ea0fea90
+stage cluster repr 11 fcddaf5c364ddc10
+stage cluster cache 5 88c8f1570d54efab
 stage run_local repr 16 1c30a36e6d64013e
 stage flow value 35 b21711dfdaf82978
 stage boundary value 28 6ca64c137f9624e1
 stage boundary identity 1 074134b1ae9cb3b7
 stage positioned identity 4 fc3f2d7248968172
 stage positioned value 20 94e11869c737e02a
-stage positioned repr 37 5b4835c13db4e89a
+stage positioned repr 36 b03302434545ac91
 stage public value 13 a9265ea95aa30193
 stage public identity 1 b895d1afb0a00671
 stage view identity 4 de378f04c6d8d977
-stage view value 40 4441cca8736c778a
-stage wire wire 1 330c913d7617c7ac
+stage view value 40 8c3a273d0f7727d6
+stage wire wire 1 0f94cc1b3a64dd3b
 stage gather identity 7 3bb2ad1c9e53e350
 stage gather value 36 75127e9d2df653c7
 stage gpu identity 2 754b690f34cd3a25
 stage gpu value 3 00a36b6cf90ea5a4
 step 01 insert Mark (1 units) at 221
-class value 265 7ec8478e50bc0ff0
+class value 265 4986b14d21c96bbf
 class identity 24 110e72e5aa5d2aa2
-class repr 64 215de77fcabbd0cf
-class cache 5 e525eb98a22fc52d
-class wire 1 6ed8ce4d61b2a814
+class repr 63 b59c1a54b48b460a
+class cache 5 30e5aba8102a4f09
+class wire 1 247bef8012e7b85c
 step 02 add span 197..224 + delete 251 at 0
 class value 115 14bea3d56f39813b
 class repr 1 cc2006c36bdeb2ed

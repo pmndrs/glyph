@@ -9,35 +9,39 @@ stage bidi value 8 af0e549dc355ed1f
 stage style value 26 847b34dd39b4d80e
 stage shaping_run value 5 2a2ab56d69b0ec95
 stage shape value 14 ccc84c9d892ecf3f
-stage cluster value 29 97397e823739067e
-stage cluster identity 4 4a4d1c81be2f2d3b
-stage cluster repr 11 f4463f78f01675ca
+stage cluster value 29 147fc513039af5f9
+stage cluster identity 4 09178f29e74ac809
+stage cluster repr 11 83da43892b8487c7
+stage cluster cache 3 d6afe9aee46bd2c8
 stage run_local repr 16 cfccc669fff8a863
 stage flow value 35 d1d67fa7cdfc4e45
-stage positioned identity 3 c6e54ce829a88bda
+stage positioned identity 3 1000ae1c285acbd6
 stage positioned value 13 3ba73bdbf3be3d30
-stage positioned repr 17 1df99773855c0c1d
+stage positioned repr 16 341ecc5d935322bd
 stage public value 13 b6fc77c0504694f3
 stage public identity 1 3464dd08206a3ffd
 stage view identity 4 688abf5df9a06c68
-stage view value 40 e822285f77fb0e19
-stage wire wire 1 203b6a2efa11a497
-stage gather identity 7 76ed717e6c0bed61
+stage view value 40 8fa8a9cf2d5dcb50
+stage wire wire 1 673b7a6af874e873
+stage gather identity 7 2b44a91c6c6c4196
 stage gather value 36 a5555c2fc4bd78a3
-stage gpu identity 2 2bf271f72420efc6
+stage gpu identity 2 6047f97b00ae5f8d
 stage gpu value 3 5092eec89c84a678
 step 01 insert HardBreak (1 units) at 181
-class value 230 cd52f18fceef6e1d
-class identity 22 3991904f42534339
-class repr 44 c7202620568091ea
-class wire 1 63d1b64e29f61684
+class value 230 38224e731d4b70fb
+class identity 22 47845d91183a26b7
+class repr 43 59a4ba8c3008d384
+class cache 3 77319a946607b517
+class wire 1 eeb16eca35654b92
 step 02 width 892
-class value 230 f15770d6bd63fff5
-class identity 22 ec4466625d77ab37
-class repr 44 ef96f3ecf7336f19
-class wire 1 12f608121729725d
+class value 230 b53f1fbd0164e0a4
+class identity 22 a3f0a185c5ce6ebc
+class repr 43 173834ae75864fed
+class cache 3 77319a946607b517
+class wire 1 4e4acb5f452a7868
 step 03 add span 1215..1220
-class value 230 af497117dbb31231
-class identity 22 653859e91f1480ed
-class repr 44 7dd22129d89f5819
-class wire 1 bd7ee62fa901316a
+class value 230 18ff538c27df53c8
+class identity 22 516cb8f51cb396fe
+class repr 43 653db219a74232f9
+class cache 3 77319a946607b517
+class wire 1 00f155445a469b13

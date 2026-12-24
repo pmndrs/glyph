@@ -1,0 +1,223 @@
+{
+  "engine/lifecycle": {
+    "asks": [
+      "What do I have to call in every frame? When do I call shape()?",
+      "glyph.init must be awaited: why?",
+      "How do I serve the wasm file myself?",
+      "Text only appears after I resize or never updates"
+    ],
+    "pages": [
+      "guides/renderers/three#start-the-engine-and-make-a-handle",
+      "explanation/when-layout-runs",
+      "reference/glyph#glyphinit"
+    ],
+    "api": ["#Glyph.init", "#Glyph.shape", "#Glyph.prepare", "#Glyph.initialized"],
+    "related": ["engine/prepare", "engine/roots", "frameworks/typegpu"],
+    "more": "- `init()` loads the Wasm once. Calls share one promise; after a failure the next call tries again. `glyph.handle()` before it throws.\n- `init({ wasm })` takes your own URL, bytes or module. It must come from the same version as the JavaScript.\n- `shape()` lays out what changed in **all** handles and hands it to the renderers. Once per frame, before the render.\n- In Three a render does it for you, too: scenes with text are shaped when rendered. Call it yourself for `split()`, exports or TypeGPU.\n- Setters only record. Five changes cost one layout.\n- With nothing changed, `shape()` is next to free.\n- Do not call it inside `onLayout`; it cannot be re-entered."
+  },
+  "engine/tsl": {
+    "asks": [
+      "Can I use only the shaders without the text engine?",
+      "Slug shader in TSL",
+      "How do I sample an MSDF atlas in TSL?",
+      "Render text into my own instanced mesh"
+    ],
+    "pages": ["reference/shaders", "reference/three-materials#custom-raster-formats"],
+    "api": [
+      "shaders/tsl#slugShader",
+      "shaders/tsl#msdfShader",
+      "shaders/tsl#bitmapShader",
+      "shaders/tsl#decorationShader"
+    ],
+    "related": ["engine/typegpu-shaders", "engine/built-in", "ink/material"],
+    "more": "- If you only want another look, use `defineTextMaterial`; it hands you these nodes already wired.\n- Each function takes the nodes of one instance and the textures, and returns `position`, `color`, `opacity` and the coverage.\n- `msdfShader` also returns `fillDistance` and `trueDistance`. You must pass the atlas size and the pixel range of the bake.\n- `origin` and `size` are in paragraph units with y **down**; `position` comes out y up.\n- The atlas is data, not colour: load it without sRGB decoding.\n- Reading Slug’s `position` in the vertex stage is what sets up its coordinate, so do not leave it out.\n- They need Three’s `three/webgpu` and `three/tsl`."
+  },
+  "engine/typegpu-shaders": {
+    "asks": [
+      "Slug in WGSL?",
+      "How do I fill a TypeGPU slot for glyph data?",
+      "MSDF fragment function for my own pipeline",
+      "Missing value for slot error"
+    ],
+    "pages": ["reference/shaders", "explanation/formats#slug-the-outline-itself"],
+    "api": [
+      "shaders/typegpu#slugRender",
+      "shaders/typegpu#msdfFragment",
+      "shaders/typegpu#msdfCoverage",
+      "shaders/typegpu#bitmapFragment",
+      "shaders/typegpu#decorationShader"
+    ],
+    "related": ["engine/tsl", "engine/built-in", "frameworks/typegpu"],
+    "more": "- For text on screen use the TypeGPU renderer. This entry is for pipelines of your own.\n- Whatever differs between hosts is a slot or an accessor: how a texel is read, how wide a texture is. A pipeline with an empty slot fails when it is created and names the slot.\n- `slugRender` returns coverage from 0 to 1 at a point in em units. Multiply your colour by it.\n- `msdfVertex`, `msdfFragment` and the bitmap pair are whole stages; `msdfCoverage` and `msdfComposite` are the parts.\n- Derivatives are used inside, so call them from a fragment function and outside branches.\n- The build needs the TypeGPU plugin only for functions you write."
+  },
+  "engine/config": {
+    "asks": [
+      "How do I write a renderer for Babylon or PlayCanvas?",
+      "Port Glyph to my own engine",
+      "What does defineGlyphConfig need?",
+      "What are leases for?"
+    ],
+    "pages": [
+      "explanation/renderer-integration",
+      "explanation/renderer-integration#a-complete-minimal-config",
+      "explanation/render-plan"
+    ],
+    "api": ["core#defineGlyphConfig", "core#defineGlyphSchema", "core#resourceLease", "#GlyphConfig", "#GlyphRenderer"],
+    "related": ["engine/codec", "engine/plan", "engine/resources"],
+    "more": "- The parts: `schema` names your bindings, `encode` describes how letters are packed, `resolve` turns a font’s data into GPU objects, `renderer` applies updates and draws, `root.create` is what users get.\n- Shaping, layout, batching and dirty tracking are done by the engine. You upload byte ranges and submit draws.\n- `resourceLease(value, dispose)` tells the engine when nobody needs a texture any more.\n- The view passed to `decode` is borrowed: copy what you keep.\n- Fonts default to `slug`, `msdf` or `bitmap` by `fonts.default`.\n- Read `packages/glyph-example-renderer` in the repository first: a complete one built from public exports.\n- If Three’s look is all you want to change, write a material instead."
+  },
+  "engine/codec": {
+    "asks": [
+      "How do I add my own per-glyph data?",
+      "What does a codec do?",
+      "Change the instance buffer layout",
+      "techniqueProgram or createCodecProgram?"
+    ],
+    "pages": [
+      "explanation/renderer-integration#the-codec",
+      "guides/project/custom-format#3-register-the-codec",
+      "explanation/render-plan#typed-bindings-not-numeric-ids"
+    ],
+    "api": [
+      "core#techniqueProgram",
+      "core#defineCodecBuffers",
+      "core#createRasterCodecProgram",
+      "core#compileCodec",
+      "#CodecProgramSemantics"
+    ],
+    "related": ["engine/config", "engine/format", "engine/plan"],
+    "more": "- A codec is a small program over numbers, compiled once and run in Wasm for every letter. Your functions build it; they do not run per letter.\n- It reads `inlineOrigin`, `blockOrigin`, `fontSize`, `color`, `outline`, `shadow` and the per-glyph values of the font, and stores lanes of `f32` or `u32`.\n- There are only `add`, `sub`, `mul` and constants. Work out divisions beforehand or in the shader.\n- Buffers have up to four lanes. Ids are names you choose, and must be unique.\n- Reach for `techniqueProgram` with a schema. `createCodecProgram` is the bare level below.\n- For an index or a pivot per letter you need no codec: turn on `glyphInfo`."
+  },
+  "engine/format": {
+    "asks": [
+      "Can I invent my own way to draw glyphs?",
+      "Custom raster format tutorial",
+      "Voxel or ASCII letters",
+      "Do I need a new format or just a material?"
+    ],
+    "pages": [
+      "guides/project/custom-format",
+      "guides/project/custom-format#the-five-pieces",
+      "reference/bakers#definerasterbaker"
+    ],
+    "api": [
+      "core#defineRasterFormat",
+      "core#registerRasterCodec",
+      "core#defineTechniqueSchema",
+      "baker#defineRasterBaker",
+      "three#registerThreeRasterProgram"
+    ],
+    "related": ["engine/codec", "engine/resources", "fonts/bakers"],
+    "more": "- If the letters’ data stays the same and only the shading differs, a material is enough.\n- Five pieces: the format (id, options, decoding), a schema of the instance, a codec, a baker, and one program per renderer.\n- The data travels in the font file under your own glTF extension name, next to the built-in formats.\n- `id` and `extension` must be yours alone; `version` lets old files be refused.\n- Outline and shadow work only if the format lists them in `textEffects`.\n- A runtime baker is optional. Without it the format has to be in the file.\n- Layout, measuring and editing need nothing from you.\n- A tested example is `packages/glyph-example-raster` in the repository."
+  },
+  "engine/resources": {
+    "asks": [
+      "What data does a font hand to the GPU?",
+      "Which texture formats can a format use?",
+      "Upload glyph pages myself",
+      "Unsupported portable resource error"
+    ],
+    "pages": [
+      "explanation/renderer-integration#resolve-and-resource-leases",
+      "guides/project/custom-format#2-describe-the-instance-layout"
+    ],
+    "api": [
+      "core#assertPortableResource",
+      "core#portableResourceKinds",
+      "core#portableTextureFormats",
+      "core#portableTopologies",
+      "#PortableResource"
+    ],
+    "related": ["engine/format", "engine/built-in", "engine/config"],
+    "more": "- A resource is plain bytes with a description, no GPU object. Your `resolve` uploads it.\n- Kinds: `buffer`, `texture`, `texture-array`, `geometry`, `group` (several under names).\n- Texture formats: `r8unorm`, `rgba8unorm`, `rgba16float`, `rgba32uint`, `r32uint`. None is sRGB: the data is distances and numbers.\n- Geometry is `triangle-list` or `triangle-strip`, with typed accessors as in glTF.\n- There are no mipmaps and no row padding. WebGPU copies from a buffer want rows of 256 bytes; `writeTexture` does not.\n- `assertPortableResource` checks sizes and offsets and throws. Use it on data you did not make yourself.\n- The bytes belong to the font. Do not write into them."
+  },
+  "engine/built-in": {
+    "asks": [
+      "What is inside a baked MSDF or Slug font?",
+      "Read Glyph’s atlas in another engine",
+      "What are the default emSize and pixelRange?",
+      "Which strike will be chosen?"
+    ],
+    "pages": [
+      "reference/formats#data-msdfdata",
+      "reference/formats#data-slugdata",
+      "reference/formats#data-bitmapdata"
+    ],
+    "api": [
+      "core#MSDF_EM_SIZE",
+      "core#MSDF_PIXEL_RANGE",
+      "core#msdfSchema",
+      "core#slugSchema",
+      "core#bitmapSchema",
+      "core#selectBitmapStrikePpem"
+    ],
+    "related": ["engine/resources", "engine/tsl", "ink/strikes"],
+    "more": "- MSDF: RGBA texels, three channels of field and the true distance in alpha. Defaults: 64 texels per em, a range of 8.\n- Slug: a texture of curves and one of band headers, with coordinates on a grid of 2048 per em, plus 40 bytes per glyph.\n- Bitmap: coverage pages for each strike.\n- A schema (`msdfSchema`) names the lanes of the instance data, its codec fills them. Reuse both, and only shader and upload are left to you.\n- `selectBitmapStrikePpem(strikes, size, ratio)` answers as the renderers do.\n- A font may be baked with other values. Read `emSize` and `pixelRange` from its data, not from the constants.\n- These layouts may change between versions; the font format has a version for it."
+  },
+  "engine/placements": {
+    "asks": [
+      "Get bounding boxes for whole words",
+      "Group glyphs into words and lines",
+      "How do I find a word’s center for scaling?",
+      "Is there a GSAP SplitText with words and lines?"
+    ],
+    "pages": ["guides/scene/animate-glyphs", "reference/measurement#glyphlayout"],
+    "api": ["core#createGlyphPlacements", "#GlyphLayout", "three#DetachedGlyph.word"],
+    "related": ["motion/words", "anatomy/glyphs", "scale/split"],
+    "more": "- It returns `glyphs`, `words` and `lines`. Runs have `textStart`, `textEnd`, `glyphs`, `bounds` (advances) and `ink`.\n- Coordinates are the paragraph’s: y **down**, no anchor.\n- A word is a run without white space on one line, so commas are part of it. Without spaces in a script, a line is one word.\n- `x` and `y` are where glyphs are now drawn; pass the layout’s own arrays if nothing has moved.\n- It gives information only. To move words, take `split()` and the `word` of `glyphAt(i)`.\n- It makes an object per glyph, so do it when the text changes and not each frame.\n- Grow a word about the middle of `ink`, set it in a row by `bounds`."
+  },
+  "engine/prepare": {
+    "asks": [
+      "When does layout actually run?",
+      "Measuring hundreds of texts is slow",
+      "Is measure() out of date after I set text?",
+      "What is the difference between prepare and shape?"
+    ],
+    "pages": [
+      "explanation/when-layout-runs#glyphprepare-and-glyphshape",
+      "explanation/when-layout-runs#reads-prepare-and-are-never-stale",
+      "guides/project/performance#prepare-once-before-reading-many-texts"
+    ],
+    "api": ["#Glyph.prepare", "#Glyph.shape", "three#Text.measure", "three#Text.commitState"],
+    "related": ["engine/lifecycle", "anatomy/measure", "project/speed"],
+    "more": "- Three states: written down, prepared (laid out), published (on the GPU).\n- Reads such as `measure()`, `glyphs()` and `caret()` prepare their own text if it changed. So they are never stale and never need an `await`.\n- `prepare()` lays out every changed text in one trip. It draws nothing, but it does call `onLayout`.\n- `shape()` prepares what is left and publishes. Rendering does it by itself in Three.\n- Worst pattern: set one, measure one, in a loop. Set all, `prepare()`, then measure all.\n- Colour, opacity, position and `visible` need no layout.\n- `commitState()` says `pending`, `unbound` or `committed` for one text."
+  },
+  "engine/plan": {
+    "asks": [
+      "What does one changed letter cost?",
+      "What arrives in decode()?",
+      "Partial buffer uploads for text",
+      "When does the engine rebuild the draw list?"
+    ],
+    "pages": [
+      "explanation/render-plan",
+      "explanation/render-plan#what-a-publication-contains",
+      "explanation/renderer-integration"
+    ],
+    "api": ["#CommandBufferView", "#DisplayListChanges", "#DisplayListPhase", "core#defineGlyphConfig"],
+    "related": ["engine/config", "engine/codec", "engine/roots"],
+    "more": "- Only for people writing a renderer. The built-in ones do all this.\n- `updates` has four lists: `resources`, `buffers`, `patches`, `retirements`.\n- Patches are byte ranges, of the kinds `allocate-or-resize`, `write`, `fill`, `copy` and `retire`.\n- `displayList.kind` is `unchanged` or `replace`. When unchanged, keep your draw objects.\n- A replaced list is already in drawing order. Do not sort it.\n- `checkpoint: true` means the view is complete: drop what you had.\n- Nothing arrives if nothing changed. In Three, moving, turning or hiding a text goes another way and sends no patch.\n- Return prepared work with `commit` and `discard`, so a failed frame leaves the last one standing."
+  },
+  "engine/roots": {
+    "asks": [
+      "Text in two scenes at once",
+      "Text in more than one Scene error",
+      "HUD or overlay scene over the main 3D scene",
+      "How much GPU memory does my text use?"
+    ],
+    "pages": [
+      "explanation/topologies#reasons-to-add-a-root",
+      "explanation/topologies",
+      "guides/project/performance#put-fast-changing-text-on-its-own-root"
+    ],
+    "api": [
+      "three#ThreeRoot",
+      "three#ThreeHandle",
+      "three#ThreeRoot.textCount",
+      "three#ThreeRoot.gpuBytes",
+      "react#GlyphProviderProps.handle"
+    ],
+    "related": ["scale/handles", "scale/groups", "project/speed"],
+    "more": "- The handle itself is the unnamed root; `three(\"hud\")` makes a named one. Asking for the same name again gives the same root.\n- A root learns its scene from the texts added. One in a second scene throws while rendering: “spans more than one Scene”.\n- Text that changes in every frame on its own root spares the large still one.\n- Texts of different roots never share a draw, nor a `TextGroup`. So use a few roots, not one per label.\n- Atlases belong to the handle and are shared. Each root counts them in `gpuBytes`, so do not add the numbers up.\n- `root.dispose()` disposes all its texts.\n- In React: `<GlyphProvider handle=\"hud\">`. Every canvas has a root of its own."
+  }
+}

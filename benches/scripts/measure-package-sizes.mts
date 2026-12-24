@@ -433,11 +433,7 @@ const entries: SizeEntry[] = [
     true,
     false,
     {
-      expectedDynamic: [
-        '/packages/glyph/dist/bakers/bitmap',
-        '/packages/glyph/dist/bakers/msdf',
-        '/packages/glyph/dist/bakers/slug',
-      ],
+      expectedDynamic: [],
       excludedInitial: [
         '/packages/glyph/dist/font-baker/validator',
         '/node_modules/ajv/',

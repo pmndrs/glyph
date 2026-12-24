@@ -367,9 +367,7 @@ impl PositionedGlyphArena {
     pub(super) fn rebuild_replacement_run_local(
         &mut self,
         boundary_shape: &BoundaryShapeArena,
-        text: &[u16],
         clusters: &ClusterArena,
-        runs: &[ShapingRun],
         styles: &[StyleSegment],
         metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
         extents_for: impl Fn(u32, u32) -> Option<FontGlyphExtents> + Copy,
@@ -400,9 +398,7 @@ impl PositionedGlyphArena {
                         role,
                         boundary,
                         boundary_shape,
-                        text,
                         clusters,
-                        runs,
                         styles,
                         metrics_for,
                         extents_for,
@@ -434,17 +430,11 @@ pub(super) fn append_boundary_run_local(
     role: BoundaryRunRole,
     boundary: BoundaryShape,
     arena: &BoundaryShapeArena,
-    text: &[u16],
     clusters: &ClusterArena,
-    runs: &[ShapingRun],
     styles: &[StyleSegment],
     metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
     extents_for: impl Fn(u32, u32) -> Option<FontGlyphExtents> + Copy,
 ) -> Result<(), EngineError> {
-    let shaping_run = runs
-        .get(usize::try_from(run.source_run).map_err(|_| EngineError::InvalidRequest)?)
-        .copied()
-        .ok_or(EngineError::InvalidRequest)?;
     let start = usize::try_from(run.glyph_start).map_err(|_| EngineError::InvalidRequest)?;
     let end = start
         .checked_add(usize::try_from(run.glyph_count).map_err(|_| EngineError::InvalidRequest)?)
@@ -471,19 +461,10 @@ pub(super) fn append_boundary_run_local(
             )?;
         }
         return writer
-            .finish_cluster(ClusterFinish::Continue {
-                letter_spacing: 0.0,
-                word_spacing: None,
-            })
+            .finish_cluster(ClusterFinish::Continue(0.0))
             .map_err(run_local_build_error);
     }
 
-    let fallback_cluster = source_cluster.min(clusters.starts.len().saturating_sub(1));
-    let mut mapping_cluster = if shaping_run.direction & 1 == 0 {
-        fallback_cluster
-    } else {
-        ellipsis_cluster
-    };
     let mut glyph = start;
     while glyph < end {
         let shaped_cluster = *arena
@@ -491,30 +472,7 @@ pub(super) fn append_boundary_run_local(
             .clusters
             .get(glyph)
             .ok_or(EngineError::InvalidRequest)?;
-        if shaping_run.direction & 1 == 0 {
-            while clusters
-                .starts
-                .get(mapping_cluster)
-                .is_some_and(|start| *start < shaped_cluster)
-                && mapping_cluster + 1 < clusters.starts.len()
-            {
-                mapping_cluster += 1;
-            }
-        } else {
-            while clusters
-                .starts
-                .get(mapping_cluster)
-                .is_some_and(|start| *start > shaped_cluster)
-                && mapping_cluster != 0
-            {
-                mapping_cluster -= 1;
-            }
-        }
-        let cluster = clusters
-            .starts
-            .get(mapping_cluster)
-            .filter(|start| **start == shaped_cluster)
-            .map_or(fallback_cluster, |_| mapping_cluster);
+        let cluster = clusters.index_at[shaped_cluster as usize] as usize;
         let style = boundary_cluster_style(styles, clusters, cluster)?;
         writer.begin_cluster().map_err(run_local_build_error)?;
         loop {
@@ -532,18 +490,10 @@ pub(super) fn append_boundary_run_local(
                 break;
             }
         }
-        let word_spacing = clusters
-            .starts
-            .get(cluster)
-            .and_then(|start| usize::try_from(*start).ok())
-            .and_then(|start| text.get(start))
-            .filter(|unit| **unit == 0x20)
-            .map(|_| style.word_spacing);
         writer
-            .finish_cluster(ClusterFinish::Continue {
-                letter_spacing: style.letter_spacing,
-                word_spacing,
-            })
+            .finish_cluster(ClusterFinish::Continue(
+                style.spacing(clusters.flags[cluster]),
+            ))
             .map_err(run_local_build_error)?;
     }
     Ok(())

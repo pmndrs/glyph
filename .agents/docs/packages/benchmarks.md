@@ -1125,6 +1125,16 @@ The install remains offline, with automatic peer installation disabled and no re
 artifact byte count and SHA-256. This closes the gap between source-workspace Worker evidence and what an installed
 consumer actually resolves. The explicit `--artifact`, `--expected-sha256`, and `--output` mode verifies a frozen archive and every installed JS/Wasm member before launching. It authenticates the actual font-baker Wasm response before the short-lived Worker retires, checks required JS delivery and all observed installed-module status, and binds Portless responses to the owned Vite instance. This workload exercises runtime baking and font loading; it does not exercise the shaper.
 
+`benchmark:smoke` is CI's last check that the packed package works in an application. It installs the `pnpm pack`
+archive beside the workspace's pinned React, React Three Fiber and Three, makes a Vite production build of `src/smoke`,
+and drives it on WebGPU and WebGL2 at once. It loads baked Bitmap, MSDF and Slug fonts, bakes TrueType sources through
+all four runtime Workers, shapes Arabic, edits every `Text` and unmounts them. Screenshots are judged by ink: lit pixels
+inside each measured box and none outside, agreement between formats on one typeface, and a change after the edit.
+`--software-gpu` requires SwiftShader on both backends. On Linux it also composites with Vulkan and launches headed, so
+it needs a display such as `xvfb-run`: with an OpenGL compositor Chrome loses the WebGPU device when a canvas presents,
+and headless Chrome with a Vulkan compositor leaves WebGPU canvases blank in screenshots. The app publishes its driver
+only once every font has loaded, so a font that never loads fails the runner's 90 s wait.
+
 The presentation workload probe can use an authenticated installed archive through the complete archive environment tuple. Workspace Glyph fallbacks and partial archive configuration fail. Its optional editorial capture pauses the existing workload, waits for the paused configuration and later rendered-frame count, and records browser-composited PNG/RGBA evidence with the archive, fixture, viewport, backend and source identities. Scene-only capture temporarily disables visibility transitions and hides overlapping DOM, restoring both inline values and priorities afterward. Only after saving the PNG does it query the live camera, obstacle, flow, measurements and glyph positions; the producer must match the captured revision and configuration. Geometry differences are reported separately from stable IDs and handles. This complements the retained-upload GPU readback proof; a composited screenshot is not labeled direct GPU completion or a semantic oracle.
 
 The kernel lab (`glyph:kernel-lab-build`, `glyph:kernel-lab-browser` and the internal Labs `kernel` suite) was retired

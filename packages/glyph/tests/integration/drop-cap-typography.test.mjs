@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { bitmap, txt, span } from '@pmndrs/glyph';
+import { bitmap, createFontStack, txt, span } from '@pmndrs/glyph';
 import { loadFont } from '../../dist/loader.js';
 import { createThreeTestHandle } from '../support/three-handle.mjs';
 
@@ -90,3 +90,26 @@ for (const alignment of ['baseline', 'text-top']) {
     assert.deepEqual(measured.lines[1].fontMetrics, bodyMetrics.fontMetrics);
   });
 }
+
+// As for `::first-letter` in browsers, such a mark is the first letter itself, so nothing is set apart. The first font
+// has no glyph for it, and the letter behind it has another font, direction or level.
+test('a text that begins with a character that draws nothing has no drop cap', async (t) => {
+  const handle = await createThreeTestHandle(t);
+  const fonts = [];
+  for (const name of ['noto-sans-cjk-showcase', 'inter', 'amiri']) {
+    const url = new URL(`../../../../benches/fixtures/rendering/${name}-bitmap-16-32.font.glb`, import.meta.url);
+    fonts.push(await loadFont({ baked: { bytes: await readFile(url) } }, bitmap({ strikes: [16, 32] })));
+  }
+  const font = createFontStack(...fonts);
+  t.after(() => fonts.forEach((each) => each.dispose()));
+  const place = (text, layout) => {
+    const node = handle.createText({ font, text, layout, constraints: { width: { mode: 'exact', size: 128 } } });
+    const { x, y } = node.glyphs();
+    node.dispose();
+    return { x, y };
+  };
+  for (const mark of ['\u200e', '\u200f', '\u061c', '\u2067', '\u202b', '\u2069', '\u200d', '\u00ad'])
+    for (const text of ['a word', ' a word', 'م كلمة', '空白。', ''])
+      assert.deepEqual(place(mark + text, { dropCap: { lines: 2 } }), place(mark + text), `${escape(mark)}${text}`);
+  assert.notDeepEqual(place('a word', { dropCap: { lines: 2 } }), place('a word'));
+});

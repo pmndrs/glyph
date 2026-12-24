@@ -6,8 +6,8 @@
 mod editing;
 
 use editing::{
-    at, down, editing, lay_out, library, model, prepare_lanes, sequences, session, units, up,
-    wrapped,
+    at, down, editing, lay_out, library, model, prepare_lanes, sequences, session, stops, units,
+    up, wrapped,
 };
 use pmndrs_glyph_shaper::engine::editing::{
     Affinity, EditingError, LayoutSource, OffsetArgument, OffsetError, OffsetReason, TextRange,
@@ -21,7 +21,7 @@ fn an_offset_is_validated_and_never_snapped() {
     let session = lay_out(&["inter"], &model(text));
     let queries = editing(&session);
     assert_eq!(queries.text_length(), 9);
-    assert_eq!(queries.caret_stops().unwrap(), [0, 1, 5, 6, 7, 9]);
+    assert_eq!(stops(&queries), [0, 1, 5, 6, 7, 9]);
 
     let refused = |offset: f64, reason, before, after| OffsetError {
         argument: OffsetArgument::Offset,
@@ -80,7 +80,6 @@ fn an_offset_is_validated_and_never_snapped() {
     let inside = EditingError::Offset(refused(3.0, OffsetReason::InsideGrapheme, Some(1), Some(5)));
     assert_eq!(queries.normalize(up(3)), Err(inside));
     assert_eq!(queries.locate(down(3)), Err(inside));
-    assert_eq!(queries.is_caret_stop(3), Err(inside));
     for unit in [
         TextUnit::Grapheme,
         TextUnit::Word,
@@ -222,7 +221,7 @@ fn a_sequence_is_one_grapheme_and_one_stop() {
     let (text, boundaries) = sequences();
     let session = lay_out(&["inter"], &model(&text));
     let queries = editing(&session);
-    assert_eq!(queries.caret_stops().unwrap(), boundaries);
+    assert_eq!(stops(&queries), boundaries);
     for pair in boundaries.windows(2) {
         let unit = TextRange {
             start: pair[0],
@@ -236,7 +235,6 @@ fn a_sequence_is_one_grapheme_and_one_stop() {
             queries.boundary(up(pair[1]), TextUnit::Grapheme).unwrap(),
             unit
         );
-        assert_eq!(queries.is_caret_stop(pair[1]), Ok(true));
         // Every offset inside the sequence is refused with the sequence's two ends.
         for inside in pair[0] + 1..pair[1] {
             let refused = queries
@@ -343,7 +341,7 @@ fn word_and_sentence_units_after_an_edit_equal_a_cold_layout() {
         prepare_lanes(&mut cold);
         let (warm_queries, cold_queries) = (editing(&warm), editing(&cold));
         for unit in [TextUnit::Word, TextUnit::Sentence] {
-            for offset in warm_queries.caret_stops().unwrap() {
+            for offset in stops(&warm_queries) {
                 assert_eq!(
                     warm_queries.boundary(down(offset), unit).unwrap(),
                     cold_queries.boundary(down(offset), unit).unwrap(),

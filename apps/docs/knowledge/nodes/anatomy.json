@@ -1,0 +1,159 @@
+{
+  "anatomy/outline": {
+    "asks": [
+      "How do I extrude text into 3D geometry?",
+      "TextGeometry replacement?",
+      "Letters as vector paths or curves, for my own geometry",
+      "outlineAt throws: font baked without outlines"
+    ],
+    "pages": [
+      "guides/inspect/glyph-outlines",
+      "guides/inspect/glyph-outlines#build-a-threejs-shape",
+      "guides/inspect/glyph-outlines#cache-shapes-by-glyph"
+    ],
+    "api": ["three#Text.glyphs", "#GlyphLayoutInspection.outlineAt", "#GlyphOutlineContour", "#GlyphOutlineCurve"],
+    "related": ["anatomy/glyphs", "shapes/path", "motion/apart"],
+    "more": "- Bake with `--outlines`. A font baked without throws `TypeError`, and a font baked in the browser never has them.\n- A contour is a list of curves `[x0, y0, cx, cy, x1, y1, isLine]`: quadratic and closed. A hole is a contour of its own; fill with the nonzero rule.\n- Units are ems with y **down**, from the pen origin. Multiply by the glyph’s font size; negate y for Three.\n- For solid letters build a `THREE.Shape` and use `ExtrudeGeometry`. Make it once per `glyphId` and font, not per letter.\n- A space gives an empty list.\n- The copy from `glyphs()` stays readable after the text changes or is disposed.\n- It works with every raster format."
+  },
+  "anatomy/measure": {
+    "asks": [
+      "How big is my text, its width and height, before it is drawn?",
+      "getBoundingClientRect or measureText equivalent?",
+      "My panel is one frame behind the text",
+      "Do I have to wait for sync() as in Troika?"
+    ],
+    "pages": [
+      "guides/inspect/measure-text",
+      "guides/inspect/react-to-layout",
+      "guides/inspect/measure-text#choose-between-the-box-the-content-and-the-ink"
+    ],
+    "api": ["three#Text.measure", "three#Text.computeBoundingBox", "three#Text.onLayout", "#ParagraphMeasurement"],
+    "related": ["anatomy/lines", "anatomy/widths", "paragraph/measure"],
+    "more": "- `measure()` is synchronous and lays out what changed first. It is never stale.\n- `width`/`height` are the box, `contentWidth`/`contentHeight` what the text needs, both from advances. Ink can stick out a little.\n- `inkBounds` may be `undefined`: not worked out, not empty. Use `boundingBox` or `computeBoundingBox()` in Three for the ink.\n- Origin top left, y **down**, before the anchor. Add `anchorOffset`.\n- Sizes are rounded up a hair, so using them as an `exact` width never wraps again.\n- In `useFrame` it is a frame late if React sets the text later. Use `onLayout`, which runs before the draw.\n- Before reading many changed texts call `glyph.prepare()` once."
+  },
+  "anatomy/lines": {
+    "asks": [
+      "How many lines or rows did my text wrap to?",
+      "How do I get each line’s text?",
+      "Where is the baseline?",
+      "How do I align an icon with the x-height or cap height?"
+    ],
+    "pages": [
+      "guides/inspect/measure-text#read-the-baselines",
+      "guides/inspect/measure-text#read-line-metrics",
+      "reference/measurement#paragraphlinemetrics"
+    ],
+    "api": [
+      "#ParagraphMeasurement.firstBaseline",
+      "#ParagraphLayoutSummary.lines",
+      "#ParagraphLineMetrics",
+      "#LineFontMetrics"
+    ],
+    "related": ["anatomy/measure", "type/size", "paragraph/anchor"],
+    "more": "- `measure().lines` has for each line `baseline`, `advance`, `textStart`, `textEnd`, `glyphStart` and `glyphCount`.\n- The text of a line is `source.slice(line.textStart, line.textEnd)`. It includes the space or break it ended on.\n- `baseline` is the distance down from the top of the box. In Three, place at `-baseline`.\n- `ascent + descent` is the line height with the leading shared out, not the font’s own height.\n- `fontMetrics` gives cap height and x-height. A font that does not state them gets 0.66 and 0.5 em; `capHeightSource` tells.\n- Lines cut by `maxLines` or a height are not listed."
+  },
+  "anatomy/glyphs": {
+    "asks": [
+      "How do I get the position of every letter?",
+      "Per-character bounding boxes",
+      "Why are there fewer glyphs than characters?",
+      "Which glyph belongs to which character?"
+    ],
+    "pages": [
+      "guides/inspect/read-glyphs",
+      "guides/inspect/read-glyphs#choose-a-method",
+      "guides/inspect/read-glyphs#get-threejs-boxes-with-measureglyphs"
+    ],
+    "api": [
+      "three#Text.glyphs",
+      "three#Text.measureGlyphs",
+      "#GlyphLayout.clusters",
+      "#GlyphLayout.x",
+      "#GlyphLayout.glyphInkX"
+    ],
+    "related": ["anatomy/borrow", "scale/split", "engine/placements"],
+    "more": "- `glyphs()` returns one typed array per column: `x`, `y`, `glyphAdvances`, `glyphInkX`, `glyphIds`, `clusters` and more. Index i is the same glyph in all.\n- `x`, `y` are the pen origin on the baseline, y **down**, without the anchor.\n- `clusters[i]` is the UTF-16 offset it came from. A ligature is one glyph for several characters; an accent can be a second glyph.\n- Order is what is drawn, left to right, so in Arabic offsets count down.\n- Spaces are included and have no ink.\n- It is a copy, yours to keep. In a loop use `readGlyphs()`.\n- For `Vector3` and `Box3`, y up and with the anchor, use `measureGlyphs()` in Three."
+  },
+  "anatomy/widths": {
+    "asks": [
+      "min-content and max-content for text?",
+      "How do I shrink a box to fit its text?",
+      "How do I use this with Yoga or a flexbox library?",
+      "How wide is the text if it does not wrap?"
+    ],
+    "pages": [
+      "guides/inspect/measure-text#ask-how-wide-the-text-wants-to-be",
+      "reference/measurement#paragraphintrinsicwidths"
+    ],
+    "api": [
+      "#ParagraphIntrinsicWidths.minContentWidth",
+      "#ParagraphIntrinsicWidths.maxContentWidth",
+      "three#Text.measure"
+    ],
+    "related": ["anatomy/measure", "paragraph/measure", "paragraph/wrap"],
+    "more": "- Both are on `measure()`: `minContentWidth`, `maxContentWidth`. They do not depend on the width you set, so one measure is enough.\n- With `wrap: \"character\"` the narrowest is the widest grapheme; with `none` both are the same.\n- Columns, clipping and `maxLines` are not counted in.\n- The height at a given width is not among them. Set the width, then read `height`: that is what a Yoga measure function returns.\n- Setting a new width does not shape the text again. Only lines are composed, so trying a few widths is cheap.\n- For a balanced heading, search between the two for the narrowest width that keeps the line count."
+  },
+  "anatomy/flags": {
+    "asks": [
+      "Can I cut a shaped line without shaping it again?",
+      "What does unsafe to break mean?",
+      "HarfBuzz UNSAFE_TO_BREAK equivalent?"
+    ],
+    "pages": ["guides/inspect/read-glyphs#decode-shaper-flags", "reference/measurement#glyphflags"],
+    "api": ["#glyphFlags", "#GlyphLayout.glyphFlags", "#BorrowedGlyph.flags"],
+    "related": ["anatomy/glyphs", "type/features", "scripts/arabic"],
+    "more": "- `glyphs().glyphFlags[i]` is a set of bits. Test with `&`, never `===`.\n- `glyphFlags.produced` says the shaper answered. Without it the other bits mean nothing.\n- `unsafeToBreak`: starting a new line at this glyph would change its shape or its neighbours’, as with a ligature, kerning or joined Arabic. Shape both halves again.\n- `unsafeToConcat`: joining separately shaped pieces here may differ from shaping them as one.\n- You need this only for a line breaker or cache of your own. Glyph’s own layout already obeys it."
+  },
+  "anatomy/borrow": {
+    "asks": [
+      "How do I read glyph positions every frame without garbage?",
+      "readGlyphs throws after the callback",
+      "Difference between glyphs() and readGlyphs()?",
+      "What was withGlyphs renamed to?"
+    ],
+    "pages": [
+      "guides/inspect/read-glyphs#read-without-copying-with-readglyphs",
+      "reference/measurement#borrowedglyphlayout"
+    ],
+    "api": [
+      "three#Text.readGlyphs",
+      "#BorrowedGlyphLayout.glyphAt",
+      "#BorrowedGlyphLayout.glyphCount",
+      "#BorrowedGlyph"
+    ],
+    "related": ["anatomy/glyphs", "anatomy/outline", "engine/lifecycle"],
+    "more": "- `readGlyphs(fn)` runs `fn` at once and returns what it returns. In 0.1 it was `withGlyphs`.\n- The view points into the engine’s memory. Using it after `fn` ends throws, so an `async` callback does not work.\n- `glyphAt(i)` reads one glyph; read the numbers you need and drop it.\n- Do not change, measure or dispose texts inside the callback.\n- It pays off for long texts or a few glyphs of many. For one short label `glyphs()` is as good.\n- Same coordinates as `glyphs()`: y **down**, without the anchor.\n- To animate letters you need neither: use `split()` or a material."
+  },
+  "anatomy/on-layout": {
+    "asks": [
+      "Resize a background when the text changes",
+      "Is there an onSync like in Troika?",
+      "My label box lags one frame behind",
+      "Callback when text size changes"
+    ],
+    "pages": [
+      "guides/inspect/react-to-layout",
+      "guides/inspect/react-to-layout#what-a-callback-may-write",
+      "reference/three-text#onlayout"
+    ],
+    "api": ["three#Text.onLayout", "three#TextLayoutCallback", "#ParagraphLayoutSummary"],
+    "related": ["anatomy/measure", "errors/phase", "engine/prepare"],
+    "more": "- It runs after the first layout and then only when a measured value changed. Colour, opacity, material and position do not call it.\n- All texts are laid out before the first callback, so you may measure any of them in it.\n- It never runs from a setter or from `measure()`. It runs in the frame, or in `glyph.prepare()`.\n- Set on a text already shown, it is called once in the next frame.\n- The second argument is the same summary `measure()` gives.\n- In React it is a prop, in Vue the event `@layout`. TypeGPU has it too, PixiJS 3D does not.\n- If your function throws, the frame is still drawn, and the error comes out of the render.\n- Troika’s `sync` has no counterpart: layout is not asynchronous."
+  },
+  "anatomy/spaces": {
+    "asks": [
+      "Highlight is offset from the letters",
+      "Boxes are upside down or mirrored",
+      "Which coordinate system do glyph positions use?",
+      "Convert glyph position to world space"
+    ],
+    "pages": [
+      "explanation/coordinate-spaces",
+      "explanation/coordinate-spaces#converting-between-spaces",
+      "explanation/coordinate-spaces#what-the-anchor-does"
+    ],
+    "api": ["#ParagraphLayoutSummary", "three#Text.measure", "three#Text.glyphs", "three#Text.boundingBox"],
+    "related": ["anatomy/glyphs", "anatomy/measure", "paragraph/anchor"],
+    "more": "- Without the anchor, y down: `glyphs()`, `readGlyphs()`.\n- With the anchor, y down: `caret()`, `hitTest()`, `move()`, `rangeRects()`.\n- With the anchor, y up, as Three has it: `boundingBox` and the letters of `split()`.\n- So a glyph is at `(x + anchorOffset.x, -(y + anchorOffset.y))` in the text’s own space. `text.localToWorld()` takes it to the world.\n- With the anchor at top left, the default, `anchorOffset` is zero. That is why the mistake shows only later.\n- Units are those of `fontSize`: scene units, not pixels.\n- Easiest: add your marks as children of the text, and only the anchor and the flip remain."
+  }
+}

@@ -535,6 +535,55 @@ test('shadow flags never decide a draw: interleaved casters and receivers keep t
   }
 });
 
+test('indexed draws allocate and recycle transform records within each root', async (t) => {
+  const three = await createThreeTestHandle(t, defineThreeConfig({ transformMode: 'indexed' }));
+  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const scene = new THREE.Scene();
+  const labels = [];
+  t.after(() => {
+    for (const label of labels) label.dispose();
+    font.dispose();
+  });
+  const add = (root, x) => {
+    const label = root.createText({ font, text: 'A' });
+    label.position.x = x;
+    labels.push(label);
+    scene.add(label);
+    return label;
+  };
+  const records = (name) => {
+    const [draw] = rootDraws(scene, name);
+    const indices = draw.geometry.getAttribute(glyphAttribute(threeSystemBuffers.transformIndex.id));
+    const table = draw.geometry.getAttribute('_pmndrsGlyphTransforms');
+    return Array.from({ length: draw.geometry.instanceCount }, (_, i) => {
+      const index = indices.getX(draw.userData.pmndrsGlyphRunStart + i);
+      return [index, table.array[index * 16 + 12]];
+    });
+  };
+
+  const panel = three('panel');
+  const first = add(panel, 2);
+  add(three('hud'), 5);
+  add(panel, 7);
+  scene.updateMatrixWorld(true);
+  assert.deepEqual(records('hud'), [[1, 5]]);
+  assert.deepEqual(records('panel'), [
+    [1, 2],
+    [2, 7],
+  ]);
+
+  first.dispose();
+  scene.updateMatrixWorld(true);
+  assert.deepEqual(records('panel'), [[2, 7]]);
+  add(panel, 9);
+  scene.updateMatrixWorld(true);
+  assert.deepEqual(records('panel'), [
+    [2, 7],
+    [1, 9],
+  ]);
+  assert.deepEqual(records('hud'), [[1, 5]]);
+});
+
 test('direct transform draws and split copies carry the shadow flags of their one Text', async (t) => {
   const three = await createThreeTestHandle(t, defineThreeConfig({ transformMode: 'direct' }));
   const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
@@ -2697,14 +2746,14 @@ test('moving Text keeps indexed-transform upload ranges bounded while no host up
   );
 
   // The WebGL2 fallback samples the table through this texture and never reads or clears update ranges.
-  const texture = { needsUpdate: false };
+  const texture = new THREE.DataTexture();
   transforms.pbo = texture;
   for (let frame = 0; frame < 4 * rows; frame += 1) moveEveryLabel();
-  assert.equal(texture.needsUpdate, true, 'moved transforms dirty the WebGL2 texture');
+  assert.ok(texture.version > 0, 'moved transforms dirty the WebGL2 texture');
   assert.equal(transforms.updateRanges.length, 0, 'a texture-backed table keeps no update ranges');
-  texture.needsUpdate = false;
+  const { version } = texture;
   scene.updateMatrixWorld();
-  assert.equal(texture.needsUpdate, false, 'an unchanged frame leaves the WebGL2 texture clean');
+  assert.equal(texture.version, version, 'an unchanged frame leaves the WebGL2 texture clean');
 
   root.dispose();
   for (const label of labels) label.dispose();

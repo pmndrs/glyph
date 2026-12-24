@@ -58,8 +58,8 @@ pub(crate) struct ScaleSpan {
 pub(crate) enum ClusterEnd<'a> {
     /// The pen resynchronizes to the cluster's start plus its own advance.
     Resync(&'a [f64]),
-    /// The pen continues from the last glyph, then adds letter and word spacing in that order.
-    Continue { letter: &'a [f64], word: &'a [f64] },
+    /// The pen continues from the last glyph, then adds the cluster's spacing.
+    Continue(&'a [f64]),
 }
 
 /// Parallel cluster lanes. A cluster owns `glyph_counts` glyphs from `glyph_starts`, and the
@@ -232,7 +232,7 @@ impl RunInput<'_> {
     fn cluster_end(&self, cluster: usize, root: f64, pen: f64) -> f64 {
         match self.clusters.end {
             ClusterEnd::Resync(advance) => root + advance[cluster],
-            ClusterEnd::Continue { letter, word } => pen + letter[cluster] + word[cluster],
+            ClusterEnd::Continue(spacing) => pen + spacing[cluster],
         }
     }
 }
@@ -279,8 +279,7 @@ pub(crate) fn layout_run_from(
         .ok_or(RunLocalBuildError::InvalidSource)?;
     let lanes = clusters.glyph_starts.len();
     let end_lanes = match clusters.end {
-        ClusterEnd::Resync(advance) => advance.len(),
-        ClusterEnd::Continue { letter, word } => letter.len().min(word.len()),
+        ClusterEnd::Resync(end) | ClusterEnd::Continue(end) => end.len(),
     };
     let glyphs = input.units.inline_advance.len();
     if input.cluster_end > lanes

@@ -43,3 +43,33 @@ test('no line overflows the min-content width of a paragraph with a substituting
     );
   }
 });
+
+test('one word fits its measured intrinsic width at a fractional font size', async (t) => {
+  await glyph.init();
+  const inter = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
+  const font = await loadFont({ baked: { bytes: await readFile(inter) } }, bitmap({ strikes: [16] }));
+  const root = glyph.handle('three:integration:intrinsic-width', defineThreeConfig());
+  t.after(() => {
+    root.dispose();
+    font.dispose();
+  });
+  const measure = (width) => {
+    const label = root.createText({
+      font,
+      text: 'unbreakable',
+      style: { fontSize: 14.2 },
+      layout: { wrap: 'word' },
+      constraints: { width },
+    });
+    const result = label.measure();
+    label.dispose();
+    return result;
+  };
+  const { minContentWidth, maxContentWidth, contentWidth } = measure({ mode: 'unconstrained' });
+  for (const mode of ['exact', 'at-most']) {
+    assert.equal(measure({ mode, size: minContentWidth }).lines.length, 1);
+    assert.ok(measure({ mode, size: minContentWidth - 0.01 }).lines.length > 1);
+  }
+  assert.equal(minContentWidth, contentWidth);
+  assert.equal(maxContentWidth, contentWidth);
+});

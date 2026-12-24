@@ -40,11 +40,12 @@ use super::{
 };
 
 pub(crate) const CLUSTER_SAFE_BEFORE: u8 = 1 << 0;
-pub(crate) const CLUSTER_REQUIRED_BREAK: u8 = 1 << 1;
 pub(crate) const CLUSTER_HARD_BREAK: u8 = 1 << 2;
 pub(crate) const CLUSTER_ALLOWED_BREAK: u8 = 1 << 3;
-/// The cluster starts with U+0020 — a justifiable, shrinkable word space.
+/// A space between words: word spacing, justification and shrinking change its width.
 pub(crate) const CLUSTER_SPACE: u8 = 1 << 4;
+/// The cluster hangs behind the end of its line: it takes no room there, and no line starts with it.
+pub(crate) const CLUSTER_HANGS: u8 = 1 << 1;
 /// Chunk-summary marker for a negative advance, packed above the cluster flag domain.
 pub(crate) const CHUNK_NEGATIVE_ADVANCE: u8 = 1 << 5;
 /// A UAX #14 optional break opportunity that ends this cluster but is not shaping-safe:
@@ -53,11 +54,33 @@ pub(crate) const CHUNK_NEGATIVE_ADVANCE: u8 = 1 << 5;
 /// starting at this cluster boundary instead of dropping the opportunity. The chunk
 /// summaries exclude this bit; corrections are paid only where a break is evaluated.
 pub(crate) const CLUSTER_BREAK_CORRECTION: u8 = 1 << 6;
+/// The cluster takes no letter spacing: every character of it is invisible.
+pub(crate) const CLUSTER_NO_LETTER_SPACING: u8 = 1 << 7;
+/// What the text of a cluster alone decides. Its first character says whether it is a space, with or without marks.
+pub(crate) fn text_flags(cluster: &[u16]) -> u8 {
+    match cluster[0] {
+        unit if is_hard_break_unit(unit) => CLUSTER_HARD_BREAK,
+        0x09 | 0x20 => CLUSTER_SPACE | CLUSTER_HANGS,
+        0xa0 => CLUSTER_SPACE,
+        0x3000 => CLUSTER_HANGS,
+        _ if is_invisible(cluster) => CLUSTER_NO_LETTER_SPACING,
+        _ => 0,
+    }
+}
+
+/// Whether a line may start at a cluster with these flags where no break is allowed.
+pub(crate) fn starts_line(flags: u8) -> bool {
+    flags & (CLUSTER_SAFE_BEFORE | CLUSTER_HANGS) == CLUSTER_SAFE_BEFORE
+}
+
 /// The cluster flag bits a chunk summary folds; summary-only markers and the correction
 /// marker live outside it.
 const CHUNK_SUMMARY_FLAGS: u8 = !(CHUNK_NEGATIVE_ADVANCE | CLUSTER_BREAK_CORRECTION);
 
-use super::shaping_state::GLYPH_FLAG_UNSAFE_TO_BREAK as GLYPH_UNSAFE_TO_BREAK;
+use super::{
+    editing::{is_hard_break_unit, is_invisible},
+    shaping_state::GLYPH_FLAG_UNSAFE_TO_BREAK as GLYPH_UNSAFE_TO_BREAK,
+};
 
 /// Intrinsic inline extents derived from one cluster-arena scan, mirroring the
 /// line breaker's own wrap-codec decisions rather than approximating them.
@@ -93,6 +116,15 @@ pub(crate) struct WordBreakRecord {
     pub space_units: i32,
 }
 
+/// How many clusters end where a line may break, or `None` when at least half of them do.
+pub(crate) fn sparse_break_count(flags: impl ExactSizeIterator<Item = u8>) -> Option<usize> {
+    let clusters = flags.len();
+    let breaks = flags
+        .filter(|flags| flags & (CLUSTER_ALLOWED_BREAK | CLUSTER_HARD_BREAK) != 0)
+        .count();
+    (breaks * 2 < clusters).then_some(breaks)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum WordSidecarMode {
     #[default]
@@ -106,7 +138,6 @@ pub(crate) enum WordSidecarMode {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PlacementCluster {
     pub segment_anchor: u32,
-    pub dense: bool,
     pub numeric_block_ordinal: u32,
     pub block_local_prefix: f64,
     pub block_anchor_inline: f64,
@@ -453,9 +484,15 @@ pub(crate) struct ClusterBuildInput<'a> {
     pub shape: &'a ShapeArena,
 }
 
+/// Whether the order of the text is the order on every line. A right-to-left paragraph without
+/// such letters has only even levels too, but its spaces and tabs run against the words. Only the
+/// direction of its style can make it one.
 fn all_ltr(runs: &[ShapingRun]) -> bool {
-    runs.iter()
-        .all(|run| run.bidi_level & 1 == 0 && !run.style.bidi_override)
+    runs.iter().all(|run| {
+        run.bidi_level & 1 == 0
+            && run.style.direction != crate::bidi::DIRECTION_RTL
+            && !run.style.bidi_override
+    })
 }
 
 impl ClusterArena {
@@ -516,6 +553,11 @@ impl ClusterArena {
     pub(super) fn reshapable_island(&self, boundary: usize) -> Option<(usize, usize)> {
         let (start, end) = self.island(boundary);
         (end - start <= ISLAND_CAP).then_some((start, end))
+    }
+
+    /// Whether a cluster is a tab, which ends every piece of text that is shaped anew.
+    pub(super) fn is_tab(&self, text: &[u16], cluster: usize) -> bool {
+        text[self.starts[cluster] as usize] == u16::from(b'\t')
     }
 
     fn reset_break_corrections(&self, start: usize, end: usize) {
@@ -1031,13 +1073,10 @@ mod tests {
         assert_eq!(clusters.flags[0], CLUSTER_SAFE_BEFORE);
         assert_eq!(
             clusters.flags[1],
-            CLUSTER_SAFE_BEFORE | CLUSTER_ALLOWED_BREAK | CLUSTER_SPACE
+            CLUSTER_SAFE_BEFORE | CLUSTER_ALLOWED_BREAK | CLUSTER_SPACE | CLUSTER_HANGS
         );
         assert_eq!(clusters.flags[2], CLUSTER_SAFE_BEFORE);
-        assert_eq!(
-            clusters.flags[3],
-            CLUSTER_HARD_BREAK | CLUSTER_REQUIRED_BREAK
-        );
+        assert_eq!(clusters.flags[3], CLUSTER_HARD_BREAK);
 
         let capacities = (
             clusters.starts.capacity(),
@@ -1078,15 +1117,19 @@ mod tests {
         // (#216) when both sides share a font owner.
         assert_eq!(
             clusters.flags[1],
-            CLUSTER_SAFE_BEFORE | CLUSTER_SPACE | CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION
+            CLUSTER_SAFE_BEFORE
+                | CLUSTER_SPACE
+                | CLUSTER_HANGS
+                | CLUSTER_ALLOWED_BREAK
+                | CLUSTER_BREAK_CORRECTION
         );
         assert_eq!(clusters.flags[2], 0);
         assert_eq!(
             clusters.chunk_flags_or,
             [CLUSTER_SAFE_BEFORE
                 | CLUSTER_SPACE
+                | CLUSTER_HANGS
                 | CLUSTER_HARD_BREAK
-                | CLUSTER_REQUIRED_BREAK
                 | CLUSTER_ALLOWED_BREAK],
             "chunk summaries never fold the correction marker"
         );
@@ -1397,21 +1440,48 @@ mod tests {
         let flags = vec![
             0,
             CLUSTER_ALLOWED_BREAK,
-            CLUSTER_SPACE | CLUSTER_ALLOWED_BREAK,
+            CLUSTER_SPACE | CLUSTER_HANGS | CLUSTER_ALLOWED_BREAK,
             0,
             CLUSTER_ALLOWED_BREAK,
-            CLUSTER_SPACE | CLUSTER_ALLOWED_BREAK,
+            CLUSTER_SPACE | CLUSTER_HANGS | CLUSTER_ALLOWED_BREAK,
             0,
         ];
         let starts = vec![0, 1, 2, 3, 4, 5, 6];
         let ends = vec![1, 2, 3, 4, 5, 6, 7];
-        ClusterArena {
+        let mut clusters = ClusterArena {
             advances,
             flags,
             starts,
             ends,
             ..Default::default()
+        };
+        clusters.refresh_layout_units().unwrap();
+        clusters
+    }
+
+    /// Layout reads forced breaks from `CLUSTER_HARD_BREAK` alone. That holds because every break UAX #14 requires
+    /// inside a text follows a control that is a cluster of its own, and sets that flag.
+    #[test]
+    fn every_required_break_inside_a_text_ends_a_hard_break_cluster() {
+        let mut unicode = UnicodeAnalysis::default();
+        for unit in (0..=u16::MAX).filter(|unit| !(0xd800..0xe000).contains(unit)) {
+            for next in [0x61, 0x301, 0x200d] {
+                unicode.analyze(&[0x61, unit, next]).unwrap();
+                let required = unicode
+                    .line_breaks()
+                    .iter()
+                    .filter(|line_break| line_break.required && line_break.position < 3)
+                    .map(|line_break| line_break.position);
+                let hard = is_hard_break_unit(unit);
+                assert!(required.eq(hard.then_some(2)), "U+{unit:04X} {next:04X}");
+                assert!(
+                    !hard || unicode.grapheme_boundaries() == [0, 1, 2, 3],
+                    "U+{unit:04X} {next:04X}"
+                );
+            }
         }
+        unicode.analyze(&[0x61, 0x0d, 0x0a, 0x61]).unwrap();
+        assert_eq!(unicode.grapheme_boundaries(), [0, 1, 3, 4]);
     }
 
     #[test]

@@ -1,0 +1,194 @@
+{
+  "scripts/arabic": {
+    "asks": [
+      "Does it support Arabic, Hebrew, Persian, Urdu or Hindi?",
+      "Arabic letters are disconnected or reversed",
+      "Do I need a reshaper or bidi plugin?",
+      "Do emoji and accents combine properly?"
+    ],
+    "pages": [
+      "guides/text/languages-and-scripts#shape-complex-scripts",
+      "guides/text/languages-and-scripts#know-the-limits",
+      "guides/text/bidirectional-text#cover-the-script"
+    ],
+    "api": ["three#Text.text", "#GlyphLayout.glyphBidiLevels", "#TextStyle.language"],
+    "related": ["scripts/direction", "scripts/fallback", "type/tracking"],
+    "more": "- Shaping is HarfRust, a port of HarfBuzz, in Wasm: the same on every machine and renderer.\n- Pass the plain Unicode string in reading order. Do not run a reshaper or reverse it first: both break it.\n- The features a script needs to join (`init`, `medi`, `fina`, `ccmp`, `mark` and so on) survive every bake and cannot be removed.\n- The font must hold the script. Inter has no Arabic; use a stack.\n- When subsetting, `--unicodes` lists characters. The joined forms follow by themselves.\n- Leave `letterSpacing` at 0. Emoji draw in one colour only.\n- One letter can be several glyphs and one glyph several letters, so never index glyphs by character."
+  },
+  "scripts/direction": {
+    "asks": [
+      "How do I force right to left?",
+      "A Hebrew line starting with a number is on the wrong side",
+      "dir=\"auto\" equivalent?",
+      "Punctuation ends up at the wrong end of the line"
+    ],
+    "pages": [
+      "guides/text/bidirectional-text",
+      "guides/text/bidirectional-text#set-the-base-direction-explicitly",
+      "guides/text/bidirectional-text#force-a-direction-on-a-span"
+    ],
+    "api": ["#TextStyle.direction", "#ParagraphLayout.align", "#GlyphLayout.glyphBidiLevels"],
+    "related": ["scripts/arabic", "paragraph/align", "editing/caret"],
+    "more": "- `auto` (default), `ltr` or `rtl`. It sits in `style`, not in `layout`.\n- `auto` reads the first strong letter. Digits, spaces and punctuation do not count, so “3 …” waits for the first letter.\n- It sets the base direction: the order of runs, the side of `start`, where an ellipsis goes. Arabic words still run right to left under `ltr`.\n- With `auto`, a first letter typed can flip the whole line. In a field of known language, set it.\n- On a span it is an override: every character of it is forced to run that way, as `unicode-bidi: bidi-override` does. For a Latin name inside Hebrew use the isolate characters U+2066 … U+2069 instead.\n- `align: \"start\"` follows it."
+  },
+  "scripts/language": {
+    "asks": [
+      "Which lang tag do I set, and where?",
+      "Wrong Han characters for Japanese versus Chinese",
+      "Turkish dotted i ligature problem",
+      "Does it load fonts for a language?"
+    ],
+    "pages": [
+      "guides/text/languages-and-scripts#set-the-language",
+      "guides/text/languages-and-scripts#mix-languages-in-one-paragraph"
+    ],
+    "api": ["#TextStyle.language"],
+    "related": ["scripts/arabic", "type/features", "scripts/line-breaks"],
+    "more": "- `language` is a tag such as `en`, `sr` or `zh-Hant`, on a text or on a span.\n- It selects the font’s own `locl` forms. The usual effects: Serbian and Bulgarian Cyrillic, Turkish `fi`, Romanian commas, Han shapes in a font for several regions.\n- A tag of the wrong form throws. A well-formed one nobody knows is accepted and changes nothing.\n- It does not translate, choose a font, set the direction, or change where lines break.\n- Nothing is read from the page: `<html lang>` has no effect here.\n- `locl` survives every bake, so nothing special is needed on the command line."
+  },
+  "scripts/fallback": {
+    "asks": [
+      "How do I use a fallback font?",
+      "font-family list equivalent?",
+      "How do I add emoji or Chinese to my Latin font?",
+      "Can fallback fonts use different formats?"
+    ],
+    "pages": [
+      "guides/fonts/fallback-stacks",
+      "guides/fonts/fallback-stacks#how-a-font-is-chosen",
+      "guides/fonts/fallback-stacks#order-the-stack"
+    ],
+    "api": ["#createFontStack", "#FontStack.fonts", "#ParagraphLayoutSummary.missingGlyphCount"],
+    "related": ["scripts/missing", "fonts/icons", "fonts/subset"],
+    "more": "- The choice is made per grapheme: the first font that has all of its characters takes it.\n- Put the font with the look you want first. A CJK font with its own Latin letters would otherwise take the English as well.\n- Fonts may differ in format: MSDF for text, Slug for icons. Each font is at least one draw.\n- Outline and shadow need every font of the stack to be MSDF.\n- There are no system fonts to fall back on. What no font has draws an empty box.\n- Faces in the stack must be loaded before a text uses it. The same font twice throws.\n- Make the stack once, outside render. Line heights can differ between fonts; set `lineHeight`."
+  },
+  "scripts/missing": {
+    "asks": [
+      "Why do I see empty boxes?",
+      "How do I find characters my font lacks?",
+      "Tofu squares instead of letters",
+      "Can I check text before showing it?"
+    ],
+    "pages": [
+      "guides/fonts/fallback-stacks#find-missing-glyphs",
+      "guides/inspect/measure-text#check-font-coverage",
+      "guides/project/troubleshooting#some-characters-draw-as-empty-boxes-or-nothing"
+    ],
+    "api": [
+      "#ParagraphLayoutSummary.missingGlyphCount",
+      "three#Text.measure",
+      "#GlyphLayout.glyphIds",
+      "#GlyphLayout.clusters"
+    ],
+    "related": ["scripts/fallback", "fonts/subset", "anatomy/glyphs"],
+    "more": "- Nothing is thrown or logged. Check `measure().missingGlyphCount`, which is ready at once, before a frame.\n- To name the characters: in `glyphs()` a `glyphIds` entry of 0 is missing, and `clusters` at that index is its offset in the string.\n- The usual cause is a subset: the font has the letter, the bake left it out. Bake again with a wider `--unicodes`.\n- Often forgotten: `…` for truncation, curly quotes, dashes, the no-break space, a currency sign.\n- Only laid out lines are counted, not what `maxLines` or a height cut off.\n- Some fonts have an empty box glyph that draws nothing, so trust the count and not your eyes."
+  },
+  "scripts/line-breaks": {
+    "asks": [
+      "How do Japanese or Chinese lines wrap?",
+      "Does Thai wrap between words?",
+      "Kinsoku rules in WebGL text?",
+      "A line starts with a closing bracket or full stop"
+    ],
+    "pages": [
+      "guides/text/languages-and-scripts#break-lines-without-spaces",
+      "guides/layout/wrap-and-align#choose-where-lines-break"
+    ],
+    "api": ["#ParagraphLayout.wrap", "#Constraints.width"],
+    "related": ["paragraph/wrap", "scripts/language", "editing/units"],
+    "more": "- Breaks follow Unicode’s UAX #14 with its default classes, the same for every `language`.\n- Han, kana and Hangul may break between characters. Closing marks stay with what precedes them, opening ones with what follows.\n- Use `wrap: \"word\"`, the default. `character` would ignore these rules.\n- Thai, Lao and Khmer need a dictionary, which is not included. Put zero-width spaces (U+200B) between words yourself.\n- The same limit holds for word selection: `boundary(…, \"word\")` knows no Japanese or Thai words.\n- Text runs across only. There is no vertical setting.\n- A CJK font has thousands of glyphs. Subset it, and prefer Slug, which bakes smaller and faster than MSDF."
+  },
+  "scripts/devanagari": {
+    "asks": [
+      "Does Hindi render properly in WebGL?",
+      "The i matra shows on the wrong side of the letter",
+      "Conjuncts show a visible halant instead of joining",
+      "Can I animate a Hindi word letter by letter?"
+    ],
+    "pages": [
+      "guides/text/languages-and-scripts#shape-complex-scripts",
+      "guides/text/languages-and-scripts#cover-the-characters-you-draw"
+    ],
+    "api": ["three#Text.text", "#GlyphLayout.clusters", "three#Text.boundary"],
+    "related": ["scripts/arabic", "scripts/thai", "editing/units"],
+    "more": "- No setting is needed. Shaping reorders the short i, joins conjuncts and places marks from the font’s own tables.\n- हिन्दी is six code points and five glyphs; स्त्री is six and three. `glyphs().clusters` gives the string offset each glyph belongs to.\n- Glyphs of one syllable share one cluster, so a single typed letter cannot always be picked out of the drawing.\n- To step or cut safely, ask `boundary(position, \"grapheme\")`; do not index the string.\n- Bake with the whole Devanagari block (`--unicodes U+0900-097F`). The joined forms come along by themselves.\n- Leave `letterSpacing` at 0: it opens gaps in the line the letters hang from."
+  },
+  "scripts/mixed": {
+    "asks": [
+      "English name inside a Hebrew sentence comes out in the wrong place",
+      "How do numbers behave in right to left text?",
+      "Which glyph belongs to which character in bidi text?",
+      "My address has Hebrew and English mixed"
+    ],
+    "pages": [
+      "guides/text/bidirectional-text#let-the-text-decide",
+      "guides/text/bidirectional-text#set-the-base-direction-explicitly",
+      "guides/text/bidirectional-text#check-the-result"
+    ],
+    "api": ["#TextStyle.direction", "#GlyphLayout.glyphBidiLevels", "#GlyphLayout.clusters", "#createFontStack"],
+    "related": ["scripts/direction", "editing/split-caret", "scripts/fallback"],
+    "more": "- The Unicode bidirectional algorithm orders the runs. Give it the string as typed.\n- `glyphs()` lists glyphs from left to right as drawn; `clusters` gives each one’s offset in the string. Sort by cluster to get typed order.\n- `glyphBidiLevels`: odd runs right to left, even runs left to right.\n- `ltr` or `rtl` changes where the runs stand, not the order inside a word.\n- A number after an English name stays with the name. A number straight after Hebrew still reads left to right, inside the Hebrew.\n- Where two runs meet, one offset has two places: `caret()` gives the other as `secondary`.\n- Hebrew fonts often lack Latin letters, so stack a second font."
+  },
+  "scripts/thai": {
+    "asks": [
+      "Thai tone marks overlap the vowel",
+      "Why does my Thai text break in the middle of a word?",
+      "Does it support Thai word wrapping?",
+      "Accents or marks float in the wrong place"
+    ],
+    "pages": [
+      "guides/text/languages-and-scripts#shape-complex-scripts",
+      "guides/text/languages-and-scripts#know-the-limits"
+    ],
+    "api": ["three#Text.text", "#GlyphLayout.glyphAdvances", "#ParagraphLayout.wrap"],
+    "related": ["scripts/line-breaks", "scripts/devanagari", "editing/units"],
+    "more": "- The font’s own tables place the marks: a tone mark is raised when a vowel is under it. Marks have no advance, so the line stays as long.\n- A letter with its marks is one step for the caret and for `boundary(…, \"grapheme\")`.\n- There is no Thai dictionary. Text with no break in it is one long word; when it is wider than its box it is cut between any two letters, inside a word too.\n- Put U+200B, the zero-width space, between words. It draws nothing and the line may break there. `Intl.Segmenter` with `granularity: \"word\"` finds the words in a browser.\n- The same holds for Lao and Khmer.\n- Stacked marks rise out of a `lineHeight` of 1.2. Noto Sans Thai’s own is 1.51."
+  },
+  "scripts/korean": {
+    "asks": [
+      "Korean text shows as separate letters",
+      "Hangul from a file name is decomposed",
+      "Does it join jamo into syllables?",
+      "Where do Korean lines break?"
+    ],
+    "pages": [
+      "guides/text/languages-and-scripts#shape-complex-scripts",
+      "guides/text/languages-and-scripts#break-lines-without-spaces"
+    ],
+    "api": ["three#Text.text", "#ParagraphLayout.wrap", "#GlyphLayout.clusters"],
+    "related": ["editing/input-methods", "scripts/line-breaks", "fonts/subset"],
+    "more": "- Text normally arrives already joined, one character to a block. Decomposed text (Unicode NFD) draws the same as long as the font has the finished block.\n- Joining works on the letters U+1100–11FF. The stand-alone ones, U+3131–318E such as ㅎ, are drawn apart.\n- In a subset, list the finished blocks, since those are what is drawn. All 11,172 are U+AC00–D7A3, which is a large font.\n- `normalize(\"NFC\")` before you compare or subset strings.\n- `wrap: \"word\"` may break between any two blocks. To keep Korean words whole, put U+2060, the word joiner, between their blocks.\n- While someone types, the unfinished block comes from the browser’s composition events."
+  },
+  "scripts/chinese": {
+    "asks": [
+      "How do I justify Chinese text?",
+      "A comma starts the line in my Chinese paragraph",
+      "Chinese column has a ragged right edge",
+      "Simplified or traditional: which language tag?"
+    ],
+    "pages": [
+      "guides/text/languages-and-scripts#break-lines-without-spaces",
+      "guides/text/languages-and-scripts#set-the-language",
+      "guides/layout/wrap-and-align#choose-where-lines-break"
+    ],
+    "api": ["#ParagraphLayout.wrap", "#ParagraphLayout.align", "#Constraints.width", "#TextStyle.language"],
+    "related": ["scripts/line-breaks", "paragraph/justify", "scripts/language"],
+    "more": "- With `wrap: \"word\"`, the default, a line may break between any two characters, but not before `，` `。` or a closing bracket, nor after an opening one.\n- `align: \"justify\"` needs a word space on the line. A line without one keeps its natural length, and `letterSpaceExpansion` does not change that.\n- Every character is one em wide, so a width of a whole number of `fontSize` fills the lines. Lines that had to give a character away end one short.\n- Full-width punctuation keeps its full square; it is not squeezed at a line’s end.\n- `language: \"zh-Hans\"`, `\"zh-Hant\"` or `\"ja\"` picks the regional shapes, where the font holds several.\n- Bake only the characters you show: a full Chinese font runs to tens of thousands of glyphs."
+  },
+  "scripts/every-script": {
+    "asks": [
+      "Can one text hold many languages?",
+      "How many fonts can a fallback stack have?",
+      "User names in any language",
+      "One string with English, Arabic and Chinese"
+    ],
+    "pages": [
+      "guides/fonts/fallback-stacks#order-the-stack",
+      "guides/text/languages-and-scripts#mix-languages-in-one-paragraph",
+      "guides/fonts/fallback-stacks#find-missing-glyphs"
+    ],
+    "api": ["#createFontStack", "#TextStyle.direction", "#ParagraphLayoutSummary.missingGlyphCount"],
+    "related": ["scripts/fallback", "scripts/missing", "fonts/subset"],
+    "more": "- It is one text: one string, one layout, one `measure()`. Each font used in it is drawn on its own, so expect at least one draw for each.\n- Every line after `\\n` finds its own direction from its first strong letter.\n- Han characters go to the first font that has them, so the order of a Chinese and a Japanese font decides whose shapes a shared character gets. Use `span(font, …)` to choose for a part.\n- All fonts of the stack must be loaded before the text is made. Load the big ones only when a string needs them.\n- Set `lineHeight` yourself: natural line heights differ from font to font.\n- `missingGlyphCount` says how many characters no font had."
+  }
+}

@@ -673,12 +673,55 @@ jobs:
       - name: Check Japanese showcase fixture
         run: pnpm scripts run fixture:japanese-showcase:check
 
+      - name: Check documentation site and its relay
+        run: pnpm --filter @pmndrs/glyph-docs check && pnpm --filter @pmndrs/page-relay check
+
+  smoke:
+    name: Smoke
+    # The last check that the packed package still works in a real application.
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CI: true
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+
+      - name: Install canonical toolchain
+        uses: jdx/mise-action@9e7f7633ff6f6d6048a9418a68d48f288f50eb14 # v4.2.3
+        with:
+          version: 2026.7.13
+          cache: true
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download core package distribution
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: glyph-dist
+          path: packages/glyph/dist
+
+      - name: Select rolling runner Chromium
+        shell: bash
+        run: |
+          chromium_executable="$(command -v google-chrome-stable)"
+          "$chromium_executable" --version
+          printf 'PMNDRS_GLYPH_CHROMIUM_EXECUTABLE_PATH=%s\n' "$chromium_executable" >> "$GITHUB_ENV"
+
+      - name: Render a packed React Three Fiber app on WebGPU and WebGL2
+        run: xvfb-run --auto-servernum pnpm scripts run benchmark:smoke -- --software-gpu
+
   # The one status branch protection requires. It runs after a failed or cancelled job too, so a failure anywhere
   # fails it instead of leaving it skipped, which a required check would accept.
   check:
     name: Check
     if: always()
-    needs: [static, build, rust, node, peers, browser, apps]
+    needs: [static, build, rust, node, peers, browser, apps, smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 

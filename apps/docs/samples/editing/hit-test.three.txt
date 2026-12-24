@@ -1,0 +1,32 @@
+const page = three.createText({
+  font: serif,
+  text: 'Point anywhere on these lines',
+  constraints: { width: { mode: 'exact', size: 13 } },
+  style: { fontSize: 1.5, lineHeight: 1.35 },
+});
+const caret = new Shape({
+  path: path((pen) => pen.rect(0, 0, 0.1, 2)),
+  fill: gold,
+});
+const label = three.createText({
+  font: inter,
+  text: ' ',
+  style: { fontSize: 0.8, color: silver },
+});
+label.position.set(0, -7, 0);
+scene.add(page);
+scene.add(caret);
+scene.add(label);
+
+function onPointerMove(pointer) {
+  const spot = page.hitTest(pointer);
+  const { rect } = page.caret(spot);
+  caret.set({
+    path: path((pen) =>
+      pen.rect(rect.x, rect.y, 0.1, rect.height),
+    ),
+  });
+  label.set({
+    text: 'offset ' + spot.offset + ', ' + spot.affinity,
+  });
+}

@@ -1,0 +1,28 @@
+export function Example({ words = 'Fit' }) {
+  const panel = useRef(null);
+  return (
+    <>
+      <Shape
+        ref={panel}
+        path={path((pen) => pen.rect(0, 0, 1, 1))}
+        position={[1 - $edge, -2 + $edge, 0]}
+        fill={gold}
+        fillOpacity={0.22}
+      />
+      <Text
+        font={serif}
+        position={[1, -2, 0]}
+        style={{ fontSize: $size }}
+        onLayout={(_, { width, height }) => {
+          panel.current.scale.set(
+            width + $edge * 2,
+            height + $edge * 2,
+            1,
+          );
+        }}
+      >
+        {words}
+      </Text>
+    </>
+  );
+}

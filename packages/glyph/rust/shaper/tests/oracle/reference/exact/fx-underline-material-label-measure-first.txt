@@ -9,14 +9,14 @@ stage bidi value 8 a7e9f1055db59fb7
 stage style value 26 ca6079df275c3fa3
 stage shaping_run value 5 31477ea3d3df3570
 stage shape value 14 f0eb794aad841f69
-stage cluster value 29 c156811216bccfaa
+stage cluster value 29 f82e869d830f19f5
 stage cluster identity 4 f59f266359f8fdd5
 stage cluster repr 8 e7b54e0d26a23871
 stage run_local repr 16 49dfa0de8634ec3b
 stage flow value 35 089cf87053fd061c
 stage positioned identity 3 4534caadac20b9e0
 stage positioned value 25 d51b89c61a5cb64e
-stage positioned repr 17 3ddec720486957dd
+stage positioned repr 16 37a9df2f5b970abd
 stage public value 13 0073e209450629ad
 stage public identity 1 a7565d089b77c68d
 stage view identity 4 1214032c5184c4a2
@@ -29,32 +29,32 @@ stage gpu value 3 078907d31cb5d992
 stage plan value 23 84d23bc5caf17d6e
 stage plan identity 7 b65a14036160df65
 step 01 material on
-class value 245 55344f42993a3622
+class value 245 f98008482730e122
 class identity 27 0097376b72da7c6a
-class repr 41 b6b254b9129b61de
+class repr 40 57ff61d7f928762f
 class wire 1 94644a64afc43f2a
 step 02 material swapped
-class value 245 912a1952449fcafd
+class value 245 4ceb53f804dcc7f8
 class identity 27 caf6d5625319c3ef
-class repr 41 b6b254b9129b61de
+class repr 40 57ff61d7f928762f
 class wire 1 6889dcc9c8c868ab
 step 03 material and width
-class value 245 d4cf9db0abbe244b
+class value 245 646b9115813a4b55
 class identity 27 e2d2d800f78c025d
-class repr 41 b6b254b9129b61de
+class repr 40 57ff61d7f928762f
 class wire 1 d1584aacf6bcb96c
 step 04 material and edit
-class value 245 1912186830edf305
+class value 245 24327fa43020543c
 class identity 27 f6e94e3990b3fdd0
-class repr 41 6a1504d257109642
+class repr 40 688c9e99944c4cdb
 class wire 1 927064c9a427f436
 step 05 material and same-length edit
-class value 245 89225b4f8a97b9e7
+class value 245 ae58eadf1ad5ff22
 class identity 27 caaf03f815f03a0c
-class repr 41 569e89e05002d736
+class repr 40 73ac892adf7c14a0
 class wire 1 2aada750befc1f6c
 step 06 material off
-class value 245 35de7b508f15db76
+class value 245 2ce9f5bd9b5e169d
 class identity 27 94f7ad01af5db3b1
-class repr 41 569e89e05002d736
+class repr 40 73ac892adf7c14a0
 class wire 1 092cd7f4e719d47e

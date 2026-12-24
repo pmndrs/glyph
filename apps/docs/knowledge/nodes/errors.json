@@ -1,0 +1,79 @@
+{
+  "errors/input": {
+    "asks": [
+      "GlyphInputError: what does it mean?",
+      "How do I validate text settings from user input?",
+      "Does a bad style crash the scene?",
+      "How do I find which property is wrong?"
+    ],
+    "pages": [
+      "guides/project/handle-errors#catch-invalid-input",
+      "reference/errors#glyphinputerror",
+      "guides/project/troubleshooting#glyphinputerror"
+    ],
+    "api": ["#GlyphInputError", "#GlyphInputError.path"],
+    "related": ["errors/codes", "errors/colours", "frameworks/boundary"],
+    "more": "- `path` leads to the property, for example `[\"style\"]` or `[\"text\", \"spans\", 2, \"style\"]`. `cause` holds the first error with the reason.\n- It is thrown by the setter, `set()` or `createText()` itself, not later in the frame. `set()` changes all or nothing.\n- In React the throw happens while rendering, so it needs a `GlyphErrorBoundary` inside the canvas.\n- Usual ones: a size of 0, a three-digit colour, an unknown feature after a bake, columns without a height, text over 65,536 units.\n- `TextStyle.create()` runs the same checks up front, on a form’s values for instance.\n- Empty text is allowed.\n- A few things can only be found at render time. Those are thrown once from the render, and other texts still draw."
+  },
+  "errors/colours": {
+    "asks": [
+      "colors must be #rrggbb error",
+      "Short hex, a CSS color name or rgb() throws",
+      "How do I use a THREE.Color for text?",
+      "Why do my colors look washed out or too dark?"
+    ],
+    "pages": ["reference/text-style#colorinput", "guides/text/style-text#set-the-color"],
+    "api": ["#ColorInput", "#LinearRgbaInput", "#TextStyle.color", "#GlyphInputError"],
+    "related": ["errors/input", "type/color", "ink/material"],
+    "more": "- Refused: `#fff`, `white`, `rgb(…)`, `hsl(…)`, `oklch(…)`, numbers like `0xffffff`, and arrays of three.\n- From a `THREE.Color`: `\"#\" + c.getHexString()`, or `[c.r, c.g, c.b, 1]`, as its channels are linear already.\n- For any CSS colour, let `new THREE.Color().setStyle(css)` read it first.\n- Four numbers are **linear** light: 0.5 is a lighter grey than `#808080`. Typing sRGB values there is what looks washed out.\n- Numbers outside 0 to 1 are refused.\n- The rule holds for colour, outline, shadow and underline. Shapes are freer and take any CSS colour.\n- In TypeGPU a target that is not sRGB makes colours too dark."
+  },
+  "errors/codes": {
+    "asks": [
+      "Which error codes are there?",
+      "instanceof GlyphError or error.code?",
+      "How do I retry only network failures?",
+      "Report errors to Sentry with useful data"
+    ],
+    "pages": ["reference/errors#glypherrorcode", "reference/errors", "guides/project/handle-errors"],
+    "api": ["#GlyphError.code", "#GlyphErrorCode", "#GlyphFontError.reason", "#GlyphFontError.url"],
+    "related": ["errors/input", "errors/engine", "fonts/load"],
+    "more": "- Yours to fix: `invalid-input`, `invalid-offset`, `layout-phase`.\n- Fonts and files: `resource-unavailable`, `resource-missing`, `artifact-invalid`, `artifact-incompatible` (bake again), `integrity-failed`, `format-unavailable`.\n- Baking: `bake-failed`, `worker-failed`.\n- Limits and faults: `resource-limit`, `engine-failed`, `internal`.\n- A `GlyphFontError` always has the code `resource-unavailable`; its `reason` tells a missing file from a wrong format.\n- Retry only failed fetches. A bad file stays bad.\n- Using a disposed text throws a plain `Error`, and so do some misuses.\n- Log `code`, `path` or `reason`, and `cause`."
+  },
+  "errors/phase": {
+    "asks": [
+      "GlyphLayoutPhaseError in onLayout",
+      "How do I resize text to fit from onLayout?",
+      "What may I change in a layout callback?",
+      "Layout callback loops forever"
+    ],
+    "pages": [
+      "guides/inspect/react-to-layout#what-a-callback-may-write",
+      "explanation/when-layout-runs#the-layout-phase-and-onlayout",
+      "reference/errors#glyphlayoutphaseerror"
+    ],
+    "api": ["#GlyphLayoutPhaseError", "three#Text.onLayout", "three#TextLayoutCallback"],
+    "related": ["anatomy/on-layout", "anatomy/measure", "errors/input"],
+    "more": "- Allowed in the callback: position, scale, `visible`, colour, opacity, material, and anything that is not a text.\n- Refused: text, font, size, layout, constraints, flow, of this text and of any other.\n- To fit type to a box do not use the callback: set a size, `measure()`, set the next one. All of it runs before the frame.\n- To react with another text, note it down and change it in the next frame.\n- In React `setState` in the callback is fine and takes effect a frame later. Set it only when the value changed, or it never ends.\n- An error thrown in the callback comes out of the render.\n- TypeGPU has the same rule; PixiJS 3D has no `onLayout`."
+  },
+  "errors/engine": {
+    "asks": [
+      "GlyphEngineStatusError: is this my fault?",
+      "What do I put in a bug report?",
+      "engine-failed or internal code",
+      "result-too-large status"
+    ],
+    "pages": [
+      "reference/errors#glyphenginestatuserror",
+      "guides/project/handle-errors#report-what-you-do-not-catch",
+      "reference/errors#glyphenginestatuserrordetails"
+    ],
+    "api": [
+      "#GlyphEngineStatusError",
+      "#glyphEngineStatusErrorDetails",
+      "#GlyphEngineStatusError.statusCode",
+      "#GlyphEngineStatusDetails"
+    ],
+    "related": ["errors/codes", "project/trouble", "engine/lifecycle"],
+    "more": "- Wrong input is caught before the engine with a `GlyphInputError`, so this one means a bug in Glyph or in a renderer built on it.\n- `statusCode` is a word such as `invalid-request` or `result-too-large`.\n- `glyphEngineStatusErrorDetails(error)` adds needed capacities and `fault`, the paragraph and style where it happened, if known.\n- Report with: versions of Glyph and the renderer, the font, the text, style and constraints, and those details. The smallest text that fails is worth most.\n- First rule out a Wasm file from another version, the one common cause on the user’s side.\n- The last good frame usually stays. Disposing the text gets the rest going.\n- Issues: github.com/pmndrs/glyph."
+  }
+}

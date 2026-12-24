@@ -9,41 +9,41 @@ stage bidi value 8 a164fb6d2cd08f7b
 stage style value 26 a53cf14e3aab389f
 stage shaping_run value 5 8d2e792cb2a65f3f
 stage shape value 14 9801fee206222697
-stage cluster value 29 5965b4c233d7eccc
-stage cluster identity 4 06ac722e3da46115
-stage cluster repr 8 224391bda0805421
+stage cluster value 29 e1dfe9c6d7cda144
+stage cluster identity 4 2f2a300f54e269ef
+stage cluster repr 8 2fcf75e4b61dd516
 stage cluster cache 5 0aa8e5808d0976b4
 stage run_local repr 16 c70d5989d1b7fb3b
 stage flow value 35 9b9c7b9dd6d05347
 stage boundary value 28 892d10e18d85891a
 stage boundary identity 1 de1363ca1a70290f
-stage positioned identity 4 804c30f82cc14527
+stage positioned identity 4 4c481d7f82d76951
 stage positioned value 20 da297c01bca9c073
-stage positioned repr 37 8f6275a63e01f04b
+stage positioned repr 36 220ed4ea23732c10
 stage public value 13 53ff24b2ae6d3f63
 stage public identity 1 9d68d73513c4527d
 stage view identity 4 d69cd6a1081e6c61
-stage view value 40 6faa7e7cae84f06b
-stage wire wire 1 2e098e096ff2edf6
-stage gather identity 7 7c3ff1709621b86a
+stage view value 40 42ad117c67e2bb52
+stage wire wire 1 68b40f1d09edf79b
+stage gather identity 7 4eb2b3523fd23bd4
 stage gather value 36 13058fe79bcf3575
-stage gpu identity 2 e1c6d3eaac306965
+stage gpu identity 2 b4156265f2fd8fca
 stage gpu value 3 fee540a3a73630ce
 step 01 insert Foreign (5 units) at 33
-class value 265 91a7f6b2abee8c82
-class identity 24 db468a57b431461f
-class repr 61 24823b7085aa1cba
+class value 265 478a494049763fbc
+class identity 24 f022058495a98890
+class repr 60 c38dff87fda8143f
 class cache 5 0cf5e956841543fd
-class wire 1 11406a2b36ac7fec
+class wire 1 069c30ad900d7a3b
 step 02 max lines 0
-class value 245 dc702eb57cc33194
-class identity 22 3b6a5a835549283c
-class repr 61 24823b7085aa1cba
+class value 245 046b949b05cf88b0
+class identity 22 4d41657f33ebad82
+class repr 60 c38dff87fda8143f
 class cache 5 0cf5e956841543fd
 class wire 1 fbb592b5158a9110
 step 03 add span 12..48
-class value 277 72636fbe26fe4c3c
-class identity 24 b88a53157423b5cf
-class repr 61 24823b7085aa1cba
+class value 277 19f04a8ee7c76f02
+class identity 24 1e7f9a4923e23a9f
+class repr 60 c38dff87fda8143f
 class cache 5 0cf5e956841543fd
-class wire 1 9207fd2f744dc3ac
+class wire 1 e8b51163ce2ea008

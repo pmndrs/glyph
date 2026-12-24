@@ -13,5 +13,7 @@
 - [`@pmndrs/glyph-pixi3d-feature-tour`](pixi3d-feature-tour.md) — twelve-panel tour of the PixiJS 3D integration on WebGPU and WebGL2.
 - [`@pmndrs/glyph-typegpu-feature-tour`](typegpu-feature-tour.md) — twelve-panel tour of the TypeGPU integration.
 - [`@pmndrs/glyph-tres-hello-world`](tres-hello-world.md) — Vue adapter hello world rendering every raster format inside a TresJS canvas.
+- [`@pmndrs/glyph-docs`](docs.md) — the documentation site, one page where every feature runs its own code.
+- [`@pmndrs/page-relay`](page-relay.md) — passes requests between an agent and an open page of the site.
 
 Repository validation requires exactly one concept per workspace package. Freshness is attested by contributors and verified after merge rather than stored in the concept; see [attested docs intent](../planning/decisions/attested-docs-intent.md).

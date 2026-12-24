@@ -57,6 +57,11 @@ name = "editing_cases"
 path = "tests/editing_cases.rs"
 required-features = ["std", "oracle"]
 
+[[test]]
+name = "turned_runs"
+path = "tests/turned_runs.rs"
+required-features = ["std", "oracle"]
+
 [features]
 default = ["std"]
 std = ["serde_json/std"]
