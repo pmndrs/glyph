@@ -171,7 +171,10 @@ export interface TextStyle {
   readonly opacity?: number;
   /** Format-supported outline color and width in paragraph-local units. */
   readonly outline?: { readonly color: ColorInput; readonly width: number };
-  /** Format-supported hard-shadow color and displacement in paragraph-local units. */
+  /**
+   * Format-supported hard-shadow color and displacement in paragraph-local units. An MSDF shadow is cut where it reaches
+   * farther than half the baked distance range, by default 1/16 of the font size. Bake a larger `pixelRange` for more.
+   */
   readonly shadow?: { readonly color: ColorInput; readonly offset: readonly [number, number] };
 }
 
