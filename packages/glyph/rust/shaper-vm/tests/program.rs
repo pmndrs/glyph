@@ -275,11 +275,7 @@ fn wrong_join(
     {
         let [i, j] = [a, b].map(|at| glyphs[at].cluster as usize);
         let cut = |unit: &u16| (0xD800..0xDC00).contains(unit);
-        // HarfBuzz numbers syllables from 1 to 15 over and over, and a broken one that has the
-        // number of the broken one before it gets no dotted circle. No flag can say that.
-        let is_indic = r.text.iter().any(|c| (0x900..0xD80).contains(c));
-        let is_long = is_indic && i + r.text.len() - j > 14;
-        if i == j || is_long || cut(&r.text[i - 1]) {
+        if i == j || cut(&r.text[i - 1]) {
             continue;
         }
         let text = [&r.text[..i], &r.text[j..]].concat();
@@ -2056,8 +2052,9 @@ fn shapes_of_chained_rules_are_exchanged() {
     let charmap = font.cmap().unwrap();
     let letters = ['a', 'b', 'c', '\u{301}', '\u{200D}', '\u{200C}'];
     let ids = [0, 1, 2, 3].map(|at| charmap.map_codepoint(letters[at]).unwrap().to_u32() as u16);
-    let fonts = number("GLYPH_VM_CHAINS", 60);
-    let mut wrong = [0; 2];
+    let fonts = number("GLYPH_VM_CHAINS", 300);
+    // With all that is promised, and without one of it: the text, then a cluster of a shape.
+    let mut wrong = [0; 8];
     let mut exchanged = 0;
     for seed in 0..fonts {
         let mut rng = Rng(seed * 2 + 1);
@@ -2119,6 +2116,7 @@ fn shapes_of_chained_rules_are_exchanged() {
         let mut run = program::Run::default();
         for _ in 0..number("GLYPH_VM_CHAIN_TEXTS", 400) {
             let direction = rng.below(2) as u8;
+            let is_same = rng.chance(75);
             let mut text = |least: usize, most: usize| -> Vec<u16> {
                 let count = least + rng.below(most - least + 1);
                 let one = |_| {
@@ -2128,6 +2126,8 @@ fn shapes_of_chained_rules_are_exchanged() {
                 (0..count).map(one).collect()
             };
             let middle = text(2, 2);
+            let other = if is_same { middle.clone() } else { text(2, 2) };
+            let middles = [middle, other];
             let sides = [0; 2].map(|_| [text(0, 3), text(0, 3)]);
             let mut shape = |text: Vec<u16>| {
                 let mut r = Request::new("", direction, b"Latn");
@@ -2141,12 +2141,15 @@ fn shapes_of_chained_rules_are_exchanged() {
                 }
                 glyphs
             };
-            let whole = |n: usize, m: usize| [&sides[n][0][..], &middle, &sides[m][1]].concat();
+            let whole = |n: usize, m: usize| {
+                let [before, after] = [&middles[n][..1], &middles[m][1..]];
+                [&sides[n][0][..], before, after, &sides[m][1]].concat()
+            };
             let [one, other] = [0, 1].map(|n| shape(whole(n, n)));
             // The two clusters and the one after them, or the end.
             let places = |glyphs: &[Glyph], n: usize| {
                 let first = sides[n][0].len();
-                let end = first + middle.len() + sides[n][1].len();
+                let end = first + 2 + sides[n][1].len();
                 let at = |cluster: usize| match cluster == end {
                     true => Some(glyphs.len()),
                     false => glyphs.iter().position(|g| g.cluster as usize == cluster),
@@ -2156,36 +2159,38 @@ fn shapes_of_chained_rules_are_exchanged() {
             let (Some(from), Some(to)) = (places(&one, 0), places(&other, 1)) else {
                 continue;
             };
-            let clear = |glyphs: &[Glyph], places: &[usize; 3], count: usize| {
-                places[..count].iter().all(|at| {
-                    let cluster = glyphs.get(*at).map(|g| g.cluster);
-                    let own = glyphs.iter().filter(|g| Some(g.cluster) == cluster);
-                    own.clone().all(|g| g.flags & BEYOND == 0)
-                })
+            let clear = |(glyphs, at): (&[Glyph], usize)| {
+                let cluster = glyphs.get(at).map(|g| g.cluster);
+                let mut own = glyphs.iter().filter(|g| Some(g.cluster) == cluster);
+                own.all(|g| g.flags & BEYOND == 0)
             };
-            let [two, three] =
-                [2, 3].map(|count| clear(&one, &from, count) && clear(&other, &to, count));
-            if !two {
-                continue;
-            }
+            let clusters = from.map(|at| (&one[..], at)).into_iter();
+            let clusters = clusters.chain(to.map(|at| (&other[..], at))).map(clear);
+            let promised = std::iter::once(middles[0] == middles[1]).chain(clusters);
+            let missing: Vec<usize> = (1..).zip(promised).filter(|p| !p.1).map(|p| p.0).collect();
+            let missing = match missing[..] {
+                [] => 0,
+                [one] => one,
+                _ => continue,
+            };
             let drawn = |glyphs: &[Glyph]| -> Vec<_> {
                 glyphs.iter().map(|g| (g.id, g.advance, g.offset)).collect()
             };
             let joined = [&one[..from[1]], &other[to[1]..]].concat();
             let is_wrong = drawn(&joined) != drawn(&shape(whole(0, 1)));
-            exchanged += three as usize;
-            wrong[three as usize] += is_wrong as usize;
+            exchanged += (missing == 0) as usize;
+            wrong[missing] += is_wrong as usize;
             assert!(
-                !(three && is_wrong) || fonts > 1000,
+                missing != 0 || !is_wrong || fonts > 1000,
                 "font {seed}, {direction}: {:?} and {:?}",
                 String::from_utf16_lossy(&whole(0, 0)),
                 String::from_utf16_lossy(&whole(1, 1)),
             );
         }
     }
-    println!(
-        "{exchanged} exchanged, {} wrong; {} wrong with two clusters",
-        wrong[1], wrong[0]
-    );
-    assert!(exchanged > 0 && wrong[0] > 0 && wrong[1] == 0);
+    println!("{exchanged} exchanged; wrong {wrong:?}");
+    assert!(exchanged > 0 && wrong[0] == 0);
+    // The text, the cluster before the boundary and the ones after the two all count alone. An attempt
+    // that marks another one of them marks its neighbor too.
+    assert!([1, 2, 4, 7].iter().all(|at| wrong[*at] > 0), "{wrong:?}");
 }

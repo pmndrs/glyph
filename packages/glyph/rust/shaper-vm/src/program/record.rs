@@ -42,9 +42,10 @@ pub(crate) const LIGATURE_SHIFT: u32 = 24;
 pub(crate) const BREAK: u32 = 1;
 pub(crate) const CONCAT: u32 = 2;
 /// The part of one shape before a boundary and the part of another after it are the shape of their
-/// text, if the two clusters that meet there have the same text in both shapes, and this is clear
-/// in those two and in the cluster after them, in both. Those three are enough because an attempt
-/// marks all it read but the first: what tells the shapes apart beyond the pair has marked one.
+/// text, if both have the same settings and surroundings, the two clusters that meet there have the
+/// same text in both, and this is clear in those two and in the cluster after them, in both. Those
+/// three are enough because an attempt marks all it read but the first: what tells the shapes apart
+/// beyond the pair has marked one.
 pub(crate) const BEYOND: u32 = 4;
 pub(crate) const FLAGS: u32 = 7;
 

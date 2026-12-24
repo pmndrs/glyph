@@ -22,7 +22,7 @@ fn shape(p: &Program, plan: &Plan, t: &[u16], part: std::ops::Range<usize>) -> V
     program::shape(p, plan, &text, &mut run).unwrap();
     let all = run.glyphs().iter().zip(run.positions());
     all.map(|(g, at)| {
-        let places = [at.x_advance, at.x_offset, at.y_offset];
+        let places = [at.advance[0], at.offset[0], at.offset[1]];
         (g.glyph(), g.cluster, g.flags(), places)
     })
     .collect()
