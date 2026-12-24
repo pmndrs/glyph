@@ -21,6 +21,8 @@ type Reason =
   | 'marked-space-hangs'
   | 'rtl-space-side'
   | 'paint-order'
+  | 'icon-font'
+  | 'fits-by-rounding'
   | 'no-judge';
 export interface Judged {
   /** What today's engine draws for this text, or absent when the two cannot be compared. */
@@ -47,6 +49,9 @@ const FAMILIES: Readonly<Partial<Record<FontOrder, string>>> = {
 };
 /** What only the other faces have: Bengali, Hangul and the icons. */
 const ELSEWHERE = /[\p{sc=Beng}\p{sc=Hang}\p{Co}]/u;
+const ICON = /\p{Co}/u;
+/** Chromium and WebKit take a letter that leaves the line by less than this; Firefox and Glyph do not. Decided: ours stays. */
+const TAKEN_BY_ROUNDING = 1 / 32;
 const HARD_BREAK = /[\n\v\f\r\u0085\u2028\u2029]/u;
 /** The compared texts whose line ends Chromium was asked for, and those where it has others than today's engine. */
 export const chromium = {
@@ -205,7 +210,24 @@ export function judge(
       (at) => own.find((one) => visible(one) === visible(at)) ?? (model.layout.wrap === 'character' ? visible(at) : at),
     );
   const starts = suspect ? ends() : undefined;
-  if (suspect && (starts === undefined || layout.missingGlyphCount > 0)) return no('no-judge');
+  if (suspect && (starts === undefined || layout.missingGlyphCount > 0))
+    return no(ICON.test(text) ? 'icon-font' : 'no-judge');
+  const advances = lines.lines.flatMap(({ clusters }) =>
+    clusters.map((one) => ({ start: one.start, advance: ownAdvance(lines, one) })),
+  );
+  /** Whether one of these lines is wider than its column by no more than Chromium lets pass. */
+  const rounds = (places: readonly number[]): boolean => {
+    const breaks = Array.from(text.matchAll(new RegExp(HARD_BREAK, 'gu')), ({ index }) => index + 1);
+    const cuts = [...new Set([0, ...places, ...breaks, text.length])].toSorted((one, other) => one - other);
+    return cuts.slice(1).some((end, index) => {
+      const from = cuts[index]!;
+      const to = from + text.slice(from, end).trimEnd().length;
+      let over = -model.width!;
+      for (const { start, advance } of advances) if (start >= from && start < to) over += advance;
+      return over > 0 && over <= TAKEN_BY_ROUNDING;
+    });
+  };
+  if (starts !== undefined && starts.join() !== own.join() && rounds(starts)) return no('fits-by-rounding');
   if (starts?.some((at) => JOINS.test(text[at]!) && /[\p{sc=Arab}\u200d]\p{M}*$/u.test(text.slice(0, at))) === true)
     return no('joined-word-broken');
   // In `word` wrap the flat engine has this fault too: a word too long for its line is not broken between kerned letters.
@@ -229,7 +251,7 @@ export function judge(
     const { style, spans, order, width, layout: wrapped } = model;
     const key = JSON.stringify({ order, width, text, spans, style, layout: wrapped });
     chromium.asked.add(key);
-    if (asked.join() !== own.join())
+    if (asked.join() !== own.join() && !rounds(asked))
       chromium.others.set(key, { doubted: suspect, ends: broken(model, asked).text, own: broken(model, own).text });
   }
   return { expected, byChromium: starts !== undefined };
