@@ -873,6 +873,8 @@ fn ensure_native_direction(buffer: &mut hb_buffer_t) {
     {
         _hb_ot_layout_reverse_graphemes(buffer);
         buffer.direction = buffer.direction.reverse();
+        buffer.context.swap(0, 1);
+        buffer.context_len.swap(0, 1);
         buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_TURNED;
     }
 }

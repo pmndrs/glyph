@@ -267,6 +267,16 @@ draws it. It still merges clusters for ligatures, reordering and deleted invisib
 | `src/hb/ot_layout.rs` | `_hb_ot_layout_reverse_graphemes` passes the group rule only.                        |
 | `src/hb/ot_shape.rs`  | `ensure_native_direction` sets `HB_BUFFER_SCRATCH_FLAG_TURNED`.                      |
 
+### Text beside a run that is turned around (backport)
+
+The release reverses such a run but leaves the text before and after it where it is, so a letter at one end joins
+the text at the other. Upstream swaps the two in [harfrust#732](https://github.com/harfbuzz/harfrust/pull/732),
+ported to HarfBuzz after 15.2.0 in [harfbuzz#7022](https://github.com/harfbuzz/harfbuzz/pull/7022).
+
+| File                 | Change                                            |
+| -------------------- | ------------------------------------------------- |
+| `src/hb/ot_shape.rs` | `ensure_native_direction` swaps the two contexts. |
+
 ### `would_apply` of context lookups (backport)
 
 The Indic shaper asks which consonants have a below-base form, and got two wrong answers.
