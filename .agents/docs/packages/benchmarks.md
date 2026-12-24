@@ -1079,7 +1079,7 @@ CI routes the installed-package lane by event, and `benches/scripts/select-packa
 | Pull request                                                  | Affected bench files when the comparison fits 20 minutes, `smoke` when it does not, nothing when none is affected | canary                        |
 | Pull request labelled `benchmark:<suite>`, or manual dispatch | That suite; `full` splits into four jobs by bench file                                                            | canary, or `baseline_version` |
 | Push to `main`                                                | Nothing: it has no baseline                                                                                       |                               |
-| Release tag `v*`                                              | `full` in four jobs plus `adapters`; a shard fails on a significant slowdown beyond 10% or a failed case          | previous stable release       |
+| Release tag `v*`                                              | `full` in four jobs plus `adapters`                                                                               | previous stable release       |
 
 "Affected" is decided from the two packages Labs would measure (`support/package-labs-affected.mts`): the plan job packs
 the baseline, walks each package's shipped import graph, including the `new URL` Wasm and worker references, from the
@@ -1095,11 +1095,15 @@ or skipped, with what selected it.
 This relies on a build being byte-identical for the same source: CI builds and published canaries differ only in the
 manifest version. A macOS build differs from them in the Wasm, so a local plan over-selects. The graph cannot see a
 module loaded through a computed specifier; the one shipped loads a caller's raster module. Parts of `full` skip its
-identity count, so a bench missing from a baseline shows only as skipped. The release report is advisory: publishing
-does not wait for it. The gate does not fail on inconclusive cases; the summary names them. A shard with nothing
-comparable fails. Its baseline
-and candidate share a runner within each job. Record it with the release notes, with
-its source commit and artifact identities. For local reuse of a candidate's timings, add
+identity count, so a bench missing from a baseline shows only as skipped. A slowdown is a warning, never a failure: pull requests and releases pass `--warn-slower-percent 10`, each bench
+significantly slower by more than that gets one `::warning::` and a line in the report, and the run stays green. What was
+not measured never reads as no slowdown. A case Labs could not judge is warned about by name; a comparison with nothing
+in it or a case the candidate failed is an `::error::` and a non-zero exit. The reusable workflow's `report` job names
+every planned shard without a comparison, including one that crashed or timed out, ahead of the slowdowns; the
+pull-request comment carries that report, or says that none was collected. A pull request's performance jobs are
+`continue-on-error`, so they do not block merging; a release run turns red, and publishing does not wait for it either
+way. Inconclusive cases are listed in the summary and do not warn. Each shard's baseline and candidate share a runner.
+Record the release report with the release notes, with its source commit and artifact identities. For local reuse of a candidate's timings, add
 `--saved-candidate <saved-report-directory>` with that report's exact candidate archive.
 
 Saved results from another Labs version are rejected, because its sampling rules differ: time the candidate again.

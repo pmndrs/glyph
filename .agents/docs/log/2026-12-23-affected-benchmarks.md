@@ -15,3 +15,7 @@ in parallel jobs, and pull requests measure the bench files a changed path can l
 selected everything for lockfile, manifest and generator changes that ship no benchmarked difference. Evidence for
 comparing bytes: the CI candidate of 5f54b399 and its published canary differ only in `package.json`, as do three pairs
 of canaries across commits without source changes. Replaying eight such commits selects nothing but one runner `smoke`.
+
+A slowdown beyond 10% warns and leaves the run green, on pull requests and releases alike; only something that was not
+measured fails a run or a shard. The package ships without waiting for the report, so a red run there could only report,
+not protect.
