@@ -98,6 +98,13 @@ jobs:
       - name: Check OKF tooling
         run: node --test .agents/skills/open-knowledge-format/scripts/okf-tools.test.mjs .agents/skills/open-knowledge-format/scripts/attestations.test.mjs
 
+      - name: Check codemods
+        run: |
+          for test in .agents/skills/codemod/scripts/test-*.mjs .agents/skills/codemod/codemods/*/test.mjs; do
+            echo "$test"
+            node "$test"
+          done
+
   docs:
     name: Docs report
     # Advisory review evidence like the size report: it comments what to fix and never fails, so a
@@ -670,8 +677,10 @@ jobs:
       - name: Check Three and React Three Fiber examples
         run: pnpm scripts run benchmark:with-browser -- pnpm --filter @pmndrs/glyph-examples check
 
-      - name: Check PixiJS 3D, TresJS and TypeGPU examples on SwiftShader
+      - name: Check PixiJS 3D, TresJS, TypeGPU and feature-tour examples on SwiftShader
         run: |
+          pnpm --filter @pmndrs/glyph-feature-tour-shared run check
+
           # The runner has no GPU. A wrapper gives the same Chromium the smoke test's software-GPU flags and, like
           # the smoke test, runs it headed on a virtual display: headless, a WebGPU canvas reads back blank.
           # The flags go last because Chromium keeps the last --enable-features, and Playwright passes its own.
@@ -692,6 +701,10 @@ jobs:
             --filter @pmndrs/glyph-pixi3d-hello-world \
             --filter @pmndrs/glyph-tres-hello-world \
             --filter @pmndrs/glyph-typegpu-hello-world \
+            --filter @pmndrs/glyph-pixi3d-feature-tour \
+            --filter @pmndrs/glyph-tres-feature-tour \
+            --filter @pmndrs/glyph-typegpu-feature-tour \
+            --filter @pmndrs/glyph-r3f-feature-tour \
             run live:check
 
       - name: Check Japanese showcase fixture

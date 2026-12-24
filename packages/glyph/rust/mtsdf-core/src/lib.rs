@@ -281,13 +281,6 @@ impl GlyphOutline<'_> {
         self.units_per_em
     }
 
-    #[cfg(feature = "profiling")]
-    /// Number of color-split edges visited for every generated texel.
-    pub fn edge_count(&self) -> usize {
-        let edges = &self.generator.scratch.hot_edges;
-        edges.lines.x0.len() + edges.quadratics.x0.len() + edges.cubics.x0.len()
-    }
-
     /// The width in texels, where it is widest, of what the field just generated for `region` and
     /// `transform` does not draw of the strokes and gaps under one texel wide; `None` when it
     /// draws them all. A tip tapers to nothing, so the widest of what is missing is the measure
