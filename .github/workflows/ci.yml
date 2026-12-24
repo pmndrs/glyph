@@ -98,6 +98,13 @@ jobs:
       - name: Check OKF tooling
         run: node --test .agents/skills/open-knowledge-format/scripts/okf-tools.test.mjs .agents/skills/open-knowledge-format/scripts/attestations.test.mjs
 
+      - name: Check codemods
+        run: |
+          for test in .agents/skills/codemod/scripts/test-*.mjs .agents/skills/codemod/codemods/*/test.mjs; do
+            echo "$test"
+            node "$test"
+          done
+
   docs:
     name: Docs report
     # Advisory review evidence like the size report: it comments what to fix and never fails, so a
