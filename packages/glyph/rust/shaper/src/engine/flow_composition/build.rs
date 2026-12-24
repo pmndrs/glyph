@@ -227,7 +227,8 @@ impl FlowLayoutArena {
                     metrics_for,
                     first_font_for_stack,
                 )?;
-                let composed = self.compose_band(
+                let line_index = self.lines.len();
+                let next_block = self.compose_band(
                     geometry,
                     region_index,
                     constraint.flow_thread_id,
@@ -261,18 +262,16 @@ impl FlowLayoutArena {
                     corrections,
                     reuse.as_deref_mut(),
                 )?;
-                let Some(height) = composed else {
-                    block += estimate.height();
+                let composed_block = core::mem::replace(&mut block, next_block);
+                if self.lines.len() == line_index {
                     continue;
-                };
+                }
                 if self.lines.len() == thread_line_start + 1
                     && let (Some(cap), Some(line)) =
                         (drop_cap.as_mut(), self.lines.iter().next_back())
                 {
                     cap.align_to_body_baseline(line.block_start + line.baseline);
                 }
-                let composed_block = block;
-                block += height;
                 if let Some(stop) = stop.as_mut()
                     && stop(self, cursor, drop_cap.as_ref(), composed_block)?
                 {

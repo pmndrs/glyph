@@ -756,10 +756,10 @@ fn an_edit_in_the_last_part_of_a_broken_word_moves_the_whole_word() {
     );
 }
 
-/// An exclusion as wide as the column pushes a line down by the height of its first word. That word
-/// is small once a letter before it has grown, and the lines below must move up with it.
+/// An exclusion as wide as the column pushes a line down. That line starts with a small word once a
+/// letter before it has grown, and the lines below must stand where a new layout puts them.
 #[test]
-fn a_line_below_an_exclusion_is_pushed_down_by_its_own_first_word() {
+fn a_line_below_an_exclusion_moves_with_its_first_word() {
     let model = Model {
         text: utf16("iiiii b BIG\nc\nd"),
         layout: Layout {
