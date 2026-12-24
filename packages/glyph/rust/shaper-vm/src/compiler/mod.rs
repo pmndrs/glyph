@@ -114,6 +114,14 @@ fn definitions<'a>(font: &FontRef<'a>) -> Option<Gdef<'a>> {
 
 /// Reads a font. `program` reads metrics that vary, and vertical ones, on its own.
 fn front(font: &FontRef, options: Options, with_metrics: bool) -> Result<(Vec<u16>, Sizes)> {
+    // What fonts of more than 65,535 glyphs have in place of tables this knows.
+    let large = [b"MAXP", b"GLYF", b"HMTX", b"VMTX", b"GVAR"];
+    if let Some(tag) = large
+        .iter()
+        .find(|tag| font.data_for_tag(Tag::new(tag)).is_some())
+    {
+        return refuse(format!("the table {}", Tag::new(tag)));
+    }
     let mut out = Out::new(base::glyph_count(font));
     let mut sizes = Sizes::new();
     let mut sections = [0; SECTION_COUNT];

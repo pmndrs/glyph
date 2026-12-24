@@ -136,6 +136,13 @@ impl<'a> LookupSource<'a> {
             compiler.nested.clear();
             let subtable = match self.subtable(&mut compiler, *offset, kind, false) {
                 Ok(subtable) => subtable,
+                // What HarfBuzz reads and this does not: fonts of more than 65,535 glyphs.
+                Err(Refused::Unreadable(ReadError::InvalidFormat(format))) => {
+                    let table = if self.is_subst { "GSUB" } else { "GPOS" };
+                    return super::refuse(format!(
+                        "format {format} in a lookup of type {kind} in {table}"
+                    ));
+                }
                 Err(Refused::Unreadable(_)) => continue,
                 Err(limit) => return Err(limit),
             };
@@ -199,6 +206,12 @@ impl<'a> LookupSource<'a> {
     ) -> Result<Subtable> {
         let data = self.table.split_off(offset);
         let data = data.ok_or(ReadError::OutOfBounds)?;
+        // Kinds of one format are read without a look at it.
+        let format = data.read_at::<u16>(0)?;
+        let has_one = matches!((self.is_subst, kind), (true, 2..=4 | 8) | (false, 3..=6));
+        if has_one && format != 1 {
+            return Err(ReadError::InvalidFormat(format.into()).into());
+        }
         let glyphs = c.out.glyphs;
         let nameable = |glyph: u16| nameable(glyph.into(), glyphs);
         let table = match (self.is_subst, kind) {
@@ -360,7 +373,7 @@ impl<'a> LookupSource<'a> {
                 let offset = offset + t.extension_offset().to_u32() as usize;
                 return self.subtable(c, offset, kind, true);
             }
-            _ => return Err(ReadError::InvalidFormat(kind.into()).into()),
+            _ => return Err(ReadError::OutOfBounds.into()),
         };
         Ok(table)
     }
