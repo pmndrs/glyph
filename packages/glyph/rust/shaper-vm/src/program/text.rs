@@ -167,6 +167,8 @@ pub(super) fn load(
         run.lane.reverse();
         run.around.swap(0, 1);
         run.at_once = false;
+        // A pair's value is then on the glyph after it in the text.
+        run.beyond_pairs(0, run.glyphs.len());
     }
     let [prepare, order, pick, _] = style.steps;
     script::step(program, plan, run, prepare)?;

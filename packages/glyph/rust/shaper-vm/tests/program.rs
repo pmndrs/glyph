@@ -1022,6 +1022,7 @@ fn other_fonts() {
 }
 
 /// The places in a text where it may be cut, all of which have to give the same glyphs when it is.
+/// Where a cut is unsafe but no more than a pair reaches over it, only the cluster before moves.
 fn cuts_that_hold(program: &program::Program, r: &Request) -> usize {
     let shape = |item: std::ops::Range<usize>| {
         let r = Request { item, ..r.clone() };
@@ -1038,15 +1039,25 @@ fn cuts_that_hold(program: &program::Program, r: &Request) -> usize {
     let mut held = 0;
     for i in 1..whole.len() {
         let at = whole[i].cluster.max(whole[i - 1].cluster);
-        if whole[i].cluster == whole[i - 1].cluster
-            || whole.iter().any(|g| g.cluster == at && g.flags & 1 != 0)
-        {
+        let says = |flag: u32| {
+            let mut here = whole.iter().filter(|g| g.cluster == at);
+            here.any(|g| g.flags & flag != 0)
+        };
+        let is_paired = says(1) && r.flags & 0x140 == 0x140 && !says(BEYOND);
+        if whole[i].cluster == whole[i - 1].cluster || says(1) && !is_paired {
             continue;
         }
+        let mut whole = whole.clone();
         let mut parts = shape(r.item.start..at as usize);
         parts.extend(shape(at as usize..r.item.end));
         if whole[0].cluster >= at {
             parts.sort_by_key(|g| g.cluster < at);
+        }
+        let before = whole.iter().map(|g| g.cluster).filter(|c| *c < at).max();
+        for glyph in whole.iter_mut().chain(&mut parts) {
+            if is_paired && Some(glyph.cluster) == before {
+                (glyph.advance, glyph.offset) = Default::default();
+            }
         }
         assert_eq!(bare(&whole), bare(&parts), "{r:?} cut at {at}");
         held += 1;
@@ -1294,6 +1305,28 @@ fn letters_against_their_direction_are_cut_as_others() {
         }
     }
     assert!(held > 0);
+}
+
+/// Pairs of a lookup leave the glyph after a cut as it was. Those of a `kern` table move it too.
+#[test]
+fn cuts_between_pairs_move_only_what_is_before() {
+    for path in [
+        "benches/fixtures/fonts/fredoka-issue-216/Fredoka-Regular.ttf",
+        "vendor/harfrust-parity/fonts/cherry-cream-soda/CherryCreamSoda-Regular.ttf",
+        "vendor/harfrust-parity/fonts/syncopate/Syncopate-Regular-kernonly-SYNTH.ttf",
+    ] {
+        let font = fs::read(repository(path)).unwrap();
+        let program = load_program(&FontRef::new(&font).unwrap()).unwrap();
+        let text = Request::new("To Way AV A Ty. P, Yo", 0, b"Latn");
+        let held = [0x43, 0x143].map(|flags| {
+            let r = Request {
+                flags,
+                ..text.clone()
+            };
+            cuts_that_hold(&program, &r)
+        });
+        assert_eq!(held[0] < held[1], path.contains("fredoka"), "{held:?}");
+    }
 }
 
 /// Clusters descend in text shaped from its end, so a ligature meets the text before at its last
