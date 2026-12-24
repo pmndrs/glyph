@@ -179,6 +179,15 @@ two marks in the wrong order, and in CJKSymbolsFallback `ｶ` beside `ﾞ` is to
 start of a text that continues another, sara am without a consonant, and a lone regional indicator or a joiner at the
 end. Here too it has more flags on purpose: `parts_of_one_sign_join_nothing`.
 
+A flag at either end of a text is lost in HarfBuzz when the cluster it is in becomes one with others, as after a ligature,
+a composed letter or a syllable. The program keeps it for the whole cluster: `what_waits_at_an_end_says_so`. It is still
+lost with a last glyph that a later lookup deletes, and that is a known limit. HarfBuzz has some of these flags after
+15.2.0: https://github.com/harfbuzz/harfbuzz/pull/7043.
+
+Glyphs that a merge gives another cluster get their flags again, from the first of the cluster to the last. A font that
+deletes thousands of letters beside one long cluster, in turned text, makes that work grow with the square: 4,000 letters
+beside 4,000 marks take 0.29 s where they took 0.08 s. Only a made font does this.
+
 ## Held for the next version of programs
 
 Each of these changes what the compiler writes, so fonts are baked again once for all of them.
