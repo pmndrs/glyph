@@ -870,3 +870,36 @@ fn edits_and_moves_around_an_exclusion_equal_a_cold_layout() {
         }
     }
 }
+
+/// A word that breaks inside was read to its end before. Letters that move back make it fit whole when one of them
+/// changes, so its first line is not kept.
+#[test]
+fn an_edit_behind_the_break_inside_a_word_refits_the_line_before_it() {
+    let mut model = Model {
+        text: utf16("nnnnnnnnnW nn nn nn nn nn nn nn"),
+        ..Model::default()
+    };
+    model.root.font_size = 16.0;
+    model.layout.width = 36.0;
+    model.spans = vec![Span {
+        id: 2,
+        start: 8,
+        end: 10,
+        style: SpanStyle {
+            letter_spacing: Some(-30.0),
+            ..SpanStyle::default()
+        },
+    }];
+    let edits = vec![replace(9, 1, "i")];
+    let next = edited(&model, &edits);
+    let last = assert_changes_equal_cold(
+        &["inter"],
+        &model,
+        &[Change {
+            next,
+            edits,
+            route: Route::FULL,
+        }],
+    );
+    assert_eq!(last.u32_rows("flow.fragment.cluster_end")[0], 11);
+}

@@ -451,31 +451,6 @@ impl<C: BreakCorrections> LineFit<'_, C> {
         }
     }
 
-    /// Where a word that is wider than the line breaks: at the last shaping-safe boundary up to `index`
-    /// that fits, or else at the first one, which overflows least.
-    fn emergency_break(&self, index: usize) -> Option<(usize, i64)> {
-        let clusters = self.clusters;
-        let mut found = None;
-        let (mut base, mut hanging) = (Base::default(), Base::default());
-        for end in self.line_start..=index {
-            let flags = clusters.flags[end];
-            if end > self.line_start && starts_line(flags) {
-                if found.is_some() && !self.fits(base.minus(hanging), EndCharge::NONE) {
-                    break;
-                }
-                found = Some((end, base.advance));
-            }
-            let cluster = clusters.sums(end);
-            base = base.plus(cluster);
-            hanging = if flags & CLUSTER_HANGS != 0 {
-                hanging.plus(cluster)
-            } else {
-                Base::default()
-            };
-        }
-        found
-    }
-
     /// Reports the selected line `[line_start, end)` from its base `advance` and seeds the
     /// cursor with `R(end)` (rule 1). The line still CONTAINS its terminating spaces, as
     /// `justifiable_span` assumes, but they contribute no width.
@@ -862,7 +837,7 @@ fn layout_next_line_integer_scalar<C: BreakCorrections>(
 ) -> Result<Option<ComposedLine>, EngineError> {
     let clusters = fit.clusters;
     let count = clusters.starts.len();
-    let line_start = fit.line_start;
+    let (line_start, wrap) = (fit.line_start, fit.wrap);
     let mut scan = ScalarScan::default();
     let mut selected_end = count;
     let mut selected_advance = 0_i64;
@@ -874,7 +849,7 @@ fn layout_next_line_integer_scalar<C: BreakCorrections>(
     // monotonic scan guarantees by clearing the pending entry on any later scalar
     // candidate. Exactness holds because integer chunk sums equal the per-cluster
     // sums.
-    let chunk_summaries = fit.wrap == WRAP_WORD
+    let chunk_summaries = wrap == WRAP_WORD
         && clusters.chunk_flags_or.len() == count.div_ceil(super::cluster_state::LAYOUT_CHUNK)
         && clusters.chunk_auxiliary_sums.len() == clusters.chunk_flags_or.len();
 
@@ -887,6 +862,10 @@ fn layout_next_line_integer_scalar<C: BreakCorrections>(
         if let Some(selected) = scan.cluster(fit, index)? {
             (selected_end, selected_advance, charge) = selected;
             break;
+        }
+        if fit.wrap != wrap {
+            fit.rescued = false;
+            return layout_next_line_integer_scalar(fit, cursor);
         }
         index += 1;
     }
@@ -1001,6 +980,7 @@ impl ScalarScan {
         } else {
             Base::default()
         };
+        let word_wrap = fit.wrap == WRAP_WORD;
         // Word wrap fits completed shaped segments after hanging terminal spaces;
         // character wrap retains its per-cluster overflow test.
         let tests_overflow = match fit.wrap {
@@ -1013,9 +993,11 @@ impl ScalarScan {
             && index > fit.line_start
             && fit.overflows(index + 1, base.minus(hanging))?
         {
-            fit.overflowed = index + 1;
+            // The fit before, by words, may have read further.
+            fit.overflowed = fit.overflowed.max(index + 1);
             let selected = self.overflow_break(fit, index, base)?;
-            if selected.is_some() {
+            // Without a break here, character wrap goes on, and word wrap has handed the line over.
+            if selected.is_some() || word_wrap {
                 return Ok(selected);
             }
         }
@@ -1032,8 +1014,8 @@ impl ScalarScan {
     }
 
     /// Chooses the break for a line that overflows at `index`: the last allowed break that
-    /// settles, then a break inside the word, then the first complete word. Character wrap may
-    /// have none yet: the line goes on to the next boundary it can break at.
+    /// settles, else the first one. Character wrap may have none yet: the line goes on to the next
+    /// boundary it can break at. Word wrap hands the line to character wrap.
     #[inline(always)]
     fn overflow_break<C: BreakCorrections>(
         &self,
@@ -1067,16 +1049,17 @@ impl ScalarScan {
             return Ok(Some((end, advance, charge)));
         }
         if wrap == WRAP_WORD {
-            if let Some((end, advance)) = fit.emergency_break(index) {
-                return Ok(Some((end, advance, EndCharge::NONE)));
-            }
-        } else if settled.is_none()
+            // A word that is wider than the line breaks inside, as under character wrap.
+            fit.wrap = WRAP_CHARACTER;
+            return Ok(None);
+        }
+        if settled.is_none()
             && clusters.flags[index] & CLUSTER_HARD_BREAK == 0
             && index + 1 != clusters.starts.len()
         {
             return Ok(None);
         }
-        // With no legal fallback, keep the first complete word intact.
+        // With no legal fallback, keep the first complete cluster or ligature intact.
         let (end, advance, charge, _) = match settled {
             Some(settled) => settled,
             None => fit

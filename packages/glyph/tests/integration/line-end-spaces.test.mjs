@@ -122,3 +122,11 @@ test('justification does not stretch spaces that word spacing made negative', as
   ];
   assert.deepEqual(at('justify'), at('start'));
 });
+
+test('a word that is wider than its line breaks inside, also right before a newline', async (t) => {
+  const lay = await layout(t);
+  const room = lay('nnn').contentWidth + 1;
+  for (const end of ['', ' n', '\nn']) {
+    assert.deepEqual([...lay(`nnnnn${end}`, room).lineTextStarts].slice(0, 2), [0, 3], JSON.stringify(end));
+  }
+});
