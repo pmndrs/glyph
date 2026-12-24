@@ -461,7 +461,8 @@ impl Acting<'_> {
                     let points = point(self.mark, words[2]).zip(point(here, words[3]));
                     if let Some((on, by)) = points {
                         let [x, y] = [words[0], words[1]].map(|by| by as i32);
-                        self.hang((x + on.0 - by.0, y + on.1 - by.1));
+                        let sum = |a: i32, on: i32, by: i32| a.saturating_add(on - by);
+                        self.hang((sum(x, on.0, by.0), sum(y, on.1, by.1)));
                     }
                 }
                 _ => {}
