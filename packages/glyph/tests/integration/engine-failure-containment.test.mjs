@@ -88,17 +88,19 @@ for (const recovery of ['shrink', 'dispose']) {
 }
 
 // The texts behind a refused one are prepared by calls of their own while the answers of later roots are unread.
-for (const memory of ['keeps its size', 'grows']) {
-  test(
-    `the texts behind one refused for want of memory are drawn if preparing them alone ${memory}`,
-    { timeout },
-    async () => {
-      const { stdout } = await run(process.execPath, [behindRefusal, memory]);
-      const { pages, ...drawn } = JSON.parse(stdout.trim().split('\n').at(-1));
-      assert.equal(pages.length, 1, 'the text behind the refused one was prepared alone');
-      assert.deepEqual(drawn, { refused: 'pending', behind: 'committed', elsewhere: 'committed' });
-    },
-  );
+for (const memory of ['keeps its size', 'grows', 'is lost']) {
+  test(`a batch is read to its end if the memory ${memory} behind a refused text`, { timeout }, async () => {
+    const { stdout } = await run(process.execPath, [behindRefusal, memory]);
+    const { isPreparedAlone, thrown, drawn, next } = JSON.parse(stdout.trim().split('\n').at(-1));
+    assert.ok(isPreparedAlone);
+    const isLost = memory === 'is lost';
+    // A trap takes the preparations of every root with it; the next frame draws them.
+    const restart = 'GlyphEngineRestartError: the text engine trapped and was restarted';
+    assert.deepEqual(thrown, isLost ? [restart, 'Error: render planner has no staged preparation'] : []);
+    const others = { refused: 'pending', behind: 'committed', elsewhere: 'committed' };
+    assert.deepEqual(drawn, isLost ? { refused: 'pending', behind: 'pending', elsewhere: 'pending' } : others);
+    assert.deepEqual(next, others);
+  });
 }
 
 for (const call of ['engine_prepare_batch', 'engine_update_batch']) {

@@ -582,18 +582,19 @@ class GlyphEngineImpl implements GlyphEngine {
     outcomes: ShapeOutcome[],
   ): void {
     try {
-      const exports = runtimeShaperEngineExports(this.#shaper);
-      const { byteOffset } = this.#callBatch(staged, exports.prepareBatch, 'prepare Glyph batch').view;
+      const { memory, prepareBatch } = runtimeShaperEngineExports(this.#shaper);
+      const { byteOffset } = this.#callBatch(staged, prepareBatch, 'prepare Glyph batch').view;
       const layout = textShaperAbi.layouts.engineUpdateBatchEntry;
       for (let stagedIndex = 0; stagedIndex < staged.length; stagedIndex += 1) {
-        // A root whose text was refused prepares the ones behind it by calls that can grow the memory.
-        const memory = exports.memory.buffer as ArrayBuffer;
-        const view = new DataView(memory, byteOffset + stagedIndex * layout.size, layout.size);
+        // A root whose text was refused prepares the ones behind it by calls that can grow this memory, or replace the
+        // engine: its answers then stay here.
+        const buffer = memory.buffer as ArrayBuffer;
+        const view = new DataView(buffer, byteOffset + stagedIndex * layout.size, layout.size);
         const status = view.getUint32(layout.status, true);
         const resultPointer = view.getUint32(layout.resultPointer, true);
         try {
           if (resultPointer === 0) requireEngineStatus(status, 'prepare Glyph root');
-          staged[stagedIndex]!.adoptPreparation(resultPointer, memory);
+          staged[stagedIndex]!.adoptPreparation(resultPointer, buffer);
         } catch (error) {
           outcomes[stagedRegistrationIndices[stagedIndex]!] = shapeFailure(error);
         }
