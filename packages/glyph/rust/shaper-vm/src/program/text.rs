@@ -481,8 +481,9 @@ fn normalize(program: &Program, plan: &Plan, order: u32, run: &mut Run) -> Resul
             .find(|i| !is_mark(text.run, *i))
             .unwrap_or(count);
         // Marks can belong to another cluster, in text turned around, and what they do to a base
-        // depends on it.
+        // depends on it. The first cluster is marked too: signs can wait for what follows.
         text.run.unsafe_to_break(text.at, end);
+        text.run.unsafe_to_concat(text.at, end);
         if text.run.lane[text.at..end].iter().any(|c| is_selector(*c)) {
             text.selected(end);
         } else {

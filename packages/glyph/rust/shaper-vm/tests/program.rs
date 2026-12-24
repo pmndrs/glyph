@@ -1598,6 +1598,69 @@ fn letters_against_their_direction_are_cut_as_others() {
     cuts_that_hold(&program, &Request::new("\u{343}\u{1F2D}", 1, b"Grek"));
 }
 
+/// A sign that forms a ligature with a letter after it waits for one at the end of a text, also
+/// where the sign before it has found its letter and all clusters have become one.
+#[test]
+fn signs_at_the_end_wait_for_a_letter() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let glyph = |c: char| font.cmap().unwrap().map_codepoint(c).unwrap().to_u32() as u16;
+    let [sign, letter, both] = ['\u{301}', 'b', 'q'].map(glyph);
+    let to = [
+        (0x930, letter),
+        (0x939, letter),
+        (0x94D, sign),
+        (0x1B13, letter),
+        (0x1B44, sign),
+    ];
+    let groups = to.iter().flat_map(|(c, to)| [0, *c, 0, *c, 0, *to]);
+    let mut cmap = vec![0, 1, 3, 10, 0, 12, 12, 0, 0, 76, 0, 0, 0, 5];
+    cmap.extend(groups);
+    let cmap = big_endian(&cmap);
+    let mut unmarked = Vec::new();
+    // Scripts whose syllables the rule stays in.
+    for (script, tag, texts) in [
+        (
+            b"Bali",
+            [*b"ba", *b"li"],
+            ["\u{1B13}\u{1B44}", "\u{1B13}\u{1B44}\u{1B13}\u{1B44}"],
+        ),
+        (
+            b"Deva",
+            [*b"de", *b"v2"],
+            ["\u{939}\u{94D}", "\u{939}\u{94D}\u{930}\u{94D}"],
+        ),
+    ] {
+        let mut head = HEAD;
+        head[6..8].copy_from_slice(&tag.map(|two| half(&two)));
+        head[16..18].copy_from_slice(&[half(b"cc"), half(b"mp")]);
+        #[rustfmt::skip]
+        let lookup = [1, 4, 4, 0, 1, 8, 1, 8, 1, 14, 1, 1, sign, 1, 4, both, 2, letter];
+        let gsub = big_endian(&[&head[..], &lookup].concat());
+        let changes = [(*b"cmap", &cmap[..]), (*b"GSUB", &gsub), (*b"GPOS", &[])];
+        let made = with_tables(&font, &changes);
+        let program = load_program(&FontRef::new(&made).unwrap()).unwrap();
+        for (before, level) in texts.iter().flat_map(|text| [(*text, 0), (*text, 1)]) {
+            let shape = |text: &str| {
+                let mut r = Request::new(text, 0, script);
+                (r.flags, r.level) = (0x140, level);
+                let plan = program_plan(&program, &r).unwrap();
+                let mut run = program::Run::default();
+                program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+                program_shaped(&run).glyphs
+            };
+            let ids = |glyphs: &[Glyph]| glyphs.iter().map(|g| g.id).collect::<Vec<_>>();
+            let after = before.chars().next().unwrap().to_string();
+            let (first, whole) = (shape(before), shape(&format!("{before}{after}")));
+            assert_ne!(ids(&whole), [ids(&first), ids(&shape(&after))].concat());
+            if first.last().unwrap().flags & 2 == 0 {
+                unmarked.push((before, level, first));
+            }
+        }
+    }
+    assert!(unmarked.is_empty(), "{unmarked:#?}");
+}
+
 /// Pairs of a lookup leave the glyph after a cut as it was. Those of a `kern` table move it too.
 #[test]
 fn cuts_between_pairs_move_only_what_is_before() {
