@@ -415,27 +415,36 @@ thousands of buffers, so the texts of a root share their buffers.
    and a block of placement slots, and the publisher writes its dirty rows at `block + row`. Ids are counted by the root, one
    buffer per column of a table, and a block keeps its place while its text fits, so no other text is touched by an edit.
 2. **Placement: one buffer per root.** A record names `slot base + slot`. The base is part of `FlatOwner`, whose change already
-   rewrites a text's records. Slot blocks get double room, so that is rare.
-3. **A table per font resource, not only per program.** Rows that another table draws are zero, as they are between programs
-   today. Then one draw can run over all texts whatever fonts lie between. The price is memory and empty instances: each
-   further font repeats the rows. If a long text in two fonts shows it, tables get rows of their own.
+   rewrites a text's records. Slot blocks double when they are full, so that ordinary typing never moves the base.
+3. **A table per font resource, with rows of its own.** Then one draw can run over all texts, whatever fonts lie between. Zero
+   rows per further font were the other way. They are out on paper: two fonts double a text's records and four fonts take
+   four times as much, where 1.25 times today's is the limit, and three of four instances would draw nothing. With own rows a
+   text takes its glyphs plus the slack of its pages, 128 rows for 112.
+   A segment has one font, so it knows its table, and `Segment.record_start` counts rows of that table. What is one number per
+   text today becomes one per table: `record_end`, `live_records`, the dirty rows and a block in the root. An edit looks for
+   room between the neighbours of the same table, and shifts rows of that table only. The publisher writes table by table
+   already. The risk is the search for the neighbour: a symbol font with two glyphs in a long text has none nearby, so a
+   table's segments must be found without a walk over the text. To prove first: edits within 5 % of today's flat.
 4. **One draw covers several texts** when layer, table, material and clip are the same, and the transform too if the program
    draws transforms apart (PixiJS 3D's codecs; records for Three and TypeGPU name their transform). Only a stretch of
    another material between them ends it.
 5. **Order across texts is not promised, as today:** the host always sends `compositingIndependent`, and the scene adapter puts
    texts that must be ordered into different roots. Draws go under-decorations, glyphs, over-decorations. The order the host
-   states decides only which block a text gets when the root is laid out anew. Inside a text, glyphs of one font are drawn
-   together, also as today.
+   states decides only which block a text gets when the root is laid out anew. Inside a text, stretches of one font and
+   material become one draw where that flag is set, as the retained engine does; without it each stretch keeps its draw.
 6. **Room.** A block that is too small moves to the end and its old rows are written as zeros. When the rows exceed twice the
-   live records plus 1,024, all blocks are laid out again: the rule a text already follows for its own rows.
+   live records plus 1,024, all blocks are laid out again: the rule a text already follows for its own rows. That one frame
+   writes every record of the root. Its cost for 1,000 labels is measured and written here.
 7. **Counts of 32 bits.** `PrimitiveRecord.record_count` becomes `u32`; the parts of draws beyond 32,768 rows go with it.
-8. **Errors.** A text that fails draws nothing and is named; the others take their change. The host restates the one that is
-   named and asks again.
+8. **Errors are thrown.** The other texts take their change; the host throws the error that names the text and its cause, as it
+   does today. The failed text draws nothing until its author states it again. Nothing is restated or rolled back by itself.
 9. **The wire** stays: records of one text follow each other, sorted by text. The reader takes one stretch per text.
 
-To measure: 1, 200 and 1,000 labels in one font and in two; first layout, one text, all texts, one removed; native and Wasm;
-draws, buffers, bytes sent, buffer memory; the size by removal. Each publication is compared with a fresh root's, per text.
-Limits: draws as today, one changed text no slower than today, 3,000–5,000 B.
+To measure: 1, 200 and 1,000 labels in one font and in two; first layout, one text, all texts, one removed, and the frame that
+lays all blocks out again; native and Wasm; draws, buffers, bytes sent; buffer memory of a long text in two and in four
+fonts; the size by removal. To test: each publication against a fresh root's, text by text; labels added and removed one by
+one, with the ids of removed texts used again; one failing text among good ones.
+Limits: draws as today, one changed text no slower than today, memory at most 1.25 times today's, 3,000–5,000 B.
 
 ### What goes away when flat takes text and styles itself
 
