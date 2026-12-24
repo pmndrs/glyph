@@ -20,6 +20,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use super::*;
+use crate::engine::shaping_state::GLYPH_FLAG_UNSAFE_TO_BREAK;
 use crate::{
     engine::{
         cluster_state::{CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, ISLAND_CAP},

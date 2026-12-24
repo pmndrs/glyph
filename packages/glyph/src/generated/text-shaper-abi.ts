@@ -301,12 +301,12 @@ export const textShaperAbi = {
     "registerFont": "pmndrs_glyph_shaper_register_font",
     "registerFontBinding": "pmndrs_glyph_engine_register_font_binding",
     "registerFontStack": "pmndrs_glyph_engine_register_font_stack",
+    "registeredFontBytes": "pmndrs_glyph_shaper_registered_font_bytes",
     "requestCapacity": "pmndrs_glyph_engine_request_capacity",
     "requestPointer": "pmndrs_glyph_engine_request_ptr",
     "reserveRoot": "pmndrs_glyph_engine_reserve_root",
     "reserveUpdateBatch": "pmndrs_glyph_engine_reserve_update_batch",
     "resetRoot": "pmndrs_glyph_engine_reset_root",
-    "retainedFontBytes": "pmndrs_glyph_shaper_retained_font_bytes",
     "rootCount": "pmndrs_glyph_engine_root_count",
     "shapePlanCount": "pmndrs_glyph_shaper_shape_plan_count",
     "textBoundary": "pmndrs_glyph_engine_text_boundary",
@@ -1003,7 +1003,7 @@ export const textShaperAbi = {
   "version": 2,
   "versions": {
     "fontFormat": 0,
-    "program": 29,
+    "program": 30,
     "shaper": "0.0.0",
     "unicode": "17.0.0"
   }

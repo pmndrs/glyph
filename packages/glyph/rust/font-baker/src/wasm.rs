@@ -185,8 +185,8 @@ pub extern "C" fn pmndrs_font_baker_glyph_outline(
     })
 }
 
-/// 1 when the owned allocation holds a program that the runtime's shaper accepts and that has these
-/// line metrics.
+/// 0 when the owned allocation holds no program that the runtime's shaper accepts, 1 when it holds one
+/// with these line metrics and 2 when with others.
 #[unsafe(no_mangle)]
 pub extern "C" fn pmndrs_font_baker_check_program(
     pointer: u32,
@@ -199,11 +199,11 @@ pub extern "C" fn pmndrs_font_baker_check_program(
         let bytes = state.table.owned_bytes_or_empty(pointer, length);
         let program =
             bytes.and_then(|bytes| pmndrs_glyph_shaper_vm::program::Program::new(bytes).ok());
-        u32::from(program.is_some_and(|program| {
+        program.map_or(0, |program| {
             let facts = program.facts();
-            [facts.ascender, facts.descender, facts.line_gap].map(i32::from)
-                == [ascender, descender, line_gap]
-        }))
+            let own = [facts.ascender, facts.descender, facts.line_gap].map(i32::from);
+            1 + u32::from(own != [ascender, descender, line_gap])
+        })
     })
 }
 

@@ -531,15 +531,19 @@ function readSfntTables(bytes: Uint8Array, profile: ReadonlySet<string>): Map<st
 }
 
 async function validateShapingProgram(program: Uint8Array, metrics: Record<string, unknown>): Promise<void> {
-  const { isShapingProgram } = await import('../internal/glyph-outline-decoder.js');
+  const { checkShapingProgram } = await import('../internal/glyph-outline-decoder.js');
   const metric = (name: string) =>
     asInteger(metrics[name], name, `/extensions/PMNDRS_font/metrics/${name}`, -0x8000, 0x7fff);
   const line = { ascender: metric('ascender'), descender: metric('descender'), lineGap: metric('lineGap') };
-  if (!(await isShapingProgram(program, line))) {
+  const answer = await checkShapingProgram(program, line);
+  if (answer === 'malformed') {
+    fail('SHAPING_PROGRAM', 'the shaping program is malformed', '/extensions/PMNDRS_font/shaping/bufferView');
+  }
+  if (answer === 'other-metrics') {
     fail(
-      'SHAPING_PROGRAM',
-      'the shaping program is malformed or has other line metrics than the file',
-      '/extensions/PMNDRS_font/shaping/bufferView',
+      'SHAPING_PROGRAM_METRICS',
+      'the shaping program has other line metrics than the file',
+      '/extensions/PMNDRS_font/metrics',
     );
   }
 }

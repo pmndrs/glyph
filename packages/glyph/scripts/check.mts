@@ -11,6 +11,8 @@ const rustCrates = [
   'mtsdf-fontations',
   'raster-artifact',
   'shaper',
+  'shaper-vm',
+  'shaper-vm/oracle',
   'slug-baker',
   'slug-core',
   'slug-fontations',
@@ -24,6 +26,12 @@ const rustManifests = [
   ...rustCrates.map((crate) => `rust/${crate}/Cargo.toml`),
   '../../vendor/harfrust-parity/Cargo.toml',
 ];
+
+/** Code that Cargo leaves out unless it is asked for. */
+const lintFeatures: Readonly<Record<string, string>> = {
+  'rust/shaper/Cargo.toml': 'std,oracle,flat',
+  'rust/shaper-vm/Cargo.toml': 'oracle-aat',
+};
 
 /**
  * Each lane's tests, then its static gates: `build` owns the TypeScript and declaration gates, which read the emitted
@@ -71,7 +79,12 @@ async function runGlyphRustStaticCheck(): Promise<void> {
   ]);
   // Clippy shares the tests' target directory, so each dependency is checked once for all crates.
   for (const manifest of rustManifests) {
-    await runNativeCargo(['clippy', '--manifest-path', manifest, '--locked', '--all-targets', '--', '-D', 'warnings']);
+    const features = lintFeatures[manifest];
+    await runNativeCargo([
+      ...['clippy', '--manifest-path', manifest, '--locked', '--all-targets'],
+      ...(features ? ['--features', features] : []),
+      ...['--', '-D', 'warnings'],
+    ]);
   }
 }
 

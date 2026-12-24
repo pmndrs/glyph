@@ -125,7 +125,7 @@ fn check(font: &frozen::Frozen, kept: Option<&BTreeSet<u32>>, report: &mut Vec<S
             if kept.is_some() {
                 a.id = *original.entry(a.id).or_insert(e.id);
                 // What HarfBuzz marks for a rule that no kept character reaches is safe here.
-                a.flags = e.flags;
+                a.flags |= e.flags;
             }
         }
         if let Err(error) = compare(expected, &actual) {

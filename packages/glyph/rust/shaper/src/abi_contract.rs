@@ -2070,7 +2070,7 @@ pub fn json() -> String {
             "registerFont": "pmndrs_glyph_shaper_register_font",
             "disposeFont": "pmndrs_glyph_shaper_dispose_font",
             "fontCount": "pmndrs_glyph_shaper_font_count",
-            "retainedFontBytes": "pmndrs_glyph_shaper_retained_font_bytes",
+            "registeredFontBytes": "pmndrs_glyph_shaper_registered_font_bytes",
             "shapePlanCount": "pmndrs_glyph_shaper_shape_plan_count",
             "registerFontStack": "pmndrs_glyph_engine_register_font_stack",
             "disposeFontStack": "pmndrs_glyph_engine_dispose_font_stack",

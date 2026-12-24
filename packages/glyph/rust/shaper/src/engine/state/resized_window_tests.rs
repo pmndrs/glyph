@@ -117,7 +117,7 @@ fn a_shape_tells_pairs_from_rules_that_see_farther() {
     assert_eq!(registered, crate::STATUS_OK);
     let mut second = |text: &str| {
         let shape = cold_shape(&mut shaper, &utf16(text));
-        shape.glyph_flags[1] & !GLYPH_FLAG_UNSAFE_TO_BREAK
+        shape.glyph_flags[1] & !crate::engine::shaping_state::GLYPH_FLAG_UNSAFE_TO_BREAK
     };
     assert_eq!(second("AV"), GLYPH_FLAG_UNSAFE_TO_CONCAT, "a kerned pair");
     assert_eq!(second("fa"), GLYPH_FLAG_UNSAFE_TO_CONCAT | GLYPH_FLAG_BEYOND_PAIRS, "the start of a ligature");

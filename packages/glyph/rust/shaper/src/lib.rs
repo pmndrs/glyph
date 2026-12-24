@@ -116,7 +116,7 @@ struct RegisteredFont {
     extents: Vec<u8>,
     availability: Vec<u8>,
     metrics: FontMetrics,
-    retained_bytes: usize,
+    registered_bytes: usize,
 }
 
 impl RegisteredFont {
@@ -207,6 +207,9 @@ impl ShaperRegistry {
         if handle == 0 {
             return STATUS_INVALID_HANDLE;
         }
+        let Err(index) = self.font_handles.binary_search(&handle) else {
+            return STATUS_HANDLE_CONFLICT;
+        };
         let Some(shaping) = shaping::Font::new(program) else {
             return STATUS_INVALID_FONT;
         };
@@ -222,9 +225,6 @@ impl ShaperRegistry {
             strikeout_size,
             ..shaping.metrics()
         };
-        let Err(index) = self.font_handles.binary_search(&handle) else {
-            return STATUS_HANDLE_CONFLICT;
-        };
         self.font_handles.insert(index, handle);
         self.fonts.insert(
             index,
@@ -233,7 +233,7 @@ impl ShaperRegistry {
                 extents: extents.to_vec(),
                 availability: availability.to_vec(),
                 metrics,
-                retained_bytes: program.len() + extents.len() + availability.len(),
+                registered_bytes: program.len() + extents.len() + availability.len(),
             },
         );
         STATUS_OK
@@ -363,10 +363,10 @@ impl ShaperRegistry {
         u32::try_from(font.extents.len() / 8).ok()
     }
 
-    pub fn retained_font_bytes(&self) -> u32 {
+    pub fn registered_font_bytes(&self) -> u32 {
         self.fonts
             .iter()
-            .map(|font| font.retained_bytes)
+            .map(|font| font.registered_bytes)
             .try_fold(0_u32, |total, bytes| {
                 total.checked_add(bytes.try_into().unwrap_or(u32::MAX))
             })
@@ -670,7 +670,12 @@ mod tests {
             STATUS_OK
         );
         // No letters at all, and brackets whose Script_Extensions exclude Hebrew on both sides.
-        let cases: [(&str, core::ops::Range<u32>, &[(u16, u32, i32)]); 2] = [
+        type Case = (
+            &'static str,
+            core::ops::Range<u32>,
+            &'static [(u16, u32, i32)],
+        );
+        let cases: [Case; 2] = [
             (
                 "(\u{2192}\u{301} -",
                 0..5,

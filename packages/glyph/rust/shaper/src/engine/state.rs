@@ -41,8 +41,8 @@ use super::{
     semantic_wire::RecordSpan,
     session_placement::{SessionPlacementInput, SessionPlacementRow},
     shaping_state::{
-        BoundaryShape, BoundaryShapeArena, GLYPH_FLAG_BEYOND_PAIRS, GLYPH_FLAG_UNSAFE_TO_BREAK,
-        GLYPH_FLAG_UNSAFE_TO_CONCAT, ShapeArena, ShapedRun, ShapingRun, ShapingRunArena,
+        BoundaryShape, BoundaryShapeArena, GLYPH_FLAG_BEYOND_PAIRS, GLYPH_FLAG_UNSAFE_TO_CONCAT,
+        ShapeArena, ShapedRun, ShapingRun, ShapingRunArena,
     },
     sort,
     staged::{Staged, StyleStage, TextStage},

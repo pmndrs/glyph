@@ -2757,9 +2757,13 @@ function assertMatchingShapingShape(existing: RegisteredFontImpl, candidate: Run
   if (
     existing.glyphCount !== candidate.extension.metrics.glyphCount ||
     current.shapingProgram.byteLength !== candidate.shapingProgram.byteLength ||
+    current.shapingProgram.some((byte, index) => byte !== candidate.shapingProgram[index]) ||
     current.glyphExtents.byteLength !== candidate.glyphExtents.byteLength ||
     current.glyphExtentsAvailability.byteLength !== candidate.glyphExtentsAvailability.byteLength
   ) {
-    throw new GlyphFontError('INVALID_FONT_ASSET', 'font shaping fingerprint contradicts its declared payload shape');
+    throw new GlyphFontError(
+      'INVALID_FONT_ASSET',
+      'font shaping fingerprint names two different shaping programs or payload shapes',
+    );
   }
 }

@@ -295,7 +295,7 @@ impl ClusterArena {
                 shared |= (previous != NO_SOURCE_RUN) & (previous != owner);
                 self.source_runs[cluster] = previous.min(owner);
                 self.glyph_counts[cluster] += 1;
-                self.unsafe_before[cluster] |= (flags & GLYPH_UNSAFE_TO_BREAK) as u8;
+                self.unsafe_before[cluster] |= flags & GLYPH_UNSAFE_TO_BREAK;
             }
         }
         if shared {

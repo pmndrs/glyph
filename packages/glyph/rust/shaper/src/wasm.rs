@@ -164,8 +164,8 @@ pub extern "C" fn pmndrs_glyph_shaper_font_count() -> u32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn pmndrs_glyph_shaper_retained_font_bytes() -> u32 {
-    with_state(|state| state.registry.retained_font_bytes())
+pub extern "C" fn pmndrs_glyph_shaper_registered_font_bytes() -> u32 {
+    with_state(|state| state.registry.registered_font_bytes())
 }
 
 #[unsafe(no_mangle)]

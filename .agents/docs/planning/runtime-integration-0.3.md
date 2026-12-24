@@ -118,28 +118,25 @@ dev-dependency for one test of language tags.
 
 ## Tests that are red on purpose
 
-| Test                                                                    | Cause                                                                                                                        | Green with                                   |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| `flat_equals_cold`: `a_line_is_drawn_as_its_text_alone`, one Amiri case | a line end shaped anew starts its window, once that is 32 characters long, at a cluster that is not safe to cut: 105 for 349 | flat's fix in `Lanes::beside`                |
-| `layout_oracle`, 109 of 158 cases                                       | flags at glyphs, nearly all; `para-mixed-bidi-start` breaks a line elsewhere, as below                                       | new references, once clusters are final      |
-| Two `length_edit_*` tests of the shaper                                 | they read a font baked by an older version of the compiler                                                                   | the font files                               |
-| Font baker, `shaping`                                                   | next section                                                                                                                 | `fix/skera-delta` and the VM's direction fix |
-| VM crate: `aat`, and four Vedic texts in `differential`                 | not explained yet                                                                                                            | the VM lead                                  |
+| Test                                                                    | Cause                                                                                                                        | Green with                              |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| `flat_equals_cold`: `a_line_is_drawn_as_its_text_alone`, one Amiri case | a line end shaped anew starts its window, once that is 32 characters long, at a cluster that is not safe to cut: 105 for 349 | flat's fix in `Lanes::beside`           |
+| `layout_oracle`, 109 of 158 cases                                       | flags at glyphs, nearly all; `para-mixed-bidi-start` breaks a line elsewhere, as below                                       | new references, once clusters are final |
+| Two `length_edit_*` tests of the shaper                                 | they read a font baked by an older version of the compiler                                                                   | the font files                          |
+| Font baker, `shaping`                                                   | next section                                                                                                                 | `fix/skera-delta`                       |
+| VM crate: `aat`, and four Vedic texts in `differential`                 | not explained yet                                                                                                            | the VM lead                             |
 
-`para-mixed-bidi-start`: in "? 100%" with script `Hebr`, the VM says that the space and the "1" after it are unsafe to break,
-HarfBuzz 15.2.0 says so of neither. The retained engine drops a line break there, since it corrects unsafe breaks in
-left-to-right clusters only.
+`para-mixed-bidi-start`: "? 100%" is shaped with script `Hebr`. Digits decide the direction of such a run, so "? " cut from
+them would be turned around. The VM flags that cut as unsafe, HarfBuzz 15.2.0 does not. The retained engine then drops the line
+break between them, since it corrects unsafe breaks only where all of the text runs left to right. Flat shapes both sides anew.
 
 ## Baked files against original fonts
 
 `font-baker/tests/shaping.rs` bakes the 17 test fonts, whole with every feature and as a subset with the usual ones, and
 compares the program in the file with HarfBuzz 15.2.0 on the original font (frozen results, no library needed). It is red
-in two places:
-
-- Noto Sans CJK: skera 0.5.1 drops a single substitution whose delta wraps at 65,536 (`gsub/single_subst.rs`, line 65:
-  the sum is not cut to 16 bits), so `calt` loses the wide Korean space. With that one cast added in a scratch copy, all
-  requests of this font are right.
-- Inter, one request in Arabic, which the font does not have: the direction fault of the VM.
+for one font, Noto Sans CJK, in 13 requests: skera 0.5.1 drops a single substitution whose delta wraps at 65,536
+(`gsub/single_subst.rs`, line 65: the sum is not cut to 16 bits), so `calt` loses the wide Korean space. With that one cast
+added in a scratch copy, all requests of this font are right.
 
 It leaves out what files do not promise: characters the font lacks, features that are not kept, and in a subset the
 figure and punctuation spaces (U+2007, U+2008). Those are as wide as a digit and a point, and a subset without these has

@@ -33,7 +33,7 @@ export interface RuntimeShaperOptions {
 
 export interface RuntimeShaperMemoryReport {
   readonly fontCount: number;
-  readonly retainedFontBytes: number;
+  readonly registeredFontBytes: number;
   readonly shapePlanCount: number;
   readonly wasmMemoryBytes: number;
 }
@@ -187,7 +187,7 @@ class RuntimeShaperImpl implements RuntimeShaper {
     this.#assertActive();
     return {
       fontCount: this.#exports.fontCount(),
-      retainedFontBytes: this.#exports.retainedFontBytes(),
+      registeredFontBytes: this.#exports.registeredFontBytes(),
       shapePlanCount: this.#exports.shapePlanCount(),
       wasmMemoryBytes: this.#exports.memory.buffer.byteLength,
     };

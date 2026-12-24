@@ -22,7 +22,7 @@ export interface ShaperExports {
   ) => number;
   readonly disposeFont: (handle: number) => number;
   readonly fontCount: () => number;
-  readonly retainedFontBytes: () => number;
+  readonly registeredFontBytes: () => number;
   readonly shapePlanCount: () => number;
   readonly registerFontBinding: (
     bindingHandle: number,
@@ -166,7 +166,7 @@ function readExports(instance: WebAssembly.Instance): ShaperExports {
     registerFont: exportedFunction(instance, functions.registerFont),
     disposeFont: exportedFunction(instance, functions.disposeFont),
     fontCount: exportedFunction(instance, functions.fontCount),
-    retainedFontBytes: exportedFunction(instance, functions.retainedFontBytes),
+    registeredFontBytes: exportedFunction(instance, functions.registeredFontBytes),
     shapePlanCount: exportedFunction(instance, functions.shapePlanCount),
     registerFontBinding: exportedFunction(instance, functions.registerFontBinding),
     disposeFontBinding: exportedFunction(instance, functions.disposeFontBinding),

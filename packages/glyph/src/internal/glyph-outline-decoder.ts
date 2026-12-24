@@ -82,13 +82,14 @@ async function decoderHolding(bytes: Uint8Array) {
   return { exports, pointer, length };
 }
 
-/** @internal Whether the runtime's shaper would accept `bytes` as a font with these line metrics. */
-export async function isShapingProgram(
+/** @internal Whether the runtime's shaper would accept `bytes` as a font, and one with these line metrics. */
+export async function checkShapingProgram(
   bytes: Uint8Array,
   { ascender, descender, lineGap }: { ascender: number; descender: number; lineGap: number },
-): Promise<boolean> {
+): Promise<'malformed' | 'valid' | 'other-metrics'> {
   const { exports, pointer, length } = await decoderHolding(bytes);
-  return exports.checkProgram(pointer, length, ascender, descender, lineGap) === 1;
+  const answer = exports.checkProgram(pointer, length, ascender, descender, lineGap);
+  return (['malformed', 'valid', 'other-metrics'] as const)[answer]!;
 }
 
 /**

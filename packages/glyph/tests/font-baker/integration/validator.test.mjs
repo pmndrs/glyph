@@ -134,6 +134,10 @@ test('rejects semantic and embedded-payload mutations deterministically', async 
   programMutation[decoded.binStart] ^= 1;
   await rejectsWithCode(programMutation, 'SHAPING_PROGRAM');
 
+  const otherMetrics = structuredClone(decoded.document);
+  otherMetrics.extensions.PMNDRS_font.metrics.ascender += 1;
+  await rejectsWithCode(encodeDocument(artifact, otherMetrics), 'SHAPING_PROGRAM_METRICS');
+
   const reciprocal = structuredClone(decoded.document);
   reciprocal.extensionsUsed.push('PMNDRS_font_bitmap');
   reciprocal.extensions.PMNDRS_font.rasters = [
