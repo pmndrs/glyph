@@ -474,7 +474,7 @@ fn normalize(program: &Program, plan: &Plan, order: u32, run: &mut Run) -> Resul
             .unwrap_or(count);
         // Marks can belong to another cluster, in text turned around, and what they do to a base
         // depends on it.
-        text.run.unsafe_to_concat(text.at, end);
+        text.run.unsafe_to_break(text.at, end);
         if text.run.lane[text.at..end].iter().any(|c| is_selector(*c)) {
             text.selected(end);
         } else {

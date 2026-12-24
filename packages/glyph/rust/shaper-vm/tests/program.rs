@@ -1612,6 +1612,10 @@ fn letters_against_their_direction_are_cut_as_others() {
         }
     }
     assert!(held > 0);
+    // How far a letter is decomposed depends on a mark that belongs to the other cluster.
+    let inter = inter_file();
+    let program = load_program(&FontRef::new(&inter).unwrap()).unwrap();
+    cuts_that_hold(&program, &Request::new("\u{343}\u{1F2D}", 1, b"Grek"));
 }
 
 /// Pairs of a lookup leave the glyph after a cut as it was. Those of a `kern` table move it too.
