@@ -484,9 +484,15 @@ pub(crate) struct ClusterBuildInput<'a> {
     pub shape: &'a ShapeArena,
 }
 
+/// Whether the order of the text is the order on every line. A right-to-left paragraph without
+/// such letters has only even levels too, but its spaces and tabs run against the words. Only the
+/// direction of its style can make it one.
 fn all_ltr(runs: &[ShapingRun]) -> bool {
-    runs.iter()
-        .all(|run| run.bidi_level & 1 == 0 && !run.style.bidi_override)
+    runs.iter().all(|run| {
+        run.bidi_level & 1 == 0
+            && run.style.direction != crate::bidi::DIRECTION_RTL
+            && !run.style.bidi_override
+    })
 }
 
 impl ClusterArena {

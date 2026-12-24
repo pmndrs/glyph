@@ -98,6 +98,32 @@ test('a kerned place breaks a line in a text with both directions too', async (t
     assert.deepEqual(ends(`${text}\u200f`, size).slice(0, -1), ends(text, size).slice(0, -1));
 });
 
+// UAX 9, rule L1: the space that ends a line and every tab have the direction of the paragraph.
+test('Latin words run from right to left around a tab, and their last space stands at the left', async (t) => {
+  const lay = await layout(t);
+  const tabbed = lay('a\tb', { constraints: { width: { mode: 'exact', size: 200 } } }).glyphs();
+  const [a, tab, b] = [0, 1, 2].map((cluster) => tabbed.x[tabbed.clusters.indexOf(cluster)]);
+  assert.ok(b < tab && tab < a, `a at ${a}, tab at ${tab}, b at ${b}`);
+
+  // Amiri shapes these words as one piece across the space and the tab, and the last line begins with it.
+  const word = lay('كلة كلة كة\tكة', {
+    style: { direction: 'ltr' },
+    constraints: { width: { mode: 'exact', size: 48 } },
+  });
+  const { lines, clusters, x } = word.glyphs();
+  assert.equal(lines.at(-1).textStart, 8);
+  const at = [8, 10, 11].map((cluster) => x[clusters.indexOf(cluster)]);
+  assert.deepEqual(
+    at,
+    at.toSorted((left, right) => left - right),
+  );
+
+  const view = lay('aa bb', { constraints: { width: { mode: 'exact', size: 30 } } }).glyphs();
+  assert.equal(view.lines[0].textEnd, 3);
+  const [first, second, space] = [0, 1, 2].map((cluster) => view.x[view.clusters.indexOf(cluster)]);
+  assert.ok(space < first && first < second, `the space at ${space}, the letters at ${first} and ${second}`);
+});
+
 // The first font has no space, so it draws nothing for the two direction marks, and they are in no block of glyphs.
 test('a line with invisible characters is laid out again after a change of wrapping', async (t) => {
   const three = await createThreeTestHandle(t);

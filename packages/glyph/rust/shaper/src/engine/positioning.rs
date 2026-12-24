@@ -493,18 +493,18 @@ struct ActiveFallbackPlacement {
     occurrence: PlacementOccurrence,
 }
 
-/// Where a line's cut units are drawn among its visual clusters, and the next one to draw.
+/// Where a line's cut units are drawn among its visual clusters, and the next one to draw. The
+/// island is one unit at its run's level, and the marker ends the line at the paragraph's level,
+/// so it stands at the line's end edge whatever the direction of the text it follows.
+#[derive(Default)]
 struct CutStops {
     stops: [Option<(usize, CutUnit)>; 3],
     next: usize,
 }
 
-/// A fragment body walked in visual order: `count` clusters from `body_start` when the
-/// line is visually left-to-right, otherwise the reordered clusters from `visual_start`.
+/// A fragment body walked in visual order: `count` reordered clusters from `visual_start`.
 #[derive(Clone, Copy)]
 struct VisualSpan {
-    visually_ltr: bool,
-    body_start: usize,
     visual_start: usize,
     count: usize,
 }
@@ -578,7 +578,6 @@ const FRAGMENT_HUNG_LEADS: u8 = 1 << 3;
 #[derive(Clone, Copy)]
 struct BodyLine<'a> {
     line: FlowLine,
-    text_start: u32,
     clusters: &'a ClusterArena,
     runs: &'a [ShapingRun],
     styles: &'a [StyleSegment],
@@ -586,7 +585,8 @@ struct BodyLine<'a> {
 }
 
 /// One segment's clusters in visual order: `count` clusters from `first`, descending when the
-/// run is right-to-left. `levels` indexes the reordered line's levels at `first`.
+/// run is right-to-left. `levels` indexes the reordered line's levels at `first`; a line
+/// in the order of the text has none and takes the level of the run.
 #[derive(Clone, Copy)]
 struct SegmentWalk {
     segment_index: u32,
@@ -2639,7 +2639,10 @@ mod tests {
         let length = u32::try_from(text.len()).unwrap();
         let mut unicode = UnicodeAnalysis::default();
         unicode.analyze(&text).unwrap();
-        let style = ResolvedStyle::test_typography(10.0, 0.0, 0.0);
+        let mut style = ResolvedStyle::test_typography(10.0, 0.0, 0.0);
+        if paragraph_level & 1 != 0 {
+            style.direction = crate::bidi::DIRECTION_RTL;
+        }
         let styles = [StyleSegment {
             text_start: 0,
             text_end: length,

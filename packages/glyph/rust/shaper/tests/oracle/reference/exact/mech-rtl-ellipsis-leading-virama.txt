@@ -37,12 +37,12 @@ class identity 24 9956f99ac7f64c21
 class repr 60 a4f9717ee563e642
 class wire 1 83d38ae6f918ef0a
 step 03 delete 5 at 1 + replace 1 at 0 + width 299.51563
-class value 230 268acd80145b84ff
+class value 230 14ad11bfe754e386
 class identity 22 f1334972168555df
 class repr 40 7ef880e4ea38bd7d
 class wire 1 0704ab5b3a1d182c
 step 04 replace 1 at 0
-class value 230 9d09f574bc37efa8
+class value 230 189976c209e70852
 class identity 22 e346f0dfbacedaff
 class repr 40 a86db6a672b22ebf
 class wire 1 473365ffbe21734d

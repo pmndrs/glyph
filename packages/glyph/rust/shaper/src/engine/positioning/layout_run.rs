@@ -44,28 +44,6 @@ impl ActiveFallbackPlacement {
 }
 
 impl CutStops {
-    /// The cut's island and marker follow the retained clusters in logical order. Where
-    /// they are drawn is the line's visual order: the island is one unit at its run's
-    /// level, and the marker ends the line at the paragraph's level, so it sits at the
-    /// line's end edge -- the right of a left-to-right paragraph, the left of a
-    /// right-to-left one -- whatever the direction of the text it follows.
-    pub(super) fn logical(has_cut: bool, paragraph_level: u8) -> Self {
-        let stops = match (has_cut, paragraph_level & 1 == 0) {
-            (false, _) => [None; 3],
-            (true, true) => [
-                Some((usize::MAX, CutUnit::Island)),
-                Some((usize::MAX, CutUnit::Marker)),
-                None,
-            ],
-            (true, false) => [
-                Some((0, CutUnit::Marker)),
-                Some((usize::MAX, CutUnit::Island)),
-                None,
-            ],
-        };
-        Self { stops, next: 0 }
-    }
-
     pub(super) fn peek(&self) -> Option<(usize, CutUnit)> {
         self.stops.get(self.next).copied().flatten()
     }
@@ -87,7 +65,6 @@ impl PositionedGlyphArena {
     pub(super) fn position_layout_run_fragment(
         &mut self,
         line: FlowLine,
-        fragment: FlowFragment,
         cluster_start: usize,
         cluster_end: usize,
         hanging_start: usize,
@@ -150,7 +127,6 @@ impl PositionedGlyphArena {
             debug_assert_eq!(layout_run.font_handle, geometry.font_handle);
             let body = BodyLine {
                 line,
-                text_start: fragment.line.text_start,
                 clusters,
                 runs,
                 styles,
