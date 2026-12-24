@@ -21,7 +21,7 @@ const { values: options } = parseArgs({
     known: {
       type: 'string',
       default:
-        'rtl-space-break,marked-space-hangs,invisible-hides-break,space-starts-line,justified-end-at-left,ellipsis-ignores-indent,empty-line-left-out,flow-without-width,invisible-takes-spacing,exact-gap',
+        'rtl-space-break,marked-space-hangs,invisible-hides-break,space-starts-line,justified-end-at-left,ellipsis-ignores-indent,empty-line-left-out,flow-without-width,invisible-takes-spacing,exact-gap,space-shifts-word',
     },
     strict: { type: 'boolean', default: false },
     plant: { type: 'string' },

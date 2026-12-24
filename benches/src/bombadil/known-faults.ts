@@ -52,6 +52,10 @@ export const KNOWN_FAULTS = {
     renderers: EVERY,
     avoids: 'an invisible character took letter spacing',
   },
+  'space-shifts-word': {
+    renderers: EVERY,
+    avoids: 'a space at the end of a right-to-left line moved the left-to-right word before it into a box',
+  },
   'exact-gap': {
     renderers: EVERY,
     avoids: 'a line did not go into a gap between two boxes that is exactly as high as the line',
