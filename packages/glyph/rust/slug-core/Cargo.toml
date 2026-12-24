@@ -18,6 +18,9 @@ std = []
 [dependencies]
 core_maths = "0.1.1"
 
+[dev-dependencies]
+proptest = { version = "1.6", default-features = false, features = ["std"] }
+
 [profile.release]
 lto = true
 codegen-units = 1
