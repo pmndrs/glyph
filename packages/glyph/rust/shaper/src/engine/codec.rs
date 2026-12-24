@@ -12,6 +12,8 @@ pub const MAX_REGISTERS: usize = 32;
 pub const MAX_VECTOR_WIDTH: u8 = 4;
 const MAX_OUTPUT_LANES: usize = MAX_BUFFERS_PER_PROGRAM * MAX_VECTOR_WIDTH as usize;
 const NOT_A_STORE: u8 = u8::MAX;
+/// A slot behind the registers, for operations with fewer than three sources; nothing loads it.
+const NO_REGISTER: u8 = MAX_REGISTERS as u8;
 
 pub const CAP_STORAGE_BUFFERS: u32 = 1 << 0;
 pub const CAP_INDIRECT_DRAWS: u32 = 1 << 1;
@@ -505,6 +507,7 @@ fn program_index(
         })
 }
 
+#[cfg(test)]
 pub(crate) fn low_bits(count: u8) -> u32 {
     if count == 0 {
         0
@@ -657,61 +660,49 @@ struct ExecutableProgram {
 impl ExecutableProgram {
     fn new(program: &ProgramDescriptor) -> Result<Self, CodecError> {
         let mut store_buffer_indices = filled(NOT_A_STORE, program.operations.len())?;
-        let mut buffer_inputs = [0_u64; MAX_BUFFERS_PER_PROGRAM];
-        // The inputs, F32 before U32 as in `program.inputs`, that reach each register.
-        let mut registers = [0_u64; MAX_REGISTERS];
-        let sources = |operation| {
-            operation_sources(operation)
-                .into_iter()
-                .filter(|&r| r != u8::MAX)
-        };
-        for (operation, store) in program.operations.iter().zip(&mut store_buffer_indices) {
-            let mut inputs = match *operation {
-                Operation::LoadF32 { field, .. } => 1 << field,
-                Operation::LoadU32 { field, .. } => 1 << (program.f32_input_count + field),
-                _ => 0,
-            };
-            for source in sources(operation) {
-                inputs |= registers[usize::from(source)];
-            }
-            if let Some(target) = operation_target(operation) {
-                registers[usize::from(target)] = inputs;
-            } else {
-                let mut buffers = program.buffers.iter();
-                let index = buffers.position(|schema| Some(schema.id) == store_buffer(operation));
-                let index = index.ok_or(CodecError::UnknownBuffer)?;
-                buffer_inputs[index] |= inputs;
-                *store = index as u8;
-            }
-        }
         let mut operation_buffer_masks = filled(0, program.operations.len())?;
-        let mut consumers = [0_u32; MAX_REGISTERS];
-        for (index, operation) in program.operations.iter().enumerate().rev() {
-            let mask = match operation_target(operation) {
-                Some(target) => core::mem::take(&mut consumers[usize::from(target)]),
-                None => 1 << store_buffer_indices[index],
-            };
-            operation_buffer_masks[index] = mask;
-            for source in sources(operation) {
-                consumers[usize::from(source)] |= mask;
-            }
-        }
         let mut buffer_dependency_masks = filled(0, program.buffers.len())?;
         let mut buffer_f32_input_masks = filled(0, program.buffers.len())?;
         let mut buffer_u32_input_masks = filled(0, program.buffers.len())?;
-        for index in 0..program.buffers.len() {
-            let inputs = buffer_inputs[index];
-            buffer_f32_input_masks[index] = inputs as u32 & low_bits(program.f32_input_count);
-            buffer_u32_input_masks[index] = (inputs >> program.f32_input_count) as u32;
-            for (input, &source) in program.inputs.iter().enumerate() {
-                if inputs & (1 << input) != 0 {
-                    buffer_dependency_masks[index] |=
-                        if input < usize::from(program.f32_input_count) {
-                            f32_input_dependency(source)
-                        } else {
-                            u32_input_dependency(source)
-                        };
+        // What reaches each register: F32 inputs, U32 inputs, what makes those change.
+        let mut registers = [(0, 0, 0); NO_REGISTER as usize + 1];
+        for (at, operation) in program.operations.iter().enumerate() {
+            let mut reached = match *operation {
+                Operation::LoadF32 { field, .. } => {
+                    let source = program.inputs[usize::from(field)];
+                    (1 << field, 0, f32_input_dependency(source))
                 }
+                Operation::LoadU32 { field, .. } => {
+                    let source = program.inputs[usize::from(program.f32_input_count + field)];
+                    (0, 1 << field, u32_input_dependency(source))
+                }
+                _ => (0, 0, 0),
+            };
+            for source in operation_sources(operation) {
+                let from = registers[usize::from(source)];
+                reached = (reached.0 | from.0, reached.1 | from.1, reached.2 | from.2);
+            }
+            if let Some(target) = operation_target(operation) {
+                registers[usize::from(target)] = reached;
+                continue;
+            }
+            let mut buffers = program.buffers.iter();
+            let index = buffers.position(|schema| Some(schema.id) == store_buffer(operation));
+            let index = index.ok_or(CodecError::UnknownBuffer)?;
+            store_buffer_indices[at] = index as u8;
+            buffer_f32_input_masks[index] |= reached.0;
+            buffer_u32_input_masks[index] |= reached.1;
+            buffer_dependency_masks[index] |= reached.2;
+        }
+        let mut consumers = [0_u32; NO_REGISTER as usize + 1];
+        for (at, operation) in program.operations.iter().enumerate().rev() {
+            let mask = match operation_target(operation) {
+                Some(target) => core::mem::take(&mut consumers[usize::from(target)]),
+                None => 1 << store_buffer_indices[at],
+            };
+            operation_buffer_masks[at] = mask;
+            for source in operation_sources(operation) {
+                consumers[usize::from(source)] |= mask;
             }
         }
         Ok(Self {
@@ -756,7 +747,7 @@ fn operation_sources(operation: &Operation) -> [u8; 3] {
         Operation::AddF32 { left, right, .. }
         | Operation::SubtractF32 { left, right, .. }
         | Operation::MultiplyF32 { left, right, .. }
-        | Operation::LessThanF32 { left, right, .. } => [left, right, u8::MAX],
+        | Operation::LessThanF32 { left, right, .. } => [left, right, NO_REGISTER],
         Operation::SelectF32 {
             condition,
             when_true,
@@ -766,11 +757,11 @@ fn operation_sources(operation: &Operation) -> [u8; 3] {
         Operation::ConvertU32ToF32 { source, .. }
         | Operation::StoreF32 { source, .. }
         | Operation::StoreU32 { source, .. }
-        | Operation::StoreU16 { source, .. } => [source, u8::MAX, u8::MAX],
+        | Operation::StoreU16 { source, .. } => [source, NO_REGISTER, NO_REGISTER],
         Operation::LoadF32 { .. }
         | Operation::LoadU32 { .. }
         | Operation::ConstantF32 { .. }
-        | Operation::ConstantU32 { .. } => [u8::MAX; 3],
+        | Operation::ConstantU32 { .. } => [NO_REGISTER; 3],
     }
 }
 
