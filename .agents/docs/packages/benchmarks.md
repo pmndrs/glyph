@@ -1093,18 +1093,21 @@ file as run, deferred or skipped, with what selected it.
 This relies on a build being byte-identical for the same source: CI builds and published canaries differ only in the
 manifest version. A macOS build differs from them in the Wasm, so a local plan over-selects. The graph cannot see a
 module loaded through a computed specifier; the one shipped loads a caller's raster module. Parts of `full` skip its
-identity count, so a bench missing from a baseline shows only as skipped. A slowdown is a warning, never a failure: pull requests and releases pass `--warn-slower-percent 10`, each bench
-significantly slower by more than that gets one `::warning::` and a line in the report, and the run stays green. What was
-not measured never reads as no slowdown. A bench that is inconclusive, skipped, missing, changed or failed on the
-baseline has no answer: each is named above the shard summary and the joined report, and in one `::notice::`. It never
-warns as a slowdown, and the report calls every bench neutral only when all have a verdict. A comparison with nothing in
-it or a case the candidate failed is an `::error::` and a non-zero exit. The reusable workflow's `report` job names every
-planned shard without a comparison, including one that crashed or timed out, and what a finished shard could not measure,
-ahead of the slowdowns; the pull-request comment carries that report, or says that none was collected. A run that a newer
-push cancels leaves the comment alone. A pull request's performance jobs are `continue-on-error` and `Check` does not
-need them, so they do not block merging; a release run turns red, and publishing does not wait for it either way. Each
-shard's baseline and candidate share a runner. Record the release report with the release notes, with its source commit and artifact identities. For local reuse of a candidate's timings, add
-`--saved-candidate <saved-report-directory>` with that report's exact candidate archive.
+identity count; the `report` job makes up for it on a full plan. A slowdown is a warning, never a failure: pull requests
+and releases pass `--warn-slower-percent 10`, each bench significantly slower by more than that gets one `::warning::`
+and a line in the report, and the run stays green. What was not measured never reads as no slowdown. A bench that is
+inconclusive, skipped, missing, changed or failed on the baseline has no answer: each is named above the shard summary
+and the joined report, and in one `::notice::`. It never warns as a slowdown, and the report calls every bench neutral
+only when all have a verdict. A comparison with nothing in it or a case the candidate failed is an `::error::` and a
+non-zero exit. The reusable workflow's `report` job names every planned shard without a comparison, including one that
+crashed or timed out, and what a finished shard could not measure, ahead of the slowdowns. No shard of a split full run
+can check the 220-case identity count, so for a full plan the `report` job checks the total across the shards. A missing
+shard or case fails that job, which turns a release run red; the pull-request comment carries that report, or says that
+none was collected. A run that a newer push cancels leaves the comment alone. A pull request's performance jobs are
+`continue-on-error` and `Check` does not need them, so they do not block merging; a release run turns red, and
+publishing does not wait for it either way. Each shard's baseline and candidate share a runner. Record the release
+report with the release notes, with its source commit and artifact identities. For local reuse of a candidate's timings,
+add `--saved-candidate <saved-report-directory>` with that report's exact candidate archive.
 
 Saved results from another Labs version are rejected, because its sampling rules differ: time the candidate again.
 Workloads Labs did not judge stay listed with their verdict (`skipped`, `failed`, `changed` or `missing`) and reason

@@ -249,6 +249,13 @@ function minutesOf(file: string): number {
   return benchMinutes[file] ?? unmeasuredBenchMinutes;
 }
 
+const fullShardPrefix = 'full-';
+
+/** Whether a planned shard is a part of the whole of `full`, rather than of an affected subset of it. */
+export function isFullShard({ name }: { readonly name: string }): boolean {
+  return name.startsWith(fullShardPrefix);
+}
+
 /** Longest file first into the emptiest shard. */
 function fullShards(files: readonly string[]): PackageLabsShard[] {
   const shards = Array.from({ length: fullShardCount }, () => ({ minutes: 0, files: [] as string[] }));
@@ -259,7 +266,7 @@ function fullShards(files: readonly string[]): PackageLabsShard[] {
   }
   return shards
     .filter((shard) => shard.files.length > 0)
-    .map((shard, index) => ({ name: `full-${index + 1}`, suite: 'full', files: shard.files.join(' ') }));
+    .map((shard, index) => ({ name: `${fullShardPrefix}${index + 1}`, suite: 'full', files: shard.files.join(' ') }));
 }
 
 function listPaths(paths: readonly string[]): string {

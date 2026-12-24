@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { packageLabsBaseline } from './support/package-labs-suite.mts';
@@ -408,11 +408,53 @@ test('names a planned shard that has no comparison ahead of the other reports', 
       'stopped early',
     ].join('\n'),
   );
+  assert.equal(report.exitCode, 1);
   assert.equal(
     report.commands,
     '::error::Not measured: shard full-2 has no comparison: b.bench.ts, c.bench.ts\n' +
       '::error::Not measured: shard full-3 has no comparison\n',
   );
+});
+
+/** Writes the shard comparisons of a plan and renders the report over them. */
+async function reportOver(context: TestContext, shards: Readonly<Record<string, LabsComparison['benches']>>) {
+  const directory = mkdtempSync(join(tmpdir(), 'glyph-labs-coverage-'));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  for (const [name, benches] of Object.entries(shards)) {
+    mkdirSync(join(directory, name));
+    writeFileSync(join(directory, name, 'comparison.json'), JSON.stringify(gateComparison(benches)));
+  }
+  return await renderShardReports({ shards: Object.keys(shards).map((name) => ({ name, files: '' })), directory });
+}
+const cases = (from: number, to: number) =>
+  Array.from({ length: to - from }, (_, index) => gateRow(`case ${String(from + index)}`, 'neutral', 0));
+
+test('accepts a full plan whose shards hold every case, with or without a baseline for each', async (context) => {
+  const outline = { name: 'case 219', verdict: 'missing', reason: 'only in candidate' } as const;
+  const report = await reportOver(context, { 'full-1': cases(0, 110), 'full-2': [...cases(110, 219), outline] });
+  assert.deepEqual(report, { markdown: report.markdown, commands: '', exitCode: 0 });
+  assert.doesNotMatch(report.markdown, /ran in no shard/u);
+});
+
+test('reports a case a full plan lost between its shards, and fails', async (context) => {
+  const report = await reportOver(context, {
+    'full-1': cases(0, 110),
+    'full-2': [
+      ...cases(110, 219),
+      { name: 'case 219', verdict: 'missing', reason: 'only in baseline' },
+      { name: 'worker', verdict: 'failed', reason: 'baseline ✦ exited' },
+    ],
+  });
+  const note = '1 of 220 full-suite cases ran in no shard: case 219';
+  assert.ok(report.markdown.startsWith(`> ⚠ **Not measured:** ${note}\n`), report.markdown);
+  assert.equal(report.commands, workflowCommand('error', `Not measured: ${note}`));
+  assert.equal(report.exitCode, 1);
+});
+
+test('does not count the cases of a partial plan', async (context) => {
+  const report = await reportOver(context, { affected: cases(0, 5), adapters: cases(5, 8) });
+  assert.equal(report.commands, '');
+  assert.equal(report.exitCode, 0);
 });
 
 test('reports a run that stopped early as not measured', (context) => {
