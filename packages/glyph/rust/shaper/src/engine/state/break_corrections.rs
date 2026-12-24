@@ -356,7 +356,7 @@ impl BreakCorrections for ShapedBreakCorrections<'_, '_> {
     fn refused(&self, boundary: usize) -> bool {
         let (c, before) = (self.clusters, boundary - 1);
         c.break_corrections[before][2].get().is_some()
-            && c.flags[before] & CLUSTER_NO_LETTER_SPACING == 0
+            && c.flags[before] & (CLUSTER_HANGS | CLUSTER_NO_LETTER_SPACING) == 0
             && !matches!(
                 self.text[c.starts[before] as usize],
                 0x1680 | 0x2000..=0x200a | 0x205f

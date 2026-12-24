@@ -153,6 +153,22 @@ test('a line is as wide as the letters it draws, whatever stands at its end', as
       }
 });
 
+// Amiri shapes all these words as one piece, too long to shape anew at a line's end.
+test('a line breaks behind the same spaces when the text is laid out again', async (t) => {
+  const lay = await layout(t);
+  const exact = (size) => ({ width: { mode: 'exact', size } });
+  const text = 'كلة كلة كلة كلة كة كتاب كتاب كلة كة كلة كلة كلة كلة كة كلة كلة كلة كة';
+  for (const direction of ['ltr', 'rtl']) {
+    const style = { fontSize: 27.5, direction };
+    const node = lay(text, { style, constraints: exact(58) });
+    for (const size of [58, 218, 58, 120]) {
+      node.set({ constraints: exact(size) });
+      const fresh = lay(text, { style, constraints: exact(size) }).glyphs();
+      assert.deepEqual([...node.glyphs().lineTextEnds], [...fresh.lineTextEnds], `${direction}, width ${size}`);
+    }
+  }
+});
+
 // The first font has no space, so it draws nothing for the two direction marks, and they are in no block of glyphs.
 test('a line with invisible characters is laid out again after a change of wrapping', async (t) => {
   const three = await createThreeTestHandle(t);
