@@ -379,7 +379,8 @@ async function frame(batch: readonly Pending[]): Promise<void> {
   if (log.length % IDLE_EVERY === 0) checkIdle();
 
   const errors = observedErrors();
-  const entry = selection === undefined ? undefined : texts.get(selection.id);
+  // The retained engine moves the caret on flat, so what it selects is not judged there.
+  const entry = selection === undefined || isFlat() ? undefined : texts.get(selection.id);
   publishState({
     engines: isFlat() && freshIsRetained ? 2 : 1,
     flat: isFlat() ? callEngine('pmndrs_glyph_flat_stand_in_count') : null,
