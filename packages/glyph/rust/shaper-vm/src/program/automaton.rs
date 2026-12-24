@@ -354,16 +354,25 @@ pub(super) fn act(
         let glyph = run.glyphs.get(run.read);
         let is_over = glyph.is_none();
         let mut stays = false;
-        if gate.as_mut().is_some_and(|gate| !gate.is_open(glyph)) {
+        let is_open = gate.as_mut().is_none_or(|gate| gate.is_open(glyph));
+        let read = glyph.filter(|_| is_open);
+        let edge = transducer
+            .automaton
+            .edge(state, read.map_or(0, |glyph| transducer.class(glyph)));
+        // Where it is shut, the text before could end, and something be done there.
+        let cuts = if is_open {
+            edge.flags & CUTS
+        } else {
+            edge.operand
+        };
+        if cuts != 0 && run.write > 0 && !is_over {
+            run.unsafe_to_break(run.write - 1, run.read + 1);
+        }
+        if !is_open {
             state = START;
         } else {
-            let class = glyph.map_or(0, |glyph| transducer.class(glyph));
-            let edge = transducer.automaton.edge(state, class);
             if edge.next == 0 {
                 break;
-            }
-            if edge.flags & CUTS != 0 && run.write > 0 && !is_over {
-                run.unsafe_to_break(run.write - 1, run.read + 1);
             }
             state = edge.next;
             let is_staying = edge.flags & STAY != 0;
@@ -371,9 +380,11 @@ pub(super) fn act(
                 acting.list(edge.operand as usize, is_staying);
             }
             // One that comes back to where it was would do so for ever, and goes on instead. From
-            // then on every one does, as in HarfBuzz when it has done all it may.
+            // then on every one does, as in HarfBuzz when it has done all it may, so that no part
+            // of the text is as it would be alone.
             if is_staying && before.is_some_and(|before| before == acting.whole(state)) {
                 acting.run.goes_on = true;
+                acting.run.unsafe_to_break(0, acting.run.glyphs.len());
             }
             stays = is_staying && !acting.run.goes_on;
         }
@@ -443,8 +454,9 @@ impl Acting<'_> {
                     let glyph = run.glyphs.get(place).map(|glyph| glyph.id & 0xFFFF);
                     let map = &program.code[map as usize..];
                     if is_marked {
-                        run.unsafe_to_break(self.mark, end);
+                        self.recall(self.mark);
                     }
+                    let run = &mut *self.run;
                     if let Some(new) = glyph.and_then(|glyph| find(map, glyph)) {
                         run.put(program, place, new);
                     }
@@ -468,6 +480,12 @@ impl Acting<'_> {
                 _ => {}
             }
         }
+    }
+
+    /// Takes note that a glyph here is changed or moved by what was remembered of another.
+    fn recall(&mut self, place: usize) {
+        let end = (self.run.read + 1).min(self.run.glyphs.len());
+        self.run.unsafe_to_break(place, end);
     }
 
     fn flip(&mut self, least: usize, parts: &[u32]) {
@@ -525,14 +543,13 @@ impl Acting<'_> {
         let after = end + glyphs.len();
         run.seek(if stays && !is_marked { end } else { after });
         if is_marked {
-            run.unsafe_to_break(self.mark, (run.read + 1).min(run.glyphs.len()));
+            self.recall(self.mark);
         }
     }
 
     fn fold(&mut self, is_short: bool, sums: &[u32], terms: &[u32]) {
         let program = self.program;
-        let run = &mut *self.run;
-        if self.depth == 0 || run.read >= run.glyphs.len() {
+        if self.depth == 0 || self.run.read >= self.run.glyphs.len() {
             return;
         }
         let mut at = self.depth;
@@ -546,7 +563,7 @@ impl Acting<'_> {
             let place = self.places[at % PLACES];
             let Some(term) = terms.get(number) else { break };
             let map = &program.code[*term as usize >> 1..];
-            let Some(value) = find(map, run.glyphs[place].id & 0xFFFF) else {
+            let Some(value) = find(map, self.run.glyphs[place].id & 0xFFFF) else {
                 break;
             };
             sum = sum.wrapping_add(value as u16);
@@ -556,6 +573,8 @@ impl Acting<'_> {
             let Some(whole) = find(sums, sum as u32) else {
                 break;
             };
+            self.recall(place);
+            let run = &mut *self.run;
             run.put(program, place, whole);
             let after = self.places[(self.depth - 1) % PLACES] + 1;
             while self.depth - 1 > at {
@@ -589,10 +608,7 @@ impl Acting<'_> {
             if place >= count {
                 continue;
             }
-            if keeps {
-                self.run
-                    .unsafe_to_break(place, (self.run.read + 1).min(count));
-            }
+            self.recall(place);
             self.shift_one(place, *distance as i32 >> 1);
             if distance & 1 != 0 {
                 return;
@@ -631,6 +647,7 @@ impl Acting<'_> {
             is_turned,
             ..
         } = self.moves;
+        self.recall(self.mark);
         let run = &mut *self.run;
         // Links count in the order of the text.
         let ahead = self.mark as i32 - run.read as i32;

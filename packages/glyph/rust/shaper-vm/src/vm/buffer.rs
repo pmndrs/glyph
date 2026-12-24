@@ -943,15 +943,6 @@ impl hb_buffer_t {
     }
 
     /// Copies glyph at idx to output but doesn't advance idx.
-    #[cfg(feature = "aat")]
-    pub fn copy_glyph(&mut self) {
-        if !self.make_room_for(0, 1) {
-            return;
-        }
-
-        self.set_out_info(self.out_len, self.info[self.idx]);
-        self.out_len += 1;
-    }
 
     /// Copies glyph at idx to output and advance idx.
     ///

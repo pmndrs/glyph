@@ -78,7 +78,7 @@ pub fn compare_text(
     let actual = program_shaped(run).glyphs;
     found.count(format!("texts {way}"));
     let differs = differs(judge, r, &actual);
-    if let Some(known @ (CIRCLES | WAITING | UNPROVED)) = differs {
+    if let Some(known @ (CIRCLES | AROUND | UNPROVED | JOINERS | MODIFIERS)) = differs {
         found.count(format!("texts {way}: {known}"));
     } else if let Some(what) = differs {
         found.count(format!("texts wrong, {way}: {what}"));
@@ -106,24 +106,42 @@ pub fn asked(r: &Request) -> hb::Request {
     }
 }
 
-/// Text against its script with text around it, for which HarfBuzz differs from itself: as part of
-/// the whole it gives what the program does. It waits for the owner to decide.
-pub const WAITING: &str = "waiting for the owner: what is around turned text";
+/// Text against its script with text around it, for which HarfBuzz 15.2.0 differs from itself: as
+/// part of the whole it gives what the program does. https://github.com/harfbuzz/harfbuzz/pull/7022
+/// corrects that and the next two.
+pub const AROUND: &str = "corrected after 15.2.0: what is around turned text";
 /// The same where HarfBuzz does not call the ends safe to break, so that nothing is proved.
-pub const UNPROVED: &str = "waiting for the owner, and not proved: what is around turned text";
+pub const UNPROVED: &str = "corrected after 15.2.0, not proved: what is around turned text";
+/// Turned text with a joiner, which 15.2.0 lets join the letter on the wrong side of its own. Only
+/// `HARFBUZZ_LIBRARY` with the correction can prove it.
+pub const JOINERS: &str = "corrected after 15.2.0, not proved: joiners in turned text";
 
-/// Whether a difference is one of the two, and which.
-pub fn waits(font: &hb::Font, r: &hb::Request, actual: &[hb::Glyph]) -> Option<&'static str> {
+/// Letters with an emoji modifier in turned text. HarfBuzz joins them over it, with the correction
+/// too, but not when the text has a joiner anywhere.
+pub const MODIFIERS: &str = "waiting for the owner: letters with emoji modifiers in turned text";
+
+/// Which of these a difference is, if any.
+pub fn corrected(font: &hb::Font, r: &hb::Request, actual: &[hb::Glyph]) -> Option<&'static str> {
     let bare = |glyphs: &[hb::Glyph]| -> Vec<_> {
         let bare = |g: &hb::Glyph| (g.id, g.cluster, g.advance, g.offset);
         glyphs.iter().map(bare).collect()
     };
-    if !font.is_half_turned(r) {
+    if !font.is_turned(r) {
+        return None;
+    }
+    if r.text[r.item.clone()].contains(&0x200D) {
+        return Some(JOINERS);
+    }
+    let is_modifier = |pair: &[u16]| pair[0] == 0xD83C && (0xDFFB..=0xDFFF).contains(&pair[1]);
+    if r.text[r.item.clone()].windows(2).any(is_modifier) {
+        return Some(MODIFIERS);
+    }
+    if r.item.len() == r.text.len() {
         return None;
     }
     match font.within(r) {
         None => Some(UNPROVED),
-        Some(whole) => (bare(&whole) == bare(actual)).then_some(WAITING),
+        Some(whole) => (bare(&whole) == bare(actual)).then_some(AROUND),
     }
 }
 
@@ -149,7 +167,7 @@ pub fn differs(font: &hb::Font, r: &Request, actual: &[Glyph]) -> Option<&'stati
     if extra.is_ok_and(|extra| extra.circles != 0) {
         return Some(CIRCLES);
     }
-    if let Some(why) = waits(font, &request, &actual) {
+    if let Some(why) = corrected(font, &request, &actual) {
         return Some(why);
     }
     let expected = font.shape(&request);

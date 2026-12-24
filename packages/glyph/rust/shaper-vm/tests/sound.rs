@@ -96,8 +96,8 @@ fn broken_tables_are_those_harfbuzz_does_not_read() {
                 tried += 1;
                 broken += !is_read as usize;
                 // A changed number may stand for a format with glyphs of 24 bits, which only
-                // HarfBuzz reads.
-                if reads && !is_read && (change > 0 || path.ends_with(WIDE)) {
+                // HarfBuzz reads. It leaves out the table if that is broken, not that part alone.
+                if is_read != reads && (change > 0 || path.ends_with(WIDE)) {
                     wide += 1;
                 } else if is_read != reads {
                     wrong += 1;
@@ -113,6 +113,6 @@ fn broken_tables_are_those_harfbuzz_does_not_read() {
     assert_eq!(wrong, 0);
     assert!(
         wide * 1000 <= tried,
-        "{wide} of {tried} tables count as broken"
+        "{wide} of {tried} tables are read otherwise"
     );
 }

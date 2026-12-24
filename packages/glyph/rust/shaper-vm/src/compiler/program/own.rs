@@ -143,13 +143,12 @@ impl Own {
     pub fn of(mapped: impl Iterator<Item = u32>, listed: &BTreeSet<u32>) -> Self {
         let runs = runs();
         let mapped: BTreeSet<u32> = mapped.collect();
-        let telling = mapped.iter().copied().filter(|c| is_telling(*c));
-        let mut names: BTreeSet<_> = telling
-            .filter_map(|c| {
-                let run = runs[..runs.partition_point(|run| run.0 <= c)].last()?;
-                (c <= run.1).then_some(run.2)
-            })
-            .collect();
+        let script_of = |c: &u32| {
+            let run = runs[..runs.partition_point(|run| run.0 <= *c)].last()?;
+            (*c <= run.1).then_some(run.2)
+        };
+        let telling = mapped.iter().filter(|c| is_telling(**c));
+        let mut names: BTreeSet<_> = telling.filter_map(script_of).collect();
         for script in scripts::all() {
             if script.tags().iter().any(|t| listed.contains(&tag(t))) {
                 names.insert(script.name);
@@ -160,10 +159,13 @@ impl Own {
         if names.contains(b"Mymr") {
             names.insert(*b"Qaag");
         }
-        Self {
-            mapped: Some(mapped),
-            ..Self::named(names)
-        }
+        let mut own = Self::named(names);
+        // Text of any script can have those of none, which nobody but the font knows.
+        let others = mapped.iter().filter(|c| script_of(c).is_none());
+        own.characters.extend(others.map(|c| (*c, *c)));
+        own.characters.sort();
+        own.mapped = Some(mapped);
+        own
     }
 
     /// Whether the font has a character, or parts of it, or it needs no glyph of its own.

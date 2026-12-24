@@ -470,18 +470,16 @@ impl<'a> Font<'a> {
         })
     }
 
-    /// Whether HarfBuzz turns a text around while what is before and after it stays, so that the
-    /// last letter joins what is before the first.
-    pub fn is_half_turned(&self, r: &Request) -> bool {
+    /// Whether a text runs against its script, so that HarfBuzz turns it around.
+    pub fn is_turned(&self, r: &Request) -> bool {
         // SAFETY: a call with a number alone.
         let native = unsafe {
             (self.hb.hb_script_get_horizontal_direction)(u32::from_be_bytes(r.script))
         };
-        let is_against = match r.direction {
+        match r.direction {
             0 | 1 => ![0, 4 + r.direction as c_int].contains(&native),
             way => way == 3,
-        };
-        is_against && r.item.len() < r.text.len()
+        }
     }
 
     /// What HarfBuzz gives for a run as part of all its text, with no word of flags. `None` where it

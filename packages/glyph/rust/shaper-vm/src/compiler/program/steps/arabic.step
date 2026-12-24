@@ -16,12 +16,28 @@ fn join_outside(side, how) {
     }
 }
 
-# Numbers the form of each letter in its position.
+# Turns each letter around with what is behind it, or back.
+fn turn_letters(skipped) {
+    start = 0
+    while start < count {
+        end = start + skipped
+        while end < count && (g[end].props & CONTINUES) != 0 { end += 1 }
+        end += 1 - skipped
+        reverse(start, end)
+        start = end
+    }
+}
+
+# Numbers the form of each letter in its position. In turned text joiners are still behind their
+# letter, and are read before it.
 fn join_letters() {
+    turned = flags & TURNED
+    if turned != 0 { turn_letters(1) }
     classify(JOINING_TYPES)
     join_outside(0, before)
     join_outside(1, after)
     scan(LETTER_FORMS, before, after)
+    if turned != 0 { turn_letters(0) }
 }
 
 fn give_forms() {

@@ -19,7 +19,7 @@ mod outline;
 pub mod own;
 mod passes;
 mod pictures;
-pub mod scripts;
+mod scripts;
 mod steps;
 mod unjoined;
 
@@ -583,6 +583,7 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
         } as u32);
         ops.num(marks);
         ops.num(if kern.crosses { CROSSES } else { 0 });
+        let mut first = kern.first.clone();
         match &kern.work {
             KernWork::Pairs(tables) => {
                 kerning.lower(tables, &mut ops);
@@ -591,10 +592,14 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
                 glyphs,
                 classes,
                 entries,
-            } => legacy.push(passes::legacy(glyphs, *classes, entries)),
+            } => {
+                let machine = passes::legacy(glyphs, *classes, entries);
+                first = Set::of(aat::starts_of(&machine));
+                legacy.push(machine);
+            }
         }
-        let is_gone = kern.first.has(aat::DELETED);
-        triggers.push(vec![vec![low.add(&kern.first), 0, is_gone as u32]]);
+        let is_gone = first.has(aat::DELETED);
+        triggers.push(vec![vec![low.add(&first), 0, is_gone as u32]]);
     }
 
     systems.intern(&mut low);
@@ -1032,7 +1037,8 @@ fn boxed_glyphs(
     is_any.then(|| metrics::Boxed {
         glyphs: of(&|_| true),
         marks: of(&|c| unicode.props(c) & CHARACTER_MARK != 0),
-        has_marks: runs.is_empty() || mapped.iter().any(|m| is_mark(m.0)),
+        // Substitutions can make one of the glyph for missing characters too.
+        has_marks: runs.is_empty() || of(&is_mark) != Set::of([0]),
         is_whole: false,
     })
 }

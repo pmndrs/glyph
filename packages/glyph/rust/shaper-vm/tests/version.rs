@@ -4,7 +4,7 @@
 use pmndrs_glyph_shaper_vm::compiler::{program::compile, FontRef, Options};
 use pmndrs_glyph_shaper_vm::program::VERSION;
 
-const FONTS: [&str; 7] = [
+const FONTS: [&str; 9] = [
     "benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf",
     "benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf",
     "benches/fixtures/fonts/noto-sans-cjk-showcase-v0/NotoSansCJKjp-Showcase.otf",
@@ -12,11 +12,20 @@ const FONTS: [&str; 7] = [
     "benches/fixtures/fonts/source-serif-4.005/SourceSerif4-Regular.ttf",
     "packages/glyph/rust/shaper/src/engine/adversarial-fonts/supported.sfnt",
     "packages/glyph/rust/shaper/src/engine/adversarial-fonts/value2-pair2-reject.sfnt",
+    "packages/glyph/rust/shaper-vm/oracle/fonts/machines-a.ttf",
+    "packages/glyph/rust/shaper-vm/oracle/fonts/machines-b.ttf",
 ];
 
-/// Each version with the hash of the programs of `FONTS`. Only add to it: changing a line lets font
+/// Each version with the hash of the programs of `FONTS`, which had not the last two before
+/// version 33. Only add to it: changing a line lets font
 /// files with other programs pass for current ones.
-const WRITTEN: [(u32, u64); 2] = [(29, 9001509413925109248), (30, 8861191359172848106)];
+const WRITTEN: [(u32, u64); 5] = [
+    (29, 9001509413925109248),
+    (30, 8861191359172848106),
+    (31, 17982865057540321129),
+    (32, 15770516588645337774),
+    (33, 15905360660257848320),
+];
 
 /// FNV-1a.
 fn hash(bytes: &[u8], from: u64) -> u64 {

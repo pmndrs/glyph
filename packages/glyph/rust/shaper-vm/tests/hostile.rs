@@ -143,6 +143,7 @@ fn with_machines(data: &[u8], seed: u64) -> Vec<u8> {
         rng: &mut Rng(seed << 20),
         glyphs: &glyphs,
         count: font.maxp().unwrap().num_glyphs(),
+        lists_all: false,
         inserts: false,
     };
     let made = [

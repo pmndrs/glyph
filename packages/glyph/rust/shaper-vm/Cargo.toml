@@ -21,13 +21,11 @@ compiler = ["dep:read-fonts"]
 variations = []
 # Seeded choice for the `rand` feature.
 rand = []
-# morx, kerx, ankr and trak state machines.
-aat = []
 # HarfRust as the reference for the differential tests: as shipped, and with the capabilities the
 # shipped shaper compiles out.
 oracle = ["compiler", "dep:harfrust"]
 oracle-aat = ["oracle", "harfrust/aat"]
-oracle-full = ["oracle", "variations", "aat", "rand", "harfrust/variations", "harfrust/aat", "harfrust/rand"]
+oracle-full = ["oracle", "variations", "rand", "harfrust/variations", "harfrust/aat", "harfrust/rand"]
 
 [dependencies]
 bitflags = "2"

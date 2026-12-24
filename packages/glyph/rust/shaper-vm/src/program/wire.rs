@@ -2,7 +2,7 @@
 //! column after another.
 
 /// Rises with every change of what the compiler writes for any font: see `tests/version.rs`.
-pub const VERSION: u32 = 30;
+pub const VERSION: u32 = 33;
 /// How many classes of glyphs there can be that characters are mapped to. They are the first.
 pub const MAPPED_CLASSES: usize = 1 << 15;
 
@@ -492,6 +492,8 @@ pub const KEEPS_CLUSTERS: u32 = 1 << 31;
 pub const TURNS_AROUND: u32 = 1 << 30;
 /// Another: features that are on for the whole text have bits other than the one they share.
 pub const SETS_MORE: u32 = 1 << 29;
+/// Another: the text runs against its script, and its graphemes are in the order they are read.
+pub const TURNED: u32 = 1 << 28;
 
 pub const REGISTERS: usize = 64;
 /// Registers after those for the glyph count and the buffer's flags: which of its tags the font

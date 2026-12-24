@@ -303,9 +303,9 @@ fn machine(out: &mut Out, head: u16, table: &StateTable, bytes: &[u8]) -> Result
             let advances = flags & STAY == 0;
             let safe = !actionable
                 && (state == 0
-                    || (!advances && next == 0)
+                    || (flags & (PUSH | STAY) == STAY && next == 0)
                     || entry(0, class).is_some_and(|(n, f)| {
-                        f & OFFSET == 0 && next == n && advances == (f & STAY == 0)
+                        f & OFFSET == 0 && next == n && (f ^ flags) & (PUSH | STAY) == 0
                     }))
                 && match entry(state, END_OF_TEXT) {
                     Some((_, flags)) => flags & OFFSET == 0,
