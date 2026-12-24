@@ -351,35 +351,19 @@ impl Run {
     /// Drops the current record.
     #[inline(never)]
     pub(super) fn leave_out(&mut self) {
-        self.leave(self.write, self.write + 1);
+        self.leave(self.read, [self.write.saturating_sub(1), self.read + 1]);
         self.read += 1;
     }
 
-    /// What records that leave their clusters know of them stays with those that are left on either
-    /// side, which others that leave can have come between.
-    fn leave(&mut self, start: usize, end: usize) {
-        let of = |i: usize| self.glyphs[self.place(i)].cluster;
-        let clusters = (start..end).map(of);
-        let left = clusters.clone().min()..=clusters.max();
-        let count = self.len();
-        let mut keeps = |i: usize| {
-            let place = self.place(i);
-            let cluster = self.glyphs[place].cluster;
-            if !left.contains(&Some(cluster)) {
-                return false;
+    /// What a record that leaves its cluster knows of it stays with those beside that are left.
+    fn leave(&mut self, place: usize, beside: [usize; 2]) {
+        let glyph = self.glyphs[place];
+        for other in beside {
+            let stays = self.glyphs.get_mut(other);
+            if let Some(other) = stays.filter(|other| other.cluster == glyph.cluster) {
+                other.mask |= glyph.mask & FLAGS;
             }
-            for i in start..end {
-                let other = self.glyphs[self.place(i)];
-                if other.cluster == cluster {
-                    self.glyphs[place].mask |= other.mask & FLAGS;
-                }
-            }
-            true
-        };
-        let _ = (start.saturating_sub(FARTHEST)..start)
-            .rev()
-            .all(&mut keeps);
-        let _ = (end..count.min(end + FARTHEST)).all(&mut keeps);
+        }
     }
 
     /// Closes the gap at the end of the run.
@@ -425,9 +409,14 @@ impl Run {
                 start -= 1;
             }
         }
-        self.leave(start, end);
+        // Past those of the new cluster, which can have come between others.
+        let stays = |i: &usize| of(*i) != cluster;
+        let before = (0..start).rev().take(FARTHEST).find(stays);
+        let after = (end..self.len()).take(FARTHEST).find(stays);
+        let beside = [before, after].map(|i| self.place(i.unwrap_or(start)));
         for i in start..end {
             let place = self.place(i);
+            self.leave(place, beside);
             self.glyphs[place].join(cluster);
         }
     }
