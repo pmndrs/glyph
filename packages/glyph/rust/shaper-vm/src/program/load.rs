@@ -655,8 +655,8 @@ impl Shared {
         limit(b's', sets);
         limit(b'j', sets + 1);
         limit(b'k', all);
-        // A round has a bit for each.
-        limit(b't', 33);
+        // A round has a bit for each, and one for the glyphs an operation is for.
+        limit(b't', 31);
         limit(b'i', (self.rules - self.substitutions) as usize);
         self.section(r, limits, 0..STYLES)?;
         self.behaviour(r)?;
@@ -1336,6 +1336,31 @@ mod tests {
         };
         assert!(read(2).is_some());
         assert!(read(3).is_none());
+    }
+
+    /// Bits of a round are numbers of 32 bits, and one of them is for glyphs an operation is for.
+    #[cfg(feature = "compiler")]
+    #[test]
+    fn an_operation_starts_in_fewer_ways_than_a_round_has_bits() {
+        let path = "/../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf";
+        let data = std::fs::read([env!("CARGO_MANIFEST_DIR"), path].concat()).unwrap();
+        let font = read_fonts::FontRef::new(&data).unwrap();
+        let bytes = crate::compiler::program::compile(&font, Default::default()).unwrap();
+        // Tables without rows are given some, wherever one may be.
+        let most = |rows: u8| {
+            let places = (0..bytes.len()).filter(|at| bytes[*at] == 0);
+            let made = places.filter_map(|at| {
+                let row = [&[rows][..], &[0; 3].repeat(rows as usize)].concat();
+                Program::new(&[&bytes[..at], &row, &bytes[at + 1..]].concat()).ok()
+            });
+            let ways = |p: Program| {
+                let tables = p.table(TRIGGERS).column(0).to_vec();
+                tables.iter().map(|at| p.table_at(*at).len()).max()
+            };
+            made.filter_map(ways).max().unwrap()
+        };
+        assert_eq!(most(30), 30);
+        assert!(most(31) < 31);
     }
 
     /// A range that may be empty can also end before it starts.
