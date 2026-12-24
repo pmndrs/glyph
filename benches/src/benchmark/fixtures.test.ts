@@ -29,21 +29,38 @@ interface FixtureMapping {
 const fixtureRoot = new URL('../../fixtures/', import.meta.url);
 const executeFile = promisify(execFile);
 
-describe('canonical Inter fixtures', () => {
-  it('binds checked-in font and license bytes to their manifest hashes', async () => {
-    const directory = new URL('fonts/inter-v4.1/', fixtureRoot);
-    const [manifestSource, font, license] = await Promise.all([
-      readFile(new URL('manifest.json', directory), 'utf8'),
-      readFile(new URL('Inter-Regular.ttf', directory)),
-      readFile(new URL('LICENSE.txt', directory)),
-    ]);
-    const manifest = JSON.parse(manifestSource);
+describe.each([
+  {
+    directory: 'fonts/inter-v4.1/',
+    font: 'Inter-Regular.ttf',
+    hashed: [
+      ['Inter-Regular.ttf', 'fontSha256'],
+      ['LICENSE.txt', 'licenseSha256'],
+    ],
+  },
+  {
+    directory: 'fonts/amiri-1.002/',
+    font: 'Amiri-Regular.ttf',
+    hashed: [
+      ['Amiri-Regular.ttf', 'fontSha256'],
+      ['OFL.txt', 'licenseSha256'],
+      ['METADATA.pb', 'metadataSha256'],
+    ],
+  },
+])('$font immutable import', ({ directory, font, hashed }) => {
+  it('binds its checked-in bytes to the manifest hashes', async () => {
+    const root = new URL(directory, fixtureRoot);
+    const manifest = JSON.parse(await readFile(new URL('manifest.json', root), 'utf8'));
 
-    expect(font.byteLength).toBe(manifest.source.fontBytes);
-    expect(createHash('sha256').update(font).digest('hex')).toBe(manifest.source.fontSha256);
-    expect(createHash('sha256').update(license).digest('hex')).toBe(manifest.source.licenseSha256);
+    expect((await readFile(new URL(font, root))).byteLength).toBe(manifest.source.fontBytes);
+    for (const [file, key] of hashed) {
+      const bytes = await readFile(new URL(file!, root));
+      expect(createHash('sha256').update(bytes).digest('hex')).toBe(manifest.source[key!]);
+    }
   });
+});
 
+describe('canonical Inter fixtures', () => {
   it('keeps HarfRust and HarfBuzz core shaping equal and makes accepted flag deltas explicit', async () => {
     const directory = new URL('shaping/inter-regular/', fixtureRoot);
     const [harfrust, harfbuzz] = (await Promise.all(
@@ -77,22 +94,6 @@ describe('canonical Inter fixtures', () => {
 });
 
 describe('canonical Amiri fixtures', () => {
-  it('binds font, metadata, and license bytes to the immutable import', async () => {
-    const directory = new URL('fonts/amiri-1.002/', fixtureRoot);
-    const [manifestSource, font, metadata, license] = await Promise.all([
-      readFile(new URL('manifest.json', directory), 'utf8'),
-      readFile(new URL('Amiri-Regular.ttf', directory)),
-      readFile(new URL('METADATA.pb', directory)),
-      readFile(new URL('OFL.txt', directory)),
-    ]);
-    const manifest = JSON.parse(manifestSource);
-
-    expect(font.byteLength).toBe(manifest.source.fontBytes);
-    expect(createHash('sha256').update(font).digest('hex')).toBe(manifest.source.fontSha256);
-    expect(createHash('sha256').update(metadata).digest('hex')).toBe(manifest.source.metadataSha256);
-    expect(createHash('sha256').update(license).digest('hex')).toBe(manifest.source.licenseSha256);
-  });
-
   it('matches pinned HarfBuzz 13 exactly for Arabic, joining, marks, numbers, and Latin', async () => {
     const directory = new URL('shaping/amiri-regular/', fixtureRoot);
     const [harfrust, harfbuzz] = (await Promise.all(
