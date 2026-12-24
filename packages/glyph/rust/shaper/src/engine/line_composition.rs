@@ -307,6 +307,12 @@ impl Charged {
     }
 }
 
+/// What the spaces of a line that sum to `space` have to give, with its ends corrected. Word spacing can make them
+/// negative: then nothing.
+pub(crate) fn elastic_space(space: i64, start: Correction, end: Correction) -> i64 {
+    add(add(space, start.space), end.space).max(0)
+}
+
 fn add(sum: i64, term: i32) -> i64 {
     sum.saturating_add(i64::from(term))
 }
@@ -391,9 +397,8 @@ impl<C: BreakCorrections> LineFit<'_, C> {
     /// Whether clusters that sum to `base`, without what hangs, fit with the seed and `charge` on top.
     fn fits(&self, base: Base, charge: EndCharge) -> bool {
         let charged = self.charged(charge);
-        let space = add(add(base.space, charged.start.space), charged.end.space);
-        // Word spacing can make spaces negative; they have nothing left to give.
-        let credit = apply_ratio(space.max(0), self.word_space_shrink);
+        let space = elastic_space(base.space, charged.start, charged.end);
+        let credit = apply_ratio(space, self.word_space_shrink);
         self.within(charged.advance(base.advance).saturating_sub(credit))
     }
 
