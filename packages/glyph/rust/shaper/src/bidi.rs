@@ -218,7 +218,11 @@ fn is_low_surrogate(unit: u16) -> bool {
 /// The class code of a character.
 #[inline]
 fn code_point_class(code_point: u32) -> u8 {
-    unicode().row(code_point).bidi
+    let unicode = unicode();
+    match unicode.ascii.bidi.get(code_point as usize) {
+        Some(class) => *class,
+        None => unicode.row(code_point).bidi,
+    }
 }
 
 /// The class codes `BidiParagraphCounts::include` counts, one bit per code: R, AL, AN and every

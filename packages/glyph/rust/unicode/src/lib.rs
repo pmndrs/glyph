@@ -46,10 +46,19 @@ pub struct Row {
     pub category: u8,
 }
 
+/// What the loops over plain text ask of each unit below U+0080.
+pub struct Ascii {
+    /// The low and the high byte of `Row::kernel`.
+    pub classes: [u8; 128],
+    pub scripts: [u8; 128],
+    pub bidi: [u8; 128],
+}
+
 pub struct Unicode {
+    pub ascii: Ascii,
     /// For every 128 characters where their rows are.
-    blocks: Vec<u16>,
-    leaves: Vec<u16>,
+    blocks: Box<[u16; LIMIT as usize / BLOCK]>,
+    leaves: Vec<[u16; BLOCK]>,
     rows: Vec<Row>,
     pub scripts: Vec<u32>,
     sets: Vec<Vec<u32>>,
@@ -158,7 +167,12 @@ impl Unicode {
         let (runs, [script, set]) = r.plane();
         let (others, [line, bidi, category, shaping]) = r.plane();
         let mut this = Self {
-            blocks: Vec::new(),
+            ascii: Ascii {
+                classes: [0; 128],
+                scripts: [0; 128],
+                bidi: [0; 128],
+            },
+            blocks: Box::new([0; LIMIT as usize / BLOCK]),
             leaves: Vec::new(),
             rows: Vec::new(),
             scripts,
@@ -213,16 +227,22 @@ impl Unicode {
                 at += (to - from) as u32;
                 let is_whole = to - from == BLOCK;
                 if is_whole && whole[row] != 0 {
-                    this.blocks.push(whole[row] - 1);
+                    this.blocks[(at - 1) as usize / BLOCK] = whole[row] - 1;
                 } else if to == BLOCK {
-                    let block = (this.leaves.len() / BLOCK) as u16;
-                    this.blocks.push(block);
-                    this.leaves.extend_from_slice(&leaf);
+                    let block = this.leaves.len() as u16;
+                    this.blocks[(at - 1) as usize / BLOCK] = block;
+                    this.leaves.push(leaf);
                     if is_whole {
                         whole[row] = block + 1;
                     }
                 }
             }
+        }
+        for c in 0..128 {
+            let row = this.row(c as u32);
+            let (kernel, bidi) = (row.kernel, row.bidi);
+            [this.ascii.classes[c], this.ascii.scripts[c]] = kernel.to_le_bytes();
+            this.ascii.bidi[c] = bidi;
         }
         let mirrored = r.ascending().into_iter();
         this.mirrors = mirrored.map(|c| (c, c.wrapping_add(r.signed()))).collect();
@@ -251,7 +271,7 @@ impl Unicode {
     pub fn row(&self, c: u32) -> &Row {
         let c = if c < LIMIT { c as usize } else { 0xFFFF };
         let block = self.blocks[c / BLOCK] as usize;
-        &self.rows[self.leaves[block * BLOCK + c % BLOCK] as usize]
+        &self.rows[self.leaves[block][c % BLOCK] as usize]
     }
 
     /// The scripts a character can be in.
