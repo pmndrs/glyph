@@ -144,9 +144,7 @@ impl FlowLayoutArena {
                     (thread_start, cluster)
                 };
             let mut cursor = LineCursor::at_cluster(cluster);
-            if constraint.wrap == WRAP_WORD {
-                cursor.start_correction = corrections.right(cluster)?;
-            }
+            cursor.start_correction = corrections.right(cluster)?;
             let mut dirty_end = dirty.end;
             let mut converged = None;
             self.compose_regions(

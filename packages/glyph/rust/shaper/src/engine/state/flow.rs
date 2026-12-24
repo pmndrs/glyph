@@ -22,7 +22,6 @@ impl ParagraphState {
             next_glyph_id,
         )?;
         // Every fragment, retained or composed, gets its line edges shaped alone (or none).
-        let geometry = self.geometry.active();
         let shaper = RefCell::new(shaper);
         let mut corrections = ShapedBreakCorrections {
             shaper: &shaper,
@@ -33,7 +32,6 @@ impl ParagraphState {
         };
         attach_line_edges(
             &mut corrections,
-            geometry,
             self.flow_layout.pending_mut(),
             (&mut self.pending_boundary_shape, &self.previous_edge_ids),
             next_glyph_id,
@@ -426,7 +424,6 @@ impl ParagraphState {
         self.intrinsic_boundary_shape.clear();
         attach_line_edges(
             &mut corrections,
-            &self.intrinsic_geometry_scratch,
             &mut self.intrinsic_flow_layout_scratch,
             (&mut self.intrinsic_boundary_shape, &[]),
             &mut (1 << 30),

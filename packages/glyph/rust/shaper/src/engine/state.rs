@@ -28,7 +28,7 @@ use super::{
     font_binding::FontRenderBinding,
     frame::{
         CommittedUpdate, MeasuredParagraph, OVERFLOW_ELLIPSIS, OVERFLOW_VISIBLE, PreparedUpdate,
-        RootRevision, UpdateRequest, WRAP_WORD,
+        RootRevision, UpdateRequest,
     },
     identity_index::IdentityIndex,
     inline_leaf::{InlineLeaf, PreparedLayout},
@@ -936,7 +936,7 @@ mod unsafe_break_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::super::frame::OVERFLOW_CLIP;
+    use super::super::frame::{OVERFLOW_CLIP, WRAP_WORD};
     use super::super::positioning::{SEMANTIC_F32_FIELD_COUNT, SEMANTIC_U32_FIELD_COUNT};
     use super::super::semantic_wire::ParagraphOrderMutationBatch;
     use crate::engine::style_state::ResolvedStyle;
