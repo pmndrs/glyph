@@ -727,7 +727,16 @@ fn compare(flat: &FlatParagraph, cold: &Capture) -> Result<(), String> {
             .into_iter()
             .step_by(cold_flags)
             .collect();
-        same("flags", &flags(flat.cluster_flags().collect()), &flags(raw))?;
+        let mut raw = flags(raw);
+        let flags = flags(flat.cluster_flags().collect());
+        // The retained engine offers no break that shaping reaches across once a paragraph holds
+        // any right-to-left text.
+        for (flat, cold) in flags.iter().zip(&mut raw) {
+            if flat & CORRECTED == CORRECTED && *cold & CORRECTED == 0 {
+                *cold |= CORRECTED;
+            }
+        }
+        same("flags", &flags, &raw)?;
         let advances: Vec<u64> = flat
             .cluster_advances()
             .iter()
@@ -816,6 +825,58 @@ fn compare(flat: &FlatParagraph, cold: &Capture) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The flags of a cluster that a line can end after, though shaping reaches across.
+const CORRECTED: u8 = 1 << 3 | 1 << 6;
+
+/// Whether `text` holds letters or controls that can turn some of it right to left.
+fn holds_right_to_left(text: &[u16]) -> bool {
+    text.iter().any(|unit| {
+        matches!(unit, 0x590..=0x8ff | 0x200f | 0x202b | 0x202e | 0x2067 | 0xfb1d..=0xfdff
+            | 0xfe70..=0xfefc)
+    })
+}
+
+/// Whether a space ends a line of left-to-right text in a right-to-left paragraph. UAX 9 gives it
+/// the paragraph's level, so it stands left of the text, as in Chromium and WebKit (table in the
+/// decision `flat-line-edges`). The retained engine draws it right of the text.
+fn hangs_a_space_on_its_own_side(flat: &FlatParagraph, text: &[u16], direction: u8) -> bool {
+    let starts = flat.cluster_starts();
+    let hangs = |line: &FlatLine| {
+        let at = |cluster: u32| {
+            starts
+                .get(cluster as usize)
+                .map_or(text.len(), |at| *at as usize)
+        };
+        let line = &text[at(line.cluster_start)..at(line.cluster_end)];
+        let control = |unit: &&u16| matches!(**unit, 0x200e | 0x202a..=0x202e | 0x2066..=0x2069);
+        line.iter().rev().find(|unit| !control(unit)) == Some(&0x20)
+    };
+    direction == 2 && !holds_right_to_left(text) && flat.lines().iter().any(hangs)
+}
+
+/// Whether a line ends where the retained engine draws its edges otherwise: it corrects them only
+/// in left-to-right paragraphs, never a space that ends a line, and not where the letters change.
+fn has_edges_of_its_own(flat: &FlatParagraph, cold: &Capture) -> bool {
+    let theirs = u8_rows(cold, "cluster.flags");
+    let width = cold
+        .lane("cluster.flags")
+        .map_or(1, |lane| lane.kind.width());
+    let ends = cold.u32_rows("flow.fragment.cluster_end");
+    let flags: Vec<u8> = flat.cluster_flags().collect();
+    for (line, end) in flat.lines().iter().zip(ends) {
+        let Some(last) = (line.cluster_end as usize).checked_sub(1) else {
+            continue;
+        };
+        let corrected = flags[last] & CORRECTED == CORRECTED;
+        let space = flags[last] & 1 << 4 != 0;
+        let refused = theirs[last * width] & CORRECTED == 0;
+        if corrected && (space || refused) || line.cluster_end != end {
+            return corrected;
+        }
+    }
+    false
 }
 
 /// Whether `rtl` draws the lines of `ltr`, the same text in a left-to-right paragraph, each moved
@@ -927,9 +988,8 @@ impl Identities {
         let output = self.session.step(model, &self.edits, Route::FULL)?;
         self.edits.clear();
         let live = capture(&self.session, &output)?;
-        // The width of its ink stands for the glyph. After an edit the retained engine can have a
-        // stray Devanagari mark's dotted circle wrong, so there is nothing to follow until the
-        // next text it is given anew.
+        // The width of its ink stands for the glyph. The retained engine still gets one edit in
+        // Amiri wrong, and there is nothing to follow until the next text it is given anew.
         let differs = ["gather.glyph.semantic_id", "gather.f32.02"]
             .iter()
             .any(|lane| live.u32_rows(lane) != cold.u32_rows(lane));
@@ -954,10 +1014,7 @@ impl Identities {
             .iter()
             .any(|span| span.style.direction.is_some())
             && model.root.direction == 1
-            && !model.text.iter().any(|unit| {
-                matches!(unit, 0x590..=0x8ff | 0x200e..=0x200f | 0x202a..=0x202e | 0x2066..=0x2069
-                    | 0xfb1d..=0xfdff | 0xfe70..=0xfefc)
-            });
+            && !holds_right_to_left(&model.text);
         let mut rows: BTreeMap<u32, u32> = BTreeMap::new();
         for (_, _, cluster) in &drawn {
             *rows.entry(*cluster).or_default() += 1;
@@ -1572,34 +1629,38 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
                     let mut set = FlatParagraph::new(&mut context, config).unwrap();
                     set_whole(&mut set, &mut context, &text, given).map(|()| set)
                 };
-                let compared = compare(&flat, &cold)
-                    .and_then(|()| compare_draws(&flat, &cold))
-                    .and_then(|()| {
-                        let set = set
-                            .as_ref()
-                            .map_err(|error| format!("set at once: {error:?}"))?;
-                        if flat.decoration_rows() != set.decoration_rows() {
-                            return Err("other decorations than of a cold set".into());
-                        }
-                        let (edited, set) = (Drawn::of(&flat)?, Drawn::of(set)?);
-                        let differs = |row: &usize| {
-                            edited.rows.get(*row) != set.rows.get(*row)
-                                || edited.placements.get(*row) != set.placements.get(*row)
+                let own_edges = has_edges_of_its_own(&flat, &cold)
+                    || hangs_a_space_on_its_own_side(&flat, &text, direction);
+                let compared = if own_edges {
+                    Ok(())
+                } else {
+                    compare(&flat, &cold).and_then(|()| compare_draws(&flat, &cold))
+                };
+                let compared = compared.and_then(|()| {
+                    let set = set
+                        .as_ref()
+                        .map_err(|error| format!("set at once: {error:?}"))?;
+                    if flat.decoration_rows() != set.decoration_rows() {
+                        return Err("other decorations than of a cold set".into());
+                    }
+                    let (edited, set) = (Drawn::of(&flat)?, Drawn::of(set)?);
+                    let differs = |row: &usize| {
+                        edited.rows.get(*row) != set.rows.get(*row)
+                            || edited.placements.get(*row) != set.placements.get(*row)
+                    };
+                    if let Some(row) = (0..edited.rows.len().max(set.rows.len())).find(differs) {
+                        let of = |drawn: &Drawn| {
+                            let floats = drawn.rows.get(row).map(|row| row.map(f32::from_bits));
+                            format!("{floats:?} at {:?}", drawn.placements.get(row))
                         };
-                        if let Some(row) = (0..edited.rows.len().max(set.rows.len())).find(differs)
-                        {
-                            let of = |drawn: &Drawn| {
-                                let floats = drawn.rows.get(row).map(|row| row.map(f32::from_bits));
-                                format!("{floats:?} at {:?}", drawn.placements.get(row))
-                            };
-                            return Err(format!(
-                                "record {row} is not the bits of a cold set: {}, set {}",
-                                of(&edited),
-                                of(&set)
-                            ));
-                        }
-                        Ok(())
-                    });
+                        return Err(format!(
+                            "record {row} is not the bits of a cold set: {}, set {}",
+                            of(&edited),
+                            of(&set)
+                        ));
+                    }
+                    Ok(())
+                });
                 if compared.is_err()
                     && direction == 2
                     && let Ok(set) = &set
@@ -1656,6 +1717,13 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
                     );
                     failures.push(format!("{} {length} step {step} {action}: {error}", name));
                     break;
+                }
+                if own_edges {
+                    identities = Identities::new(session());
+                    *counts
+                        .entry("lines with edges of their own".into())
+                        .or_default() += 1;
+                    continue;
                 }
                 match identities.follow(&Drawn::of(&flat).unwrap().ids, &given_model, &cold) {
                     Ok(None) => {
@@ -2045,13 +2113,174 @@ fn corrected_edges_in_a_right_to_left_paragraph() {
     let (plain, broken) = (set(&text), set(&[&text[..], &[0x0a]].concat()));
     assert!(plain.cluster_flags().any(|flags| flags & (1 << 6) != 0));
     assert!(Drawn::of(&plain).unwrap() == Drawn::of(&broken).unwrap());
-    let cold = |text: &[u16]| {
-        let mut fresh = Session::with_pages(&library, &stacks, 0).expect("session");
-        let output = fresh
-            .step(&model(text, 120.0, (0.0, 0.0), 2), &[], Route::FULL)
-            .expect("cold");
-        capture(&fresh, &output).expect("capture")
+}
+
+/// What a line draws: a glyph's row without its place, and where it starts.
+type LineGlyphs = Vec<([u32; FIELDS], f32)>;
+
+/// The lines of a paragraph that draw something.
+fn drawn_lines(flat: &FlatParagraph) -> Vec<LineGlyphs> {
+    let drawn = Drawn::of(flat).unwrap();
+    let glyphs: Vec<_> = drawn.rows.iter().zip(&drawn.placements).collect();
+    let lines = glyphs.chunk_by(|a, b| a.1[1] == b.1[1]);
+    let glyph = |(row, [left, _]): &(&[u32; FIELDS], &[f32; 2])| {
+        let mut shape = **row;
+        for place in [0, 1, INLINE_ORIGIN, INLINE_ORIGIN + 1] {
+            shape[place] = 0;
+        }
+        (shape, left + f32::from_bits(row[INLINE_ORIGIN]))
     };
-    // With the newline the retained engine draws the glyphs of such a line start twice.
-    compare(&plain, &cold(&text)).unwrap();
+    lines.map(|line| line.iter().map(glyph).collect()).collect()
+}
+
+/// A line draws what its text draws alone, whichever way it runs and wherever it is broken.
+#[test]
+fn a_line_is_drawn_as_its_text_alone() {
+    const KERNED: &[&str] = &[
+        "To ", "Wa", "AV ", "AVA", "fi", "ffi", "office ", "T", "y ", "  ", "(12) ", "a",
+    ];
+    const JOINED: &[&str] = &[
+        "\u{64a}\u{629} ",
+        "\u{643}\u{62a}",
+        "\u{644}\u{627}",
+        "\u{628}\u{64e}\u{651}",
+        "\u{627}\u{644}\u{644}\u{647} ",
+        "\u{64a}\u{645}\u{643}\u{646} ",
+        "\u{648}",
+        "  ",
+    ];
+    const CONJUNCTS: &[&str] = &[
+        "\u{915}\u{94d}\u{937}",
+        "\u{928}\u{92e}\u{938}\u{94d}\u{924}\u{947} ",
+        "\u{939}\u{93f}\u{928}\u{94d}\u{926}\u{940} ",
+        "\u{915}",
+        " ",
+    ];
+    let mut corrected = 0;
+    for (font, pieces, direction) in [
+        ("fredoka", KERNED, 1),
+        ("fredoka", KERNED, 2),
+        ("source-serif", KERNED, 1),
+        ("inter", KERNED, 1),
+        ("amiri", JOINED, 2),
+        ("amiri", JOINED, 1),
+        ("devanagari", CONJUNCTS, 1),
+    ] {
+        let fetched = font_spec(font).unwrap().root != FontRoot::Repository;
+        if fetched && fetched_fonts().is_none() {
+            println!("{font}: SKIPPED, GLYPH_ADVERSARIAL_FONTS is not set");
+            continue;
+        }
+        let library = library(&[font]);
+        let mut own = Session::with_pages(&library, &[&[font]], 0).expect("session");
+        let mut context = own.flat_context().unwrap();
+        let mut rng = Rng::new(setting("FLAT_SEED", 1));
+        for round in 0..setting("FLAT_STEPS", 60) {
+            let mut text = Vec::new();
+            for _ in 0..30 {
+                text.extend(utf16(rng.pick(pieces).unwrap()));
+            }
+            // Letters of the other direction lay the signs and spaces between them out otherwise.
+            if direction == 2 && pieces == KERNED {
+                text.retain(|unit| !(0x28..0x40).contains(unit));
+            }
+            let config = FlatConfig {
+                wrap: [2, 3][rng.below(2)],
+                direction,
+                ..plain_config([30.0, 47.0, 80.0, 200.0][rng.below(4)])
+            };
+            let mut set = |text: &[u16]| {
+                let mut flat = FlatParagraph::new(&mut context, config).unwrap();
+                flat.set_text(&mut context, text).unwrap();
+                flat
+            };
+            let whole = set(&text);
+            let flags: Vec<u8> = whole.cluster_flags().collect();
+            let mut lines = drawn_lines(&whole).into_iter();
+            for line in whole.lines() {
+                corrected += usize::from(
+                    line.cluster_end > 0 && flags[line.cluster_end as usize - 1] & (1 << 6) != 0,
+                );
+                let at = |cluster: u32| {
+                    let starts = whole.cluster_starts();
+                    starts
+                        .get(cluster as usize)
+                        .map_or(text.len(), |at| *at as usize)
+                };
+                let own = &text[at(line.cluster_start)..at(line.cluster_end)];
+                let alone = drawn_lines(&set(own)).concat();
+                if alone.is_empty() {
+                    continue;
+                }
+                let drawn = lines.next().unwrap();
+                // At the start of a text such a space has the paragraph's level. After a word
+                // too long for its line it has the level of the words around it.
+                if (direction == 2) != (pieces == JOINED) && own[0] == 0x20 {
+                    continue;
+                }
+                let same = drawn.len() == alone.len()
+                    && drawn
+                        .iter()
+                        .zip(&alone)
+                        .all(|(a, b)| a.0 == b.0 && (a.1 - b.1).abs() < 1e-2);
+                let places =
+                    |line: &LineGlyphs| line.iter().map(|glyph| glyph.1).collect::<Vec<_>>();
+                assert!(
+                    same,
+                    "{font} {direction} round {round}, {config:?}: {:?} in {:?}: {:?}, alone {:?}",
+                    String::from_utf16_lossy(own),
+                    String::from_utf16_lossy(&text),
+                    places(&drawn),
+                    places(&alone),
+                );
+            }
+        }
+    }
+    assert!(
+        corrected > 1000,
+        "{corrected} lines end where shaping reaches across"
+    );
+}
+
+/// Where the lines of `text` start.
+fn line_starts(font: &str, text: &str, config: FlatConfig) -> Vec<u32> {
+    let library = library(&[font]);
+    let mut own = Session::with_pages(&library, &[&[font]], 0).expect("session");
+    let mut context = own.flat_context().unwrap();
+    let mut flat = FlatParagraph::new(&mut context, config).unwrap();
+    flat.set_text(&mut context, &utf16(text)).unwrap();
+    let starts = flat.cluster_starts();
+    let of = |line: &FlatLine| starts[line.cluster_start as usize];
+    flat.lines().iter().map(of).collect()
+}
+
+/// A line breaks at a space whatever the word after it is, in either direction, and other text
+/// in the paragraph has no say in it.
+#[test]
+fn a_line_breaks_at_a_space_that_shaping_reaches_across() {
+    let config = |font_size, width, direction| FlatConfig {
+        font_size,
+        direction,
+        ..plain_config(width)
+    };
+    let arabic = "\u{64a}\u{629} \u{643}\u{62a}";
+    assert_eq!(line_starts("amiri", arabic, config(16.0, 30.0, 2)), [0, 3]);
+    let by_character = FlatConfig {
+        wrap: 3,
+        ..config(16.0, 20.0, 1)
+    };
+    let conjunct = line_starts(
+        "devanagari",
+        "\u{915}\u{915}\u{928}\u{94d}\u{926}\u{940}",
+        by_character,
+    );
+    assert_eq!(conjunct, [0, 1, 2]);
+    for direction in [1, 2] {
+        let starts = line_starts("inter", " a%) b", config(16.0, 30.0, direction));
+        assert_eq!(starts, [0, 1, 2, 5], "direction {direction}");
+        for text in ["A V A V", "A V A V\n\u{628}"] {
+            let starts = line_starts("fredoka", text, config(16.0, 14.0, direction));
+            assert_eq!(starts[..4], [0, 2, 4, 6], "{text:?}, direction {direction}");
+        }
+    }
 }

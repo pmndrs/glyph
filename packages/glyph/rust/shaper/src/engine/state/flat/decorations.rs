@@ -186,7 +186,7 @@ impl Decorations {
     }
 
     /// Goes on along the line by a cluster of `glyphs` glyphs between two pen positions.
-    fn extend(
+    pub fn extend(
         &mut self,
         fonts: &Fonts,
         style: &ResolvedStyle,
@@ -219,13 +219,6 @@ impl Decorations {
     }
 }
 
-/// What to decorate of a line.
-pub(super) enum Part {
-    /// Clusters whose own glyphs are drawn, and their level.
-    Clusters(Range<usize>, u8),
-    Island(usize),
-}
-
 impl FlatParagraph {
     /// The rows of the decoration table that are drawn. The first ones go under the glyphs.
     pub fn decoration_rows(&self) -> &[DecorationRow] {
@@ -242,52 +235,6 @@ impl FlatParagraph {
     /// Whether there are decorations, or were before this edit.
     pub(super) fn has_decorations(&self) -> bool {
         self.styles.decorated || !self.decorations.is_empty()
-    }
-
-    /// Runs the lines of the text along `part` of the line being placed, which starts at `pen`.
-    pub(super) fn decorate(&mut self, part: Part, mut pen: f64) -> Flat<()> {
-        if !self.has_decorations() {
-            return Ok(());
-        }
-        let (decorations, fonts) = (&mut self.decorations, &self.fonts);
-        match part {
-            Part::Clusters(clusters, level) => {
-                for offset in 0..clusters.len() {
-                    let cluster = if level & 1 != 0 {
-                        clusters.end - 1 - offset
-                    } else {
-                        clusters.start + offset
-                    };
-                    if self.flags[cluster] & CLUSTER_HARD_BREAK != 0 {
-                        continue;
-                    }
-                    let text = self.bounds[cluster];
-                    let start = pen;
-                    pen += self.advances[cluster];
-                    decorations.extend(
-                        fonts,
-                        &self.styles.at(text).style,
-                        font_at(&self.runs, text),
-                        self.glyph_counts[cluster],
-                        (start, pen),
-                    )?;
-                }
-                Ok(())
-            }
-            Part::Island(island) => {
-                self.islands
-                    .walk(lanes!(self), island, |cluster, glyphs, span| {
-                        let text = self.bounds[cluster];
-                        decorations.extend(
-                            fonts,
-                            &self.styles.at(text).style,
-                            font_at(&self.runs, text),
-                            glyphs,
-                            (pen + span.0, pen + span.1),
-                        )
-                    })
-            }
-        }
     }
 
     /// Writes the rows that differ from what the table holds, and works the draws out again.
