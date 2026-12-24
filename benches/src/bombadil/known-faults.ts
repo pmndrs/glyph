@@ -14,11 +14,6 @@ interface Known {
 const EVERY = ['three', 'typegpu', 'pixi3d'] as const;
 
 export const KNOWN_FAULTS = {
-  'joiner-emoji-font': {
-    renderers: EVERY,
-    test: 'joiner-emoji-font',
-    avoids: 'a letter before a joiner and an emoji was drawn as the missing glyph, although a loaded font has it',
-  },
   'rtl-space-break': {
     renderers: EVERY,
     test: 'rtl-space-break',
@@ -28,11 +23,6 @@ export const KNOWN_FAULTS = {
     renderers: EVERY,
     test: 'marked-space',
     avoids: 'a space with a mark on it hung outside the column like a bare one',
-  },
-  'invisible-hides-break': {
-    renderers: EVERY,
-    test: 'invisible-hides-break',
-    avoids: 'a word was broken inside, not at the space before it, because a direction mark came after that space',
   },
   'space-starts-line': {
     renderers: EVERY,
@@ -79,11 +69,6 @@ export const KNOWN_FAULTS = {
     renderers: EVERY,
     test: 'exact-gap',
     avoids: 'a line did not go into a gap between two boxes that is exactly as high as the line',
-  },
-  'mark-joins-tab': {
-    renderers: EVERY,
-    test: 'mark-joins-tab',
-    avoids: 'a mark after a tab had the cluster of the tab, although it is a character of its own',
   },
   'flat-format-change': {
     renderers: ['three'],

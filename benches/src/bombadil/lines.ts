@@ -45,7 +45,6 @@ export type Avoids = (
   name:
     | 'rtl-space-break'
     | 'marked-space-hangs'
-    | 'invisible-hides-break'
     | 'space-starts-line'
     | 'ellipsis-ignores-indent'
     | 'empty-line-left-out'
@@ -348,10 +347,6 @@ function wholeWords(lines: Lines, avoids: Avoids): string | null {
     const word = clusters.filter((cluster) => cluster.start >= start && cluster.start < end);
     lines.checked += 1;
     const left = width - sum(word) - slack(word);
-    // Known fault `invisible-hides-break`: without a glyph of its own, a direction mark after a space joins the cluster of
-    // the space, and the line does not break between them.
-    const hidden = start > 0 && !clusters.some((cluster) => cluster.start === start);
-    if (hidden && avoids('invisible-hides-break')) continue;
     if (turned(lines) && word[0]?.safe === false && avoids('rtl-space-break')) continue;
     if (model.layout.wrap === 'none' || left > 0)
       return `${quote(text.slice(start, end))} is broken before line ${String(line.index)} and would fit on one line, with ${left.toFixed(2)} px more`;

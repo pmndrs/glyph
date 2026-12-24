@@ -479,8 +479,7 @@ function checkFonts(): void {
     }
     if (layout.missingGlyphCount === 0) continue;
     checked += 1;
-    const joined = known.has('joiner-emoji-font') ? () => void avoids('joiner-emoji-font') : undefined;
-    const found = missingLetter(layout, model.text, (grapheme) => drawnAlone(model, grapheme), joined);
+    const found = missingLetter(layout, model.text, (grapheme) => drawnAlone(model, grapheme));
     if (found !== null) problem ??= `text ${String(model.id)} ${JSON.stringify(model.text)}: ${found}`;
   }
   publishState({ fonts: { checked, problem } });
@@ -520,7 +519,7 @@ function checkSpaces(): void {
   for (const { model, text } of texts.values()) {
     let layout = text.object.glyphs();
     if (fault === 'boxed-space') layout = { ...layout, glyphInkWidths: layout.glyphInkWidths.map(() => 5) };
-    const found = whiteSpace(layout, model.text, model.layout.overflow === 'ellipsis', avoids);
+    const found = whiteSpace(layout, model.text, model.layout.overflow === 'ellipsis');
     checked += found.checked;
     if (found.problem !== null) problem ??= `text ${String(model.id)} ${JSON.stringify(model.text)}: ${found.problem}`;
   }

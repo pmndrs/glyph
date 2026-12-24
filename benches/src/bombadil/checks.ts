@@ -109,17 +109,15 @@ const sameCaret = (left: Rect, right: Rect): boolean =>
   near(left.x, right.x) && near(left.y, right.y) && near(left.height, right.height);
 
 const AFFINITIES = ['downstream', 'upstream'] as const;
-const EMOJI_AFTER = /^\p{Extended_Pictographic}/u;
 
 /**
  * A letter group that is drawn on its own must be drawn in any text of the same fonts: the first one that has a missing
- * glyph here and none alone. `joined` is told of one before a joiner and an emoji (known fault `joiner-emoji-font`).
+ * glyph here and none alone.
  */
 export function missingLetter(
   layout: GlyphLayoutInspection,
   text: string,
   drawnAlone: (grapheme: string) => boolean,
-  joined: (() => void) | undefined,
 ): string | null {
   if (layout.missingGlyphCount === 0) return null;
   const stops = boundaries(text);
@@ -132,10 +130,7 @@ export function missingLetter(
       return to !== undefined && to > start && from < end ? [[from, to] as const] : [];
     });
     if (groups.length === 0 || !groups.every(([from, to]) => drawnAlone(text.slice(from, to)))) continue;
-    const before = groups.some(([, to]) => text[to - 1] === '\u200d' && EMOJI_AFTER.test(text.slice(to)));
-    if (before && joined !== undefined) joined();
-    else
-      return `${JSON.stringify(text.slice(groups[0]![0], groups.at(-1)![1]))} at ${String(start)} is a missing glyph`;
+    return `${JSON.stringify(text.slice(groups[0]![0], groups.at(-1)![1]))} at ${String(start)} is a missing glyph`;
   }
   return null;
 }
@@ -150,7 +145,6 @@ export function whiteSpace(
   layout: GlyphLayoutInspection,
   text: string,
   cut: boolean,
-  avoids: (name: 'mark-joins-tab') => boolean,
 ): { readonly checked: number; readonly problem: string | null } {
   let checked = 0;
   if (!/[\t\v\f\p{Zs}]/u.test(text)) return { checked, problem: null };
@@ -163,12 +157,6 @@ export function whiteSpace(
     checked += 1;
     const [ink, advance] = [layout.glyphInkWidths[index]!, layout.glyphAdvances[index]!];
     if (ink === 0 && advance > 0) continue;
-    // Known fault `mark-joins-tab`: a mark after a tab, which is a character of its own, answers with the tab's cluster.
-    // The tab itself must still be a gap.
-    const gap = layout.clusters.some(
-      (other, at) => other === start && layout.glyphInkWidths[at] === 0 && layout.glyphAdvances[at]! > 0,
-    );
-    if (group === '\t' && gap && /^\p{M}/u.test(text.slice(start + 1)) && avoids('mark-joins-tab')) continue;
     const what = `${JSON.stringify(group)} at ${String(start)}`;
     return { checked, problem: `${what} has ${String(ink)} px of ink and advances ${String(advance)} px` };
   }
