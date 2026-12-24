@@ -598,7 +598,7 @@ impl Linked {
                 "HEBREW_PAIRS" => shows(key >> 16) && shows(key & 0xFFFF),
                 "INDIC_PAIRS" => shows(*value),
                 "THAI_MOVED" => shows(key & 0xFFFF),
-                _ if *key >= DOUBLES && *value > 1 => own.parts(*value, *key),
+                _ if name.ends_with("SPLITS") && *key >= DOUBLES => own.parts(*value, *key),
                 _ => shows(*key),
             });
             vec![
