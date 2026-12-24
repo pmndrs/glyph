@@ -356,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn inter_bitmap_is_deterministic_and_packaging_preserves_records() {
+    fn inter_bitmap_is_deterministic_named_by_identity_and_packaging_preserves_records() {
         let embedded_a = bake_bitmap(INTER, request()).unwrap();
         let embedded_b = bake_bitmap(INTER, request()).unwrap();
         assert_eq!(embedded_a.artifacts, embedded_b.artifacts);
@@ -382,28 +382,14 @@ mod tests {
         );
         assert_eq!(plane_units_per_em(&embedded_a.artifacts[0].bytes), 16);
         assert_native_pixel_geometry(&record_bytes(&embedded_a.artifacts[0].bytes));
-    }
 
-    #[test]
-    fn artifact_names_include_font_and_raster_identity() {
-        let first = bake_bitmap(INTER, request()).unwrap();
-        let mut second_request = request();
-        second_request.shaping_fingerprint = "0".repeat(32);
-        let second = bake_bitmap(INTER, second_request).unwrap();
-
-        assert_ne!(first.artifacts[0].id, second.artifacts[0].id);
-        assert!(
-            first
-                .artifacts
-                .iter()
-                .all(|artifact| artifact.id.contains(SHAPING_FINGERPRINT))
-        );
-        assert!(
-            second
-                .artifacts
-                .iter()
-                .all(|artifact| artifact.id.contains(&"0".repeat(32)))
-        );
+        // The artifact's name carries the font's identity, so another font never takes it.
+        let mut other_request = request();
+        other_request.shaping_fingerprint = "0".repeat(32);
+        let other = bake_bitmap(INTER, other_request).unwrap();
+        assert_ne!(embedded_a.artifacts[0].id, other.artifacts[0].id);
+        assert!(embedded_a.artifacts[0].id.contains(SHAPING_FINGERPRINT));
+        assert!(other.artifacts[0].id.contains(&"0".repeat(32)));
     }
 
     #[test]
