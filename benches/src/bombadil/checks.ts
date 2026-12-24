@@ -3,7 +3,7 @@
 import type { GlyphLayoutInspection } from '@pmndrs/glyph';
 
 import type { PageState } from './contract';
-import { boundaries, type Random } from './model';
+import { boundaries, type Random } from './model.ts';
 import type { Queries } from './stage';
 
 /** Columns that must be equal, not close. */

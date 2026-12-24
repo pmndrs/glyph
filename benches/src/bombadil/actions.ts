@@ -23,7 +23,7 @@ import {
   width,
   withoutEffects,
   type Random,
-} from './model';
+} from './model.ts';
 
 export interface World {
   readonly choose: Random;
@@ -152,6 +152,14 @@ const ON_TEXT = {
   })),
   width: set((choose) => ({ width: width(choose) })),
   align: set((choose) => ({ layout: paragraphLayout(choose) })),
+  /** One small change that leaves most lines as they were, so that they only move. */
+  nudge: set((choose, model) => {
+    if (model.width !== null && model.flow === undefined && choose.chance(0.5))
+      return { width: Math.max(8, model.width + choose.pick([-7, -2, -0.5, 0.5, 2, 7])) };
+    const align = choose.pick(['start', 'center', 'end', 'justify'] as const);
+    const wrap = choose.pick(['none', 'word', 'character'] as const);
+    return { layout: { ...model.layout, ...(choose.chance(0.5) ? { wrap } : { align }) } };
+  }),
   move: set((choose) => ({ x: 8 + choose.below(400) + 0.5, y: 8 + choose.below(420) })),
   read: (_world: World, model: TextModel): Op => ({ op: 'read', id: model.id }),
   refuse: ({ choose }: World, model: TextModel): Op => ({

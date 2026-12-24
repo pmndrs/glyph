@@ -1,17 +1,16 @@
 /* @workflow { "name": "benchmark:lines", "summary": "Ask of many fresh random layouts whether each is right by itself: full lines, whole words, alignment, sizes, selection, boxes and limits.", "requirements": "Built @pmndrs/glyph. --seed, --texts and --show=<faults of each question>, which are shortened first. --known=<names> are counted instead of reported, --strict knows none. --plant=<question> spoils every layout for that question of src/bombadil/lines.ts and requires that it is found.", "writes": "none" } */
 // The questions are those of `src/bombadil/lines.ts`, which the browser suite asks of its edited texts. This lays each
 // text of the same model out once, in Node, and reaches many more layouts a minute.
-import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { gunzipSync } from 'node:zlib';
 
-import { bitmap, createFontStack, glyph, type GlyphLayoutInspection } from '@pmndrs/glyph';
+import { glyph, type GlyphLayoutInspection } from '@pmndrs/glyph';
 import { ThreeConfig } from '@pmndrs/glyph/three';
 
-import type { FontOrder, TextModel } from '../src/bombadil/contract.ts';
+import type { TextModel } from '../src/bombadil/contract.ts';
 import { ask, linesOf, QUESTIONS, spoil, type Lines, type Question } from '../src/bombadil/lines.ts';
 import { column, flowing, random, sizes, textModel, tight } from '../src/bombadil/model.ts';
 import { properties } from '../src/bombadil/stage.ts';
+import { loadNodeStacks } from './support/bombadil-node.mts';
 import { requireKnownFaults } from './support/known-faults.mts';
 
 const { values: options } = parseArgs({
@@ -28,30 +27,7 @@ const { values: options } = parseArgs({
     plant: { type: 'string' },
   },
 });
-const FONTS: Readonly<Record<FontOrder, string>> = {
-  latin: 'fixtures/rendering/inter',
-  arabic: 'fixtures/rendering/amiri',
-  indic: 'fixtures/rendering/noto-sans-devanagari',
-  bengali: 'bombadil/fixtures/noto-sans-bengali',
-  cjk: 'fixtures/rendering/noto-sans-cjk-showcase',
-  hangul: 'bombadil/fixtures/noto-sans-hangul',
-};
-
-await glyph.init();
-const orders = Object.keys(FONTS) as FontOrder[];
-const faces = await Promise.all(
-  orders.map(async (order) => {
-    const path = (end: string): URL => new URL(`../${FONTS[order]}-bitmap-16-32.font.glb${end}`, import.meta.url);
-    const bytes = await readFile(path('.gz')).then(gunzipSync, () => readFile(path('')));
-    const face = glyph.fontFace(new Blob([bytes]), { format: bitmap({ strikes: [16, 32] }) });
-    await face.load();
-    return face;
-  }),
-);
-const stacks = new Map(
-  orders.map((order, index) => [order, createFontStack(faces[index]!, ...faces.filter((_, other) => other !== index))]),
-);
-
+const stacks = await loadNodeStacks();
 const handle = glyph.handle('check-lines', ThreeConfig);
 const choose = random(Number(options.seed));
 const known = new Map(options.strict ? [] : options.known.split(',').map((name) => [name, 0]));
@@ -75,9 +51,7 @@ function withLines<Result>(
   let text;
   let layout;
   try {
-    text = handle.createText(
-      properties(model, ((_: string, order: FontOrder) => stacks.get(order)!) as never) as never,
-    );
+    text = handle.createText(properties(model, stacks) as never);
     layout = text.glyphs();
   } catch {
     text?.dispose();

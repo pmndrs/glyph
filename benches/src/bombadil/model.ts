@@ -127,6 +127,25 @@ const SNIPPETS: Readonly<Record<string, readonly string[]>> = {
     '  ',
   ],
   mixed: ['abc السلام 123 def', 'क abc 文字 العربية!', '\u200fabc\u200e', '(אבג) [x]', '\t', '\u2067abc\u2069'],
+  // Characters that draw nothing: several in a row, and beside spaces, tabs, line ends, emoji joiners and variation signs.
+  invisible: [
+    '\u2067\u2069',
+    '\u200f\u200f',
+    'ل\u2067\u2069',
+    'c\u2066\u2069 ',
+    '\u200e\u200f\u2067 ب\u2069',
+    ' \u200f \u200e',
+    '\u2067\t\u2069\t',
+    'ب\u200e\t\u200f',
+    '\u200f\n\u200f',
+    'a\u2066\u2069\n',
+    '\u2069\u2028\u2067',
+    '👍\u200d\u200f',
+    '\u200e\u200d👍',
+    '❤\ufe0f\u2069',
+    'a\ufe0f\ufe0e\u200f',
+    '\u2067\ufe0f \u2069',
+  ],
 };
 export const SCRIPTS: readonly string[] = Object.keys(SNIPPETS);
 
@@ -406,7 +425,9 @@ export function paragraphLayout(choose: Random): ParagraphLayout {
 
 export const ORDERS: readonly FontOrder[] = ['latin', 'arabic', 'indic', 'bengali', 'cjk', 'hangul'];
 
-export const width = (choose: Random): number | null => choose.pick([null, 40, 90, 180.5, 260, 400]);
+/** Half of the widths are any, so that lines end anywhere. */
+export const width = (choose: Random): number | null =>
+  choose.chance(0.5) ? 10 + choose.below(300) : choose.pick([null, 40, 90, 180.5, 260, 400]);
 
 export function textModel(choose: Random, id: number, formats: readonly Format[]): TextModel {
   const format = choose.pick(formats);

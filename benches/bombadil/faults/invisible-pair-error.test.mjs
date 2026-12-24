@@ -15,21 +15,22 @@ const scene = createScene();
 after(() => scene.dispose());
 
 const LAM = '\u0644';
-const CASES = {
-  'direction controls after an Arabic letter': ` c${LAM}\u2067\u2069`,
-  'the same without the controls': ` c${LAM}`,
-};
-for (const [name, text] of Object.entries(CASES)) {
-  test(`a new way to wrap is drawn: ${name}`, () => {
-    const constraints = { width: { mode: 'exact', size: 10 } };
-    const edited = scene.add({ font, text, constraints, layout: { wrap: 'word' } });
-    scene.render();
-    edited.set({ layout: { wrap: 'character' } });
-    assert.doesNotThrow(() => scene.render());
-    const fresh = scene.add({ font, text, constraints, layout: { wrap: 'character' } });
-    scene.render();
-    assert.deepEqual([...edited.glyphs().x], [...fresh.glyphs().x]);
-    edited.dispose();
-    fresh.dispose();
-  });
+const TEXTS = { 'two direction controls': ` c${LAM}\u2067\u2069`, 'no controls': ` c${LAM}` };
+for (const [name, text] of Object.entries(TEXTS)) {
+  // Both controls must end up on a line that moves and keeps its letters, so the size decides: 14 failed and 16 did not.
+  for (const fontSize of [12, 14, 16]) {
+    test(`a new way to wrap is drawn: ${name}, ${fontSize} px`, () => {
+      const layout = { wrap: 'character' };
+      const properties = { font, text, style: { fontSize }, constraints: { width: { mode: 'exact', size: 10 } } };
+      const edited = scene.add(properties);
+      scene.render();
+      edited.set({ layout });
+      assert.doesNotThrow(() => scene.render());
+      const fresh = scene.add({ ...properties, layout });
+      scene.render();
+      assert.deepEqual([...edited.glyphs().x], [...fresh.glyphs().x]);
+      edited.dispose();
+      fresh.dispose();
+    });
+  }
 }
