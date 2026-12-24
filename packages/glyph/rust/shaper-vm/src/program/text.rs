@@ -104,8 +104,9 @@ pub(super) fn load(
     }
     look_around(text, run);
     let continues = find_graphemes(program.unicode, run);
-    // Marks that start a text go to a letter that text before this ends with, past what is ignored.
-    let waits = |g: &&Glyph| g.props & (CHARACTER_MARK | IGNORABLE) != 0;
+    // What starts a text and continues a letter goes to the one that text before this ends with, past
+    // what is ignored.
+    let waits = |g: &&Glyph| g.props & (CHARACTER_MARK | IGNORABLE | CONTINUES) != 0;
     let waiting = run.glyphs.iter().take_while(waits).count();
     run.unsafe_to_concat(0, waiting);
     let circle =
@@ -126,6 +127,11 @@ pub(super) fn load(
             _ => run.unsafe_to_break(start, end),
         });
     }
+    // A joiner that ends a text would join a sign after it. Clusters that merge lose their marks, so
+    // it gets its own only now.
+    let whole = run.glyphs.len();
+    let joins = (run.lane[whole - 1] == 0x200D) as usize;
+    run.unsafe_to_concat(whole - joins, whole);
     let style = &plan.style;
     let (across, backward) = match plan.direction {
         Direction::LeftToRight => (true, false),
@@ -266,9 +272,9 @@ fn find_graphemes(unicode: &Unicode, run: &mut Run) -> bool {
                 let second = i > 0
                     && is_indicator(run.lane[i - 1])
                     && run.glyphs[i - 1].props & CONTINUES == 0;
-                if !second && next.is_some_and(|next| !is_indicator(next)) {
+                if !second && !next.is_some_and(is_indicator) {
                     // It would make a flag with another.
-                    run.unsafe_to_concat(i, i + 2);
+                    run.unsafe_to_concat(i, (i + 2).min(run.lane.len()));
                 }
                 second
             }

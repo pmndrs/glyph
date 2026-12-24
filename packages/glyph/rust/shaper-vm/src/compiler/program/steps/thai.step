@@ -24,7 +24,8 @@ step thai_text {
                 if (flags & KEEPS_CLUSTERS) == 0 { merge(start, i + 1) }
                 rotate(start, i, i - 1 - start)
             }
-            if start > 0 { merge_grapheme(start - 1, i + 1) }
+            # Without a consonant, it goes to one that text before this ends with.
+            if start > 0 { merge_grapheme(start - 1, i + 1) } else { unsafe_to_concat(0, i + 1) }
         }
         i += 1
     }

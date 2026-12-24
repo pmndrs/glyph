@@ -169,6 +169,16 @@ marks nothing inside one cluster, so `a` beside `a` carries no flag, though the 
 next number. The program marks every glyph of such a text as unsafe to join as well. Here it has more flags than
 HarfBuzz on purpose: `what_is_picked_by_chance_joins_nothing`.
 
+## Parts of one sign at the ends of a text
+
+What a text starts with can continue the last sign of the text before it, and what it ends with can wait for more. Put
+together, they are one sign to HarfBuzz, and it treats them otherwise: sara am puts its ring below a tone mark that comes
+before it, tracking goes to the first glyph of a sign only, and at level 0 the sign is one cluster. HarfBuzz marks none
+of these as unsafe to join: https://github.com/harfbuzz/harfbuzz/issues/7041. In Arial Unicode, `ก่` beside `ำ` puts the
+two marks in the wrong order, and in CJKSymbolsFallback `ｶ` beside `ﾞ` is too wide. The program marks a sign at the
+start of a text that continues another, sara am without a consonant, and a lone regional indicator or a joiner at the
+end. Here too it has more flags on purpose: `parts_of_one_sign_join_nothing`.
+
 ## Held for the next version of programs
 
 Each of these changes what the compiler writes, so fonts are baked again once for all of them.

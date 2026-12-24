@@ -2107,6 +2107,43 @@ fn what_is_picked_by_chance_joins_nothing() {
     }
 }
 
+/// Where a text ends or starts inside what one letter or sign is made of, the next one may not be
+/// put beside it, in a font without a word on any of them.
+#[test]
+fn parts_of_one_sign_join_nothing() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let bare = with_tables(&font, &[(*b"GSUB", &[]), (*b"GPOS", &[]), (*b"GDEF", &[])]);
+    let program = load_program(&FontRef::new(&bare).unwrap()).unwrap();
+    let mut run = program::Run::default();
+    let mut unmarked = Vec::new();
+    for (script, before, after) in [
+        (b"Thai", "\u{E01}\u{E48}", "\u{E33}"),
+        (b"Thai", "\u{E01}", "\u{E33}\u{E01}"),
+        (b"Laoo", "\u{E81}\u{EC8}", "\u{EB3}"),
+        (b"Zyyy", "\u{1F1EB}", "\u{1F1F7}"),
+        (b"Zyyy", "\u{1F1EB}\u{1F1F7}\u{1F1FA}", "\u{1F1F8}a"),
+        (b"Zyyy", "\u{1F469}\u{200D}", "\u{1F4BB}"),
+        (b"Zyyy", "\u{1F44D}", "\u{1F3FD}"),
+        (b"Kana", "\u{FF76}", "\u{FF9E}"),
+    ] {
+        for level in 0..2 {
+            let mut flags = |text: &str| {
+                let mut r = Request::new(text, 0, script);
+                (r.flags, r.level) = (0x140, level);
+                let plan = program_plan(&program, &r).unwrap();
+                program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+                let glyphs = run.glyphs().iter();
+                glyphs.map(|glyph| glyph.flags()).collect::<Vec<_>>()
+            };
+            if (flags(before).last().unwrap() | flags(after)[0]) & 2 == 0 {
+                unmarked.push((before, after, level));
+            }
+        }
+    }
+    assert!(unmarked.is_empty(), "{unmarked:?}");
+}
+
 /// What a neighbour alone keeps from happening does not reach past it, or one letter typed would
 /// have a whole paragraph shaped again.
 #[test]
