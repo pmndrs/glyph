@@ -283,10 +283,17 @@ function that was inlined counts where it went.
 | The VM's `unicode.bin`                   | 15,879 |  6,521 | shaping: marks, digits, joining, compositions   | partly the four above; the lab works on a smaller form      |
 | sRGB to linear                           |  1,024 |    963 | colours                                         | arithmetic at load, if the result stays equal               |
 
-**Measured**: scripts, extensions, line breaks, bidi classes and all segmentation as run lengths, five columns in one file, take
-25,927 bytes and 8,034 of Brotli. One joint column with its rows takes 23,272 and 8,176, so sharing one trie gains nothing over
-packing. The five tables take 16,560 today, so packing saves about 8,000 after a small decoder. The tables are expanded into
-memory at load, which costs time that has not been measured in Wasm. Words and sentences are 1,470 of the 8,176.
+**Measured**, Brotli, data without the code that unpacks it. The five tables of layout and segmentation and the VM's file
+take 23,081 today.
+
+| Form                                                                                                                                            |    Raw | Brotli |
+| ----------------------------------------------------------------------------------------------------------------------------------------------- | -----: | -----: |
+| Each property as run lengths, the VM's file as it is with `b8735ada0`                                                                           | 38,339 | 12,120 |
+| One file for all: a column for scripts and their extensions, one for the ten other properties together, with 347 different rows; mirrors, pairs | 28,319 |  9,878 |
+
+So one file saves about 13,000, of which 1,900 move into the fonts that have doubled ideographs. It is unpacked into memory at load,
+and that time is still to be measured in Node and Chromium. The VM follows Unicode 18, as HarfBuzz 15.2.0 does, and layout
+follows 17, so they keep columns of their own. Words and sentences are about 1,500 of it.
 
 **Only the scripts of the loaded fonts.** For Latin, Greek, Cyrillic, Arabic and Hebrew alone, line breaks, bidi and
 segmentation would take 3,325 instead of 5,847 as separate files. But lines of text without a font would then break elsewhere
@@ -334,24 +341,24 @@ The check protects the runtime from a custom codec that reads or writes past its
 Reads could load as a module of their own when a text is first asked for a caret. They need flat's clusters, levels, lines and
 the grapheme table, which stay in the first module. What could move is the caret's code and the words and sentences: 12,000 to
 19,000 estimated above, plus 1,470 of tables. Exports for flat's columns, the second loader and code that both need take back a
-part, by judgement 3,000 to 4,000. **So 10,000 to 17,000 would leave the startup.**
+part, by judgement 3,000 to 4,000. **So about 10,000 would leave the startup if
+reads turn out small, and 17,000 if they turn out large.**
 
 It has a price in the API: caret and hit test answer at once today. They would have to wait for the module the first time, or the
 application would name them when it starts.
 
 ### What it comes to
 
-| Cut without loss of features                             |                Saves |
-| -------------------------------------------------------- | -------------------: |
-| Tables packed, the joint one worked out at load          |          about 8,000 |
-| Language systems named in the font                       |          about 3,300 |
-| `unicode-bidi`, 7,575, replaced by a resolver of our own | 3,500–4,500, a guess |
-| The codec check moved                                    |                3,700 |
-| Doubled ideographs moved into fonts, `b8735ada0`         |                1,900 |
-| State of the retained engine, its calls and drops        |          2,000–2,500 |
-| **Sum**                                                  |    **22,000–24,000** |
+| Cut without loss of features                                   |                Saves | Where the cost goes                                            |
+| -------------------------------------------------------------- | -------------------: | -------------------------------------------------------------- |
+| One packed Unicode table for the VM, layout and segmentation   |         about 13,000 | time at load; the doubled ideographs into fonts that have them |
+| Language systems named in the font                             |          about 3,000 | bytes in the font files; private `x-` tags still need code     |
+| The codec check moved, for codecs of our own build             |          up to 3,700 | codecs from an app are still checked, in JavaScript            |
+| State of the retained engine, its calls and drops              |          2,000–2,500 | nowhere                                                        |
+| `unicode-bidi`, 7,575, replaced by a resolver of our own, last | 3,500–4,500, a guess | nowhere; must pass BidiTest and BidiCharacterTest              |
+| **Sum**                                                        |    **25,000–27,000** |                                                                |
 
-The core is 177,302. With everything missing it is 218 to 247 kB, with the cuts about **194 to 225 kB**, and with the second module
-about **177 to 215 kB**. So the limit of 200 kB needs the cuts in every case, and holds without the second module only if the missing
-parts come out at the low end. The VM's support for variable fonts (4,421) and Apple's tables (4,145) is not on the list,
-since the VM was built for them.
+The core is 177,302. With everything missing it is 218 to 247 kB, with the cuts about **192 to 222 kB**. A second module would bring that to
+about 182 to 205 kB, so it does not guarantee 200 either. **Decided**: no second module now; that is decided when the first missing
+parts are built and measured. `Intl.Segmenter` is not used. The VM's support for variable fonts (4,421) and Apple's tables (4,145) is not on
+the list, since the VM was built for them.

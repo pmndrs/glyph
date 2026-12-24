@@ -244,12 +244,15 @@ test('shaping deduplication rejects equal stamps with contradictory payload shap
 test('a second file of a font with another program is damaged', async () => {
   const registry = new FontRegistry();
   const first = await registry.registerAsset(embeddedBytes);
-  const program = getRegisteredFontData(first).shapingProgram;
-  const length = program.byteLength;
+  const { shapingProgram, glyphExtents } = getRegisteredFontData(first);
+  const length = shapingProgram.byteLength;
   const shorter = replaceAscii(embeddedBytes, `"byteLength":${length}`, `"byteLength":${length - 4}`);
-  const changed = Uint8Array.from(embeddedBytes);
-  changed[Buffer.from(changed.buffer).indexOf(program) + length - 1] ^= 1;
-  for (const other of [shorter, changed]) {
+  const changed = [shapingProgram, glyphExtents].map((view) => {
+    const bytes = Uint8Array.from(embeddedBytes);
+    bytes[Buffer.from(bytes.buffer).indexOf(view) + view.byteLength - 1] ^= 1;
+    return bytes;
+  });
+  for (const other of [shorter, ...changed]) {
     await assert.rejects(registry.registerAsset(other), /names two different shaping programs/);
   }
 });

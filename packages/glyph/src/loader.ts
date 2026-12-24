@@ -2754,16 +2754,17 @@ function declaredFontFaceIndex(provenance: Readonly<Record<string, unknown>>): n
 
 function assertMatchingShapingShape(existing: RegisteredFontImpl, candidate: RuntimeFontArtifact): void {
   const current = getRegisteredFontData(existing);
+  const views = ['shapingProgram', 'glyphExtents', 'glyphExtentsAvailability'] as const;
   if (
     existing.glyphCount !== candidate.extension.metrics.glyphCount ||
-    current.shapingProgram.byteLength !== candidate.shapingProgram.byteLength ||
-    current.shapingProgram.some((byte, index) => byte !== candidate.shapingProgram[index]) ||
-    current.glyphExtents.byteLength !== candidate.glyphExtents.byteLength ||
-    current.glyphExtentsAvailability.byteLength !== candidate.glyphExtentsAvailability.byteLength
+    views.some((view) => {
+      const bytes = candidate[view];
+      return current[view].byteLength !== bytes.byteLength || current[view].some((byte, at) => byte !== bytes[at]);
+    })
   ) {
     throw new GlyphFontError(
       'INVALID_FONT_ASSET',
-      'font shaping fingerprint names two different shaping programs or payload shapes',
+      'font shaping fingerprint names two different shaping programs or glyph extents',
     );
   }
 }
