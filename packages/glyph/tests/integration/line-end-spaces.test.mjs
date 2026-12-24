@@ -29,6 +29,18 @@ test('the space after a word that is wider than its line stays behind the word',
   assert.deepEqual([...lay('a W b', 10, { layout: { wrap: 'character' } }).lineTextStarts], [0, 2, 4]);
 });
 
+for (const [name, space] of [
+  ['a space', ' '],
+  ['a tab', '\t'],
+  ['an ideographic space', '\u3000'],
+]) {
+  test(`${name} after a space does not start a line`, async (t) => {
+    const lay = await layout(t);
+    assert.deepEqual([...lay(`aaaaaa ${space})`, 56).lineTextStarts], [0, 8]);
+    assert.deepEqual([...lay(`M ${space}`, 10).lineTextStarts], [0]);
+  });
+}
+
 for (const [name, text, room] of [
   ['a space', 'nn mmmmmm', 0],
   ['a space with a mark', 'nn \u0301', 0],

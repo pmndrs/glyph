@@ -11,9 +11,9 @@ use crate::{FontGlyphExtents, FontMetrics, unicode::UnicodeAnalysis};
 
 use super::{
     cluster_state::{
-        CLUSTER_ALLOWED_BREAK, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, CLUSTER_SPACE,
-        CanonicalCluster, CanonicalClusterView, CanonicalGlyph, IntrinsicWidths, LAYOUT_CHUNK,
-        LayoutRun, LayoutRunSourceKind, RunCanonicalInput, RunCanonicalSubject,
+        CLUSTER_ALLOWED_BREAK, CLUSTER_HANGS, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE,
+        CLUSTER_SPACE, CanonicalCluster, CanonicalClusterView, CanonicalGlyph, IntrinsicWidths,
+        LAYOUT_CHUNK, LayoutRun, LayoutRunSourceKind, RunCanonicalInput, RunCanonicalSubject,
         assign_stable_glyph_ids_from_view, canonical_revision_for_run, intrinsic_widths_from_facts,
         prepare_run_revision_index, space_flags, sparse_break_count,
     },
@@ -474,12 +474,15 @@ impl InlineLeaf {
                 }
                 continue;
             }
-            let safe = self
+            let next = self
                 .clusters
                 .get(index + 1)
-                .is_none_or(|next| next.flags & CLUSTER_SAFE_BEFORE != 0);
+                .map_or(CLUSTER_SAFE_BEFORE, |next| next.flags);
+            if next & CLUSTER_HANGS != 0 {
+                continue;
+            }
             // Unsafe soft breaks need island reshaping; transfer the captured source shape.
-            if !safe {
+            if next & CLUSTER_SAFE_BEFORE == 0 {
                 return Ok(false);
             }
             self.clusters[index].flags |= CLUSTER_ALLOWED_BREAK;
