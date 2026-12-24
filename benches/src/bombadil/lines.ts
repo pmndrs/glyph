@@ -386,9 +386,10 @@ function highLines(all: Lines, avoids: Avoids): string | null {
   for (const line of lines) {
     const { index, top, bottom, column } = line;
     const before = above;
-    above = column === -1 ? undefined : { column, bottom };
-    if (before === undefined || column === -1 || column < before.column) continue;
-    if (MARKED_SPACE.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs')) continue;
+    // Known fault `marked-space-hangs`: with such a space a line leaves its column, and does not show it either.
+    const outside = MARKED_SPACE.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs');
+    above = column === -1 || outside ? undefined : { column, bottom };
+    if (before === undefined || column === -1 || outside || column < before.column) continue;
     const { bounds, boxes } = columns[column]!;
     const from = column === before.column ? before.bottom : bounds[1];
     const piece = wide ? [] : firstPiece(all, line);
