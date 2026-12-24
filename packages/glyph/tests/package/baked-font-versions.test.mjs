@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 import { readRuntimeFontArtifact } from '../../dist/internal/font-artifact-reader.js';
+import { textShaperAbi } from '../../dist/text-shaper-abi.js';
 
 const repository = new URL('../../../../', import.meta.url);
 
@@ -16,7 +17,9 @@ test('the runtime reads every baked font of the repository but the two kept from
   const refused = [];
   for (const file of files.split('\0').filter(Boolean)) {
     try {
-      readRuntimeFontArtifact(await readFile(new URL(file, repository)));
+      const { shapingProgram } = readRuntimeFontArtifact(await readFile(new URL(file, repository)));
+      // A program starts with its own version, in one byte below 128.
+      assert.equal(shapingProgram[0], textShaperAbi.versions.program);
     } catch (error) {
       refused.push(`${file}: ${error.message}`);
     }
