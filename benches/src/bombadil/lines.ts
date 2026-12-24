@@ -474,8 +474,9 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
       if (before + after > -near || Math.abs(edge) < near) continue;
       return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is too wide, and starts ${edge.toFixed(2)} px inside its column`;
     }
-    // Whether a space hangs before an invisible character is written nowhere.
-    if (/[ \t]\p{Default_Ignorable_Code_Point}+[ \t]*$/u.test(text.slice(line.start, line.end))) continue;
+    // Before a wrap no browser lets a space hang that an invisible character parts from another space. Without the other
+    // space, Firefox counts it and the others do not.
+    if (/[ \t\u3000]\p{Default_Ignorable_Code_Point}+[ \t\u3000]*$/u.test(text.slice(line.start, line.end))) continue;
     // Letter spacing is counted for each letter of a cluster.
     const near = ROUNDING + spacingOf(all) * (1 + line.end - line.start - seen.length);
     all.checked += 1;
@@ -556,7 +557,7 @@ function trueSizes(all: Lines, avoids: Avoids): string | null {
       const part = all.text.slice(line.textStart, line.textEnd);
       // A space hangs only at the very end, and a justified line may widen one at its edge.
       const loose =
-        /[ \t]\p{Default_Ignorable_Code_Point}+$/u.test(part) ||
+        /[ \t\u3000]\p{Default_Ignorable_Code_Point}+[ \t\u3000]*$/u.test(part) ||
         (model.layout.align === 'justify' && /^[ \t\u00a0]|\u00a0[ \t\u3000]*$/u.test(part));
       const plain =
         seen.length > 0 &&
