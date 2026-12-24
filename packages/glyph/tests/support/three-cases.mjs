@@ -41,6 +41,17 @@ WebAssembly.instantiate = async (source, imports) => {
   return result;
 };
 
+/** Request bytes one batch crossing hands the shaper, over all its roots. Read before the call reuses the entries. */
+function batchRequestBytes(entries, count) {
+  const entry = textShaperAbi.layouts.engineUpdateBatchEntry;
+  const view = new DataView(shaper.memory.buffer);
+  let bytes = 0;
+  for (let index = 0; index < count; index += 1) {
+    bytes += view.getUint32(entries + index * entry.size + entry.requestLength, true);
+  }
+  return bytes;
+}
+
 /** The publication generation the renderer acknowledged in the latest single-root publication request. */
 function acknowledgedGeneration() {
   const [entries] = lastCallArguments('engine_update_batch');
@@ -57,8 +68,11 @@ function acknowledgedGeneration() {
 function countEngineCrossings() {
   let snapshot = crossingSnapshot();
   let borrowedCounts = [];
+  const requestBytes = {};
   trapCallsWhen((name, args) => {
     if (name === 'engine_borrow_paragraph_glyphs') borrowedCounts.push(args[4]);
+    if (name === 'engine_prepare_batch' || name === 'engine_update_batch')
+      requestBytes[name] = batchRequestBytes(...args);
   });
   const since = (name) => crossingsSince(snapshot)[name] ?? 0;
   return {
@@ -75,6 +89,12 @@ function countEngineCrossings() {
     },
     get prepareBatchCrossings() {
       return since('engine_prepare_batch');
+    },
+    get preparationBytes() {
+      return requestBytes.engine_prepare_batch;
+    },
+    get publicationBytes() {
+      return requestBytes.engine_update_batch;
     },
     get acknowledgedGeneration() {
       return acknowledgedGeneration();

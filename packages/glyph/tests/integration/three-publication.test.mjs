@@ -838,3 +838,46 @@ test('shape settlement rejects disposal of a detached unbound Text before local 
   face.dispose();
   font.dispose();
 });
+
+test('the requests of a small edit do not grow with the paragraph, at preparation or at publication', async (t) => {
+  const font = await loadInterBitmap(t);
+  const sentence = 'The quick brown fox jumps over the lazy dog. ';
+  const edits = {
+    colour: (label) => (label.style = { ...label.style, color: '#ff0000' }),
+    fontSize: (label) => (label.style = { ...label.style, fontSize: 18 }),
+    width: (label) => (label.constraints = { width: { mode: 'exact', size: 260 } }),
+    'one character': (label) => (label.text = `T!${label.text.slice(2)}`),
+  };
+  const requestBytes = async (repeats) => {
+    const three = await createThreeTestHandle(t);
+    const scene = new THREE.Scene();
+    const label = three.createText({
+      font,
+      text: sentence.repeat(repeats),
+      style: { fontSize: 16 },
+      constraints: { width: { mode: 'exact', size: 300 } },
+    });
+    scene.add(label);
+    scene.updateMatrixWorld();
+    const sent = {};
+    for (const [name, edit] of Object.entries(edits)) {
+      instrumentedGlyph.reset();
+      edit(label);
+      scene.updateMatrixWorld();
+      assert.deepEqual([instrumentedGlyph.prepareBatchCrossings, instrumentedGlyph.crossings], [1, 1], name);
+      sent[name] = [instrumentedGlyph.preparationBytes, instrumentedGlyph.publicationBytes];
+    }
+    label.dispose();
+    return sent;
+  };
+
+  const short = await requestBytes(1);
+  const long = await requestBytes(110);
+  // A colour or size edit restates neither text nor geometry, so it sends less than the edit that moves geometry.
+  for (const name of ['colour', 'fontSize']) assert.ok(long[name][0] < long.width[0], `${name} restates no geometry`);
+  for (const name of Object.keys(edits)) {
+    const [[preparation, publication], [shortPreparation, shortPublication]] = [long[name], short[name]];
+    assert.ok(preparation <= shortPreparation, `${name}: prepared ${preparation} bytes, short ${shortPreparation}`);
+    assert.ok(publication <= shortPublication, `${name}: published ${publication} bytes, short ${shortPublication}`);
+  }
+});
