@@ -78,7 +78,6 @@ fn a_mark_without_a_letter_always_gets_a_circle() {
 fn an_edit_between_marks_without_letters_keeps_their_circles() {
     const CONCAT: u8 = 2;
     let (p, plan) = devanagari();
-    let mut joined = 0;
     for mark in ["\u{93F}", "\u{94D}", "\u{940}"] {
         // Digits are syllables that join. With the space, the marks are 15 or 30 syllables apart before or after the edit.
         for (gap, after) in [(13, 14), (14, 13), (14, 15), (15, 14), (28, 29), (29, 28)] {
@@ -87,6 +86,7 @@ fn an_edit_between_marks_without_letters_keeps_their_circles() {
             let by = new.len() as i32 - old.len() as i32;
             let kept = shape(&p, &plan, &old, 0..old.len());
             let fresh = shape(&p, &plan, &new, 0..new.len());
+            let mut joined = 0;
             let bare = |all: &[Shaped]| all.iter().map(|g| (g.0, g.1, g.3)).collect::<Vec<_>>();
             for start in 0..=gap.min(after) / 2 {
                 for end in new.len() - gap.min(after) / 2..=new.len() {
@@ -114,7 +114,7 @@ fn an_edit_between_marks_without_letters_keeps_their_circles() {
                     joined += usize::from(start > 0 && end < new.len());
                 }
             }
+            assert!(joined > 0, "{mark:?} {gap} to {after}");
         }
     }
-    assert!(joined > 0);
 }
