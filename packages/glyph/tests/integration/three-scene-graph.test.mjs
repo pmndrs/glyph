@@ -167,6 +167,7 @@ test('Three Text and TextGroup late-bind, synchronize, reparent, and dispose thr
   const [shown] = displayedGlyphs;
   const { localInkBounds: ink, localAdvanceBounds: advance } = shown;
   assert.deepEqual(shown.anchorPoint({ x: 'min', y: 'max' }, 'advance').toArray(), [advance.min.x, advance.max.y, 0]);
+  assert.deepEqual(shown.anchorPoint({ x: 'min', y: 'min' }).toArray(), [ink.min.x, ink.min.y, 0]);
   assert.deepEqual(shown.anchorPoint({ x: 'max', y: 'center' }).toArray(), [ink.max.x, (ink.min.y + ink.max.y) / 2, 0]);
   const rightAnchored = three.createText({
     font,
