@@ -1,6 +1,6 @@
 /* @workflow {
   "name": "benchmark:prepare-spans-check",
-  "summary": "Run the three-span Labs rows (setter, setter + read, setter + frame) of the batching, edit, lifecycle and stress files without timing and assert their layout digests against an installed Glyph package; benchmark:prepared-operations-check covers the prepared-operation rows.",
+  "summary": "Run the three-span Labs rows (setter, setter + read, setter + frame) of the batching, edit, edit-sized, lifecycle and stress files without timing and assert their layout digests against an installed Glyph package; benchmark:prepared-operations-check covers the prepared-operation rows.",
   "requirements": "Pass --package-root <installed or built Glyph package root>; the package and authenticated Labs fixtures must already exist. No build, server, or timing run.",
   "writes": "stdout only."
 } */
@@ -12,7 +12,7 @@ if (args.length !== 2 || args[0] !== '--package-root' || args[1] === '') {
 }
 process.env.GLYPH_LABS_PACKAGE_ROOT = resolve(args[1]!);
 
-for (const file of ['batching', 'edit', 'lifecycle', 'stress']) {
+for (const file of ['batching', 'edit', 'edit-sized', 'lifecycle', 'stress']) {
   await import(`../labs/package/${file}.bench.ts`);
 }
 const { spanRows } = await import('../labs/package/prepare-spans.ts');

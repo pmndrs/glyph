@@ -94,7 +94,7 @@ function benchmarkReflow(
     readonly value: number;
   }[] = [],
 ): void {
-  bench(name, function* () {
+  bench(name, { batch: false }, function* () {
     const created = createParagraph(text, widths[0], font, features);
     let alternate = false;
     const measurementChecksum = yield () => {
@@ -111,7 +111,7 @@ function benchmarkReflow(
 }
 
 function benchmarkTextEdit(name: string, texts: readonly [string, string], font: typeof safeFont, width: number): void {
-  bench(name, function* () {
+  bench(name, { batch: false }, function* () {
     const created = createParagraph(texts[0], width, font);
     let alternate = false;
     const measurementChecksum = yield () => {

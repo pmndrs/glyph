@@ -11,7 +11,7 @@ import {
 } from './fixture.ts';
 
 group('common text operations @core', () => {
-  bench('measure after text change @layout @measure @smoke', function* () {
+  bench('measure after text change @layout @measure @smoke', { batch: false }, function* () {
     const created = createParagraph();
     let iteration = 0;
     const glyphCount = yield () => {
@@ -22,7 +22,7 @@ group('common text operations @core', () => {
     disposeParagraph(created);
   });
 
-  bench('publish after text change @layout @publication @smoke', function* () {
+  bench('publish after text change @layout @publication @smoke', { batch: false }, function* () {
     const created = createPublishedParagraph();
     let iteration = 0;
     const publishEdit = () => {
@@ -39,7 +39,7 @@ group('common text operations @core', () => {
     disposeParagraph(created);
   });
 
-  bench('reflow after width change @layout @reflow @publication @smoke', function* () {
+  bench('reflow after width change @layout @reflow @publication @smoke', { batch: false }, function* () {
     const created = createPublishedParagraph();
     let iteration = 0;
     const textCount = yield () => {
@@ -54,7 +54,7 @@ group('common text operations @core', () => {
     disposeParagraph(created);
   });
 
-  bench('publish after color change @style @publication @smoke', function* () {
+  bench('publish after color change @style @publication @smoke', { batch: false }, function* () {
     const created = createPublishedParagraph();
     let alternate = false;
     const textCount = yield () => {
@@ -69,7 +69,7 @@ group('common text operations @core', () => {
     disposeParagraph(created);
   });
 
-  bench('relayout after font-size change @layout @style @publication @smoke', function* () {
+  bench('relayout after font-size change @layout @style @publication @smoke', { batch: false }, function* () {
     const created = createPublishedParagraph();
     let iteration = 0;
     const textCount = yield () => {

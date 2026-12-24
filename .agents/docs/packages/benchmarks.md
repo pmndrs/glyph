@@ -371,13 +371,15 @@ fixtures and tracked deletions. The digest is checked again after timing and is 
 Framework workloads support installed versions without the retired private span helper through the existing authored-span fallback; the obsolete candidate-only assertion is removed. `benchmark:static-check`
 runs the shared benchmark static gates without building or timing, with optional `--format`.
 
-The runners use the published `@pmndrs/labs` 0.16.0 without a patch. Labs warms every bench until its timings settle and
-marks a bench whose warm-up ran out of time. It chooses per bench whether to batch calls or time them one by one, and
-refuses a timing verdict when the two sides differ; a bench can pin the mode with `{ batch: true }` or
-`{ batch: false }`. Bench files run as written: Node strips the types, so imports need real file extensions and syntax
-that needs a transform does not work (`erasableSyntaxOnly` in `tsconfig.scripts.json` rejects it). Labs' 5% `minDelta`
-does not set an admission floor: retain the full confidence intervals, p-values and shifts, including changes labelled
-neutral.
+The runners use the published `@pmndrs/labs` 0.16.0 without a patch, and the package lane runs it with `blockTime`
+0.2 s and no heap pass. Labs warms every bench until its timings settle and marks a bench whose warm-up ran out of time.
+It refuses a timing verdict when the two sides differ in batching mode. Left to itself it picks the mode from the warmed
+duration, so a slowdown could flip a case and hide it; every package `bench` call therefore passes `{ batch }` (`true`
+for calls of roughly microseconds), and a workflow test rejects one that does not. Bench files run as written: Node
+strips the types, so imports need real file extensions and syntax that needs a transform does not work
+(`erasableSyntaxOnly` in `tsconfig.scripts.json` rejects it). A step that rebuilds
+state before every call yields `{ before, step }`, which also disables batching. Labs' 5% `minDelta` does not set an admission floor: retain
+the full confidence intervals, p-values and shifts, including changes labelled neutral.
 
 Fixed full-suite baselines default to complete identity coverage. The explicit
 `--baseline-availability published-no-outlines` declaration accepts only the two documented outline identities absent
@@ -406,11 +408,10 @@ exclusion accounting, neutral outliers and median/threshold behavior.
 The default package suite is a common-use smoke comparison: cached `measure()`, measurement and publication after a text
 change, exact-width reflow, paint-only style publication, and font-size relayout. It deliberately excludes per-glyph
 inspection and high-scale stress work. Four fresh-process blocks are the smallest Labs comparison that can reach the
-configured five-percent significance threshold, keeping the pull-request signal concise. A pull request runs `smoke`
-unless it carries one `benchmark:<suite>` label. `benchmark:full` overrides focused labels; otherwise multiple focused
-benchmark labels are rejected as ambiguous. A push to `main` runs `full` on the candidate alone: the canary release
-published for that same push would otherwise be installed as its own baseline. Manual dispatch exposes the same suite
-choice and compares with the canary. Available focused suites are `layout`, `measure`, `glyphs`, `publication`, `spans`,
+configured five-percent significance threshold, keeping the pull-request signal concise. CI chooses between this suite
+and the affected bench files as described under CI routing below. A `benchmark:<suite>` label overrides that choice;
+`benchmark:full` overrides focused labels, and otherwise multiple focused benchmark labels are rejected as ambiguous.
+Manual dispatch exposes the same suite choice and compares with the canary. Available focused suites are `layout`, `measure`, `glyphs`, `publication`, `spans`,
 `batch`, `style`, `reflow`, `stress`, `cold`, `edit`, `assignment`, `edit-sized`, `multi-owner`, `bulk-1024-profile`,
 `frontier` (a small cross-section of batch, stress and prepared-operation rows), `prepare-spans`, and the standalone
 `adapters`; `spans` isolates the 1,000-label trailing-span mutation, while
@@ -1061,21 +1062,44 @@ Both Labs runners inspect the saved result and fail on an empty selection or any
 error. Generator fixture scripts may print elapsed progress while writing authenticated fixtures, but those wall-clock
 messages are not comparison benchmarks.
 
-CI routes the installed-package lane by event. Pull requests default to the four-block `smoke` suite. One
-`benchmark:layout`, `benchmark:measure`, `benchmark:glyphs`, `benchmark:publication`, `benchmark:spans`, `benchmark:style`,
-`benchmark:batch`, `benchmark:reflow`, `benchmark:stress`, `benchmark:cold`, `benchmark:edit`, or other
-`benchmark:<suite>` label naming any runner suite selects that focused eight-block suite;
-`benchmark:full` selects the complete matrix and overrides focused labels. Pushes to `main` always run `full`. Manual
-dispatch offers every suite except `bulk-1024-profile` and `frontier`, plus an optional `baseline_version`. Set `suite=full` and
-`baseline_version=0.1.0` to compare the selected branch's packed package against that exact published release; blank
-keeps the canary baseline. When main already has a full result, set `candidate_run_id` to its CI run ID to reuse both
-its saved timings and exact package instead of benchmarking main again. Reuse requires matching package SHA-256,
-Labs version, suite, block count, CPU model, architecture and Node version; mismatches stop before benchmarking the
-baseline. Separate jobs still have machine variability even when those properties match. The Actions job summary and `glyph-package-performance` artifact contain absolute baseline
-and candidate timings, deltas, confidence intervals, and cases that cannot be compared. Full release comparisons have
-90 minutes for both eight-block package runs. For local reuse, add `--saved-candidate <saved-report-directory>` with that report's exact candidate archive. They are advisory evidence; a green CI job alone does not establish that
-performance improved. Record this full comparison against the previous stable release before publishing a release,
-and retain its exact source commit and artifact identities with the release notes.
+CI routes the installed-package lane by event, and `benches/scripts/select-package-labs-suite.mts` plans it.
+
+| Event                                                         | Runs                                                                                                              | Compared with                 |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| Pull request                                                  | Affected bench files when the comparison fits 20 minutes, `smoke` when it does not, nothing when none is affected | canary                        |
+| Pull request labelled `benchmark:<suite>`, or manual dispatch | That suite; `full` splits into four jobs by bench file                                                            | canary, or `baseline_version` |
+| Push to `main`                                                | Nothing: it has no baseline                                                                                       |                               |
+| Release tag `v*`                                              | `full` in four jobs plus `adapters`                                                                               | previous stable release       |
+
+"Affected" is decided from the two packages Labs would measure (`support/package-labs-affected.mts`): the plan job packs
+the baseline, walks each package's shipped import graph, including the `new URL` Wasm and worker references, from the
+entries a bench names, and selects the bench when a reachable file differs or it imports a runtime dependency whose
+declared version changed. Lockfile, toolchain, build-script, comment and type-only changes therefore count exactly when
+they change what ships. A change to a bench's own files or fixtures selects it; a runner change that selects nothing
+runs `smoke`; when the packages cannot be compared, every bench is selected. Both arms install the same pinned peers.
+Every benchmark loads the core engine, so a core change affects all of them and a pull request measures `smoke`; the
+release run is what covers the rest. Every CI comparison, on a pull request or a release, measures 4 blocks per side.
+The minute table in `support/package-labs-suite.mts` holds each file's time at that count and names the run it came
+from; `adapters` was never measured. A full comparison takes about 98 minutes at its longest shard, `edit-sized` alone,
+on a release and with `benchmark:full`. A pull request's budget is 20 minutes, so one that affects `lifecycle` (about 47) measures `smoke`. The job limit in `package-performance.yml` leaves a quarter over every release shard's estimate,
+which `benchmark:workflow-check` checks against the table. The job summary and the pull-request comment list each bench
+file as run, deferred or skipped, with what selected it.
+
+This relies on a build being byte-identical for the same source: CI builds and published canaries differ only in the
+manifest version. A macOS build differs from them in the Wasm, so a local plan over-selects. The graph cannot see a
+module loaded through a computed specifier; the one shipped loads a caller's raster module. Parts of `full` skip its
+identity count, so a bench missing from a baseline shows only as skipped. A slowdown is a warning, never a failure: pull requests and releases pass `--warn-slower-percent 10`, each bench
+significantly slower by more than that gets one `::warning::` and a line in the report, and the run stays green. What was
+not measured never reads as no slowdown. A bench that is inconclusive, skipped, missing, changed or failed on the
+baseline has no answer: each is named above the shard summary and the joined report, and in one `::notice::`. It never
+warns as a slowdown, and the report calls every bench neutral only when all have a verdict. A comparison with nothing in
+it or a case the candidate failed is an `::error::` and a non-zero exit. The reusable workflow's `report` job names every
+planned shard without a comparison, including one that crashed or timed out, and what a finished shard could not measure,
+ahead of the slowdowns; the pull-request comment carries that report, or says that none was collected. A run that a newer
+push cancels leaves the comment alone. A pull request's performance jobs are `continue-on-error` and `Check` does not
+need them, so they do not block merging; a release run turns red, and publishing does not wait for it either way. Each
+shard's baseline and candidate share a runner. Record the release report with the release notes, with its source commit and artifact identities. For local reuse of a candidate's timings, add
+`--saved-candidate <saved-report-directory>` with that report's exact candidate archive.
 
 Saved results from another Labs version are rejected, because its sampling rules differ: time the candidate again.
 Workloads Labs did not judge stay listed with their verdict (`skipped`, `failed`, `changed` or `missing`) and reason
@@ -1085,7 +1109,7 @@ Markdown from preserved results without rerunning timings or changing their mani
 Raw comparison artifacts are preserved for inspection.
 
 Locally, use `pnpm scripts run benchmark:labs-package -- --baseline @pmndrs/glyph@0.1.0 --candidate <exact-package.tgz>
---suite full --blocks 8 --output <report-directory>`. This runs the same harness against both installed packages; it
+--suite full --blocks 4 --output <report-directory>`. This runs the same harness against both installed packages; it
 does not build workspace source. Report individual workloads and absolute changes rather than averaging unrelated
 benchmark percentages into one overall speedup. This routing changes only the installed-package timing report;
 correctness, browser, payload, and conformance lanes retain their own workflows.

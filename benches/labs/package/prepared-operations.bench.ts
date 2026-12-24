@@ -162,9 +162,19 @@ group('prepared label operations @prepared @operation', () => {
     for (const operation of preparedOperations) {
       const frontier = count === 1 && operation === 'set' ? ' @frontier' : '';
       const span = operationShapes[operation].span ? ` ${prepareSpanTag}` : '';
-      bench(`${String(count)} labels first ${operation} @prepared @operation${frontier}${span}`, function* () {
-        return yield* preparedOperation(count, operation);
-      });
+      // Operations that end before a publication are short enough that Labs would batch them.
+      const batch =
+        operation === 'set' ||
+        operation === 'same-value-set' ||
+        operation === 'same-value-set+measure' ||
+        (count === 1 && operation === 'same-value-set+scene-publication');
+      bench(
+        `${String(count)} labels first ${operation} @prepared @operation${frontier}${span}`,
+        { batch },
+        function* () {
+          return yield* preparedOperation(count, operation);
+        },
+      );
     }
   }
 });

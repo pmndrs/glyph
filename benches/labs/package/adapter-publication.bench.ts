@@ -4,7 +4,7 @@ import { createTrailingSpanPublicationWorkload } from './adapter-publication-wor
 import { borrowedChecksum, createLabels, disposeLabels, endFrame, inspectDraws } from './fixture.ts';
 
 group('allocation-light adapter publication @publication', () => {
-  bench('normalize 1000 equivalent retained label updates @cached', function* () {
+  bench('normalize 1000 equivalent retained label updates @cached', { batch: false }, function* () {
     const created = createLabels(1_000);
     const expectedChecksum = borrowedChecksum(created.labels);
     const expectedDraws = inspectDraws(created.textGroup);
@@ -28,7 +28,7 @@ group('allocation-light adapter publication @publication', () => {
     disposeLabels(created);
   });
 
-  bench('mutate one trailing span across 1000 formatted labels @spans', function* () {
+  bench('mutate one trailing span across 1000 formatted labels @spans', { batch: false }, function* () {
     const workload = createTrailingSpanPublicationWorkload();
     workload.update();
     const expected = workload.inspect();

@@ -47,11 +47,20 @@ interface PackageLabsEvent {
 }
 
 const packageLabsSuiteSet = new Set<string>(PACKAGE_LABS_SUITES);
+const releaseRefPrefix = 'refs/tags/v';
 
-export function selectPackageLabsSuite(event: PackageLabsEvent): PackageLabsSuite {
+export function isReleaseEvent(event: Pick<PackageLabsEvent, 'eventName' | 'ref'>): boolean {
+  return event.eventName === 'push' && event.ref?.startsWith(releaseRefPrefix) === true;
+}
+
+/**
+ * The suite an event asks for by name, or `undefined` for a pull request without a `benchmark:<suite>` label, whose
+ * changed paths choose the work. A release tag asks for `full`. A push to main is not measured: it has no baseline.
+ */
+export function selectPackageLabsSuite(event: PackageLabsEvent): PackageLabsSuite | undefined {
   if (event.eventName === 'workflow_dispatch') return requirePackageLabsSuite(event.requestedSuite);
   if (event.eventName === 'push') {
-    if (event.ref !== 'refs/heads/main') throw new Error(`Package Labs does not run for push ref ${String(event.ref)}`);
+    if (!isReleaseEvent(event)) throw new Error(`Package Labs does not run for push ref ${String(event.ref)}`);
     return 'full';
   }
   if (event.eventName !== 'pull_request') throw new Error(`Unsupported Package Labs event: ${event.eventName}`);
@@ -60,7 +69,7 @@ export function selectPackageLabsSuite(event: PackageLabsEvent): PackageLabsSuit
     .filter((label) => label.startsWith('benchmark:'))
     .map((label) => requirePackageLabsSuite(label.slice('benchmark:'.length)));
   const unique = [...new Set(selected)];
-  if (unique.length === 0) return 'smoke';
+  if (unique.length === 0) return undefined;
   if (unique.includes('full')) return 'full';
   if (unique.length > 1) {
     throw new Error(
@@ -70,30 +79,192 @@ export function selectPackageLabsSuite(event: PackageLabsEvent): PackageLabsSuit
   return unique[0]!;
 }
 
-/**
- * A push to main is measured alone: the canary release published for that same push would otherwise be installed as
- * its own baseline. Pull requests and manual runs compare against the published canary.
- */
-export function packageLabsComparesWithCanary(event: Pick<PackageLabsEvent, 'eventName'>): boolean {
-  return event.eventName !== 'push';
-}
-
-/** Manual release comparisons pin a stable published version instead of the moving canary tag. */
-export function packageLabsBaseline(event: {
-  readonly eventName: string;
-  readonly requestedVersion?: string;
-}): string | undefined {
+/** Manual runs may pin a stable published version; everything else compares with the moving canary tag. */
+export function packageLabsBaseline(event: { readonly eventName: string; readonly requestedVersion?: string }): string {
   if (
     event.eventName === 'workflow_dispatch' &&
     event.requestedVersion !== undefined &&
     event.requestedVersion !== ''
   ) {
-    if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u.test(event.requestedVersion)) {
+    if (!stableVersion.test(event.requestedVersion)) {
       throw new Error('Package Labs baseline_version must be an exact stable version such as 0.1.0');
     }
     return `@pmndrs/glyph@${event.requestedVersion}`;
   }
-  return packageLabsComparesWithCanary(event) ? '@pmndrs/glyph@canary' : undefined;
+  return '@pmndrs/glyph@canary';
+}
+
+const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
+
+/** The newest stable release older than `version`, so a release is never compared with itself or a canary. */
+export function previousStableRelease(published: readonly string[], version: string): string {
+  const order = (left: string, right: string) => {
+    const [a, b] = [left, right].map((value) => value.split('.').map(Number));
+    return a![0]! - b![0]! || a![1]! - b![1]! || a![2]! - b![2]!;
+  };
+  if (!stableVersion.test(version)) throw new Error(`Release version must be stable: ${version}`);
+  const previous = published
+    .filter((value) => stableVersion.test(value) && order(value, version) < 0)
+    .sort(order)
+    .at(-1);
+  if (previous === undefined) throw new Error(`No published release precedes ${version}`);
+  return previous;
+}
+
+/** Blocks per side of every CI comparison, pull request and release alike. */
+export const PACKAGE_LABS_BLOCKS = 4;
+
+/**
+ * Minutes to measure one artifact over each bench file at `PACKAGE_LABS_BLOCKS`. A comparison costs twice this. They
+ * balance shards, apply the pull-request budget and size the job limit in `package-performance.yml`.
+ *
+ * From the baseline side of run 51651556550 on ubuntu-24.04 with Labs 0.16.0. `adapters.bench.ts` was never measured;
+ * its 5 is a guess.
+ */
+const benchMinutes: Readonly<Record<string, number>> = {
+  'package/adapter-publication.bench.ts': 1.6,
+  'package/adapters.bench.ts': 5,
+  'package/batching.bench.ts': 7.5,
+  'package/cold.bench.ts': 2,
+  'package/common.bench.ts': 3.8,
+  'package/edit-sized.bench.ts': 48.9,
+  'package/edit.bench.ts': 9.8,
+  'package/framework-publication.bench.ts': 1,
+  'package/inspection.bench.ts': 3.6,
+  'package/layout.bench.ts': 5,
+  'package/lifecycle.bench.ts': 23.5,
+  'package/multi-owner.bench.ts': 5.3,
+  'package/outlines.bench.ts': 1.6,
+  'package/prepared-operations.bench.ts': 16.6,
+  'package/request-arena.bench.ts': 0.3,
+  'package/sparse-assignment.bench.ts': 10.4,
+  'package/stress.bench.ts': 6.7,
+  'package/typegpu-publication.bench.ts': 0.8,
+  'unsafe-line-breaks.bench.ts': 0.9,
+};
+const unmeasuredBenchMinutes = 5;
+const adaptersBenchFile = 'package/adapters.bench.ts';
+/** A pull request measures its affected files when the comparison fits this, and otherwise `smoke`. */
+export const PULL_REQUEST_BUDGET_MINUTES = 20;
+/** The longest bench file sets how long a full run takes, and four shards keep the others under it. */
+const fullShardCount = 4;
+
+export interface PackageLabsShard {
+  readonly name: string;
+  readonly suite: PackageLabsSuite;
+  /** Space-separated bench labels for a part of `full`; empty runs the whole suite. */
+  readonly files: string;
+}
+
+export interface PackageLabsPlan {
+  readonly shards: readonly PackageLabsShard[];
+  /** The job summary: what runs, what does not, and why. */
+  readonly report: string;
+}
+
+export interface PackageLabsPlanInput {
+  readonly suite: PackageLabsSuite | undefined;
+  /** Bench labels `full` runs, plus the standalone adapters file. */
+  readonly benchFiles: readonly string[];
+  /** Bench label to what selected it; required when `suite` is `undefined`. */
+  readonly affected?: ReadonlyMap<string, readonly string[]>;
+  /** Changed paths that alter how benches are measured. */
+  readonly runner?: readonly string[];
+  /** Why nothing could be ruled out, in which case `affected` holds every bench. */
+  readonly failedOpen?: string;
+  /** A release also measures the framework adapters, which `full` leaves out. */
+  readonly release?: boolean;
+}
+
+export function planPackageLabs(input: PackageLabsPlanInput): PackageLabsPlan {
+  const { suite, benchFiles } = input;
+  const adapters: PackageLabsShard = { name: 'adapters', suite: 'adapters', files: '' };
+  if (suite !== undefined) {
+    if (suite !== 'full') {
+      return { shards: [{ name: suite, suite, files: '' }], report: `Runs the requested \`${suite}\` suite.\n` };
+    }
+    const shards = fullShards(benchFiles.filter((file) => file !== adaptersBenchFile));
+    return {
+      shards: input.release ? [...shards, adapters] : shards,
+      report: [
+        `Runs \`full\`${input.release ? ' and `adapters`' : ''} in parallel shards.`,
+        '',
+        ...shards.map((shard) => `- \`${shard.name}\`: ${shard.files.replaceAll(' ', ', ')}`),
+        '',
+      ].join('\n'),
+    };
+  }
+
+  const affected = input.affected;
+  if (affected === undefined) throw new Error('A pull request without a benchmark label needs its affected benchmarks');
+  const selected = benchFiles.filter((file) => affected.has(file));
+  const cost = comparisonMinutes(selected);
+  const withinBudget = cost <= PULL_REQUEST_BUDGET_MINUTES;
+  const files = selected.filter((file) => file !== adaptersBenchFile);
+  const smoke: PackageLabsShard = { name: 'smoke', suite: 'smoke', files: '' };
+  const runner = input.runner ?? [];
+  const shards: PackageLabsShard[] = !withinBudget
+    ? [smoke]
+    : [
+        ...(files.length === 0 ? [] : [{ name: 'affected', suite: 'full' as const, files: files.join(' ') }]),
+        ...(files.length === selected.length ? [] : [adapters]),
+      ];
+  // A runner change moves no package, so one common suite is enough to show the runner still measures.
+  if (selected.length === 0 && runner.length > 0) shards.push(smoke);
+  const headline = !withinBudget
+    ? `${selected.length} bench files are affected (about ${Math.round(cost)} min compared), over the ${PULL_REQUEST_BUDGET_MINUTES} min pull-request budget: runs \`smoke\` only. The release run measures the rest; label \`benchmark:full\` to measure them here.`
+    : selected.length > 0
+      ? `Runs the ${selected.length} affected bench files (about ${Math.round(cost)} min compared).`
+      : runner.length > 0
+        ? `No benchmark loads anything that differs; the runner changed (${listPaths(runner)}), so \`smoke\` runs.`
+        : 'No benchmark loads anything that differs, so nothing is measured.';
+  const status = (file: string) => (!affected.has(file) ? 'skipped' : withinBudget ? 'run' : 'deferred');
+  return {
+    shards,
+    report: [
+      headline,
+      '',
+      ...(input.failedOpen === undefined ? [] : [`Everything counts as affected: ${input.failedOpen}`, '']),
+      '| bench file | status | because |',
+      '| --- | --- | --- |',
+      ...benchFiles.map(
+        (file) =>
+          `| ${file} | ${status(file)} | ${affected.has(file) ? listPaths(affected.get(file)!) : 'loads nothing that differs'} |`,
+      ),
+      '',
+    ].join('\n'),
+  };
+}
+
+/** Estimated minutes a shard spends comparing baseline with candidate. */
+export function shardMinutes(shard: PackageLabsShard): number {
+  return comparisonMinutes(shard.suite === 'adapters' ? [adaptersBenchFile] : shard.files.split(' '));
+}
+
+function comparisonMinutes(files: readonly string[]): number {
+  return 2 * files.reduce((total, file) => total + minutesOf(file), 0);
+}
+
+function minutesOf(file: string): number {
+  return benchMinutes[file] ?? unmeasuredBenchMinutes;
+}
+
+/** Longest file first into the emptiest shard. */
+function fullShards(files: readonly string[]): PackageLabsShard[] {
+  const shards = Array.from({ length: fullShardCount }, () => ({ minutes: 0, files: [] as string[] }));
+  for (const file of [...files].sort((a, b) => minutesOf(b) - minutesOf(a))) {
+    const shard = shards.reduce((best, next) => (next.minutes < best.minutes ? next : best));
+    shard.files.push(file);
+    shard.minutes += minutesOf(file);
+  }
+  return shards
+    .filter((shard) => shard.files.length > 0)
+    .map((shard, index) => ({ name: `full-${index + 1}`, suite: 'full', files: shard.files.join(' ') }));
+}
+
+function listPaths(paths: readonly string[]): string {
+  const shown = paths.slice(0, 3).map((path) => `\`${path}\``);
+  return `${shown.join(', ')}${paths.length > shown.length ? ` and ${paths.length - shown.length} more` : ''}`;
 }
 
 export function requirePackageLabsSuite(value: string | undefined): PackageLabsSuite {

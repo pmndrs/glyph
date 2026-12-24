@@ -9,7 +9,7 @@ function formattedLabel(text: string) {
 }
 
 group('framework normalization publication @publication', () => {
-  bench('normalize 1000 equivalent formatted flow updates @normalization', function* () {
+  bench('normalize 1000 equivalent formatted flow updates @normalization', { batch: false }, function* () {
     const count = 1_000;
     const created = createLabels(count);
     const desired = [0, 1].map(() =>
