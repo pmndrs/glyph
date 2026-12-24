@@ -6,6 +6,7 @@ import { bitmap, glyph, msdf, slug } from '@pmndrs/glyph';
 import { defineTextMaterial, defineThreeConfig } from '@pmndrs/glyph/three';
 import * as THREE from 'three/webgpu';
 import { vec3 } from 'three/tsl';
+import * as fc from 'fast-check';
 
 import { loadFont } from '../../dist/loader.js';
 
@@ -528,5 +529,316 @@ for (const transformMode of ['indexed', 'direct']) {
 
     for (const label of labels) label.dispose();
     for (const group of rows) group.dispose();
+  });
+}
+
+/** Every corner of a box, the flat box of a glyph quad included. */
+function cornersOf({ min, max }) {
+  return Array.from(
+    { length: 8 },
+    (_, index) => new THREE.Vector3(index & 1 ? max.x : min.x, index & 2 ? max.y : min.y, index & 4 ? max.z : min.z),
+  );
+}
+
+/** The ink box of each glyph, grown for Slug by the screen-space fringe its bound allows: the quad's longer side. */
+function inkQuads(label, screenFringe) {
+  return label
+    .measureGlyphs()
+    .filter(({ localInkBounds: { min, max } }) => max.x > min.x && max.y > min.y)
+    .map(({ localInkBounds }) => {
+      const { x, y } = localInkBounds.getSize(new THREE.Vector3());
+      const pad = screenFringe ? Math.max(x, y) : 0;
+      return localInkBounds.clone().expandByVector(new THREE.Vector3(pad, pad, 0));
+    });
+}
+
+/**
+ * The sphere Three tests is the tight one around the box of `points` (draw-local), in world units. `slack` covers the
+ * rim a raster quad has around its ink.
+ */
+function assertBoundFits(draw, points, stage, slack = 3) {
+  const box = new THREE.Box3().setFromPoints(points);
+  const centre = box.getCenter(new THREE.Vector3());
+  const linear = new THREE.Matrix3().setFromMatrix4(draw.matrixWorld);
+  const radius = Math.max(...cornersOf(box).map((corner) => corner.sub(centre).applyMatrix3(linear).length()));
+  const sphere = draw.boundingSphere;
+  const scale = draw.matrixWorld.getMaxScaleOnAxis();
+  assert.ok(
+    sphere.center.distanceTo(centre) <= slack,
+    `${stage}: centre ${sphere.center.toArray()} not ${centre.toArray()}`,
+  );
+  assert.ok(
+    Math.abs(sphere.radius * scale - radius) <= slack * scale,
+    `${stage}: world radius ${String(sphere.radius * scale)}, expected ${String(radius)}`,
+  );
+}
+
+for (const [technique, url, format] of [
+  ['bitmap', bitmapFontUrl, bitmap({ strikes: [16] })],
+  ['MSDF', multiTechniqueFontUrl, msdf],
+  ['Slug', slugFontUrl, slug],
+]) {
+  test(`${technique} bounds fit the drawn quads under anchor, offset, rotation and scale`, async (t) => {
+    const loaded = await loadFont({ baked: { bytes: await readFile(url) } }, technique === 'MSDF' ? [format] : format);
+    const font = technique === 'MSDF' ? loaded[0] : loaded;
+    t.after(() => font.dispose());
+    const fringe = technique === 'Slug';
+    const style = { fontSize: 16 };
+    const pose = (object, index) => {
+      object.position.set(40 * index - 30, 25 - 35 * index, 7 * index);
+      object.rotation.set(0.3 * index + 0.2, -0.4, 0.5 * index - 0.3);
+      object.scale.set(1.5, 0.6 + index, 1.2);
+    };
+    const anchored = { anchor: { x: 'right', y: 'bottom' } };
+
+    for (const transformMode of ['indexed', 'direct']) {
+      const three = await cullingHandle(t, transformMode);
+      const scene = new THREE.Scene();
+      // A rotation inside a non-uniform scale shears every draw under it.
+      const sheared = new THREE.Group();
+      sheared.scale.set(2, 0.5, 1);
+      sheared.rotation.z = 0.4;
+      const group = three.createTextGroup({ batching: 'group' });
+      const labels = ['Ag y.\nij', 'Wide Wj', '.,q'].map((text, index) => {
+        const label = three.createText({ font, text, style, constraints: index === 1 ? anchored : {} });
+        pose(label, index);
+        group.add(label);
+        return label;
+      });
+      sheared.add(group);
+      scene.add(sheared);
+      const check = (stage) => {
+        scene.updateMatrixWorld(true);
+        const shown = labels.filter((label) => label.visible);
+        const draws = glyphDraws(scene);
+        // Each label's own quads, boxed, then carried into the space of the draw that places them.
+        const inDraw = (label, draw) => {
+          const toDraw = draw.matrixWorld.clone().invert();
+          const own = new THREE.Box3().setFromPoints(inkQuads(label, fringe).flatMap(cornersOf));
+          return cornersOf(own).map((corner) => corner.applyMatrix4(label.matrixWorld).applyMatrix4(toDraw));
+        };
+        if (transformMode === 'indexed') {
+          // One batched draw unions a box per label. A quad's rim is scaled by its label, up to 2.6 here.
+          assertBoundFits(
+            draws[0],
+            shown.flatMap((label) => inDraw(label, draws[0])),
+            stage,
+            6,
+          );
+          return;
+        }
+        assert.equal(draws.length, shown.length, stage);
+        const linear = (object) => new THREE.Matrix3().setFromMatrix4(object.matrixWorld).elements;
+        for (const draw of draws) {
+          // A direct draw turns and scales as its own text does; its anchor only translates it.
+          const label = shown.find((candidate) =>
+            linear(candidate).every((value, index) => Math.abs(value - linear(draw)[index]) < 1e-9),
+          );
+          assertBoundFits(draw, inDraw(label, draw), `${stage}, "${label.text}"`);
+        }
+      };
+      check(`${transformMode}, first frame`);
+      labels[2].position.x += 300;
+      check(`${transformMode}, one label moved`);
+      labels[0].text = 'ij\nAg y. and more';
+      check(`${transformMode}, one label edited`);
+      sheared.rotation.z = -0.9;
+      check(`${transformMode}, the ancestor turned`);
+      if (transformMode === 'indexed') {
+        labels[2].visible = false;
+        check(`${transformMode}, one label hidden`);
+      }
+    }
+
+    const three = await cullingHandle(t, 'indexed');
+    const scene = new THREE.Scene();
+    const source = three.createText({ font, text: 'Ag y.\nij', style, constraints: anchored });
+    scene.add(source);
+    scene.updateMatrixWorld(true);
+    const [glyphs] = source.split();
+    t.after(() => glyphs.dispose());
+    source.visible = false;
+    scene.add(glyphs);
+    const matrix = new THREE.Matrix4();
+    for (let index = 0; index < glyphs.count; index += 1) {
+      const scattered = new THREE.Object3D();
+      pose(scattered, index % 3);
+      scattered.position.multiplyScalar(index % 2 === 0 ? 1 : -1);
+      scattered.updateMatrix();
+      glyphs.getMatrixAt(index, matrix);
+      glyphs.setMatrixAt(index, matrix.multiply(scattered.matrix));
+    }
+    scene.updateMatrixWorld(true);
+    const quads = inkQuads(source, fringe);
+    const origins = source.measureGlyphs().filter(({ localInkBounds: { min, max } }) => max.x > min.x && max.y > min.y);
+    // A detached copy numbers the glyphs it draws: blank ones have no instance.
+    const points = origins.flatMap(({ drawnOrigin }, order) => {
+      glyphs.getMatrixAt(order, matrix);
+      return cornersOf(quads[order]).map((corner) => corner.sub(drawnOrigin).applyMatrix4(matrix));
+    });
+    const [draw] = glyphDraws(glyphs);
+    assertBoundFits(draw, points, 'detached glyphs', 6);
+  });
+}
+
+// The last two differ in their last record alone, far into the run's bytes.
+const words = fc.constantFrom('i', 'WW wide', 'Ag y.\nij', 'ij ij ij ij\nWj', 'iiiiiiiiiiii', 'iiiiiiiiiiiW');
+const label = fc.nat(3);
+const angle = fc.constantFrom(0, 0.7, -0.7);
+const stretch = fc.constantFrom(1, 4);
+const step = (kind, fields = {}) => fc.record({ kind: fc.constant(kind), ...fields });
+const set = (fields) => step('set', { label, value: fc.record(fields) });
+// One field a step: a change of one matrix column must not travel with a change of the others.
+const posed = [{ rz: angle }, { ry: angle }, { sx: stretch }, { sz: stretch }];
+const weighted = (weight, arbitrary) => ({ weight, arbitrary });
+const history = fc.array(
+  fc.oneof(
+    weighted(2, set({ text: words })),
+    weighted(1, set({ fontSize: fc.constantFrom(12, 16, 40) })),
+    // Moves glyph origins and leaves their quads the size they were.
+    weighted(1, set({ letterSpacing: fc.constantFrom(0, 6) })),
+    weighted(1, set({ x: fc.integer({ min: -500, max: 500 }) })),
+    ...posed.map((field) => weighted(1, set(field))),
+    ...posed.map((field) => weighted(1, step('ancestor', { value: fc.record(field) }))),
+    // Alignment inside a fixed box moves one text's placement entries and writes none of its records.
+    weighted(2, set({ align: fc.constantFrom('start', 'center', 'end') })),
+    weighted(1, step('toggle', { label, key: fc.constant('visible') })),
+    // Opting out and back in takes two steps on one label.
+    weighted(5, step('toggle', { label: fc.nat(1), key: fc.constant('culled') })),
+    // A second material moves a text's records between draws while every object stays where it is.
+    weighted(2, step('toggle', { label: fc.nat(1), key: fc.constant('tinted') })),
+    weighted(1, step('add', { text: words })),
+    weighted(1, step('remove', { label })),
+  ),
+  { minLength: 1, maxLength: 10, size: 'max' },
+);
+
+const settings = (text) => ({ text, fontSize: 16, letterSpacing: 0, x: 0, rz: 0, ry: 0, sx: 1, sz: 1, align: 'start' });
+
+/** The state after one step; `labels` carry an id so that a live scene keeps their objects. */
+function nextState(state, command) {
+  const labels = state.labels.map((entry) => ({ ...entry }));
+  const target = labels[command.label % labels.length];
+  if (command.kind === 'ancestor') return { ...state, ancestor: { ...state.ancestor, ...command.value } };
+  if (command.kind === 'add') {
+    labels.push({ ...settings(command.text), id: state.ids, visible: true, culled: true, tinted: false });
+    return { ...state, labels, ids: state.ids + 1 };
+  }
+  if (target === undefined) return state;
+  if (command.kind === 'remove') labels.splice(labels.indexOf(target), 1);
+  else if (command.kind === 'toggle') target[command.key] = !target[command.key];
+  else Object.assign(target, command.value);
+  return { ...state, labels };
+}
+
+/** A scene that `show` brings to a state by changing only what differs from the state it last showed. */
+function sceneOfStates(three, font) {
+  const tint = defineTextMaterial((context) => context.createDefaultMaterial());
+  const scene = new THREE.Scene();
+  const ancestor = new THREE.Group();
+  const group = three.createTextGroup({ batching: 'group' });
+  ancestor.add(group);
+  scene.add(ancestor);
+  const objects = new Map();
+  let shown = { labels: [], ancestor: {} };
+  return (state) => {
+    for (const [id, object] of objects) {
+      if (state.labels.some((entry) => entry.id === id)) continue;
+      object.dispose();
+      objects.delete(id);
+    }
+    for (const entry of state.labels) {
+      const before = shown.labels.find(({ id }) => id === entry.id);
+      let object = objects.get(entry.id);
+      if (object === undefined) {
+        object = three.createText({
+          font,
+          text: entry.text,
+          style: { fontSize: entry.fontSize, letterSpacing: entry.letterSpacing },
+          layout: { align: entry.align },
+          constraints: { width: { mode: 'exact', size: 400 } },
+        });
+        objects.set(entry.id, object);
+        group.add(object);
+      } else {
+        if (before.text !== entry.text) object.text = entry.text;
+        if (before.fontSize !== entry.fontSize || before.letterSpacing !== entry.letterSpacing) {
+          object.style = { fontSize: entry.fontSize, letterSpacing: entry.letterSpacing };
+        }
+        if (before.align !== entry.align) object.layout = { align: entry.align };
+      }
+      object.position.set(entry.x, 0, 0);
+      object.rotation.set(0, entry.ry, entry.rz);
+      object.scale.set(entry.sx, 1, entry.sz);
+      if ((before?.tinted ?? false) !== entry.tinted) object.material = entry.tinted ? tint : undefined;
+      object.visible = entry.visible;
+      object.frustumCulled = entry.culled;
+    }
+    const { rz = 0, ry = 0, sx = 1, sz = 1 } = state.ancestor;
+    ancestor.rotation.set(0, ry, rz);
+    ancestor.scale.set(sx, 1, sz);
+    shown = state;
+    scene.updateMatrixWorld(true);
+    // Every draw is read, hidden ones too, so that no cache is left cold.
+    const bounds = [];
+    for (const draw of glyphDraws(scene)) {
+      const { center, radius } = draw.boundingSphere;
+      let visible = true;
+      for (let node = draw; node !== null; node = node.parent) visible &&= node.visible;
+      if (!visible || radius === -Infinity) continue;
+      bounds.push(JSON.stringify([...draw.matrixWorld.elements, ...center.toArray(), String(radius)]));
+    }
+    return bounds.sort();
+  };
+}
+
+for (const transformMode of ['indexed', 'direct']) {
+  test(`${transformMode} a kept bound equals the bound of the same scene built cold, after any history`, async (t) => {
+    const font = await loadFont({ baked: { bytes: await readFile(bitmapFontUrl) } }, bitmap({ strikes: [16] }));
+    t.after(() => font.dispose());
+    await glyph.init();
+    const handle = () =>
+      glyph.handle(
+        `three:bound-history:${String(nextHandle++)}`,
+        defineThreeConfig({ transformMode, capacity: { size: 512, policy: 'grow' } }),
+      );
+    const start = {
+      labels: ['Ag y.\nij', 'WW wide'].map((text, id) => ({
+        ...settings(text),
+        id,
+        visible: true,
+        culled: true,
+        tinted: false,
+      })),
+      ancestor: {},
+      ids: 2,
+    };
+    await fc.assert(
+      fc.property(history, (commands) => {
+        const states = [start];
+        for (const command of commands) states.push(nextState(states.at(-1), command));
+        // All cold scenes first: mounting one while the live scene runs would make it re-read its culling opt-outs.
+        const cold = [];
+        for (const state of states) {
+          const three = handle();
+          try {
+            cold.push(sceneOfStates(three, font)(state));
+          } finally {
+            three.dispose();
+          }
+        }
+        const three = handle();
+        try {
+          const show = sceneOfStates(three, font);
+          for (const [index, state] of states.entries()) {
+            // Same records, matrices and arithmetic on both sides, so the values are exactly equal.
+            assert.deepEqual(show(state), cold[index], `after step ${String(index)}`);
+          }
+        } finally {
+          three.dispose();
+        }
+      }),
+      { seed: 0x5eed, numRuns: 120 },
+    );
   });
 }
