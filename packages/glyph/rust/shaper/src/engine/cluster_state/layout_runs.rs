@@ -97,7 +97,7 @@ pub(crate) fn intrinsic_widths_from_facts(
         }
         min_run += advance;
         max_run += advance;
-        space_tail = if flags & CLUSTER_SPACE != 0 {
+        space_tail = if flags & CLUSTER_HANGS != 0 {
             space_tail + advance
         } else {
             0.0
@@ -105,10 +105,10 @@ pub(crate) fn intrinsic_widths_from_facts(
         let can_break_after = match wrap {
             WRAP_WORD => {
                 flags & CLUSTER_ALLOWED_BREAK != 0
-                    && flags & (CLUSTER_BREAK_CORRECTION | CLUSTER_SPACE)
+                    && flags & (CLUSTER_BREAK_CORRECTION | CLUSTER_HANGS)
                         != CLUSTER_BREAK_CORRECTION
             }
-            WRAP_CHARACTER => index + 1 == count || at(index + 1).1 & CLUSTER_SAFE_BEFORE != 0,
+            WRAP_CHARACTER => index + 1 == count || starts_line(at(index + 1).1),
             WRAP_NONE => false,
             _ => false,
         };

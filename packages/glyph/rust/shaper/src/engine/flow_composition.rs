@@ -6,7 +6,9 @@ use crate::{FontMetrics, bidi::BidiAnalysis};
 
 use super::{
     EngineError, FrameFault,
-    cluster_state::{CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, CLUSTER_SPACE, ClusterArena},
+    cluster_state::{
+        CLUSTER_HANGS, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, CLUSTER_SPACE, ClusterArena,
+    },
     flow_geometry::{
         ExclusionDirtyBand, FlowGeometryArena, InlineCut, InlineSlotArena, polygon_projection,
     },
@@ -1624,7 +1626,7 @@ mod tests {
     /// a hard break.
     fn prose_clusters(text: &str) -> ClusterArena {
         use crate::engine::cluster_state::{
-            CLUSTER_ALLOWED_BREAK, CLUSTER_HARD_BREAK, CLUSTER_SPACE,
+            CLUSTER_ALLOWED_BREAK, CLUSTER_HARD_BREAK, space_flags,
         };
         let count = text.len();
         let mut clusters = quantized(ClusterArena {
@@ -1637,7 +1639,7 @@ mod tests {
             flags: text
                 .bytes()
                 .map(|byte| match byte {
-                    b' ' => CLUSTER_SAFE_BEFORE | CLUSTER_SPACE | CLUSTER_ALLOWED_BREAK,
+                    b' ' => CLUSTER_SAFE_BEFORE | space_flags(0x20) | CLUSTER_ALLOWED_BREAK,
                     b'\n' => CLUSTER_SAFE_BEFORE | CLUSTER_HARD_BREAK,
                     _ => CLUSTER_SAFE_BEFORE,
                 })

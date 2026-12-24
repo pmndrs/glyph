@@ -166,7 +166,7 @@ impl ShapedBreakCorrections<'_, '_> {
         let island_end = island(line_start).map(|(_, end)| end);
         // As Chromium reshapes line ends, a space ends the line as is.
         let tail_island = island(line_end)
-            .filter(|_| c.flags[line_end - 1] & CLUSTER_SPACE == 0 && cut.is_none());
+            .filter(|_| c.flags[line_end - 1] & CLUSTER_HANGS == 0 && cut.is_none());
         let tail_start = tail_island.map(|(start, _)| start.max(line_start));
         let whole = island_end
             .zip(tail_start)
@@ -277,7 +277,7 @@ impl ShapedBreakCorrections<'_, '_> {
         let (mut advance, mut space, mut hung) = (0_i64, 0_i64, trail);
         for (i, shaped) in (start..end).zip(&advances).rev() {
             let is_space = c.flags[i] & CLUSTER_SPACE != 0;
-            hung &= is_space;
+            hung &= c.flags[i] & CLUSTER_HANGS != 0;
             let change =
                 crate::engine::layout_units::layout_units_from_scaled(*shaped) - c.advance_units[i];
             advance += change * i64::from(!hung);
@@ -322,7 +322,7 @@ impl BreakCorrections for ShapedBreakCorrections<'_, '_> {
     /// tell: `left` found the paragraph's glyphs there differ from those the island draws as a line end.
     fn refused(&self, boundary: usize) -> bool {
         let c = self.clusters;
-        c.flags[boundary - 1] & CLUSTER_SPACE == 0
+        c.flags[boundary - 1] & CLUSTER_HANGS == 0
             && c.break_corrections[boundary - 1][2].get().is_some()
     }
 }

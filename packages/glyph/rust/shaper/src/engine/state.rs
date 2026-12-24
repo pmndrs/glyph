@@ -13,9 +13,10 @@ use crate::{
 
 use super::{
     cluster_state::{
-        CLUSTER_ALLOWED_BREAK, CLUSTER_BREAK_CORRECTION, CLUSTER_SPACE, CanonicalClusterView,
-        ClusterArena, ClusterBuildInput, LayoutDirtyRanges, LayoutRunSourceKind, NO_SOURCE_RUN,
-        RunCanonicalInput, RunWindow, SHAPING_CONTEXT, SourceRunSplice,
+        CLUSTER_ALLOWED_BREAK, CLUSTER_BREAK_CORRECTION, CLUSTER_HANGS, CLUSTER_SPACE,
+        CanonicalClusterView, ClusterArena, ClusterBuildInput, LayoutDirtyRanges,
+        LayoutRunSourceKind, NO_SOURCE_RUN, RunCanonicalInput, RunWindow, SHAPING_CONTEXT,
+        SourceRunSplice,
     },
     codec::{CapabilitySetId, ValidatedCodec},
     codec_gather::{

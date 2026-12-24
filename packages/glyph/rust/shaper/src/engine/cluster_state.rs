@@ -42,8 +42,10 @@ use super::{
 pub(crate) const CLUSTER_SAFE_BEFORE: u8 = 1 << 0;
 pub(crate) const CLUSTER_HARD_BREAK: u8 = 1 << 2;
 pub(crate) const CLUSTER_ALLOWED_BREAK: u8 = 1 << 3;
-/// The cluster starts with U+0020 — a justifiable, shrinkable word space.
+/// A space between words: word spacing, justification and shrinking change its width.
 pub(crate) const CLUSTER_SPACE: u8 = 1 << 4;
+/// The cluster hangs behind the end of its line: it takes no room there, and no line starts with it.
+pub(crate) const CLUSTER_HANGS: u8 = 1 << 1;
 /// Chunk-summary marker for a negative advance, packed above the cluster flag domain.
 pub(crate) const CHUNK_NEGATIVE_ADVANCE: u8 = 1 << 5;
 /// A UAX #14 optional break opportunity that ends this cluster but is not shaping-safe:
@@ -52,6 +54,21 @@ pub(crate) const CHUNK_NEGATIVE_ADVANCE: u8 = 1 << 5;
 /// starting at this cluster boundary instead of dropping the opportunity. The chunk
 /// summaries exclude this bit; corrections are paid only where a break is evaluated.
 pub(crate) const CLUSTER_BREAK_CORRECTION: u8 = 1 << 6;
+/// What a cluster is at a line's end and between words. Its first character decides, with or without marks.
+pub(crate) fn space_flags(first_unit: u16) -> u8 {
+    match first_unit {
+        0x09 | 0x20 => CLUSTER_SPACE | CLUSTER_HANGS,
+        0xa0 => CLUSTER_SPACE,
+        0x3000 => CLUSTER_HANGS,
+        _ => 0,
+    }
+}
+
+/// Whether a line may start at a cluster with these flags where no break is allowed.
+pub(crate) fn starts_line(flags: u8) -> bool {
+    flags & (CLUSTER_SAFE_BEFORE | CLUSTER_HANGS) == CLUSTER_SAFE_BEFORE
+}
+
 /// The cluster flag bits a chunk summary folds; summary-only markers and the correction
 /// marker live outside it.
 const CHUNK_SUMMARY_FLAGS: u8 = !(CHUNK_NEGATIVE_ADVANCE | CLUSTER_BREAK_CORRECTION);
@@ -1038,7 +1055,7 @@ mod tests {
         assert_eq!(clusters.flags[0], CLUSTER_SAFE_BEFORE);
         assert_eq!(
             clusters.flags[1],
-            CLUSTER_SAFE_BEFORE | CLUSTER_ALLOWED_BREAK | CLUSTER_SPACE
+            CLUSTER_SAFE_BEFORE | CLUSTER_ALLOWED_BREAK | CLUSTER_SPACE | CLUSTER_HANGS
         );
         assert_eq!(clusters.flags[2], CLUSTER_SAFE_BEFORE);
         assert_eq!(clusters.flags[3], CLUSTER_HARD_BREAK);
@@ -1082,12 +1099,20 @@ mod tests {
         // (#216) when both sides share a font owner.
         assert_eq!(
             clusters.flags[1],
-            CLUSTER_SAFE_BEFORE | CLUSTER_SPACE | CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION
+            CLUSTER_SAFE_BEFORE
+                | CLUSTER_SPACE
+                | CLUSTER_HANGS
+                | CLUSTER_ALLOWED_BREAK
+                | CLUSTER_BREAK_CORRECTION
         );
         assert_eq!(clusters.flags[2], 0);
         assert_eq!(
             clusters.chunk_flags_or,
-            [CLUSTER_SAFE_BEFORE | CLUSTER_SPACE | CLUSTER_HARD_BREAK | CLUSTER_ALLOWED_BREAK],
+            [CLUSTER_SAFE_BEFORE
+                | CLUSTER_SPACE
+                | CLUSTER_HANGS
+                | CLUSTER_HARD_BREAK
+                | CLUSTER_ALLOWED_BREAK],
             "chunk summaries never fold the correction marker"
         );
     }
@@ -1397,10 +1422,10 @@ mod tests {
         let flags = vec![
             0,
             CLUSTER_ALLOWED_BREAK,
-            CLUSTER_SPACE | CLUSTER_ALLOWED_BREAK,
+            CLUSTER_SPACE | CLUSTER_HANGS | CLUSTER_ALLOWED_BREAK,
             0,
             CLUSTER_ALLOWED_BREAK,
-            CLUSTER_SPACE | CLUSTER_ALLOWED_BREAK,
+            CLUSTER_SPACE | CLUSTER_HANGS | CLUSTER_ALLOWED_BREAK,
             0,
         ];
         let starts = vec![0, 1, 2, 3, 4, 5, 6];

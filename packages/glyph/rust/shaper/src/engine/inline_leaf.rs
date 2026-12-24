@@ -11,11 +11,11 @@ use crate::{FontGlyphExtents, FontMetrics, unicode::UnicodeAnalysis};
 
 use super::{
     cluster_state::{
-        CLUSTER_ALLOWED_BREAK, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, CLUSTER_SPACE,
-        CanonicalCluster, CanonicalClusterView, CanonicalGlyph, IntrinsicWidths, LAYOUT_CHUNK,
-        LayoutRun, LayoutRunSourceKind, RunCanonicalInput, RunCanonicalSubject,
+        CLUSTER_ALLOWED_BREAK, CLUSTER_HANGS, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE,
+        CLUSTER_SPACE, CanonicalCluster, CanonicalClusterView, CanonicalGlyph, IntrinsicWidths,
+        LAYOUT_CHUNK, LayoutRun, LayoutRunSourceKind, RunCanonicalInput, RunCanonicalSubject,
         assign_stable_glyph_ids_from_view, canonical_revision_for_run, intrinsic_widths_from_facts,
-        prepare_run_revision_index, sparse_break_count,
+        prepare_run_revision_index, space_flags, sparse_break_count,
     },
     codec_gather::LayoutGlyph,
     flow_composition::{
@@ -382,8 +382,12 @@ impl InlineLeaf {
             if hard_break {
                 return Ok(false);
             }
-            let space = matches!(unit, 0x09 | 0x20);
-            let word_spacing = if space { style.style.word_spacing } else { 0.0 };
+            let space = space_flags(unit);
+            let word_spacing = if space & CLUSTER_SPACE != 0 {
+                style.style.word_spacing
+            } else {
+                0.0
+            };
             self.clusters.push(LeafCluster {
                 text_start: start,
                 text_end: end,
@@ -395,7 +399,7 @@ impl InlineLeaf {
                 advance: f64::from(style.style.letter_spacing + word_spacing),
                 advance_units: 0,
                 units_per_em: upem,
-                flags: if space { CLUSTER_SPACE } else { 0 },
+                flags: space,
                 style_index: u32::try_from(style_index).map_err(|_| EngineError::ResultTooLarge)?,
                 source_run: 0,
                 binding_handle: run.binding_handle,
@@ -805,7 +809,7 @@ impl InlineLeaf {
         let mut hanging_start = self.clusters.len();
         if fragment.line.hung_advance != 0.0 {
             let mut units = 0_i64;
-            while hanging_start > 0 && self.clusters[hanging_start - 1].flags & CLUSTER_SPACE != 0 {
+            while hanging_start > 0 && self.clusters[hanging_start - 1].flags & CLUSTER_HANGS != 0 {
                 hanging_start -= 1;
                 units = units
                     .checked_add(self.clusters[hanging_start].advance_units)

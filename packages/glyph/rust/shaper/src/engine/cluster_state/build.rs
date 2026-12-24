@@ -12,6 +12,7 @@ use crate::{FontInkTable, FontMetrics};
 use super::{
     CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, CLUSTER_SPACE, ClusterArena, EngineError, FrameFault,
     GLYPH_UNSAFE_TO_BREAK, NO_SOURCE_RUN, ShapeArena, ShapingRun, StyleSegment, reserve,
+    space_flags,
 };
 use crate::engine::shaping_state::ShapedRun;
 
@@ -169,13 +170,12 @@ impl ClusterArena {
                 .map(|start| text[*start as usize]);
             for unit in first_units {
                 let hard_break = is_hard_break_unit(unit);
-                let space = matches!(unit, 0x09 | 0x20);
-                self.flags.push(
-                    (u8::from(hard_break) * CLUSTER_HARD_BREAK) | (u8::from(space) * CLUSTER_SPACE),
-                );
+                let space = space_flags(unit);
+                self.flags
+                    .push((u8::from(hard_break) * CLUSTER_HARD_BREAK) | space);
                 self.advances.push(if hard_break {
                     0.0
-                } else if space {
+                } else if space & CLUSTER_SPACE != 0 {
                     spaced
                 } else {
                     plain
