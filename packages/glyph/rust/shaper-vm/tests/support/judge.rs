@@ -100,6 +100,7 @@ pub fn asked(r: &Request) -> hb::Request {
         script: r.script,
         language: r.language.map(|l| hb::language_of(l.to_be_bytes())),
         features: r.features.iter().map(feature).collect(),
+        starts: Vec::new(),
         level: r.level,
         flags: r.flags,
     }

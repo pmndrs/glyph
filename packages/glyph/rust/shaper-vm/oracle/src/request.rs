@@ -46,6 +46,8 @@ pub struct Request {
     /// BCP 47. `language_of` makes one that names an OpenType language system.
     pub language: Option<String>,
     pub features: Vec<Feature>,
+    /// Where clusters start, ascending. Without any, every character is one.
+    pub starts: Vec<u32>,
     /// HarfBuzz's cluster level.
     pub level: u8,
     /// HarfBuzz's buffer flags.
@@ -72,6 +74,7 @@ impl Request {
             script,
             language: None,
             features: Vec::new(),
+            starts: Vec::new(),
             level: 0,
             flags: Self::ENGINE_FLAGS,
         }

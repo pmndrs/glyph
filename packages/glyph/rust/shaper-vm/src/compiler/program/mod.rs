@@ -19,7 +19,7 @@ mod outline;
 pub mod own;
 mod passes;
 mod pictures;
-mod scripts;
+pub mod scripts;
 mod steps;
 mod unjoined;
 

@@ -239,6 +239,7 @@ impl Core {
         let text = Text {
             units: [window.units, &[]],
             first_cluster: start,
+            starts: &[],
             around: window.around,
             ranges: &self.ranges,
             flags: window.flags,

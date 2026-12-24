@@ -41,7 +41,23 @@ pub(super) fn load_plain(program: &Program, plan: &Plan, text: &Text, run: &mut 
             return false;
         }
     }
+    number(text, run);
     true
+}
+
+/// Gives characters the numbers of the clusters they are to be in.
+fn number(text: &Text, run: &mut Run) {
+    if text.starts.is_empty() {
+        return;
+    }
+    let mut starts = text.starts.iter().peekable();
+    let mut cluster = text.first_cluster;
+    for glyph in &mut run.glyphs {
+        while let Some(start) = starts.next_if(|start| **start <= glyph.cluster) {
+            cluster = cluster.max(*start);
+        }
+        glyph.cluster = cluster;
+    }
 }
 
 fn decode(text: &Text, mut each: impl FnMut(u32, u32)) {
@@ -72,6 +88,7 @@ pub(super) fn load(
         });
         run.lane.push(c);
     });
+    number(text, run);
     if run.glyphs.is_empty() {
         return Ok(());
     }
@@ -110,8 +127,16 @@ pub(super) fn load(
         };
     if across && !backward && style.way != FORWARD && style.way != EITHER && has_digits(run) {
         // The whole text decided that.
-        run.unsafe_to_concat(0, run.glyphs.len());
-        run.beyond_pairs(0, run.glyphs.len());
+        let whole = run.glyphs.len();
+        run.unsafe_to_concat(0, whole);
+        run.beyond_pairs(0, whole);
+        // Digits cut from all letters would decide otherwise.
+        let is_letter = |c: &u32| run.backward && unicode.is_letter(*c);
+        if let Some(first) = run.lane.iter().position(is_letter) {
+            let last = run.lane.iter().rposition(is_letter).unwrap_or(first);
+            run.unsafe_to_break(0, first + 1);
+            run.unsafe_to_break(last, whole);
+        }
     }
     if run.backward != backward {
         // Text is shaped in the direction of its script, or down, whatever is asked for.
@@ -124,7 +149,8 @@ pub(super) fn load(
         });
         run.glyphs.reverse();
         run.lane.reverse();
-        (run.at_once, run.from_end) = (false, true);
+        run.around.swap(0, 1);
+        run.at_once = false;
     }
     let [prepare, order, pick, _] = style.steps;
     script::step(program, plan, run, prepare)?;

@@ -161,9 +161,6 @@ pub struct Run {
     pub(super) chance: u32,
     /// Whether the glyphs are in the order of right-to-left text until they are done.
     pub(super) backward: bool,
-    /// Whether that is the order from the text's end. What is around the text stays where it was,
-    /// and clusters descend, so rules meet what they never do in text that is cut or joined.
-    pub(super) from_end: bool,
     /// Whether some glyph moves with another.
     pub(super) attached: bool,
     /// Whether the kern table has hung every glyph on its neighbour.
@@ -197,7 +194,7 @@ impl Run {
         (self.flags, self.level, self.placing) = (text.flags, text.level, false);
         self.at_once = text.level < 2;
         (self.mixed, self.backward) = (false, false);
-        (self.attached, self.crossed, self.from_end) = (false, false, false);
+        (self.attached, self.crossed) = (false, false);
         self.kern_table = None;
         self.has_gone = false;
         self.goes_on = false;
@@ -675,7 +672,6 @@ impl Run {
         } else {
             0
         };
-        let every = BREAK | CONCAT | self.beyond();
         let tatweel = self.flags & WANT_TATWEEL != 0;
         for cluster in self.glyphs.chunk_by_mut(|a, b| a.cluster == b.cluster) {
             let mut flags = cluster.iter().fold(0, |flags, g| flags | g.mask);
@@ -683,10 +679,6 @@ impl Run {
                 // A stretch goes only where nothing else holds the line together, and does so.
                 flags &= !((flags & BREAK) * BEYOND);
                 flags |= (flags & BEYOND) / BEYOND * (BREAK | CONCAT);
-            }
-            if self.from_end {
-                // Such text is rare, and shaped again as a whole.
-                flags |= every;
             }
             flags &= BREAK | BEYOND | concat;
             cluster.iter_mut().for_each(|g| g.mask = flags);

@@ -29,7 +29,7 @@ pub use design::Axis;
 #[cfg(feature = "compiler")]
 pub(crate) use design::{combine, round, sin_cos};
 pub use load::{Facts, Program};
-pub use plan::{Direction, Feature, Plan};
+pub use plan::{Direction, Feature, Plan, RUNS_BACKWARD, RUNS_EITHER};
 pub use record::{Glyph, Position, Run};
 pub use wire::VERSION;
 
@@ -69,6 +69,11 @@ pub struct Text<'a> {
     pub units: [&'a [u16]; 2],
     /// The cluster of the first unit.
     pub first_cluster: u32,
+    /// Where clusters start, ascending: a character has the number of the last start at or before
+    /// its unit, and `first_cluster` where there is none from there on. Without any, every
+    /// character is a cluster of its own. Starts of graphemes will do: what a cluster is made of
+    /// then has the same flags, and is nowhere cut.
+    pub starts: &'a [u32],
     /// The text before and after the run, or at least five characters of it: letters can join
     /// what is there.
     pub around: [&'a [u16]; 2],

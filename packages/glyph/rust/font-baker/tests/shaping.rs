@@ -76,6 +76,7 @@ fn shape(program: &Program, r: &Request) -> Option<Vec<Glyph>> {
     let text = Text {
         units: [&r.text[r.item.clone()], &[]],
         first_cluster: r.item.start as u32,
+        starts: &[],
         around: [&r.text[..r.item.start], &r.text[r.item.end..]],
         ranges: &ranges,
         flags: r.flags,

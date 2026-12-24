@@ -1002,7 +1002,7 @@ pub fn program_plan(font: &vm::program::Program, r: &Request) -> Option<vm::prog
     vm::program::Plan::new(
         font,
         direction,
-        u32::from_be_bytes(r.script),
+        vm::compiler::program::scripts::for_plans(r.script),
         &languages,
         &features,
     )
@@ -1061,6 +1061,7 @@ pub fn program_text<'a>(
     vm::program::Text {
         units: [&r.text[r.item.start..gap], &r.text[gap..r.item.end]],
         first_cluster: r.item.start as u32,
+        starts: &[],
         around: [&r.text[..r.item.start], &r.text[r.item.end..]],
         ranges,
         flags: r.flags,

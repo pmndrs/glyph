@@ -12,6 +12,7 @@ fn shape(p: &Program, plan: &Plan, t: &[u16], part: std::ops::Range<usize>) -> V
     let text = Text {
         units: [&t[part.clone()], &[]],
         first_cluster: part.start as u32,
+        starts: &[],
         around: [&t[..part.start], &t[part.end..]],
         ranges: &[],
         flags: 0x140 | u32::from(part.start == 0) | u32::from(part.end == t.len()) << 1,
