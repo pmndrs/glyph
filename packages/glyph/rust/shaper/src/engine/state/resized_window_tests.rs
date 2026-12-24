@@ -751,10 +751,11 @@ fn a_flat_root_follows_the_wire() {
         assert!(!refusal.is_confined);
         same(&host, &mut shaper, &text);
         assert_eq!(host.root.too_large().fault.paragraph_id, 1);
-        // A root without a text gets no name from it either.
+        // A root without a text gets no name and no codec from it either.
         let mut fresh = FlatHost::default();
         assert!(fresh.root.prepare(&engine, &mut shaper, request).is_err());
         assert_eq!(fresh.root.too_large().fault.paragraph_id, 0);
+        assert!(!fresh.root.uses_codec(request.codec_handle));
     }
 
     // An edit past the end empties the paragraph; the renderer is told, and the host starts over.

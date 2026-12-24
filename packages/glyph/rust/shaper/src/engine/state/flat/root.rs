@@ -247,14 +247,15 @@ impl FlatRoot {
             return Err(EngineError::Unsupported("measure()").into());
         }
         let codec = (request.codec_handle, request.capability_set);
-        if !request.limits.all_nonzero() || *self.codec.get_or_insert(codec) != codec {
+        if !request.limits.all_nonzero() || self.codec.is_some_and(|held| held != codec) {
             return Err(EngineError::InvalidRequest.into());
         }
         let mut context = engine
             .flat_context(shaper, codec.0, codec.1)
             .ok_or(EngineError::CodecMissing)?;
-        self.codec_fingerprint = context.codec.fingerprint();
         self.name(request)?;
+        self.codec = Some(codec);
+        self.codec_fingerprint = context.codec.fingerprint();
         self.lay_out(&mut context, request).map_err(|error| {
             self.paragraph.empty();
             Refusal {
