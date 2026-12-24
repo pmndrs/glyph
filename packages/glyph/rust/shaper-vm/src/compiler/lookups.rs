@@ -627,14 +627,11 @@ impl Compiler<'_, '_> {
         })
     }
 
-    fn class_map(
-        &mut self,
-        table: std::result::Result<ClassDef, ReadError>,
-        nullable: bool,
-    ) -> Result<(Map, u32)> {
+    fn class_map(&mut self, table: std::result::Result<ClassDef, ReadError>) -> Result<(Map, u32)> {
         let map = match table {
             Ok(table) => classes(&table),
-            Err(ReadError::NullOffset) if nullable => Map::new(),
+            // All glyphs are of class zero.
+            Err(ReadError::NullOffset | ReadError::InvalidFormat(0 | 7..)) => Map::new(),
             Err(e) => return Err(e.into()),
         };
         let at = self.out.map(&map)?;
@@ -693,7 +690,7 @@ impl Compiler<'_, '_> {
             }
             SequenceContext::Format2(t) => {
                 let covered = t.coverage()?;
-                let (classes, at) = self.class_map(t.class_def(), false)?;
+                let (classes, at) = self.class_map(t.class_def())?;
                 let sets = t.class_seq_rule_sets();
                 let glyphs = by_class(&coverage(&covered), &classes);
                 self.rule_sets(OP_CONTEXT, MODE_CLASS, [at, 0, 0], glyphs, |_, i| {
@@ -730,9 +727,9 @@ impl Compiler<'_, '_> {
             }
             ChainedSequenceContext::Format2(t) => {
                 let covered = t.coverage()?;
-                let (classes, input) = self.class_map(t.input_class_def(), false)?;
-                let (_, back) = self.class_map(t.backtrack_class_def(), true)?;
-                let (_, ahead) = self.class_map(t.lookahead_class_def(), true)?;
+                let (classes, input) = self.class_map(t.input_class_def())?;
+                let (_, back) = self.class_map(t.backtrack_class_def())?;
+                let (_, ahead) = self.class_map(t.lookahead_class_def())?;
                 let sets = t.chained_class_seq_rule_sets();
                 let glyphs = by_class(&coverage(&covered), &classes);
                 let matchers = [input, back, ahead];

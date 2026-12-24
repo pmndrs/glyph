@@ -2029,6 +2029,43 @@ fn forms_that_are_not_read_are_named() {
     assert!(refusal(*b"MAXP", &[1]).contains("the table MAXP"));
 }
 
+/// Where a rule has no classes, or some of a form there is not, all glyphs are of class zero, and it
+/// applies. Glyphs a rule starts with in such a form are none.
+#[test]
+fn rules_apply_without_their_classes() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let charmap = font.cmap().unwrap();
+    let [a, b, x] = ['a', 'b', 'x'].map(|c| charmap.map_codepoint(c).unwrap().to_u32() as u16);
+    let single = vec![1, 0, 1, 8, 1, 6, x.wrapping_sub(a), 1, 1, a];
+    for (covers, classes, at, applies) in [
+        (1, 2, 1, true),
+        (1, 0, 1, true),
+        (1, 9, 1, true),
+        (1, 2, 0, true),
+        (9, 2, 1, false),
+    ] {
+        // `a` before another glyph, both of class zero.
+        #[rustfmt::skip]
+        let plain = vec![5, 0, 1, 8, 2, 10, at * 16, 1, 22, covers, 1, a, classes, 0, 0, 1, 4, 2, 1, 0, 0, 1];
+        #[rustfmt::skip]
+        let chain = vec![6, 0, 1, 8, 2, 14, at * 20, at * 20, at * 20, 1, 26, covers, 1, a, classes, 0, 0, 1, 4, 0, 2, 0, 0, 1, 0, 1];
+        for rule in [plain, chain] {
+            let kind = rule[0];
+            let gsub = with_lookups(b"calt", 1, &[rule, single.clone()]);
+            let changed = with_tables(&font, &[(*b"GSUB", &gsub), (*b"GPOS", &[])]);
+            let program = load_program(&FontRef::new(&changed).unwrap()).unwrap();
+            let r = Request::new("ab", 0, b"Latn");
+            let mut run = program::Run::default();
+            let plan = program_plan(&program, &r).unwrap();
+            program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+            let glyphs: Vec<_> = run.glyphs().iter().map(|g| g.glyph()).collect();
+            let first = if applies { x } else { a };
+            assert_eq!(glyphs, [first, b], "{kind} {covers} {classes} {at}");
+        }
+    }
+}
+
 /// What a neighbour alone keeps from happening does not reach past it, or one letter typed would
 /// have a whole paragraph shaped again.
 #[test]
