@@ -25,7 +25,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
-import { createFontBaker } from '@pmndrs/glyph/bake';
+import { createFontBaker, validateFontArtifact } from '@pmndrs/glyph/bake';
 
 import { prepareBakeSource } from '../dist/internal/bake-source.js';
 
@@ -52,10 +52,20 @@ for (const entry of (await readdir(fontsDirectory, { withFileTypes: true })).fil
     descriptor: { formatVersion: 0, fontFaceIndex: manifest.face?.fontIndex ?? 0 },
   });
   const artifact = artifacts[0];
+  const { document, shapingProgram, glyphExtents, glyphExtentsAvailability } = await validateFontArtifact(
+    artifact.bytes,
+  );
+  const { glyphIdWidth: _, ...metrics } = document.extensions.PMNDRS_font.metrics;
   const produced = {
     artifactBytes: artifact.bytes.byteLength,
     artifactFingerprint: artifact.fingerprint,
     artifactSha256: createHash('sha256').update(artifact.bytes).digest('hex'),
+    shapingFingerprint: artifact.id.replace(/^font-/u, ''),
+    shapingProgramBytes: shapingProgram.byteLength,
+    shapingProgramSha256: createHash('sha256').update(shapingProgram).digest('hex'),
+    extentsBytes: glyphExtents.byteLength,
+    extentsAvailabilityBytes: glyphExtentsAvailability.byteLength,
+    ...metrics,
   };
   const faceIndex = manifest.face?.fontIndex ?? 0;
   const prepared = prepareBakeSource(baker, source, faceIndex, undefined, undefined);
@@ -87,7 +97,7 @@ for (const entry of (await readdir(fontsDirectory, { withFileTypes: true })).fil
     drift.push(`${entry.name}: ${stale.map(([key, value]) => `${key} -> ${value}`).join(', ')}`);
     continue;
   }
-  Object.assign(manifest.bake.expectedCore, produced);
+  manifest.bake.expectedCore = produced;
   manifest.bake.expectedPreparedCore = preparedProduced;
   const path = fileURLToPath(new URL('manifest.json', directory));
   await writeFile(path, `${JSON.stringify(manifest, null, 2)}\n`);
