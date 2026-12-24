@@ -681,7 +681,8 @@ for (const [technique, url, format] of [
   });
 }
 
-const words = fc.constantFrom('i', 'WW wide', 'Ag y.\nij', 'ij ij ij ij\nWj');
+// The last two differ in their last record alone, far into the run's bytes.
+const words = fc.constantFrom('i', 'WW wide', 'Ag y.\nij', 'ij ij ij ij\nWj', 'iiiiiiiiiiii', 'iiiiiiiiiiiW');
 const label = fc.nat(3);
 const angle = fc.constantFrom(0, 0.7, -0.7);
 const stretch = fc.constantFrom(1, 4);
