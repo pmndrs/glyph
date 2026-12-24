@@ -1959,7 +1959,10 @@ impl FlatParagraph {
             }
         }
         let mut style = self.styles.at(0);
-        let mut font = 0;
+        let mut font = self
+            .fonts
+            .first(style.style.font_stack_handle)
+            .ok_or(EngineError::FontStackMissing)? as u16;
         let mut ink = Drawable::new(&style.style, context, self.fonts.get(font))?;
         let (styled, several) = (!self.styles.is_uniform(), self.fonts.are_several());
         for (segment, placement) in &mut self.drawn_up {

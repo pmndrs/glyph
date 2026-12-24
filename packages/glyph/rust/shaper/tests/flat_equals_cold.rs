@@ -2391,3 +2391,49 @@ fn a_line_breaks_before_a_mark_that_draws_nothing_at_the_start_of_a_run() {
         assert_eq!((starts, flat.edge_clusters()), (vec![0, 2], 0), "{text:?}");
     }
 }
+
+/// A text that changes its font takes later edits when the font it had is gone.
+#[test]
+fn a_text_needs_no_font_it_no_longer_has() {
+    let library = library(&["inter", "source-serif"]);
+    let session = || Session::new(&library, &[&["inter"], &["source-serif"]]).unwrap();
+    let mut own = session();
+    let styles = |text: &str, stack| {
+        let mut model = model(&utf16(text), 300.0, (0.0, 0.0), 0);
+        model.root.font_stack = stack;
+        let mut other = session();
+        other.step(&model, &[], Route::FULL).unwrap();
+        other.flat_styles().unwrap()
+    };
+    let mut flat =
+        FlatParagraph::new(&mut own.flat_context().unwrap(), plain_config(300.0)).unwrap();
+    let mut renderer = Renderer::default();
+    flat.set_styled(
+        &mut own.flat_context().unwrap(),
+        &utf16("abc"),
+        styles("abc", 0),
+    )
+    .unwrap();
+    renderer.read(&mut flat, &mut own, 0).unwrap();
+    for (step, removed, inserted, text) in [(1, 0, "", "abc"), (2, 0, "d", "abcd"), (3, 4, "", "")]
+    {
+        let mut context = own.flat_context().unwrap();
+        let start = if removed == 0 {
+            text.len() - inserted.len()
+        } else {
+            0
+        };
+        flat.update(
+            &mut context,
+            start,
+            removed,
+            &utf16(inserted),
+            Some(styles(text, 1)),
+        )
+        .unwrap();
+        renderer.read(&mut flat, &mut own, step).unwrap();
+        if step == 1 {
+            own.dispose_stack(0).unwrap();
+        }
+    }
+}

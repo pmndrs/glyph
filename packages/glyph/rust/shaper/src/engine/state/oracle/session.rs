@@ -280,6 +280,16 @@ impl Session {
             .flat_context(&mut self.registry, FLAT_CODEC_HANDLE, 1)
     }
 
+    /// Forgets a stack of one font and its binding, as when the last text with them is gone.
+    #[cfg(feature = "flat")]
+    pub fn dispose_stack(&mut self, index: u32) -> Result<(), String> {
+        let stack = FIRST_STACK_HANDLE + index;
+        self.engine.dispose_font_stack(stack).map_err(debug)?;
+        self.engine
+            .dispose_font_binding(FIRST_BINDING_HANDLE + index);
+        Ok(())
+    }
+
     pub fn document(&self) -> Option<&Document> {
         self.document.as_ref()
     }
