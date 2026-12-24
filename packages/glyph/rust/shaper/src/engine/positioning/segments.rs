@@ -10,11 +10,11 @@ use crate::{FontMetrics, bidi::BidiAnalysis};
 use super::{
     BodyLine, CLUSTER_HARD_BREAK, ClusterArena, ClusterOrder, EngineError, FRAGMENT_ADJUSTS_GAPS,
     FRAGMENT_ADJUSTS_SPACES, FRAGMENT_HUNG_LEADS, FRAGMENT_VISUAL_ORDER, FlowFragment, FlowLine,
-    FragmentPositionState, GlyphSource, JustifyDistribution, LayoutRun, LayoutRunOwner,
-    LayoutRunSourceKind, NO_LANE, OccurrenceSpan, PenStep, PlacementCluster, PositionedCluster,
-    PositionedGlyphArena, RopeCursorRange, RunGeometry, STEP_CHECKED, STEP_JOINED, STEP_MERGEABLE,
-    STEP_REVERSE, SegmentTranslation, SegmentWalk, SourceLine, SourceLineFacts, ThreadTypography,
-    apply_justification, boundary_role_index, cluster_level, finite_f32, fragment_pen,
+    FragmentPositionState, GlyphSource, JustifyControls, JustifyDistribution, LayoutRun,
+    LayoutRunOwner, LayoutRunSourceKind, NO_LANE, OccurrenceSpan, PenStep, PlacementCluster,
+    PositionedCluster, PositionedGlyphArena, RopeCursorRange, RunGeometry, STEP_CHECKED,
+    STEP_JOINED, STEP_MERGEABLE, STEP_REVERSE, SegmentTranslation, SegmentWalk, SourceLine,
+    SourceLineFacts, apply_justification, boundary_role_index, finite_f32, fragment_pen,
     paragraph_level_at, positioned_fragment_advance, reserve,
 };
 
@@ -251,7 +251,7 @@ impl PositionedGlyphArena {
         layout_run: LayoutRun,
         direction: u8,
         cluster: usize,
-        (visually_ltr, next_visual, remaining): (bool, usize, usize),
+        (next_visual, remaining): (usize, usize),
         translation_inline: f32,
         placement: PlacementCluster,
         justify: JustifyDistribution,
@@ -266,11 +266,7 @@ impl PositionedGlyphArena {
             } else {
                 cluster - run_start
             };
-        let blocks = clusters.run_local().cluster_blocks();
         let prefixes = clusters.run_local().cluster_prefixes();
-        let Some(block) = blocks.get(head_lane) else {
-            return 1;
-        };
         let mut cursor = state.cursor;
         let mut space_ordinal = state.space_ordinal;
         let mut gap_ordinal = state.gap_ordinal;
@@ -286,11 +282,7 @@ impl PositionedGlyphArena {
                 &mut space_ordinal,
                 &mut gap_ordinal,
             );
-            let next = if visually_ltr {
-                current + 1
-            } else {
-                self.visual_clusters[next_visual + count - 1] as usize
-            };
+            let next = self.visual_clusters[next_visual + count - 1] as usize;
             let adjacent = if reverse {
                 next + 1 == current
             } else {
@@ -301,7 +293,9 @@ impl PositionedGlyphArena {
                 || next >= run_end
                 || clusters.flags[next] & CLUSTER_HARD_BREAK != 0
                 || clusters.placement_segment_anchors.get(next) != Some(&placement.segment_anchor)
-                || blocks.get(head_lane + count) != Some(block)
+                || !clusters
+                    .run_local()
+                    .share_block(head_lane, head_lane + count)
             {
                 break;
             }
@@ -341,7 +335,7 @@ impl PositionedGlyphArena {
         (line_index, line): (usize, FlowLine),
         fragments: &RopeCursorRange<'_, FlowFragment>,
         final_line: bool,
-        typography: ThreadTypography,
+        justify: JustifyControls,
         clusters: &ClusterArena,
         bidi: &BidiAnalysis,
         fragment_start: u32,
@@ -369,11 +363,6 @@ impl PositionedGlyphArena {
         // The published f32 pair of the segment the pen is in.
         let mut segment = (0_u32, 0_u32);
         for (fragment, topology) in fragments.iter().zip(topology) {
-            let indent = if fragment.line.cluster_start == 0 {
-                typography.first_line_indent
-            } else {
-                0.0
-            };
             let (justify, origin) = fragment_pen(
                 line,
                 *fragment,
@@ -383,8 +372,7 @@ impl PositionedGlyphArena {
                     .map_err(|_| EngineError::InvalidRequest)?,
                 usize::try_from(fragment.line.cluster_end)
                     .map_err(|_| EngineError::InvalidRequest)?,
-                indent,
-                typography.justify,
+                justify,
                 paragraph_level_at(bidi, fragment.line.text_start),
                 topology.flags & FRAGMENT_HUNG_LEADS != 0,
             );
@@ -415,7 +403,7 @@ impl PositionedGlyphArena {
             }
             inline_end = inline_end.max(
                 fragment.slot_start
-                    + (indent
+                    + (fragment.indent
                         + fragment.line.advance
                         + super::super::layout_units::scaled_from_layout_units(
                             justify.total_units(),
@@ -541,7 +529,7 @@ impl PositionedGlyphArena {
         (line_index, line): (usize, FlowLine),
         fragments: &RopeCursorRange<'_, FlowFragment>,
         final_line: bool,
-        typography: ThreadTypography,
+        justify: JustifyControls,
         clusters: &ClusterArena,
         fragment_start: u32,
     ) -> Result<Option<f64>, EngineError> {
@@ -585,21 +573,9 @@ impl PositionedGlyphArena {
 
         let mut inline_end = f64::NEG_INFINITY;
         for fragment in fragments.iter() {
-            let indent = if fragment.line.cluster_start == 0 {
-                typography.first_line_indent
-            } else {
-                0.0
-            };
             inline_end = inline_end.max(
                 fragment.slot_start
-                    + positioned_fragment_advance(
-                        line,
-                        *fragment,
-                        final_line,
-                        clusters,
-                        indent,
-                        typography.justify,
-                    )?,
+                    + positioned_fragment_advance(line, *fragment, final_line, clusters, justify)?,
             );
         }
 
@@ -743,27 +719,11 @@ impl PositionedGlyphArena {
     ) -> Result<(), EngineError> {
         let clusters = body.clusters;
         let mut open: Option<OpenSpan> = None;
-        let mut level = 0_u8;
-        let mut level_source = None;
         for offset in 0..walk.count {
             let cluster = walk.cluster(offset);
             let glyph_count = clusters.glyph_counts[cluster];
             if clusters.flags[cluster] & CLUSTER_HARD_BREAK != 0 || glyph_count == 0 {
                 continue;
-            }
-            if let Some(levels) = walk.levels {
-                level = self.visual_levels[levels + offset];
-            } else if !self.line_levels.is_empty()
-                || level_source != Some(clusters.source_runs[cluster])
-            {
-                level = cluster_level(
-                    cluster,
-                    body.text_start,
-                    clusters,
-                    body.runs,
-                    &self.line_levels,
-                )?;
-                level_source = Some(clusters.source_runs[cluster]);
             }
             let next = OpenSpan {
                 owner: u32::try_from(cluster).map_err(|_| EngineError::ResultTooLarge)?,
@@ -771,7 +731,10 @@ impl PositionedGlyphArena {
                 glyph_start: clusters.glyph_starts[cluster],
                 glyph_count,
                 binding: clusters.binding_handles[cluster],
-                level,
+                level: match walk.levels {
+                    Some(levels) => self.visual_levels[levels + offset],
+                    None => body.runs[clusters.source_runs[cluster] as usize].bidi_level,
+                },
             };
             if let Some(span) = &mut open
                 && span.absorb(next)

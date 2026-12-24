@@ -195,7 +195,8 @@ pub(crate) struct ShapeRunRef<'a> {
     pub language: Option<&'a [u8]>,
     pub features: &'a [FeatureRecord],
     pub direction: u8,
-    pub cluster_level: u8,
+    /// Where the text's graphemes start: the clusters the shaper is given.
+    pub graphemes: &'a [u32],
     pub flags: u32,
 }
 
@@ -652,7 +653,13 @@ fn shape_segment_inner(
     }
 
     buffer.clear();
-    add_utf16_range(buffer, text, range.item_start, range.item_end)?;
+    add_utf16_range(
+        buffer,
+        text,
+        run.graphemes,
+        range.item_start,
+        range.item_end,
+    )?;
     if range.context_start < range.item_start {
         decode_context_range_into(
             text,
@@ -678,14 +685,9 @@ fn shape_segment_inner(
     if let Some(language) = language {
         buffer.set_language(language);
     }
-    buffer.set_cluster_level(match run.cluster_level {
-        0 => BufferClusterLevel::MonotoneGraphemes,
-        1 => BufferClusterLevel::MonotoneCharacters,
-        2 => BufferClusterLevel::Characters,
-        3 => BufferClusterLevel::Graphemes,
-        _ => return Err(STATUS_INVALID_REQUEST),
-    });
     buffer.set_flags(BufferFlags::from_bits(range.flags).ok_or(STATUS_INVALID_REQUEST)?);
+    // The clusters are the graphemes of the text already; the shaper must not join them further.
+    buffer.set_cluster_level(BufferClusterLevel::MonotoneCharacters);
 
     Ok(())
 }
@@ -813,19 +815,22 @@ impl FlatExtents<'_> {
 fn add_utf16_range(
     buffer: &mut UnicodeBuffer,
     text: &[u16],
+    graphemes: &[u32],
     start: u32,
     end: u32,
 ) -> Result<(), u32> {
+    let mut next = graphemes.partition_point(|at| *at < start);
     let start = usize::try_from(start).map_err(|_| STATUS_INVALID_REQUEST)?;
     let end = usize::try_from(end).map_err(|_| STATUS_INVALID_REQUEST)?;
     let units = text.get(start..end).ok_or(STATUS_INVALID_REQUEST)?;
     let mut local = 0;
     while local < units.len() {
         let (character, consumed) = decode_scalar(units, local);
-        buffer.add(
-            character,
-            u32::try_from(start + local).map_err(|_| STATUS_INVALID_REQUEST)?,
-        );
+        let at = u32::try_from(start + local).map_err(|_| STATUS_INVALID_REQUEST)?;
+        next += usize::from(graphemes.get(next) == Some(&at));
+        // A tab is a space: fonts have no glyph for it, or one that is not a gap.
+        let character = if character == '\t' { ' ' } else { character };
+        buffer.add(character, graphemes[next - 1]);
         local += consumed;
     }
     Ok(())

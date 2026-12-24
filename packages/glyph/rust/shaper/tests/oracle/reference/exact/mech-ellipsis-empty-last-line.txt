@@ -9,16 +9,16 @@ stage bidi value 8 f09b4094752c5cd9
 stage style value 26 ddb185d7317f5c63
 stage shaping_run value 5 97c3b027a9875b93
 stage shape value 14 da152cb1a4f22861
-stage cluster value 29 559c9eefa8889cae
+stage cluster value 29 072f2daad12d390e
 stage cluster identity 4 89ddcb4d4a567496
-stage cluster repr 8 c443c18af8269b98
+stage cluster repr 8 58373ce4969ab7cb
 stage run_local repr 16 b53680bc5d8397a5
 stage flow value 36 9c3f83346d1bfe4c
 stage boundary value 28 21e67824c88a450a
 stage boundary identity 1 9f0a3f0e09c8d01a
 stage positioned identity 4 aeeba3b006e5e586
 stage positioned value 20 17e58f4fbfb431c0
-stage positioned repr 37 ade8a547362ca5f3
+stage positioned repr 36 2492484f217b8dc0
 stage public value 13 51edb328f95ef02a
 stage public identity 1 099607400ee37a79
 stage view identity 4 9ca94e0c9ccac72e
@@ -29,37 +29,37 @@ stage gather value 36 8942c478911af1b2
 stage gpu identity 2 a17271879bf10103
 stage gpu value 3 fd25ebe9aaa0a052
 step 01 hide only the line after the final break
-class value 266 218b4e3dbaf62c38
+class value 266 4f3246337cb981c3
 class identity 24 a179fe3586a48246
-class repr 61 728321ac03dfbe0b
+class repr 60 186e10a56de79d87
 class wire 1 9c67b712a5ac6ab7
 step 02 hard breaks alone
-class value 144 431f7c1e94894ca7
+class value 144 1880f5470e2b72f6
 class identity 11 20a6e697d5127050
-class repr 22 60c452ba402a1277
+class repr 21 d346b66ce2be15c6
 class wire 1 4b1a0187d13a11a0
 step 03 restore
-class value 266 218b4e3dbaf62c38
+class value 266 4f3246337cb981c3
 class identity 24 fe95835b66b432a6
-class repr 61 728321ac03dfbe0b
+class repr 60 186e10a56de79d87
 class wire 1 cfb43ee68cab21c9
 step 04 restore the hidden word
-class value 266 966ed47620636f9c
+class value 266 77e246665d615c33
 class identity 24 ee2c007605617781
-class repr 61 beedcc063e085da4
+class repr 60 f77af7876f5a9b96
 class wire 1 5c676b11de5df31c
 step 05 width 0
-class value 266 aff7222261eb07ad
+class value 266 db8cd5fdcbbf561c
 class identity 24 ee2c007605617781
-class repr 61 beedcc063e085da4
+class repr 60 f77af7876f5a9b96
 class wire 1 9b450cfb2fad9bc0
 step 06 replace 1 at 4
-class value 230 46a8cb073c75674d
+class value 230 db116de0bcd65fe9
 class identity 22 b3a38cefb1839096
-class repr 41 bfb5677e03acda81
+class repr 40 0923009e58283b6b
 class wire 1 375ea819d765c12f
 step 07 replace 1 at 7 + add span 1..6 + align 3
-class value 242 00ef3a105cbab2e8
+class value 242 32fdcb4685d04358
 class identity 22 f16a59b779e2b94f
-class repr 41 85f2f5fcd14df9d0
+class repr 40 f8692672e5b13d99
 class wire 1 7bf2e5b151394df5

@@ -151,12 +151,13 @@ impl Apply for SequenceContextFormat2<'_> {
 
 impl WouldApply for SequenceContextFormat3<'_> {
     fn would_apply(&self, ctx: &WouldApplyContext) -> bool {
+        // The coverages include the first glyph, unlike the sequences of formats 1 and 2.
         let coverages = self.coverages();
-        ctx.glyphs.len() == coverages.len() + 1
+        ctx.glyphs.len() == coverages.len()
             && coverages
                 .iter()
-                .enumerate()
-                .all(|(i, coverage)| covered(coverage, ctx.glyphs[i + 1]))
+                .zip(ctx.glyphs)
+                .all(|(coverage, glyph)| covered(coverage, *glyph))
     }
 }
 

@@ -13,9 +13,10 @@ use crate::{
 
 use super::{
     cluster_state::{
-        CLUSTER_ALLOWED_BREAK, CLUSTER_BREAK_CORRECTION, CLUSTER_SPACE, CanonicalClusterView,
-        ClusterArena, ClusterBuildInput, LayoutDirtyRanges, LayoutRunSourceKind, NO_SOURCE_RUN,
-        RunCanonicalInput, RunWindow, SHAPING_CONTEXT, SourceRunSplice,
+        CLUSTER_ALLOWED_BREAK, CLUSTER_BREAK_CORRECTION, CLUSTER_HANGS, CLUSTER_NO_LETTER_SPACING,
+        CLUSTER_SPACE, CanonicalClusterView, ClusterArena, ClusterBuildInput, LayoutDirtyRanges,
+        LayoutRunSourceKind, NO_SOURCE_RUN, RunCanonicalInput, RunWindow, SHAPING_CONTEXT,
+        SourceRunSplice,
     },
     codec::{CapabilitySetId, ValidatedCodec},
     codec_gather::{
@@ -27,13 +28,13 @@ use super::{
     font_binding::FontRenderBinding,
     frame::{
         CommittedUpdate, MeasuredParagraph, OVERFLOW_ELLIPSIS, OVERFLOW_VISIBLE, PreparedUpdate,
-        RootRevision, UpdateRequest, WRAP_WORD,
+        RootRevision, UpdateRequest,
     },
     identity_index::IdentityIndex,
     inline_leaf::{InlineLeaf, PreparedLayout},
     line_composition::{BreakCorrections, Correction},
     placement_slot_arena::{PlacementSlotArena, PlacementSlotError},
-    placement_state::{GlyphSource, LayoutRunOwner, PlacementIdentity, PlacementSegment},
+    placement_state::{GlyphSource, LayoutRunOwner, PlacementSegment},
     positioning::{PositionedGlyphArena, PositionedSourceContext},
     render_plan::RenderPlanView,
     render_plan_compiler::{RenderPlanCompiler, RenderPlanCompilerError},
@@ -469,7 +470,6 @@ struct PlacementLogicalKey {
     paragraph: ParagraphIncarnation,
     run_owner: LayoutRunOwner,
     run_source: LayoutRunSourceKind,
-    identity: PlacementIdentity,
     segment_anchor: u32,
     source_anchor: u32,
     numeric_block_ordinal: u32,
@@ -486,7 +486,6 @@ impl Ord for PlacementLogicalKey {
                 key.paragraph,
                 key.run_owner,
                 key.run_source,
-                key.identity,
                 key.segment_anchor,
                 key.source_anchor,
                 key.numeric_block_ordinal,
@@ -851,17 +850,17 @@ fn placement_slot_error(error: PlacementSlotError) -> EngineError {
     }
 }
 
-/// The typography for one flow thread; absent threads carry defaults so
+/// The justification of one flow thread; absent threads carry defaults so
 /// retained lines from removed constraints position unchanged.
-fn thread_typography(
+fn thread_justify(
     geometry: &FlowGeometryArena,
     flow_thread_id: u32,
-) -> super::positioning::ThreadTypography {
+) -> super::positioning::JustifyControls {
     geometry
         .constraints
         .iter()
         .find(|constraint| constraint.flow_thread_id == flow_thread_id)
-        .map_or_else(Default::default, super::positioning::constraint_typography)
+        .map_or_else(Default::default, super::positioning::justify_controls)
 }
 
 fn gather_error(error: GatherError) -> EngineError {
@@ -937,7 +936,7 @@ mod unsafe_break_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::super::frame::OVERFLOW_CLIP;
+    use super::super::frame::{OVERFLOW_CLIP, WRAP_WORD};
     use super::super::positioning::{SEMANTIC_F32_FIELD_COUNT, SEMANTIC_U32_FIELD_COUNT};
     use super::super::semantic_wire::ParagraphOrderMutationBatch;
     use crate::engine::style_state::ResolvedStyle;
@@ -1205,13 +1204,7 @@ mod tests {
             beyond_pairs: Vec::new(),
         };
         let mut records = Vec::new();
-        collect_cluster_records(
-            &shape,
-            &[0, 1, 2, 3, 4, 5, 6],
-            &mut records,
-            &mut Vec::new(),
-        )
-        .unwrap();
+        collect_cluster_records(&shape, &mut records, &mut Vec::new()).unwrap();
         assert_eq!(
             records,
             vec![
@@ -1774,7 +1767,7 @@ mod tests {
             1,
             paragraph.flow_layout.committed(),
             paragraph.clusters.committed(),
-            thread_typography(paragraph.geometry.committed(), 1),
+            thread_justify(paragraph.geometry.committed(), 1),
         )
         .unwrap();
         assert!(visible_extents.consumed_clusters < paragraph.clusters.committed().starts.len());
@@ -3579,10 +3572,8 @@ mod tests {
                         // Use the actual Wasm setter serializer, not estimated byte counts.
                         let layout = super::super::render_plan_wire::query_layout(records).unwrap();
                         let mut output = vec![0; usize::try_from(layout.byte_length).unwrap()];
-                        let encoded =
-                            super::super::render_plan_wire::encode_query(records, &mut output)
-                                .unwrap();
-                        assert_eq!(encoded.byte_length, layout.byte_length);
+                        super::super::render_plan_wire::encode_query(records, layout, &mut output)
+                            .unwrap();
                         engine.commit_measure(measured).unwrap();
                     }
                     let preparation = super::super::work_attribution::snapshot();
@@ -4396,6 +4387,7 @@ mod tests {
             .active()
             .recomposed_line_ranges()
             .expect("localized exclusion move must retain a prefix");
+        let recomposed_count = recomposed[0].len();
         assert!(recomposed[0].start > 0);
         assert_eq!(pending.flow_layout.active().lines[0], accepted_first_line);
         let retained_prefix = pending.positioned.active().occurrence_spans();
@@ -4410,8 +4402,8 @@ mod tests {
         assert!(!pending.positioned.active().decorations().is_empty());
         let _publication = engine.prepared_plan(prepared).unwrap();
         assert!(
-            crate::engine::retained_rope::index_lookups() <= 16,
-            "complete exclusion preparation must not index each retained line"
+            crate::engine::retained_rope::index_lookups() <= 18 + recomposed_count,
+            "an exclusion move indexes each line it composes again, and no retained one"
         );
         engine.commit_update(prepared).unwrap();
 

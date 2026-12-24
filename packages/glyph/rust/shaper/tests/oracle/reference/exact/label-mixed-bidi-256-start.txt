@@ -9,35 +9,39 @@ stage bidi value 8 6449732d9ad6f19c
 stage style value 26 ac5f5006c8d9563f
 stage shaping_run value 5 fce7e043f2361946
 stage shape value 14 da4ef1bfaf25718a
-stage cluster value 29 563c54ba82b07992
-stage cluster identity 4 21e720388fa542ef
-stage cluster repr 11 0a32d7e04ee88489
+stage cluster value 29 21d1ff163f25a295
+stage cluster identity 4 a19bc16fcabeefde
+stage cluster repr 11 aaec5cbd2786ceef
+stage cluster cache 3 361ada29d7712b16
 stage run_local repr 16 d83b699a71551fe0
 stage flow value 35 16545624f6719809
-stage positioned identity 3 642e64a1dec4f27e
+stage positioned identity 3 303ca210dad4d0fd
 stage positioned value 13 69007263d7ccde68
-stage positioned repr 17 8960505cce5852aa
+stage positioned repr 16 5089d331219a2703
 stage public value 13 3e605e5def43cd8a
 stage public identity 1 4173846ba8ca3f91
 stage view identity 4 793f1b19c9efdbe3
 stage view value 40 5bf33b439ec489e3
-stage wire wire 1 1ebfabe75855b2f1
-stage gather identity 7 64ed4211e79d568c
+stage wire wire 1 9237392e8cf86467
+stage gather identity 7 82ec8dd537326685
 stage gather value 36 53561e8865dc357b
-stage gpu identity 2 f2e2817cc79bbb39
+stage gpu identity 2 7e46cd78f813f92c
 stage gpu value 3 5cdb902de2655350
 step 01 insert Word (9 units) at 109 + flip case at 80 + replace 3 at 223 + align 4
-class value 230 3508997bdec7c93d
-class identity 22 9b182b7a2e2da5f7
-class repr 44 bd9fee0139458f1d
-class wire 1 18739066a4aee306
+class value 230 590a563cddaf4031
+class identity 22 7d86f75a0173169c
+class repr 43 77aaef9d79d2f858
+class cache 3 4d54c0b2571ebb16
+class wire 1 9ce7847590c28fc7
 step 02 insert HardBreak (199 units) at 198 + align 2
-class value 230 ffc5efdcbe9064da
-class identity 22 626b9ffc69c265ed
-class repr 44 b8a365a9045b63f7
-class wire 1 bcb4138201b3a37c
+class value 265 ae469bb972e195f0
+class identity 24 33e35dca878c5844
+class repr 63 d56e919c6981473d
+class cache 5 36fc91d668c38fd7
+class wire 1 12375d871f596db6
 step 03 metrics size 16 spacing 0 line 1.2 word 0 + width 347.5 + replace 1 at 237
-class value 230 ce90dc9ed7ffaf46
-class identity 22 beea156aad3b2059
-class repr 44 60f77c298ea1292a
-class wire 1 10d1343f2b8b2537
+class value 230 b2504e28171ece75
+class identity 22 51f767de1fc91305
+class repr 43 926fea9251affcc3
+class cache 3 686d4d9722173ef8
+class wire 1 2d2ab3df3ed8dc7f

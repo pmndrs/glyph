@@ -84,7 +84,8 @@ group('common text operations @core', () => {
     disposeParagraph(created);
   });
 
-  bench('measure 100 unchanged labels @cached @measure @smoke', function* () {
+  // A few microseconds sits at Labs' batching threshold, so the mode could differ between the two sides.
+  bench('measure 100 unchanged labels @cached @measure @smoke', { batch: true }, function* () {
     const created = createLabels();
     const expectedGlyphs = created.labels.reduce((total, label) => total + label.measure().glyphCount, 0);
     const glyphCount = yield () => created.labels.reduce((total, label) => total + label.measure().glyphCount, 0);

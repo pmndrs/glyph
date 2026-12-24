@@ -764,7 +764,7 @@ impl hb_buffer_t {
         }
     }
 
-    pub fn reverse_groups<F>(&mut self, group: F, merge_clusters: bool)
+    pub fn reverse_groups<F>(&mut self, group: F)
     where
         F: Fn(&GlyphInfo, &GlyphInfo) -> bool,
     {
@@ -777,19 +777,11 @@ impl hb_buffer_t {
 
         while i < self.len {
             if !group(&self.info[i - 1], &self.info[i]) {
-                if merge_clusters {
-                    self.merge_clusters(start, i);
-                }
-
                 self.reverse_range(start, i);
                 start = i;
             }
 
             i += 1;
-        }
-
-        if merge_clusters {
-            self.merge_clusters(start, i);
         }
 
         self.reverse_range(start, i);
@@ -1926,6 +1918,8 @@ pub const HB_BUFFER_SCRATCH_FLAG_HAS_CONTINUATIONS: u32 = 0x0000_0080;
 // table, and a subtable of it flagged the whole buffer unsafe to concatenate.
 pub const HB_BUFFER_SCRATCH_FLAG_KERN_TABLE: u32 = 0x0000_0100;
 pub const HB_BUFFER_SCRATCH_FLAG_KERN_TABLE_FLAGGED: u32 = 0x0000_0200;
+/// pmndrs/glyph fork addition: the buffer was reversed into its script's direction to be shaped.
+pub const HB_BUFFER_SCRATCH_FLAG_TURNED: u32 = 0x0000_0400;
 
 /* Reserved for shapers' internal use. */
 pub const HB_BUFFER_SCRATCH_FLAG_SHAPER0: u32 = 0x0100_0000;
@@ -2141,6 +2135,12 @@ impl GlyphBuffer {
     pub fn kern_table_flagged(&self) -> Option<bool> {
         (self.0.scratch_flags & HB_BUFFER_SCRATCH_FLAG_KERN_TABLE != 0)
             .then_some(self.0.scratch_flags & HB_BUFFER_SCRATCH_FLAG_KERN_TABLE_FLAGGED != 0)
+    }
+
+    /// pmndrs/glyph fork addition (see GLYPH-FORK.md). The direction the glyphs run in when the text
+    /// was reversed because it is not its script's own.
+    pub fn turned_direction(&self) -> Option<Direction> {
+        (self.0.scratch_flags & HB_BUFFER_SCRATCH_FLAG_TURNED != 0).then_some(self.0.direction)
     }
 
     /// Returns the length of the data of the buffer.

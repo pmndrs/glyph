@@ -1,0 +1,1 @@
+missing: PixiJS has no onLayout. Call measure() when you change the text; it answers at once.

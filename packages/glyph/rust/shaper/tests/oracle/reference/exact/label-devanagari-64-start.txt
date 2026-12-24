@@ -8,40 +8,36 @@ stage unicode value 6 ab02dc2534ff7c8b
 stage bidi value 8 eac91eead77519bb
 stage style value 26 2e00632fbec40ea4
 stage shaping_run value 5 b4b096b58298fc72
-stage shape value 14 70729508cbf6adc1
-stage cluster value 29 c14c68b4f5d0859a
+stage shape value 14 b14ffb4998b48af1
+stage cluster value 29 2d0fce0f96973862
 stage cluster identity 4 e869727205deeb3e
 stage cluster repr 8 b92e6bbb2773eaf5
-stage cluster cache 3 3a00ff05508e51b8
 stage run_local repr 16 353352005a6b7a5f
 stage flow value 35 36fc80074414fc87
 stage positioned identity 3 092b2d02ea83fb64
-stage positioned value 13 1a2a9c4dd9ba86f7
-stage positioned repr 17 ba19d480c9e5d80a
-stage public value 13 11a4acd65fa0ba34
+stage positioned value 13 b7f079d22974dce2
+stage positioned repr 16 4e30170800af32ce
+stage public value 13 7b767ecc329c01f3
 stage public identity 1 8012fe0266ca63de
 stage view identity 4 afe6df6f507847f9
-stage view value 40 15d02dcb12be932b
-stage wire wire 1 cf0f50f1f8bdc4ca
-stage gather identity 7 9f444612c40b91d3
+stage view value 40 5e5c524d8b019216
+stage wire wire 1 6b0527e9e4f860b7
+stage gather identity 7 d0f1125652808d51
 stage gather value 36 3c1036f5feffc245
 stage gpu identity 2 37a44f8d52ac312a
 stage gpu value 3 d8d4e598b8b7898e
 step 01 insert Mark (1 units) at 46
-class value 230 de32900e1a4aac9b
-class identity 22 0b27183c025c68b6
-class repr 41 23e8a689f8b8cd07
-class cache 3 5d5a147e2ceefe46
-class wire 1 b39f68bff3fc2e46
+class value 230 8c64b007ccb0bf0b
+class identity 22 2a97d4eaf6cc229d
+class repr 40 6e7c6a3c06ca5387
+class wire 1 5f67e470b7cf855d
 step 02 add span 52..59 + width 259 + direction 1
-class value 230 75519b2a03515e7d
-class identity 22 9a9e206eaef4be44
-class repr 41 60fda0591dd53928
-class cache 3 5d5a147e2ceefe46
-class wire 1 d23121da66e682d2
+class value 230 fe99f9d5b9da9043
+class identity 22 2381b1d7b06cc89b
+class repr 40 a6b0ce789025ce0e
+class wire 1 5206b1300e385d1a
 step 03 metrics size 16 spacing 0 line 1 word 0
-class value 230 7ba5f404f59777f1
-class identity 22 84082036d15a7c88
-class repr 41 07cb59611c5f57e9
-class cache 3 5d5a147e2ceefe46
-class wire 1 c2bd4b4106306c45
+class value 230 a5ba2d20966b2a13
+class identity 22 daa6f52c04c2aadd
+class repr 40 d469dcde4eeea356
+class wire 1 829c2f13f61d80bb

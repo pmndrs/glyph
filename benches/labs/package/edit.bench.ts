@@ -15,7 +15,6 @@ import {
   coldParagraphLayout,
   finishSpan,
   prepareSpans,
-  selfTimed,
   spanBench,
   spanRowName,
 } from './prepare-spans.ts';
@@ -103,17 +102,17 @@ group('one keystroke in one direction @edit @typing-direction', () => {
             created.scene.updateMatrixWorld(true);
             endFrame(created.scene);
           };
-          yield selfTimed(
-            () => {
+          yield {
+            before: () => {
               created.paragraph.text = from;
               frame();
               created.paragraph.measure();
             },
-            () => {
+            step: () => {
               created.paragraph.text = to;
               finishSpan(span, changed, frame);
             },
-          );
+          };
           assert.equal(created.paragraph.text, to);
           assertSpanLayout(span, changed, [cold]);
           disposeParagraph(created);

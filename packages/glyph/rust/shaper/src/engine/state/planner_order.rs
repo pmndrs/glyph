@@ -28,7 +28,6 @@ pub(super) fn placement_logical_key(
         paragraph,
         run_owner: segment.layout_run_owner,
         run_source,
-        identity: segment.identity,
         segment_anchor: segment.segment_anchor,
         source_anchor: segment.source_anchor,
         numeric_block_ordinal: segment.numeric_block_ordinal,

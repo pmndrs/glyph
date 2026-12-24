@@ -9,35 +9,39 @@ stage bidi value 8 ba4613a66537806c
 stage style value 26 e273fbddab5766f4
 stage shaping_run value 5 f28f700e9406e8b7
 stage shape value 14 ccc84c9d892ecf3f
-stage cluster value 29 05e90e5e3e7fcd97
-stage cluster identity 4 4a4d1c81be2f2d3b
-stage cluster repr 11 335a15ce5aa3ef4d
+stage cluster value 29 25880d4848c0f476
+stage cluster identity 4 09178f29e74ac809
+stage cluster repr 11 1c783fa393fde75a
+stage cluster cache 3 d6afe9aee46bd2c8
 stage run_local repr 16 01f1c13c9fd9e69e
 stage flow value 35 db48240b652d4310
-stage positioned identity 3 e8e8b3f3ce30a8b3
+stage positioned identity 3 381962a5a0268a6d
 stage positioned value 13 08a33d89b6579858
-stage positioned repr 17 c602fa906b38d959
+stage positioned repr 16 e4e8453616e91f26
 stage public value 13 00af2bdbc281648c
 stage public identity 1 99267e68086f1a73
 stage view identity 4 2ce9924c133c4c3a
 stage view value 40 e53036a6143ec02c
-stage wire wire 1 6b51b9ec3f0da87f
-stage gather identity 7 9164c385b001d452
+stage wire wire 1 6c0e773bbeb34930
+stage gather identity 7 17ae0b5e6d219048
 stage gather value 36 df979392143ef7b4
-stage gpu identity 2 fef90ffafeb065ee
+stage gpu identity 2 85fac7cc2d2a8678
 stage gpu value 3 c9f513ae8f20cf0c
 step 01 metrics size 16 spacing 2 line 1.2 word 0 + metrics size 16 spacing 0.5 line 1.2 word 0
-class value 230 047293e52d95d070
-class identity 22 0cc6c2fc739abc87
-class repr 44 395d5d8baa431e49
-class wire 1 4ca7e475bc0b3603
+class value 265 5b77777f0db11147
+class identity 24 83afa383f35bb0f5
+class repr 63 a7317aafcf9af5b3
+class cache 5 a1fc40797c9e829d
+class wire 1 e118bdadc28c02a0
 step 02 max lines 0
-class value 210 a9a1ea932c4baf56
-class identity 20 316a6994731783b5
-class repr 44 395d5d8baa431e49
-class wire 1 e90d5e7a3c584363
+class value 245 4520df0577ac006b
+class identity 22 ef410ab96eb45df1
+class repr 63 a7317aafcf9af5b3
+class cache 5 a1fc40797c9e829d
+class wire 1 4491494458fb9676
 step 03 replace 3 at 138 + width 599
-class value 230 ab9a09f7ff308a12
-class identity 22 734d620f0e7aff66
-class repr 44 841213331952bb9d
-class wire 1 0dd3d21a68d11e03
+class value 265 61105bfd81afd2fe
+class identity 24 7a1b892382e6ed8a
+class repr 63 7e0cca49e20412cc
+class cache 5 a1fc40797c9e829d
+class wire 1 6a1d09ccbd8ae701

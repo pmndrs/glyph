@@ -189,9 +189,10 @@ function engineStatusError(
   error.message +=
     (fault.paragraphId === 0 ? '' : ` (paragraph ${fault.paragraphId}`) +
     (fault.paragraphId === 0 ? '' : fault.styleId === 0 ? ')' : `, style ${fault.styleId})`) +
-    (requiredRequestCapacity === 0 && requiredResultCapacity === 0
+    (requiredRequestCapacity === 0 ? '' : ` (the request needs ${requiredRequestCapacity} bytes)`) +
+    (requiredResultCapacity === 0
       ? ''
-      : ` (required request=${requiredRequestCapacity}, result=${requiredResultCapacity})`);
+      : ` (the result needs ${requiredResultCapacity} bytes; commands.limits.maxOutputBytes sets the most)`);
   setGlyphEngineStatusErrorDetails(error, { requiredRequestCapacity, requiredResultCapacity, fault });
   return error;
 }

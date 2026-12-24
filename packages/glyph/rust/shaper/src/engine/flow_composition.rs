@@ -6,14 +6,16 @@ use crate::{FontMetrics, bidi::BidiAnalysis};
 
 use super::{
     EngineError, FrameFault,
-    cluster_state::{CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, CLUSTER_SPACE, ClusterArena},
+    cluster_state::{
+        CLUSTER_HANGS, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, CLUSTER_SPACE, ClusterArena,
+    },
     flow_geometry::{
         ExclusionDirtyBand, FlowGeometryArena, InlineCut, InlineSlotArena, polygon_projection,
     },
     frame::{
         ALIGN_JUSTIFY, ALIGN_START, AXIS_AT_MOST, AXIS_EXACT, DROP_CAP_ALIGN_BASELINE,
         DROP_CAP_ALIGN_TEXT_TOP, DROP_CAP_SIDE_INLINE_START, EXCLUSION_WRAP_INLINE_END,
-        EXCLUSION_WRAP_INLINE_START, OVERFLOW_ELLIPSIS, OVERFLOW_VISIBLE, WRAP_WORD,
+        EXCLUSION_WRAP_INLINE_START, OVERFLOW_ELLIPSIS, OVERFLOW_VISIBLE, WRAP_NONE,
         WRITING_HORIZONTAL_TB,
     },
     layout_units::scaled_from_layout_units,
@@ -22,9 +24,7 @@ use super::{
         layout_next_line_witnessed, repeat_line,
     },
     positioning::paragraph_level_at,
-    retained_rope::{
-        RetainedRope, RopeCursorRange, RopeEditError, RopeRange, RopeRecord, RopeSummary,
-    },
+    retained_rope::{RetainedRope, RopeEditError, RopeRange, RopeRecord, RopeSummary},
     semantic_wire::FlowConstraint,
     shaping_state::ShapingRun,
     style_state::{ResolvedStyle, StyleSegment},
@@ -35,10 +35,8 @@ mod build;
 mod convergence;
 mod drop_cap;
 mod ellipsis;
-mod exclusion;
 mod extents;
 mod threads;
-use convergence::*;
 use drop_cap::*;
 pub(crate) use extents::inline_line_extents;
 use extents::*;
@@ -61,6 +59,8 @@ pub(crate) struct FlowLine {
     pub baseline: f64,
     pub height: f64,
     pub typography: LineTypography,
+    /// One past the last cluster read to place the line. An edit from there on leaves it as it is.
+    pub read_end: u32,
 }
 
 impl RopeRecord for FlowLine {
@@ -78,6 +78,8 @@ pub(crate) struct FlowFragment {
     pub line: ComposedLine,
     pub slot_start: f64,
     pub slot_end: f64,
+    /// How much of the paragraph's first-line indent reaches into the slot, from its start side.
+    pub indent: f64,
     /// This slot reached a flexible region end and is resolved to the
     /// thread's chosen inline end after every line has composed.
     pub flexible_end: bool,
@@ -86,6 +88,13 @@ pub(crate) struct FlowFragment {
     pub lead_index: u32,
     /// The record shaping the island this fragment ends, when a break correction moved its glyphs.
     pub tail_index: u32,
+}
+
+impl FlowFragment {
+    /// The width the slot leaves its line.
+    pub(crate) fn room(&self) -> f64 {
+        self.slot_end - self.slot_start - self.indent
+    }
 }
 
 impl RopeRecord for FlowFragment {
@@ -225,10 +234,12 @@ impl FlowLayoutArena {
 
     fn resolve_flexible_inline_end(
         &mut self,
-        flow_thread_id: u32,
-        first_line_indent: f64,
-        inline_limit: Option<f64>,
+        constraint: &FlowConstraint,
     ) -> Result<Option<f64>, EngineError> {
+        if constraint.width_mode == AXIS_EXACT {
+            return Ok(None);
+        }
+        let flow_thread_id = constraint.flow_thread_id;
         let mut content_end = f64::NEG_INFINITY;
         let mut found = false;
         let mut fragment_cursor = self
@@ -244,12 +255,8 @@ impl FlowLayoutArena {
             }
             for fragment in fragments.iter() {
                 found |= fragment.flexible_end;
-                let indent = if fragment.line.cluster_start == 0 {
-                    first_line_indent
-                } else {
-                    0.0
-                };
-                content_end = content_end.max(fragment.slot_start + indent + fragment.line.advance);
+                content_end =
+                    content_end.max(fragment.slot_start + fragment.indent + fragment.line.advance);
             }
         }
         if !fragment_cursor.is_empty() {
@@ -258,7 +265,11 @@ impl FlowLayoutArena {
         if !found || !content_end.is_finite() {
             return Ok(None);
         }
-        let resolved_end = inline_limit.map_or(content_end, |limit| content_end.min(limit));
+        let resolved_end = if constraint.width_mode == AXIS_AT_MOST {
+            content_end.min(f64::from(constraint.width))
+        } else {
+            content_end
+        };
         let mut fragment_lines = self.lines.iter().copied().flat_map(|line| {
             core::iter::repeat_n(line.flow_thread_id, usize::from(line.fragment_count))
         });
@@ -361,30 +372,6 @@ impl FlowLayoutArena {
             .map(|summary| summary.fragments)
     }
 
-    fn source_restart_line(&self, offset: u32) -> Option<usize> {
-        let containing = self
-            .fragments
-            .find_source(offset, |fragment, offset| {
-                fragment.line.text_start <= offset
-                    && offset
-                        < fragment
-                            .line
-                            .text_end
-                            .max(fragment.line.text_start.saturating_add(1))
-            })
-            .and_then(|fragment| self.lines.index_for_fragment(fragment))?;
-        let flow_thread_id = self.lines.get(containing)?.flow_thread_id;
-        let Some(previous) = containing.checked_sub(1) else {
-            return Some(containing);
-        };
-        if self.lines.get(previous)?.flow_thread_id == flow_thread_id {
-            // A narrower first cluster can move backward across its old line boundary.
-            Some(previous)
-        } else {
-            Some(containing)
-        }
-    }
-
     pub(crate) fn line_fragments(
         &self,
         line_index: usize,
@@ -408,10 +395,6 @@ impl FlowLayoutArena {
 /// The level of the text's first paragraph: the side a drop cap's inline start is on.
 fn first_paragraph_level(bidi: &BidiAnalysis) -> u8 {
     bidi.paragraph_levels.first().copied().unwrap_or(0)
-}
-
-fn flexible_inline_limit(constraint: &FlowConstraint) -> Option<f64> {
-    (constraint.width_mode == AXIS_AT_MOST).then(|| f64::from(constraint.width))
 }
 
 /// Room for one more record, growing geometrically.
@@ -438,9 +421,10 @@ mod tests {
         cluster_state::{CLUSTER_SAFE_BEFORE, ClusterBuildInput},
         flow_geometry::{LocalizedGeometryChange, RetainedExclusion, RetainedRegion},
         frame::{
-            ALIGN_START, AXIS_EXACT, BLOCK_ALIGN_START, DROP_CAP_ALIGN_TEXT_TOP,
-            DROP_CAP_SIDE_INLINE_START, EXCLUSION_WRAP_BOTH, LAST_LINE_AUTO, ORIENTATION_MIXED,
-            OVERFLOW_ELLIPSIS, OVERFLOW_VISIBLE, SHAPE_RECTANGLE, WRAP_CHARACTER, WRAP_NONE,
+            ALIGN_START, AXIS_EXACT, AXIS_UNCONSTRAINED, BLOCK_ALIGN_START,
+            DROP_CAP_ALIGN_TEXT_TOP, DROP_CAP_SIDE_INLINE_START, EXCLUSION_WRAP_BOTH,
+            LAST_LINE_AUTO, ORIENTATION_MIXED, OVERFLOW_ELLIPSIS, OVERFLOW_VISIBLE,
+            SHAPE_RECTANGLE, WRAP_CHARACTER, WRAP_NONE,
         },
         semantic_wire::{FlowConstraint, FlowExclusion, FlowRegion, FlowVertex},
         shaping_state::{ShapeArena, ShapedRun, ShapingRun},
@@ -857,6 +841,7 @@ mod tests {
         let mut fragments = Vec::new();
         for index in 0..257u32 {
             lines.push(FlowLine {
+                read_end: 0,
                 flow_thread_id: 1,
                 region_id: 7,
                 transform_index: 0,
@@ -875,6 +860,7 @@ mod tests {
                 },
                 slot_start: 0.0,
                 slot_end: 100.0,
+                indent: 0.0,
                 flexible_end: true,
                 boundary_index: NO_BOUNDARY,
                 lead_index: NO_BOUNDARY,
@@ -890,7 +876,10 @@ mod tests {
 
         crate::engine::retained_rope::reset_work_counters();
         assert_eq!(
-            layout.resolve_flexible_inline_end(1, 0.0, None),
+            layout.resolve_flexible_inline_end(&FlowConstraint {
+                width_mode: AXIS_UNCONSTRAINED,
+                ..constraint()
+            }),
             Ok(Some(11.0))
         );
         let (traversals, leaf_visits, record_visits) =
@@ -1201,7 +1190,7 @@ mod tests {
                     &runs,
                     &styles,
                     &mut InlineSlotArena::default(),
-                    core::iter::once(0..1),
+                    core::slice::from_ref(&(0..1)),
                     (&BidiAnalysis::default(), &BidiAnalysis::default()),
                     8,
                     4,
@@ -1320,7 +1309,7 @@ mod tests {
                     &[],
                     &styles,
                     &mut InlineSlotArena::default(),
-                    core::iter::once(3..7),
+                    core::slice::from_ref(&(3..7)),
                     (&BidiAnalysis::default(), &BidiAnalysis::default()),
                     8,
                     1,
@@ -1346,6 +1335,129 @@ mod tests {
             changed.recomposed_line_ranges(),
             Some(core::slice::from_ref(&(0..3)))
         );
+    }
+
+    /// An edit starts again from the first line whose fit read it. In character wrap a fit reads one
+    /// cluster past its line, however long the word is.
+    #[test]
+    fn an_edit_late_in_a_long_word_lays_out_the_lines_that_read_it() {
+        let geometry = plain_geometry(constraint());
+        let styles = [uniform_style(80)];
+        let clusters = uniform_clusters(80, 1.0);
+        let mut previous = FlowLayoutArena::default();
+        previous
+            .build(
+                &geometry,
+                &clusters,
+                &styles,
+                &mut InlineSlotArena::default(),
+                8,
+                1,
+                fixture_metrics,
+                |_| Some(1),
+            )
+            .unwrap();
+        assert_eq!(previous.lines.len(), 8);
+        // Two clusters of the eighth line; the line above tried the first of them.
+        for (edited, lines) in [(75, 1), (70, 2)] {
+            crate::engine::work_attribution::reset();
+            let mut flow = FlowLayoutArena::default();
+            assert!(
+                flow.rebuild_until_state_converges(
+                    &previous,
+                    &geometry,
+                    &clusters,
+                    &clusters,
+                    &[],
+                    &styles,
+                    &mut InlineSlotArena::default(),
+                    core::slice::from_ref(&(edited..edited + 1)),
+                    (&BidiAnalysis::default(), &BidiAnalysis::default()),
+                    99,
+                    1,
+                    fixture_metrics,
+                    |_| Some(1),
+                    &mut NoCorrections,
+                )
+                .unwrap()
+            );
+            let work = crate::engine::work_attribution::snapshot();
+            assert_eq!(work.recomposed_flow_lines, lines, "an edit at {edited}");
+            assert_eq!(flow.lines, previous.lines);
+        }
+    }
+
+    /// The line after the box moves up into its old place; the lines below both places stay.
+    #[test]
+    fn a_box_that_moves_by_a_line_lays_out_the_lines_beside_it() {
+        let clusters = uniform_clusters(300, 1.0);
+        let styles = [uniform_style(300)];
+        let geometry_at = |block_start: f32| {
+            let mut geometry = plain_geometry(FlowConstraint {
+                max_lines: 99,
+                height: 1_000.0,
+                ..constraint()
+            });
+            geometry.regions[0].record.exclusion_count = 1;
+            geometry.regions[0].record.block_end = 1_000.0;
+            let mut record = exclusion();
+            record.inline_start = 0.0;
+            record.inline_end = 10.0;
+            record.block_start = block_start;
+            record.block_end = block_start + 11.0;
+            geometry.exclusions = vec![RetainedExclusion {
+                record,
+                vertex_start: 0,
+            }];
+            geometry
+        };
+        let cold = |geometry: &FlowGeometryArena| {
+            let mut flow = FlowLayoutArena::default();
+            flow.build(
+                geometry,
+                &clusters,
+                &styles,
+                &mut InlineSlotArena::default(),
+                99,
+                4,
+                fixture_metrics,
+                |_| Some(1),
+            )
+            .unwrap();
+            flow
+        };
+        let (before, after) = (geometry_at(22.0), geometry_at(33.0));
+        let LocalizedGeometryChange::ExclusionBand(band) =
+            after.localized_change_from(&before).unwrap()
+        else {
+            panic!("a moved box changes one band");
+        };
+        let previous = cold(&before);
+        crate::engine::work_attribution::reset();
+        let mut flow = FlowLayoutArena::default();
+        let converged = flow
+            .rebuild_until_state_converges(
+                &previous,
+                &after,
+                &clusters,
+                &clusters,
+                &[],
+                &styles,
+                &mut InlineSlotArena::default(),
+                previous.text_in_band(band).as_slice(),
+                (&BidiAnalysis::default(), &BidiAnalysis::default()),
+                99,
+                4,
+                fixture_metrics,
+                |_| Some(1),
+                &mut NoCorrections,
+            )
+            .unwrap();
+        let work = crate::engine::work_attribution::snapshot();
+        assert!(converged);
+        assert_eq!(previous.lines.len(), 30);
+        assert_eq!(work.recomposed_flow_lines, 3);
+        assert_eq!(flow.lines, cold(&after).lines);
     }
 
     /// Lines kept across a localized recomposition were composed in the old reading order.
@@ -1409,14 +1521,15 @@ mod tests {
         let incremental = |previous: &FlowLayoutArena, bidi: (&BidiAnalysis, &BidiAnalysis)| {
             let mut flow = FlowLayoutArena::default();
             let converged = flow
-                .rebuild_after_exclusion_change_until_state_converges(
+                .rebuild_until_state_converges(
                     previous,
                     &next_geometry,
+                    &clusters,
                     &clusters,
                     &[],
                     &styles,
                     &mut InlineSlotArena::default(),
-                    dirty,
+                    previous.text_in_band(dirty).as_slice(),
                     bidi,
                     16,
                     4,
@@ -1524,9 +1637,7 @@ mod tests {
     /// One cluster per character at advance 1: a space is a soft break that hangs, a newline
     /// a hard break.
     fn prose_clusters(text: &str) -> ClusterArena {
-        use crate::engine::cluster_state::{
-            CLUSTER_ALLOWED_BREAK, CLUSTER_HARD_BREAK, CLUSTER_REQUIRED_BREAK, CLUSTER_SPACE,
-        };
+        use crate::engine::cluster_state::{CLUSTER_ALLOWED_BREAK, CLUSTER_HARD_BREAK, text_flags};
         let count = text.len();
         let mut clusters = quantized(ClusterArena {
             starts: (0..count as u32).collect(),
@@ -1538,8 +1649,8 @@ mod tests {
             flags: text
                 .bytes()
                 .map(|byte| match byte {
-                    b' ' => CLUSTER_SAFE_BEFORE | CLUSTER_SPACE | CLUSTER_ALLOWED_BREAK,
-                    b'\n' => CLUSTER_SAFE_BEFORE | CLUSTER_REQUIRED_BREAK | CLUSTER_HARD_BREAK,
+                    b' ' => CLUSTER_SAFE_BEFORE | text_flags(&[0x20]) | CLUSTER_ALLOWED_BREAK,
+                    b'\n' => CLUSTER_SAFE_BEFORE | CLUSTER_HARD_BREAK,
                     _ => CLUSTER_SAFE_BEFORE,
                 })
                 .collect(),

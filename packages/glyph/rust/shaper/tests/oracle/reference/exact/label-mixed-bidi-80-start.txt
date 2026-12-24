@@ -9,35 +9,39 @@ stage bidi value 8 8710068d41c137ce
 stage style value 26 12153c9e714d6a55
 stage shaping_run value 5 be42778e0858d964
 stage shape value 14 b18ac1a36aa8b627
-stage cluster value 29 2be55c3063d12c1e
-stage cluster identity 4 c415038378917dcb
-stage cluster repr 11 61a87e90ccb93aff
+stage cluster value 29 126866965fa48dcc
+stage cluster identity 4 9c259ee8e09c0514
+stage cluster repr 11 ddb1d67a6ef0b1bc
+stage cluster cache 3 34f485f742f904e4
 stage run_local repr 16 21a284d2f5b72e79
 stage flow value 35 edafd89f57a889e9
-stage positioned identity 3 b21053f9014707c5
+stage positioned identity 3 b8f9ea0445356f8c
 stage positioned value 13 7b6aa7bcfaf1f36a
-stage positioned repr 17 9d084fd8aefd6f66
+stage positioned repr 16 74faccd583d68ab9
 stage public value 13 dbbe161ae45e5d0a
 stage public identity 1 03c72d753a9c46d9
 stage view identity 4 423644a4937147ce
-stage view value 40 6ea00c18fd0a73ba
-stage wire wire 1 784fb8c95a6fdad7
-stage gather identity 7 762c6074269b3aa9
+stage view value 40 4476c9cf154c2b63
+stage wire wire 1 be2aac286385d448
+stage gather identity 7 1f44b0af0e813a96
 stage gather value 36 92d7ff14d5588a5c
-stage gpu identity 2 58ccf6d761acfbbd
+stage gpu identity 2 526e9a6d12db9d3b
 stage gpu value 3 569ab54027075ebd
 step 01 insert Word (7 units) at 0 + delete 45 at 38 + metrics size 24 spacing 0 line 1.2 word 0
-class value 230 19f3d3d8a98c25a5
-class identity 22 50e9ffe014785b2d
-class repr 41 21dd9fad110106b7
-class wire 1 df7d69f52eab2d27
+class value 265 dafa9d88603cc78e
+class identity 24 3c72fe76c4000264
+class repr 60 3343321b97102965
+class cache 5 857d0ce4d22833fd
+class wire 1 0c2d72590af7db01
 step 02 width 260.01563 + metrics size 24 spacing 0 line 1.2 word 3 + width 0 + delete 1 at 3
-class value 230 15d3a8738f627861
-class identity 22 c94f2ea01efe4fe3
-class repr 41 2c54a88c4995bdc0
-class wire 1 6d9daf888713ce56
+class value 230 e044c34e8f083f39
+class identity 22 ee700d9d46980ee9
+class repr 40 9ba8167e6ab37afd
+class cache 3 6c2e98b86b55ac59
+class wire 1 5504135d7cf122f1
 step 03 add span 15..16 + insert HardBreak (1 units) at 23
-class value 230 322b668e4c426882
-class identity 22 c254f8af3e411313
-class repr 41 06e23535436d368f
-class wire 1 f3ee1d840c68ba06
+class value 230 27333df8328437d9
+class identity 22 5c5653bc528743d3
+class repr 40 f6d6694a0f337aed
+class cache 3 e1190933ef8214e2
+class wire 1 1687144eabf1e0e9

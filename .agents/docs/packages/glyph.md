@@ -3008,7 +3008,7 @@ UAX #29 extended grapheme, and intersects the result with HarfRust unsafe-to-bre
 no dictionary segmentation, language-specific hyphenation, or locale tailoring. A Unicode-legal break that HarfRust
 marks unsafe stays allowed within one run, binding, and font, as in browser line breaking: the line fitter prices it
 from boundary-local shaping corrections, computed lazily per boundary and stored in a cluster lane, so line layout is
-exact at the breaks it takes (D-372). A break no space precedes is refused when its island shaped alone draws other glyph ids than the paragraph (a ligature or contextual unit), so Glyph never splits such a unit, unlike Chromium; a positioning-only difference keeps the break. The check is lazy: it rides the `L` pricing shaping at the breaks the fitter evaluates, and an island longer than `ISLAND_CAP` clusters is never reshaped and stays a non-break. Min-content reads the paragraph shaping's word widths uncorrected, like Blink's fast
+exact at the breaks it takes (D-372). A break that is not behind a space or an invisible character is refused when its island shaped alone draws other glyph ids than the paragraph (a ligature or contextual unit), so Glyph never splits such a unit, unlike Chromium; a positioning-only difference keeps the break. The check is lazy: it rides the `L` pricing shaping at the breaks the fitter evaluates, and an island longer than `ISLAND_CAP` clusters is never reshaped and stays a non-break. Min-content reads the paragraph shaping's word widths uncorrected, like Blink's fast
 min-content path, so it never prices every corrected boundary. A line that starts at such a corrected boundary draws the glyphs of the island it opens shaped alone, in
 the same pass that prices it (`line_edge_records`, boundary-shape records beside the ellipsis one), so it matches the
 line shaped by itself. A line that ends at one, unless a space ends it, draws the island it closes shaped alone too
@@ -3043,10 +3043,9 @@ changes patch stable run placement instead of republishing unchanged glyph-local
 geometry runs, polygon regions and exclusions, `layout.dropCap` (with an optional contour) and Three's
 `projectTextFlowBounds`/`projectTextFlowSilhouette` are implemented; the figures above are that plan's baseline.
 
-Large `measure()` and `glyphs()` queries reserve against the result arena's reported capacity and required watermark.
-Each retry must strictly grow the arena
-or return the typed engine error. This fixes alternating large inspection queries without an arbitrary retry count and
-without changing normal publication or cached-query work.
+Every result, a frame, a measurement or a detached copy, makes its own room in the result arena before it is written, in
+the one crossing that asked for it. Only a result longer than `commands.limits.maxOutputBytes` is refused; the typed engine
+error says how many bytes it needs. Nothing is retried.
 
 The [historical integer layout-units record](../planning/integer-layout-units.md) retains the one deliberately open numeric
 seam: decisions resolve in the 16-fraction-bit `i64` lane while the intra-line cursor accumulates and resynchronizes against

@@ -28,9 +28,9 @@ use super::super::run_local_paragraph::{RunLocalSplice, RunLocalWindow};
 use super::super::sort;
 
 use super::{
-    CLUSTER_ALLOWED_BREAK, CLUSTER_BREAK_CORRECTION, CLUSTER_REQUIRED_BREAK, ClusterArena,
-    ClusterBuildInput, EngineError, LAYOUT_CHUNK, SHAPING_CONTEXT, ShapingRun, StyleSegment,
-    all_ltr, build::ShapeScope, reserve, summarize_unit_chunks,
+    CLUSTER_ALLOWED_BREAK, CLUSTER_BREAK_CORRECTION, ClusterArena, ClusterBuildInput, EngineError,
+    LAYOUT_CHUNK, SHAPING_CONTEXT, ShapingRun, StyleSegment, all_ltr, build::ShapeScope, reserve,
+    summarize_unit_chunks,
 };
 
 /// The shaping runs the incremental shape stage reshaped, and what the previous arena was
@@ -52,7 +52,7 @@ pub(crate) struct RunWindow {
     pub old: Range<u32>,
 }
 
-const BREAK_BITS: u8 = CLUSTER_REQUIRED_BREAK | CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION;
+const BREAK_BITS: u8 = CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION;
 
 /// Whether `new` is `old` moved by `delta` text units.
 fn run_moved(new: &ShapingRun, old: &ShapingRun, delta: i64) -> bool {
@@ -719,8 +719,8 @@ impl ClusterArena {
     ) {
         let mut new_breaks = new_breaks.peekable();
         let mut old_breaks = old_breaks.peekable();
-        let mark = |dirty: &mut Vec<Range<usize>>, position: u32, required: bool| {
-            if let Some(target) = self.break_target(position, required) {
+        let mark = |dirty: &mut Vec<Range<usize>>, position: u32| {
+            if let Some(target) = self.break_target(position) {
                 dirty.push(target..target + 1);
             }
         };
@@ -738,21 +738,21 @@ impl ClusterArena {
                 (None, None) => break,
                 (Some(new), Some(old)) if new.0 == old.0 => {
                     if new.1 != old.1 {
-                        mark(dirty, new.0 as u32, true);
+                        mark(dirty, new.0 as u32);
                     }
                     new_breaks.next();
                     old_breaks.next();
                 }
                 (Some(new), None) => {
-                    mark(dirty, new.0 as u32, new.1);
+                    mark(dirty, new.0 as u32);
                     new_breaks.next();
                 }
                 (Some(new), Some(old)) if new.0 < old.0 => {
-                    mark(dirty, new.0 as u32, new.1);
+                    mark(dirty, new.0 as u32);
                     new_breaks.next();
                 }
                 (_, Some(old)) => {
-                    mark(dirty, old.0 as u32, true);
+                    mark(dirty, old.0 as u32);
                     old_breaks.next();
                 }
             }
@@ -774,16 +774,10 @@ impl ClusterArena {
         let from = new.partition_point(|line_break| line_break.position < text_from);
         let to = new.partition_point(|line_break| line_break.position <= text_to);
         for line_break in &new[from..to] {
-            let Some(preceding) = self.break_target(line_break.position, line_break.required)
-            else {
+            let Some(preceding) = self.break_target(line_break.position) else {
                 continue;
             };
-            if !range.contains(&preceding) {
-                continue;
-            }
-            if line_break.required {
-                self.flags[preceding] |= CLUSTER_REQUIRED_BREAK;
-            } else {
+            if !line_break.required && range.contains(&preceding) {
                 self.mark_optional_break(preceding);
             }
         }

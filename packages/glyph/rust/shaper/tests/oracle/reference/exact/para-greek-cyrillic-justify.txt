@@ -9,55 +9,55 @@ stage bidi value 8 3a24f36c13cf2527
 stage style value 26 eec52becda9237bf
 stage shaping_run value 5 3f1d3e9663db3050
 stage shape value 14 89a9d0c4dc5e3395
-stage cluster value 29 cae94d71f52e196d
+stage cluster value 29 4ba8654628bbd5b1
 stage cluster identity 4 5fef41b5da4a5023
-stage cluster repr 11 5d677b08ef1c3bf3
+stage cluster repr 11 9342f94feff028ae
 stage run_local repr 16 2b67f1187ca835b3
 stage flow value 35 6cf90dd988263d98
-stage positioned identity 3 6e2ab39fce37d0f6
+stage positioned identity 3 3b0c13b54e1b561b
 stage positioned value 13 5c2fa3874f424dee
-stage positioned repr 17 17e06a43919ae2d4
-stage public value 13 13b4a0d4aef9c89d
+stage positioned repr 16 6d804c208405df6e
+stage public value 13 e3a40f1f802a4537
 stage public identity 1 ffeed191fb0a0085
 stage view identity 4 c9549b2e6303d5b8
-stage view value 40 ede677d7d1e85df7
-stage wire wire 1 354d63856df61fea
-stage gather identity 7 1be970ccd4105295
-stage gather value 36 224d1b6c8e64ce8b
-stage gpu identity 2 139617c9b0940ec4
-stage gpu value 3 65be0c16a883f546
+stage view value 40 c79b01cb4490c9ff
+stage wire wire 1 b29e2f74e3046b6b
+stage gather identity 7 bbfcbde9463cd7db
+stage gather value 36 0c5e31d4b6107977
+stage gpu identity 2 b574a3c63545cfee
+stage gpu value 3 abbd33be9a9abd0f
 step 01 width 417
-class value 230 3e8a90ab370dceb0
-class identity 22 55c0122a8d2bd88e
-class repr 44 5dde0721e2310971
-class wire 1 8e458a9240ac1964
+class value 230 b3540ebf242bba08
+class identity 22 36a161c74911351e
+class repr 43 daa0e620d59f09db
+class wire 1 6bebd9981e5a87f2
 step 02 width 418
-class value 230 76f327dfce98d829
-class identity 22 ac7e596c59fc9489
-class repr 44 1248b23a7b48b767
-class wire 1 e15c0b61b86bc16b
+class value 230 2f3b3b293deeaf49
+class identity 22 301080c87753b0e8
+class repr 43 1430a26aa2e1be55
+class wire 1 af09f6f5b40ea9a3
 step 03 width 233.5
-class value 230 6014ed73805336ac
-class identity 22 ea59778ecc6b2a03
-class repr 44 70ddeca5ed19c227
-class wire 1 2259b09a77034d33
+class value 230 8abe824974bfb591
+class identity 22 6283d273c746a747
+class repr 43 76285bccaadad282
+class wire 1 09e9610c88c14658
 step 04 width 600
-class value 230 aaccfefd503dcf5d
-class identity 22 a96368b19237cd44
-class repr 44 897df43512518fe9
-class wire 1 7339819ff40bed54
+class value 230 39f4db579ce666d7
+class identity 22 e8174264984a2e91
+class repr 43 e081fdf095bb2f3f
+class wire 1 9e045ee0d7c4043e
 step 05 replace 4 at 144
-class value 230 94596313e193c32d
-class identity 22 34f8f84311e2a55d
-class repr 44 f4aef3f1cfef284f
-class wire 1 8280c4a720ad3b8d
+class value 230 d7d28e6568c687cd
+class identity 22 29ed38e0d7d03888
+class repr 43 de839ec2a97ecdde
+class wire 1 c6d105c9397b2119
 step 06 
-class value 210 9204d54284139e50
-class identity 20 35107053a67b35c6
-class repr 44 f4aef3f1cfef284f
-class wire 1 c8df6a53ea6cbb26
+class value 210 12d929f73171fc47
+class identity 20 fc5b2cfe2b3d8f8d
+class repr 43 de839ec2a97ecdde
+class wire 1 3dcd129625ccc4c9
 step 07 delete 5 at 251 + insert SpacedWord (9 units) at 2014 + direction 1
-class value 230 c042800b40658057
-class identity 22 b768b2d05421a1a6
-class repr 44 ef9f61c1533f533d
-class wire 1 5e00f1a2a4449c05
+class value 230 b9489d5efa4aa6c9
+class identity 22 a4c0898f460b9d19
+class repr 43 c460210d8783e8b8
+class wire 1 b8d3cca83968df7d

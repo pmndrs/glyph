@@ -66,12 +66,12 @@ impl ParagraphState {
                 self.shape.pending_mut(),
                 &self.pending_fallback_spans,
                 text,
+                self.unicode.active().grapheme_boundaries(),
                 styles,
                 runs,
             )?;
             collect_cluster_records(
                 self.shape.pending_mut(),
-                self.unicode.active().grapheme_boundaries(),
                 &mut self.fallback_cluster_scratch,
                 &mut self.sort_pair_scratch,
             )?;
@@ -410,7 +410,7 @@ impl ParagraphState {
                     language: styles.resolved_language(run.style),
                     features: styles.resolved_features(run.style),
                     direction: run.direction,
-                    cluster_level: 0,
+                    graphemes: self.unicode.active().grapheme_boundaries(),
                     flags: SHAPE_FLAGS,
                 },
                 ShapeRangeRef {
@@ -718,6 +718,7 @@ fn shape_fallback_spans(
     output: &mut ShapeArena,
     spans: &[FallbackSpan],
     text: &[u16],
+    graphemes: &[u32],
     styles: &crate::engine::style_state::StyleArena,
     runs: &[ShapingRun],
 ) -> Result<(), EngineError> {
@@ -743,7 +744,7 @@ fn shape_fallback_spans(
                     language: styles.resolved_language(run.style),
                     features: styles.resolved_features(run.style),
                     direction: run.direction,
-                    cluster_level: 0,
+                    graphemes,
                     flags: SHAPE_FLAGS,
                 },
                 |shaped| {

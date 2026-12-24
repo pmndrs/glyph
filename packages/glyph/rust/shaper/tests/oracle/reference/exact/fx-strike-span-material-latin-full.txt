@@ -9,17 +9,17 @@ stage bidi value 8 c12d7b90e0cb00d6
 stage style value 26 05f667b27b4bc486
 stage shaping_run value 5 c04b2c99301561f8
 stage shape value 14 da305f304ef2f60f
-stage cluster value 29 649fc0800b42a5ba
+stage cluster value 29 d9bb7e60c1d7bb49
 stage cluster identity 4 7709950db8e94e35
-stage cluster repr 11 7e5e853c660d5a1c
-stage cluster cache 5 ab968f21cb7a4012
+stage cluster repr 11 2109efcaa09696a2
+stage cluster cache 5 22e64c248bd4bcf2
 stage run_local repr 16 400061383a76cd67
 stage flow value 35 63c3af90ba3d6a98
 stage boundary value 28 d3dcb213712895b8
 stage boundary identity 1 edf58fbc86f25acf
 stage positioned identity 4 efd4e28be099e202
 stage positioned value 32 a90b7d034a06f45f
-stage positioned repr 37 b61c5e19f5d9e847
+stage positioned repr 36 87e63b809d0658b6
 stage public value 13 c67d02748c564e5f
 stage public identity 1 2ad2ff017860f003
 stage view identity 4 2582fcb2bb4e9f98
@@ -32,50 +32,50 @@ stage gpu value 3 371bf5d8fb1e8fa6
 stage plan value 23 6e085fdd90adc5b0
 stage plan identity 7 b65a14036160df65
 step 01 material swapped
-class value 300 5783d069899d0e79
+class value 300 5d7408dd0b07a0a2
 class identity 31 17fcc71fdd6ce0c7
-class repr 64 6d0e001b71a0ba42
-class cache 5 ab968f21cb7a4012
+class repr 63 73714a579c9345a0
+class cache 5 22e64c248bd4bcf2
 class wire 1 097ebb19dd7d5416
 step 02 recolour
-class value 300 9d9797580c206056
+class value 300 6a54f4128f6d6ba3
 class identity 31 03b2ad1051835559
-class repr 64 6d0e001b71a0ba42
-class cache 5 ab968f21cb7a4012
+class repr 63 73714a579c9345a0
+class cache 5 22e64c248bd4bcf2
 class wire 1 f6e41235843d827e
 step 03 material and edit
-class value 300 21f53a5e5c232e58
+class value 300 63450871d056d8ef
 class identity 31 d2ce346606e47674
-class repr 64 df7aeef910c33cd2
-class cache 5 6c222f41092c1a77
+class repr 63 c34cf31c43e9af38
+class cache 5 2da00d49c97c409a
 class wire 1 8d47966da9e8e6a2
 step 04 material and same-length edit
-class value 300 fff12d0fbc5c43ca
+class value 300 1b3c5d21dc4b397a
 class identity 31 7265e11a29772ac1
-class repr 64 e76f2c6888eba347
-class cache 5 6c222f41092c1a77
+class repr 63 b28496e8935d4e1c
+class cache 5 2da00d49c97c409a
 class wire 1 948dab659d9afe7c
 step 05 material and width
-class value 300 fd99375ec5ebe7b5
+class value 300 be38fc6176f28ca0
 class identity 31 aee623a47784e82c
-class repr 64 14d8818c07e735bb
-class cache 5 03014a65336f4bae
+class repr 63 511076ce19025937
+class cache 5 4b626d225e15812b
 class wire 1 2fdf26bc84df8b43
 step 06 add span 42..53 + insert Space (1 units) at 87 + insert SpacedWord (9 units) at 30
-class value 300 2765c165a528cdc7
+class value 300 5e91a57e54576a4e
 class identity 31 0b879e98c5b7e2c0
-class repr 64 83885e8af019da46
-class cache 5 aa51fd7b8b6fd3aa
+class repr 63 5f2d3480700bfee8
+class cache 5 d7f91b838e4aff10
 class wire 1 ccfcaf4c30c20a93
 step 07 replace 1 at 197
-class value 300 6299633009552f84
+class value 300 0c6c7f3cf39f15f6
 class identity 31 6d34f547b061842e
-class repr 64 d547fb48ba8cbff6
-class cache 5 5fd9526b554b5d38
+class repr 63 c66f5000d35648a0
+class cache 5 d7f91b838e4aff10
 class wire 1 fd27bb4e7462e31b
 step 08 material of the root
-class value 300 29a32a58bdb8d972
+class value 300 746410dbe9446970
 class identity 31 bcbc43d35e10d1cb
-class repr 64 d547fb48ba8cbff6
-class cache 5 5fd9526b554b5d38
+class repr 63 c66f5000d35648a0
+class cache 5 d7f91b838e4aff10
 class wire 1 a2b678b92b7ce1d9

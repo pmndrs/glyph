@@ -9,15 +9,15 @@ stage bidi value 8 9b53d90824661971
 stage style value 26 10d903b6aff2b620
 stage shaping_run value 5 572061d20c844d76
 stage shape value 14 b1c03309a85efcd7
-stage cluster value 29 3913b7f6a826b812
+stage cluster value 29 be08c3939194195d
 stage cluster identity 4 b741d4e50627fe01
-stage cluster repr 11 f04259cbe4c5ded5
+stage cluster repr 11 7535cd2895a057dd
 stage cluster cache 5 b6de471e0797c5db
 stage run_local repr 16 6fe582fa73d059df
 stage flow value 35 2217e7d61997c3ad
 stage positioned identity 3 e7383c3eb88c32d6
 stage positioned value 13 34a9637de6f58eff
-stage positioned repr 17 8ddd2c6542012b64
+stage positioned repr 16 85026736029119cf
 stage public value 13 55eb60c00d497ca9
 stage public identity 1 afbbb85cc3fc663f
 stage view identity 4 fdb89125acf30333
@@ -28,44 +28,44 @@ stage gather value 36 da825392da1fc70a
 stage gpu identity 2 d4a8ce5fd79e03a3
 stage gpu value 3 57c68d4678c3f6ac
 step 01 width 417
-class value 230 401e451581a11049
+class value 230 ed9b06ae88c04cb8
 class identity 22 7a26966d74f0c5f8
-class repr 44 609fbd78c2796ca5
+class repr 43 9d4a2c755a7b4718
 class cache 5 3790221c6eec5305
 class wire 1 1c0261ab63157dc5
 step 02 width 418
-class value 230 705bf0037d25629e
+class value 230 c8918c661701b766
 class identity 22 7a26966d74f0c5f8
-class repr 44 609fbd78c2796ca5
+class repr 43 9d4a2c755a7b4718
 class cache 5 3790221c6eec5305
 class wire 1 44a260c5631ac062
 step 03 width 233.5
-class value 230 0829ffb3b0f49cc1
+class value 230 096aaa0d05e5f164
 class identity 22 083111f07355710a
-class repr 44 8e7ab7fa15a4fdc7
+class repr 43 34063d62aa9d469e
 class cache 5 b521b64d7861b8c2
 class wire 1 d8037aae0552fbbe
 step 04 width 600
-class value 230 785b50dd1f5dd6fd
+class value 230 c7e4b116f7fb0e8a
 class identity 22 ec96210ac9e3f11d
-class repr 44 7a538e8bdceb4045
+class repr 43 437392e3857c9ea6
 class cache 5 b521b64d7861b8c2
 class wire 1 53b6bb50b1c276e9
 step 05 flip case at 2077
-class value 230 c0e646add4f13d59
+class value 230 1c4aa943b9bf1f30
 class identity 22 b7c3d124436dc744
-class repr 44 673b2efecec9b084
+class repr 43 3780c178fb1130f3
 class cache 5 a3ea252f7190ba7c
 class wire 1 52e7d66889b2f3f8
 step 06 insert Foreign (8 units) at 1107
-class value 230 f03200528d182af4
+class value 230 b51d695929ae1746
 class identity 22 69754a45a6fdca19
-class repr 44 ba9445166aee61c9
+class repr 43 14b9b9bc41be1f7b
 class cache 5 84ac0fbd2b2160b9
 class wire 1 44fd3d12784273a1
 step 07 replace 6 at 1812
-class value 230 9bdb82e8c1bec956
+class value 230 114ae108d779b611
 class identity 22 874d8e1b4a71e291
-class repr 44 f69f2545e0ef3806
+class repr 43 4c40db92dbac7b50
 class cache 5 4e50c38418c3ce12
 class wire 1 4cf5a3d972b952a3

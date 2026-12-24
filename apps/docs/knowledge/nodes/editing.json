@@ -1,0 +1,157 @@
+{
+  "editing/caret": {
+    "asks": [
+      "How do I draw a blinking cursor in 3D text?",
+      "Where is the insertion point for character 12?",
+      "Can I build a text input in WebGL?",
+      "The caret is mirrored or upside down"
+    ],
+    "pages": [
+      "tutorials/editable-text-field",
+      "guides/editing/caret-and-selection#draw-the-caret",
+      "guides/editing/caret-and-selection#draw-a-split-caret-in-bidirectional-text"
+    ],
+    "api": ["three#Text.caret", "#TextCaret", "#TextPosition", "#TextAffinity"],
+    "related": ["editing/hit-test", "editing/move", "editing/selection"],
+    "more": "- `caret({ offset, affinity })` answers at once with `rect`, `line`, `level`, `secondary` and `clipped`.\n- `rect` has no width; give it one. Its height is that of the line box, not of the letter.\n- Coordinates include the anchor and have y pointing **down**. In Three negate y before placing a child of the text.\n- Offsets count UTF-16 units, like `string.length`, and must lie between graphemes.\n- `affinity` matters at a soft wrap and where directions meet: `upstream` ends the earlier line, `downstream` starts the later.\n- `clipped` means the offset lies past an ellipsis or a cut.\n- Glyph draws no caret and reads no keyboard. For phones and IMEs keep a hidden `<textarea>` focused."
+  },
+  "editing/hit-test": {
+    "asks": [
+      "Which letter or character did someone click or tap?",
+      "Turn a raycast into a text position",
+      "getCaretAt or caretPositionFromPoint equivalent?",
+      "A clickable link or word in a text"
+    ],
+    "pages": [
+      "guides/editing/caret-and-selection#convert-a-pointer-to-a-caret-position",
+      "guides/editing/caret-and-selection#know-the-coordinate-space",
+      "reference/editing#hittest"
+    ],
+    "api": ["three#Text.hitTest", "three#Text.boundary", "#TextPosition", "#LayoutPoint"],
+    "related": ["editing/caret", "editing/units", "editing/selection"],
+    "more": "- It takes a point on the text’s plane. Raycast a plane or panel, then `text.worldToLocal(point)` and negate y.\n- In React Three Fiber, `event.point` from a mesh behind the text is that world point.\n- It always answers, however far away the point is. Compare with `measure()` or `rangeRects()` to tell a miss.\n- The answer is the nearest stop between letters, not the letter under the pointer. For the letter use `boundary(position, \"grapheme\")`; `affinity` says which side was hit.\n- For a link, test whether the offset lies in the link’s range.\n- It needs no frame and does not depend on the raster format."
+  },
+  "editing/selection": {
+    "asks": [
+      "How do I highlight a range of text?",
+      "getClientRects for part of a string?",
+      "Draw a background behind one word",
+      "Search result highlighting in 3D"
+    ],
+    "pages": ["guides/editing/caret-and-selection#draw-the-selection", "reference/editing#rangerects"],
+    "api": ["three#Text.rangeRects", "#LayoutBox", "#TextRange"],
+    "related": ["editing/caret", "editing/units", "shapes/group"],
+    "more": "- `rangeRects(start, end)` covers `[start, end)`. `start` must not be after `end`; sort them when a drag goes backwards.\n- An empty range gives an empty list.\n- Boxes are as tall as their line, so they meet from line to line. They include the anchor and have y pointing **down**.\n- One line can need several boxes when it mixes directions.\n- Text that was cut off by `overflow` gives no box.\n- Glyph does not paint them. Use one ShapeGroup or an instanced mesh, placed just behind the text or given a lower `renderOrder`.\n- To copy, slice your string with the same offsets. They are UTF-16 offsets, so `slice` fits."
+  },
+  "editing/units": {
+    "asks": [
+      "How do I select a word on double click?",
+      "Intl.Segmenter equivalent?",
+      "How do I find the start and end of a line?",
+      "How many user-visible characters is an emoji?"
+    ],
+    "pages": [
+      "guides/editing/keyboard-movement#select-a-word-a-sentence-or-a-line",
+      "reference/editing#boundary",
+      "reference/editing#textunit"
+    ],
+    "api": ["three#Text.boundary", "#TextUnit", "#TextRange", "#TextAffinity"],
+    "related": ["editing/hit-test", "editing/move", "editing/offsets"],
+    "more": "- `boundary({ offset, affinity }, unit)` gives `{ start, end }`. The unit is `grapheme`, `word`, `sentence` or `line`.\n- Between two units `affinity` decides: `downstream` the one that starts there, `upstream` the one that ends.\n- A “word” can be a run of spaces or a comma, as in Unicode’s UAX #29. Check for a letter if you want only words.\n- `line` is the line as laid out, so it changes with the width. It includes the break that ends it.\n- There is no dictionary: Japanese and Thai come apart into small pieces.\n- There is no `paragraph` unit. One text is one paragraph."
+  },
+  "editing/move": {
+    "asks": [
+      "How do I handle arrow keys?",
+      "Ctrl+arrow to jump a word?",
+      "Home and End keys in my text field",
+      "Up and down lose the column"
+    ],
+    "pages": [
+      "guides/editing/keyboard-movement",
+      "guides/editing/keyboard-movement#move-up-and-down-and-keep-the-column",
+      "guides/editing/keyboard-movement#extend-a-selection-with-shift"
+    ],
+    "api": ["three#Text.move", "#TextMovement.goalX", "#TextMovement.position", "#TextDirection", "#TextUnit"],
+    "related": ["editing/caret", "editing/units", "editing/replace"],
+    "more": "- `move(position, direction, unit, goalX?)` gives `{ position, goalX }`. It keeps no state: store both.\n- `left` and `right` are what the eye sees, `forward` and `backward` are reading order. Arrow keys want the first pair, deleting wants the second.\n- `up` and `down` need the unit `line`. Past the first or last line they go to the start or end of the text.\n- Home and End are `backward` and `forward` with `line`.\n- By word, `forward` stops at the end of a word, `backward` at its start. That is how a Mac behaves; Windows stops before the next word.\n- Forget `goalX` after any sideways move, click or edit.\n- For Shift, move only the focus and keep the anchor."
+  },
+  "editing/replace": {
+    "asks": [
+      "How do I insert or delete characters?",
+      "How do I handle Backspace with emoji?",
+      "Editing drops my bold spans",
+      "Is there an undo?"
+    ],
+    "pages": [
+      "guides/editing/edit-text",
+      "guides/editing/edit-text#delete-by-grapheme",
+      "guides/editing/input-methods"
+    ],
+    "api": ["three#Text.replace", "#TextRange", "#TextOffsetError", "three#Text.text"],
+    "related": ["editing/caret", "editing/offsets", "type/spans"],
+    "more": "- `replace(start, end, insert)`: equal offsets insert, an empty string deletes. The next caret is at `start + insert.length`.\n- New text takes the style of the grapheme before it. A span left empty disappears.\n- Setting `text.text` instead throws away all spans, and tells the engine less about what changed.\n- For Backspace ask `move(position, \"backward\", \"grapheme\")` and delete up to there, never `offset - 1`.\n- In React and Vue the string is a prop, so the next render overwrites an edit. Update your state from `text.text` too.\n- There is no undo and no clipboard. Keep the ranges yourself.\n- More than 65,536 UTF-16 units is refused by default."
+  },
+  "editing/offsets": {
+    "asks": [
+      "TextOffsetError: what does it mean?",
+      "Why can I not put the caret at offset 1 of an emoji?",
+      "Are offsets bytes, code points or characters?",
+      "How do I snap an offset to a valid one?"
+    ],
+    "pages": [
+      "guides/editing/edit-text#handle-an-invalid-offset",
+      "guides/editing/edit-text#snap-an-offset-yourself",
+      "reference/errors#textoffseterror"
+    ],
+    "api": ["#TextOffsetError.reason", "#TextOffsetError.before", "#TextOffsetError.after", "#TextOffsetReason"],
+    "related": ["editing/units", "editing/replace", "errors/input"],
+    "more": "- Offsets count UTF-16 units, as JavaScript strings do. `👍` is 2, a family emoji can be 11.\n- `reason` is `not-integer`, `out-of-range`, `reversed` or `inside-grapheme`. `method` and `argument` say which call and which value.\n- For `inside-grapheme`, `before` and `after` are the nearest valid offsets. Pick one and call again.\n- The usual causes: an offset kept from before an edit, code points from `[...text]`, or a server that counts bytes.\n- `\\r\\n` is one grapheme as well.\n- It has `code: \"invalid-offset\"` and is a `GlyphError`. The text is left unchanged.\n- Offsets from `hitTest`, `move` and `boundary` are always valid for the text they came from."
+  },
+  "editing/split-caret": {
+    "asks": [
+      "Caret in mixed Arabic and English text",
+      "Why are there two carets?",
+      "Cursor jumps at the edge of Hebrew text",
+      "What is affinity?"
+    ],
+    "pages": [
+      "guides/editing/caret-and-selection#draw-a-split-caret-in-bidirectional-text",
+      "guides/editing/caret-and-selection#choose-the-affinity"
+    ],
+    "api": ["three#Text.caret", "#TextCaret.secondary", "#TextCaret.rect", "#TextCaret.level", "#TextPosition"],
+    "related": ["editing/caret", "editing/field", "scripts/direction"],
+    "more": "- One offset between two directions has two places: beside the letter before it, and beside the letter after it.\n- `affinity` says which one is `rect`: `upstream` goes with the letter before, `downstream` with the one after. `secondary` is the other, else `undefined`.\n- Affinity also decides a soft line end: end of this line or start of the next.\n- Pass on the affinity that `hitTest()` and `move()` return, and the caret does not jump.\n- `level` is odd in right-to-left text. Use it to draw a little flag on the caret.\n- `move()` to `left` goes by what is seen, `backward` by the order of the text.\n- Many editors draw one caret only. Then use `rect`."
+  },
+  "editing/field": {
+    "asks": [
+      "Let a user type text into the scene: an input box, a form, a chat",
+      "Is there a TextInput component?",
+      "Mobile keyboard does not open",
+      "Undo, copy and paste in 3D text"
+    ],
+    "pages": [
+      "tutorials/editable-text-field",
+      "guides/editing/caret-and-selection#convert-a-pointer-to-a-caret-position",
+      "guides/editing/input-methods"
+    ],
+    "api": ["three#Text.hitTest", "three#Text.caret", "three#Text.rangeRects", "three#Text.move", "#TextPosition"],
+    "related": ["editing/caret", "editing/input-methods", "editing/split-caret"],
+    "more": "- The textarea keeps the string, focus, selection, undo and clipboard. Glyph draws it and answers where things are.\n- Do not use `display: none`: a hidden field gets no focus. Make it transparent and lay it over the text.\n- Phones open the keyboard only if `focus()` is called inside the tap.\n- Turn a pointer’s hit into the text’s own space with `text.worldToLocal(point)`, then flip y for `hitTest()`.\n- Browser offsets are UTF-16, as Glyph’s are. Offsets inside an emoji throw `TextOffsetError`.\n- Setting `text` whole is fine for a field. `replace()` keeps spans.\n- For screen readers the textarea needs a label."
+  },
+  "editing/input-methods": {
+    "asks": [
+      "Typing Japanese, Chinese pinyin or Korean with an IME",
+      "How do I underline text during composition?",
+      "Typed accents appear twice",
+      "Where does the candidate window open?"
+    ],
+    "pages": [
+      "guides/editing/input-methods",
+      "guides/editing/input-methods#place-the-candidate-window",
+      "guides/editing/input-methods#carets-inside-the-composition"
+    ],
+    "api": ["three#Text.replace", "three#Text.rangeRects", "three#Text.caret"],
+    "related": ["editing/field", "editing/caret", "scripts/line-breaks"],
+    "more": "- A canvas gets no composition events. Listen on the focused textarea.\n- `compositionupdate` brings the whole piece so far, never a difference.\n- If you also copy `input.value` on `input` events, everything appears twice. While `event.isComposing`, do one or the other.\n- If the person cancels, the piece is replaced by nothing.\n- Leave the arrow and Enter keys to the browser while composing.\n- The list of choices opens at the textarea’s own caret. Move the textarea to where the caret is on screen.\n- `rangeRects()` gives at least one box for each line, so draw a line under each.\n- The font needs the letters; a Latin subset has none of them."
+  }
+}
