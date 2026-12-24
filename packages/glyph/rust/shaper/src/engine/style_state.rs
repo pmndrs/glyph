@@ -22,7 +22,11 @@ use crate::{
     valid_utf16_boundary,
 };
 
-use super::{EngineError, FrameFault, sort};
+use super::{
+    EngineError, FrameFault,
+    cluster_state::{CLUSTER_HARD_BREAK, CLUSTER_INVISIBLE, CLUSTER_SPACE},
+    sort,
+};
 
 const ROOT_REQUIRED_FIELDS: u32 =
     STYLE_FIELD_FONT_STACK | STYLE_FIELD_FONT_SIZE | STYLE_FIELD_RASTER_PIXEL_RATIO;
@@ -221,6 +225,21 @@ impl Default for ResolvedStyle {
 }
 
 impl ResolvedStyle {
+    /// What letter and word spacing add behind a cluster with these flags.
+    pub(crate) fn spacing(self, flags: u8) -> f64 {
+        let letter = if flags & (CLUSTER_HARD_BREAK | CLUSTER_INVISIBLE) == 0 {
+            self.letter_spacing
+        } else {
+            0.0
+        };
+        let word = if flags & CLUSTER_SPACE != 0 {
+            self.word_spacing
+        } else {
+            0.0
+        };
+        f64::from(letter + word)
+    }
+
     fn same_layout_scalars(self, other: Self) -> bool {
         self.font_stack_handle == other.font_stack_handle
             && self.font_size.to_bits() == other.font_size.to_bits()

@@ -88,10 +88,7 @@ pub(crate) enum ClusterFinish {
     /// Line-edge islands continue; only tests stage a resynchronizing run.
     #[cfg_attr(not(test), allow(dead_code))]
     Resync(f64),
-    Continue {
-        letter_spacing: f32,
-        word_spacing: Option<f32>,
-    },
+    Continue(f64),
 }
 
 /// The row lanes, parallel and indexed by glyph. Positions are relative to the owning block's
@@ -932,10 +929,8 @@ pub(crate) struct StagedRun {
     glyph_starts: Vec<u32>,
     glyph_counts: Vec<u32>,
     detached: Vec<u8>,
-    /// The resync advance, or the letter spacing of a continuing cluster.
-    end_first: Vec<f64>,
-    /// The word spacing of a continuing cluster; zero when it has none.
-    end_second: Vec<f64>,
+    /// The resync advance, or the spacing behind a continuing cluster.
+    ends: Vec<f64>,
     /// Whether the run's clusters resynchronize; one run ends its clusters one way.
     resync: Option<bool>,
     /// First staged glyph of the open cluster.
@@ -956,8 +951,7 @@ impl StagedRun {
         self.glyph_starts.clear();
         self.glyph_counts.clear();
         self.detached.clear();
-        self.end_first.clear();
-        self.end_second.clear();
+        self.ends.clear();
         self.resync = None;
         self.open_cluster = None;
         self.rows.clear();
@@ -971,23 +965,21 @@ impl StagedRun {
         &mut self,
         glyph_start: u32,
         detached: bool,
-        (end_first, end_second): (f64, f64),
+        end: f64,
     ) -> Result<(), RunLocalBuildError> {
         let glyph_count = self.glyph_count()? - glyph_start;
         if self.glyph_starts.len() == self.glyph_starts.capacity() {
-            // One growth decision for the five cluster lanes, which fill together.
+            // One growth decision for the four cluster lanes, which fill together.
             let more = self.glyph_starts.len().max(LAYOUT_CHUNK);
             reserve(&mut self.glyph_starts, more)?;
             reserve(&mut self.glyph_counts, more)?;
             reserve(&mut self.detached, more)?;
-            reserve(&mut self.end_first, more)?;
-            reserve(&mut self.end_second, more)?;
+            reserve(&mut self.ends, more)?;
         }
         self.glyph_starts.push(glyph_start);
         self.glyph_counts.push(glyph_count);
         self.detached.push(u8::from(detached));
-        self.end_first.push(end_first);
-        self.end_second.push(end_second);
+        self.ends.push(end);
         Ok(())
     }
 
@@ -1056,12 +1048,9 @@ impl StagedRun {
                         flags: &self.detached,
                         detached_mask: 1,
                         end: if self.resync == Some(false) {
-                            ClusterEnd::Continue {
-                                letter: &self.end_first,
-                                word: &self.end_second,
-                            }
+                            ClusterEnd::Continue(&self.ends)
                         } else {
-                            ClusterEnd::Resync(&self.end_first)
+                            ClusterEnd::Resync(&self.ends)
                         },
                     },
                     cluster_start: 0,
@@ -1121,7 +1110,7 @@ impl RunLocalWriter<'_> {
             return Err(RunLocalBuildError::InvalidSource);
         }
         let glyph_start = staged.glyph_count()?;
-        staged.push_cluster(glyph_start, true, (0.0, 0.0))
+        staged.push_cluster(glyph_start, true, 0.0)
     }
 
     pub(crate) fn push_glyph(
@@ -1145,18 +1134,8 @@ impl RunLocalWriter<'_> {
             .take()
             .ok_or(RunLocalBuildError::InvalidSource)?;
         let (resync, end) = match finish {
-            ClusterFinish::Resync(advance) => (true, (advance, 0.0)),
-            ClusterFinish::Continue {
-                letter_spacing,
-                word_spacing,
-            } => (
-                false,
-                (
-                    f64::from(letter_spacing),
-                    // The pen is never negative zero, so adding no word spacing is exact.
-                    word_spacing.map_or(0.0, f64::from),
-                ),
-            ),
+            ClusterFinish::Resync(advance) => (true, advance),
+            ClusterFinish::Continue(spacing) => (false, spacing),
         };
         if *staged.resync.get_or_insert(resync) != resync {
             return Err(RunLocalBuildError::InvalidSource);

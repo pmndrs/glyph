@@ -6,6 +6,7 @@
 //! advance: by the font's ligature carets when it has them, evenly otherwise.
 
 use crate::cold_growth::ColdGrowth as _;
+use harfrust::CharExt as _;
 
 use alloc::{rc::Rc, vec::Vec};
 
@@ -13,9 +14,17 @@ use super::{
     Editing, EditingError, FragmentFacts, GlyphInfo, GlyphRole, LayoutSource, MAX_LIGATURE_CARETS,
 };
 
-/// Whether a UTF-16 unit starts a hard line break, as the cluster build decides it.
+/// Whether a UTF-16 unit starts a hard line break: U+000A..U+000D, U+0085, U+2028 and U+2029.
 pub const fn is_hard_break_unit(unit: u16) -> bool {
     (unit.wrapping_sub(0x0a) < 4) | (unit == 0x85) | (unit.wrapping_sub(0x2028) < 2)
+}
+
+/// Whether the text holds only characters that draw nothing, as the shaper hides them.
+pub fn is_invisible(units: &[u16]) -> bool {
+    units.first().is_some_and(|unit| *unit >= 0xad)
+        && char::decode_utf16(units.iter().copied()).all(|character| {
+            character.is_ok_and(|character| u32::from(character).is_default_ignorable())
+        })
 }
 
 /// One drawn grapheme.
@@ -431,12 +440,10 @@ impl<S: LayoutSource> Editing<S> {
         let left = owner.left;
         let width = right - left;
         // Interior stops as distances from the cluster's logical start edge: the font's
-        // ligature carets, else the boundaries between the cluster's own glyphs when it has one
-        // per drawn grapheme, else an even division.
+        // ligature carets, else an even division.
         let mut interior = [0.0_f64; MAX_LIGATURE_CARETS];
         let measured = (2..=MAX_LIGATURE_CARETS + 1).contains(&drawn)
-            && (self.font_carets(glyphs, drawn - 1, (left, right), rtl, &mut interior)
-                || glyph_boundaries(glyphs, drawn, (left, right), rtl, &mut interior));
+            && self.font_carets(glyphs, drawn - 1, (left, right), rtl, &mut interior);
         // The x of the logical edge before grapheme `index`. The outer two are the cluster's own
         // edges exactly, so neighbouring clusters share them bit for bit.
         let edge = |index: usize| -> f64 {
@@ -525,38 +532,8 @@ impl<S: LayoutSource> Editing<S> {
         self.source
             .text()
             .get(unit(grapheme)..unit(grapheme + 1))
-            .is_some_and(|units| {
-                char::decode_utf16(units.iter().copied())
-                    .all(|character| character.is_ok_and(is_default_ignorable))
-            })
+            .is_some_and(is_invisible)
     }
-}
-
-/// The boundaries between the glyphs of a cluster that draws each of its graphemes with one
-/// glyph (a contextual pair the shaper merged, such as `f` and a dotless `i`), as ascending
-/// distances from the cluster's logical start edge. Glyphs with no advance are marks and do not
-/// count. False when the glyphs do not pair off with the graphemes.
-fn glyph_boundaries(
-    glyphs: &[GlyphInfo],
-    count: usize,
-    (left, right): (f64, f64),
-    rtl: bool,
-    interior: &mut [f64; MAX_LIGATURE_CARETS],
-) -> bool {
-    let advancing = || glyphs.iter().filter(|glyph| glyph.advance > 0.0);
-    if count < 2 || advancing().count() != count {
-        return false;
-    }
-    // The pen stood at each boundary when it placed the glyph after it, left to right.
-    fill_stops(interior, count - 1, right - left, |index| {
-        let visual = if rtl { count - 1 - index } else { index + 1 };
-        let glyph = advancing().nth(visual)?;
-        Some(if rtl {
-            right - glyph.pen
-        } else {
-            glyph.pen - left
-        })
-    })
 }
 
 /// Writes `wanted` interior stops, each a distance from the cluster's logical start edge, and
@@ -581,36 +558,12 @@ fn fill_stops(
     true
 }
 
-/// `Default_Ignorable_Code_Point`, Unicode 17.
-fn is_default_ignorable(character: char) -> bool {
-    matches!(
-        character as u32,
-        0xad
-            | 0x34f
-            | 0x61c
-            | 0x115f..=0x1160
-            | 0x17b4..=0x17b5
-            | 0x180b..=0x180f
-            | 0x200b..=0x200f
-            | 0x202a..=0x202e
-            | 0x2060..=0x206f
-            | 0x3164
-            | 0xfe00..=0xfe0f
-            | 0xfeff
-            | 0xffa0
-            | 0xfff0..=0xfff8
-            | 0x1bca0..=0x1bca3
-            | 0x1d173..=0x1d17a
-            | 0xe0000..=0xe0fff
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn hard_break_units_match_the_cluster_build() {
+    fn hard_break_units() {
         for unit in [0x0a, 0x0b, 0x0c, 0x0d, 0x85, 0x2028, 0x2029] {
             assert!(is_hard_break_unit(unit));
         }

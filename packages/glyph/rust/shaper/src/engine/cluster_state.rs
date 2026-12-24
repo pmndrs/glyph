@@ -54,12 +54,16 @@ pub(crate) const CHUNK_NEGATIVE_ADVANCE: u8 = 1 << 5;
 /// starting at this cluster boundary instead of dropping the opportunity. The chunk
 /// summaries exclude this bit; corrections are paid only where a break is evaluated.
 pub(crate) const CLUSTER_BREAK_CORRECTION: u8 = 1 << 6;
-/// What a cluster is at a line's end and between words. Its first character decides, with or without marks.
-pub(crate) fn space_flags(first_unit: u16) -> u8 {
-    match first_unit {
+/// Every character of the cluster is invisible: it takes no letter spacing.
+pub(crate) const CLUSTER_INVISIBLE: u8 = 1 << 7;
+/// What the text of a cluster alone decides. Its first character says whether it is a space, with or without marks.
+pub(crate) fn text_flags(cluster: &[u16]) -> u8 {
+    match cluster[0] {
+        unit if is_hard_break_unit(unit) => CLUSTER_HARD_BREAK,
         0x09 | 0x20 => CLUSTER_SPACE | CLUSTER_HANGS,
         0xa0 => CLUSTER_SPACE,
         0x3000 => CLUSTER_HANGS,
+        _ if is_invisible(cluster) => CLUSTER_INVISIBLE,
         _ => 0,
     }
 }
@@ -73,7 +77,10 @@ pub(crate) fn starts_line(flags: u8) -> bool {
 /// marker live outside it.
 const CHUNK_SUMMARY_FLAGS: u8 = !(CHUNK_NEGATIVE_ADVANCE | CLUSTER_BREAK_CORRECTION);
 
-use super::shaping_state::GLYPH_FLAG_UNSAFE_TO_BREAK as GLYPH_UNSAFE_TO_BREAK;
+use super::{
+    editing::{is_hard_break_unit, is_invisible},
+    shaping_state::GLYPH_FLAG_UNSAFE_TO_BREAK as GLYPH_UNSAFE_TO_BREAK,
+};
 
 /// Intrinsic inline extents derived from one cluster-arena scan, mirroring the
 /// line breaker's own wrap-codec decisions rather than approximating them.
@@ -1452,7 +1459,7 @@ mod tests {
                     .iter()
                     .filter(|line_break| line_break.required && line_break.position < 3)
                     .map(|line_break| line_break.position);
-                let hard = build::is_hard_break_unit(unit);
+                let hard = is_hard_break_unit(unit);
                 assert!(required.eq(hard.then_some(2)), "U+{unit:04X} {next:04X}");
                 assert!(
                     !hard || unicode.grapheme_boundaries() == [0, 1, 2, 3],

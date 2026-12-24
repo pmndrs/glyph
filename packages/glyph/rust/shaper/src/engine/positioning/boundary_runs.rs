@@ -461,10 +461,7 @@ pub(super) fn append_boundary_run_local(
             )?;
         }
         return writer
-            .finish_cluster(ClusterFinish::Continue {
-                letter_spacing: 0.0,
-                word_spacing: None,
-            })
+            .finish_cluster(ClusterFinish::Continue(0.0))
             .map_err(run_local_build_error);
     }
 
@@ -493,13 +490,10 @@ pub(super) fn append_boundary_run_local(
                 break;
             }
         }
-        let word_spacing =
-            (clusters.flags[cluster] & CLUSTER_SPACE != 0).then_some(style.word_spacing);
         writer
-            .finish_cluster(ClusterFinish::Continue {
-                letter_spacing: style.letter_spacing,
-                word_spacing,
-            })
+            .finish_cluster(ClusterFinish::Continue(
+                style.spacing(clusters.flags[cluster]),
+            ))
             .map_err(run_local_build_error)?;
     }
     Ok(())

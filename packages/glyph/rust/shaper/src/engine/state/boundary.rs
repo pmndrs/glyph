@@ -117,10 +117,7 @@ pub(super) fn prepare_boundary_candidate(
                     .ok_or(EngineError::InvalidRequest)
             })?;
         for cluster in cluster_start..cluster_end {
-            source_advance += f64::from(run.style.letter_spacing);
-            if clusters.flags[cluster] & CLUSTER_SPACE != 0 {
-                source_advance += f64::from(run.style.word_spacing);
-            }
+            source_advance += run.style.spacing(clusters.flags[cluster]);
         }
     }
 

@@ -417,10 +417,7 @@ impl PositionedGlyphArena {
                     .then(|| arena.shape.clusters.get(glyph + 1).copied())
                     .flatten();
                 if next_cluster != Some(shaped_cluster) {
-                    cursor += f64::from(style.letter_spacing);
-                    if clusters.flags[cluster_index] & CLUSTER_SPACE != 0 {
-                        cursor += f64::from(style.word_spacing);
-                    }
+                    cursor += style.spacing(clusters.flags[cluster_index]);
                 }
             }
         }

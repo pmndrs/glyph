@@ -219,25 +219,6 @@ fn font_carets_are_ignored_unless_there_is_one_per_interior_boundary() {
 }
 
 #[test]
-fn a_merged_cluster_with_a_glyph_per_grapheme_stops_between_its_glyphs() {
-    // `f` and a dotless `i` the shaper merged into one cluster: advances 6 and 3.
-    let ltr = Mock::new("fi", &[0, 1, 2])
-        .glyph(0, 0, 3, 6.0)
-        .glyph(0, 0, 4, 3.0)
-        .queries();
-    assert_eq!(xs(&ltr, &[0, 1, 2]), [0.0, 6.0, 9.0]);
-    // Right to left the first grapheme is the rightmost glyph; a mark has no advance and does
-    // not count as a component.
-    let rtl = Mock::new("\u{644}\u{627}", &[0, 1, 2])
-        .rtl(50.0)
-        .glyph(0, 1, 5, 4.0)
-        .glyph(0, 1, 8, 0.0)
-        .glyph(0, 1, 6, 7.0)
-        .queries();
-    assert_eq!(xs(&rtl, &[0, 1, 2]), [61.0, 54.0, 50.0]);
-}
-
-#[test]
 fn a_conjunct_of_two_graphemes_has_a_stop_inside() {
     // Tamil KA, VIRAMA, SSA: two graphemes ("க்", "ஷ") that shape to one glyph.
     let queries = Mock::new("\u{b95}\u{bcd}\u{bb7}", &[0, 2, 3])

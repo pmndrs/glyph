@@ -50,6 +50,7 @@ pub use hb::face::{
 
 pub use hb::ot_shape_plan::{hb_ot_shape_plan_t as ShapePlan, ShapePlanKey};
 pub use hb::simple_text::SimpleTextPlan;
+pub use hb::unicode::CharExt;
 #[cfg(feature = "language-tags")]
 pub use hb::tag::opentype_language_tags;
 
