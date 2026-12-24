@@ -92,9 +92,7 @@ impl FlowLayoutArena {
                     cluster_for_offset(clusters, constraint.resume_cluster)?
                 };
                 let mut cursor = LineCursor::at_cluster(resume);
-                if constraint.wrap == WRAP_WORD {
-                    cursor.start_correction = corrections.right(resume)?;
-                }
+                cursor.start_correction = corrections.right(resume)?;
                 cursor
             };
             let thread_line_start = self.lines.len();

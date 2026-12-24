@@ -127,7 +127,7 @@ impl FlowLayoutArena {
                     .and_then(|reuse| reuse.repeated(*cursor, measure, wrap, word_space_shrink))
                 {
                     Some(repeated) => {
-                        repeat_line(clusters, cursor, &repeated.0, wrap, &mut *corrections)?;
+                        repeat_line(clusters, cursor, &repeated.0, &mut *corrections)?;
                         Some(repeated)
                     }
                     None => layout_next_line_witnessed(

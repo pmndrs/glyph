@@ -9,9 +9,9 @@ import { bitmap } from '@pmndrs/glyph';
 import { loadFont } from '../../dist/loader.js';
 import { createThreeTestHandle } from '../support/three-handle.mjs';
 
-async function layout(t) {
+async function layout(t, name = 'inter') {
   const three = await createThreeTestHandle(t);
-  const url = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16-32.font.glb', import.meta.url);
+  const url = new URL(`../../../../benches/fixtures/rendering/${name}-bitmap-16-32.font.glb`, import.meta.url);
   const font = await loadFont({ baked: { bytes: await readFile(url) } }, bitmap({ strikes: [16, 32] }));
   t.after(() => font.dispose());
   return (text, width, properties) => {
@@ -38,6 +38,16 @@ for (const [name, space] of [
     const lay = await layout(t);
     assert.deepEqual([...lay(`aaaaaa ${space})`, 56).lineTextStarts], [0, 8]);
     assert.deepEqual([...lay(`M ${space}`, 10).lineTextStarts], [0]);
+  });
+}
+
+// Source Serif moves the T closer to the space, so both sides are shaped again where the line breaks between them.
+for (const wrap of ['word', 'character']) {
+  test(`a line breaks behind a space that is kerned with the next letter, wrap ${wrap}`, async (t) => {
+    const lay = await layout(t, 'source-serif-4');
+    const lines = (text, width) => [...lay(text, width, { layout: { wrap } }).lineTextStarts];
+    assert.deepEqual(lines('e T', 15.75), [0, 2]);
+    assert.deepEqual(lines('rd  To', 38.5), [0, 4]);
   });
 }
 

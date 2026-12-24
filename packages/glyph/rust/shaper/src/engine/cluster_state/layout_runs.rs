@@ -102,13 +102,11 @@ pub(crate) fn intrinsic_widths_from_facts(
         } else {
             0.0
         };
+        let allowed = flags & CLUSTER_ALLOWED_BREAK != 0
+            && flags & (CLUSTER_BREAK_CORRECTION | CLUSTER_HANGS) != CLUSTER_BREAK_CORRECTION;
         let can_break_after = match wrap {
-            WRAP_WORD => {
-                flags & CLUSTER_ALLOWED_BREAK != 0
-                    && flags & (CLUSTER_BREAK_CORRECTION | CLUSTER_HANGS)
-                        != CLUSTER_BREAK_CORRECTION
-            }
-            WRAP_CHARACTER => index + 1 == count || starts_line(at(index + 1).1),
+            WRAP_WORD => allowed,
+            WRAP_CHARACTER => allowed || index + 1 == count || starts_line(at(index + 1).1),
             WRAP_NONE => false,
             _ => false,
         };
@@ -134,7 +132,7 @@ impl ClusterArena {
     ///   trailing spaces trimmed the way line ends trim them.
     /// - `min_content_width`: the widest run that remains when soft breaks are also
     ///   taken under `wrap`: after clusters flagged `ALLOWED_BREAK` for word wrap,
-    ///   before every `SAFE_BEFORE` boundary for character wrap, never under none.
+    ///   and before every `SAFE_BEFORE` boundary for character wrap, never under none.
     ///
     /// Widths come from the paragraph shaping, uncorrected at unsafe-to-break
     /// boundaries, like Blink's fast min-content path; line layout is exact at the
