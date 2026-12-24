@@ -13,7 +13,7 @@ use crate::{
         codec::CapabilitySetId,
         codec_wire::parse_codec,
         editing::{
-            Editing, Rect,
+            Editing, Offsets, Rect,
             wire::{TextQueryResult, unit_from_wire},
         },
         font_binding_wire::parse_font_binding,
@@ -1241,7 +1241,7 @@ pub extern "C" fn pmndrs_glyph_engine_text_range_rects(
     })
 }
 
-/// Checks the range a replacement names against the paragraph's prepared text.
+/// Checks the range a replacement names against the paragraph's text, whatever its layout.
 #[unsafe(no_mangle)]
 pub extern "C" fn pmndrs_glyph_engine_text_check_range(
     root_id: u32,
@@ -1249,8 +1249,20 @@ pub extern "C" fn pmndrs_glyph_engine_text_check_range(
     start: f64,
     end: f64,
 ) -> u32 {
-    text_query(root_id, paragraph_id, None, |queries, result, _| {
-        queries.check_range_record(start, end, result)
+    with_state(|state| {
+        state.text_query = TextQueryResult::default();
+        let boundaries = state.engine.grapheme_boundaries(root_id, paragraph_id);
+        #[cfg(feature = "flat")]
+        let boundaries = match state.flat.roots.get(&root_id) {
+            Some(root) => root.grapheme_boundaries(paragraph_id),
+            None => boundaries,
+        };
+        let Some(boundaries) = boundaries else {
+            return STATUS_INVALID_REQUEST;
+        };
+        state
+            .text_query
+            .check_range(Offsets(boundaries), start, end)
     })
 }
 

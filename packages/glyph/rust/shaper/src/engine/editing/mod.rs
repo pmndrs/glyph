@@ -56,7 +56,7 @@ pub use crate::unicode::resync::is_hard_break_unit;
 pub use boundary::Location;
 pub use lig_caret::{MAX_LIGATURE_CARETS, ligature_carets};
 pub use line::is_invisible;
-pub use offset::{OffsetArgument, OffsetError, OffsetReason};
+pub use offset::{OffsetArgument, OffsetError, OffsetReason, Offsets};
 pub use rebase::rebase_span;
 
 /// Which grapheme a caret at an offset attaches to.

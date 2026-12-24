@@ -311,7 +311,7 @@ export interface RetainedText {
   /** Demand-reads positioned glyphs through a synchronous expiring view. */
   readGlyphs<Result>(read: (glyphs: BorrowedGlyphLayout) => Result): Result;
   /** Runs one editing query over the current desired state, preparing this paragraph first when it is dirty. */
-  textQuery<Result>(query: TextQuery<Result>): Result;
+  textQuery<Result>(query: TextQuery<Result>, summary?: boolean): Result;
   /** States the exact range the next text value replaces, so the engine is told that range and not a compared one. */
   stateReplacement(replacement: TextRangeReplacement): void;
   /** Offers a complete checkpoint containing selected desired-layout stable glyph ids to one renderer target. */
@@ -1167,8 +1167,8 @@ class RenderPlannerImpl {
   }
 
   /** @internal Runs one editing query over this paragraph, prepared first as any read prepares it. */
-  _textQuery<Result>(state: RetainedTextState, query: TextQuery<Result>): Result {
-    this.#assertTextQueryable(state);
+  _textQuery<Result>(state: RetainedTextState, query: TextQuery<Result>, summary = true): Result {
+    this.#assertTextQueryable(state, false, summary);
     return this.#transport.textQuery((exports, root) => query(exports, root, state.paragraphId));
   }
 
@@ -2293,17 +2293,18 @@ class RenderPlannerImpl {
   }
 
   /** `glyphInfo`: the caller reads positions, so the read positions now instead of leaving glyph info deferred. */
-  #assertTextQueryable(state: RetainedTextState, glyphInfo = false): void {
+  #assertTextQueryable(state: RetainedTextState, glyphInfo = false, summary = true): void {
     this.#assertMutable();
     this.#ensureEngineRebuilt();
     if (state.disposed) throw new Error('text engine text has been disposed');
     // A withheld paragraph has no layout to read: preparing it would put it back into the publication it broke.
     if (this.#withheld.has(state)) throw this.#withheld.get(state);
     // A read is never stale: it prepares this paragraph, and only this one, when a setter left it dirty.
-    if (this.#unprepared.has(state) || state.measurement === undefined) this.#prepareForRead(state, glyphInfo);
+    if (this.#unprepared.has(state) || (summary && state.measurement === undefined))
+      this.#prepareForRead(state, glyphInfo, summary || wantsMeasurement(state));
     else if (glyphInfo) this.#settleGlyphInfo(state);
-    // Every query reads the summary, so the next preparation keeps it current for a caller that alternates.
-    state.measurementRead = true;
+    // A query of the layout reads the summary, so the next preparation keeps it current for a caller that alternates.
+    if (summary) state.measurementRead = true;
   }
 
   /** Live paragraphs the engine does not hold yet. */
@@ -2318,10 +2319,10 @@ class RenderPlannerImpl {
    * read asks once more; a second trap means this paragraph's own input is what the engine cannot hold. While the
    * replacement is pending the read throws, and the next one is the second.
    */
-  #prepareForRead(state: RetainedTextState, glyphInfo = false): void {
+  #prepareForRead(state: RetainedTextState, glyphInfo: boolean, includeMeasurement: boolean): void {
     for (;;) {
       try {
-        this.#prepareAlone(state, true, glyphInfo);
+        this.#prepareAlone(state, includeMeasurement, glyphInfo);
       } catch (error) {
         if (!(error instanceof GlyphEngineRestartError) || error.restart === undefined) throw error;
         if (this.#trappedReads.has(state)) {
@@ -2663,8 +2664,8 @@ class RetainedTextImpl implements RetainedText {
     return this.#planner._readGlyphs(this.#state, read);
   }
 
-  textQuery<Result>(query: TextQuery<Result>): Result {
-    return this.#planner._textQuery(this.#state, query);
+  textQuery<Result>(query: TextQuery<Result>, summary?: boolean): Result {
+    return this.#planner._textQuery(this.#state, query, summary);
   }
 
   stateReplacement(replacement: TextRangeReplacement): void {

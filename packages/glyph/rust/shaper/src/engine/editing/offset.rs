@@ -39,15 +39,20 @@ pub struct OffsetError {
     pub after: Option<u32>,
 }
 
-impl<S: LayoutSource> Editing<S> {
+/// The offsets of a text: its grapheme boundaries, from its start to its end. A text without
+/// graphemes may leave out its start.
+#[derive(Clone, Copy)]
+pub struct Offsets<'a>(pub &'a [u32]);
+
+impl Offsets<'_> {
     /// Checks an offset as a host passes it: any number.
     pub fn validate_offset(
         &self,
         argument: OffsetArgument,
         offset: f64,
     ) -> Result<u32, OffsetError> {
-        let boundaries = self.boundaries();
-        let text_length = self.text_length();
+        let boundaries = if self.0.is_empty() { &[0] } else { self.0 };
+        let text_length = boundaries[boundaries.len() - 1];
         let error = |reason| {
             let (before, after) = if offset.is_nan() {
                 (None, None)
@@ -82,11 +87,6 @@ impl<S: LayoutSource> Editing<S> {
         Ok(whole)
     }
 
-    /// Checks an offset already known to be a whole number.
-    pub fn check_offset(&self, argument: OffsetArgument, offset: u32) -> Result<u32, OffsetError> {
-        self.validate_offset(argument, f64::from(offset))
-    }
-
     /// Checks both ends of a range and their order. A reversed range is an error about its end.
     pub fn validate_range(&self, start: f64, end: f64) -> Result<TextRange, OffsetError> {
         let checked_start = self.validate_offset(OffsetArgument::Start, start)?;
@@ -96,7 +96,7 @@ impl<S: LayoutSource> Editing<S> {
                 argument: OffsetArgument::End,
                 offset: end,
                 reason: OffsetReason::Reversed,
-                text_length: self.text_length(),
+                text_length: self.0.last().copied().unwrap_or(0),
                 before: Some(checked_end),
                 after: Some(checked_end),
             });
@@ -106,17 +106,26 @@ impl<S: LayoutSource> Editing<S> {
             end: checked_end,
         })
     }
+}
+
+impl<S: LayoutSource> Editing<S> {
+    pub fn offsets(&self) -> Offsets<'_> {
+        Offsets(self.source().grapheme_boundaries())
+    }
 
     /// A position from an offset as a host passes it.
     pub fn position(&self, offset: f64, affinity: Affinity) -> Result<TextPosition, OffsetError> {
         Ok(TextPosition {
-            offset: self.validate_offset(OffsetArgument::Offset, offset)?,
+            offset: self
+                .offsets()
+                .validate_offset(OffsetArgument::Offset, offset)?,
             affinity,
         })
     }
 
     pub(super) fn checked(&self, position: TextPosition) -> Result<u32, OffsetError> {
-        self.check_offset(OffsetArgument::Offset, position.offset)
+        self.offsets()
+            .validate_offset(OffsetArgument::Offset, f64::from(position.offset))
     }
 }
 

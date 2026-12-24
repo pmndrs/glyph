@@ -30,7 +30,8 @@ export type TextQuery<Result> = (exports: ShaperExports, root: number, paragraph
 
 /** What a text gives the queries: a way to run one against its prepared paragraph, and its anchor. */
 export interface TextQueryHost {
-  run<Result>(query: TextQuery<Result>): Result;
+  /** `summary`: whether the caller is about to read what the layout measures too, as all but a check of the text are. */
+  run<Result>(query: TextQuery<Result>, summary?: boolean): Result;
   anchorOffset(): LayoutPoint;
   /** Records the exact range the text's next value replaces. */
   stateReplacement(replacement: TextRangeReplacement): void;
@@ -250,7 +251,7 @@ function queryRangeRects(host: TextQueryHost, start: number, end: number): reado
   });
 }
 
-/** Checks the range a replacement names against the prepared text; throws {@link TextOffsetError}. */
+/** Checks the range a replacement names against the text; throws {@link TextOffsetError}. */
 function checkReplaceRange(host: TextQueryHost, start: number, end: number): TextRange {
   return host.run((exports, root, paragraph) => {
     const view = accept(
@@ -260,7 +261,7 @@ function checkReplaceRange(host: TextQueryHost, start: number, end: number): Tex
       { offset: start, start, end },
     );
     return { start: view.getUint32(record.offset, true), end: view.getUint32(record.end, true) };
-  });
+  }, false);
 }
 
 /** The six entry points over one host. */

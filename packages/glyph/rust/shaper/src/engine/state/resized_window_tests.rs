@@ -686,6 +686,9 @@ fn a_flat_root_follows_the_wire() {
         fresh.send((&engine, shaper), &[(0, 0, text)], text.len(), |_| ()).unwrap();
         let (own, new) = (host.root.paragraph(), fresh.root.paragraph());
         assert_eq!((own.text(), own.lines()), (text, new.lines()));
+        assert_eq!(host.root.grapheme_boundaries(1), fresh.root.grapheme_boundaries(1));
+        assert_eq!(host.root.grapheme_boundaries(1).unwrap().last(), Some(&(text.len() as u32)));
+        assert_eq!(host.root.grapheme_boundaries(2), None);
     };
     let units = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
     let steps: [&[(u32, u32, &str)]; 6] = [

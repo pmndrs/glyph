@@ -50,6 +50,12 @@ impl TextEngine {
         }))
     }
 
+    /// Where the graphemes of a paragraph's text start, and its end.
+    pub fn grapheme_boundaries(&self, root_id: u32, paragraph_id: u32) -> Option<&[u32]> {
+        let paragraph = self.planners.get(&root_id)?.paragraph(paragraph_id)?;
+        Some(paragraph.state.unicode.active().grapheme_boundaries())
+    }
+
     /// Fills the lazy boundary lane a word or sentence query reads. The only editing call that
     /// writes, and it writes a derived lane, never layout. Grapheme and line units need nothing.
     ///

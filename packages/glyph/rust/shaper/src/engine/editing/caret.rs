@@ -45,7 +45,9 @@ impl<S: LayoutSource> Editing<S> {
     /// fragment; a bidi line gives one per visual run the range covers. A hard break and
     /// clipped text have no rectangle.
     pub fn range_rects(&self, start: u32, end: u32) -> Result<Vec<Rect>, EditingError> {
-        let range = self.validate_range(f64::from(start), f64::from(end))?;
+        let range = self
+            .offsets()
+            .validate_range(f64::from(start), f64::from(end))?;
         let mut rects = Vec::new();
         if range.start == range.end {
             return Ok(rects);

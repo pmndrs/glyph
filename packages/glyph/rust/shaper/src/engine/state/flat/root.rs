@@ -215,6 +215,11 @@ impl FlatRoot {
         self.paragraph.owner.paragraph_id
     }
 
+    /// Where the graphemes of a paragraph's text start, and its end.
+    pub fn grapheme_boundaries(&self, paragraph_id: u32) -> Option<&[u32]> {
+        (!self.is_lost && paragraph_id == self.id()).then_some(&self.paragraph.bounds)
+    }
+
     /// Why what was prepared cannot be sent.
     pub fn too_large(&self) -> Refusal {
         Refusal::of(self.id(), EngineError::ResultTooLarge)
