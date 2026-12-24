@@ -10,6 +10,7 @@ const PLAIN = 6
 # One letter and one sign that is not a left matra, whose form at most is asked for.
 const SIGNED = 8
 # Letters with halants between them and one such sign, or none, whose forms at most are asked for.
+# Its length does not tell it from SIGNED: `locl` and `ccmp` can join its letters before it is arranged.
 const JOINED = 9
 
 # Whether a character is part of a word, above where it was.
@@ -46,6 +47,8 @@ fn place_consonant(i) {
 # Types of syllables something may move in, and with those that only ask for forms.
 const MOVING = {0, 1, 2, BROKEN, PLAIN}
 const VISITED = {0, 1, 2, BROKEN, PLAIN, SIGNED, JOINED}
+# One letter alone, which counts as several once `locl` or `ccmp` split it, as those of the others do.
+const SPLIT = {0, 1, 2, BROKEN, PLAIN, 7, SIGNED, JOINED}
 
 step indic_arrange {
     old = 1
@@ -59,12 +62,14 @@ step indic_arrange {
     unjoined = first(0, count, category == ZWNJ)
     visited = VISITED
     if old == 0 && (forms | before | prefs | mask(rphf) | mask(vatu)) == 0 { visited = MOVING }
+    split = first(0, count, props & MULTIPLIED)
+    if split < count { visited = SPLIT }
     start = first(0, count, type in visited)
     while start < count {
         kind = g[start].syllable
         end = first(start + 1, count, syllable != kind)
         kind = kind & 15
-        if old == 0 && (kind == SIGNED || kind == PLAIN && (end - start < 3
+        if old == 0 && split == count && (kind == SIGNED || kind == PLAIN && (end - start < 3
             || (prefs == 0 && g[end - 1].position != BEFORE_SUB))) {
             i = first(start + 1, end, position == LEFT_MATRA)
             if i < end {
