@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -267,12 +268,6 @@ await run(tsc, [
   '--tsBuildInfoFile',
   join(fileURLToPath(stagingDirectory), '.tsbuildinfo'),
 ]);
-// Keep the complete unbundled emit for package-internal tests and maintenance tools, then
-// replace every supported application entry with a tree-shaken tsdown bundle. This keeps
-// private test seams out of the public module graph while the published subpaths share
-// package-owned chunks and TypeGPU metadata compiled at publish time.
-await run(tsdown, ['--out-dir', fileURLToPath(stagingDirectory), '--no-clean']);
-await rewritePublishedSourceMaps(stagingPath, fileURLToPath(distributionDirectory), join(packageRoot, 'src'));
 await run(wasmOpt, [
   '--enable-bulk-memory',
   '--enable-nontrapping-float-to-int',
@@ -327,6 +322,20 @@ await run(wasmOpt, [
   '-o',
   fileURLToPath(staged('zstd-decoder.wasm')),
 ]);
+// Keep the complete unbundled emit for package-internal tests and maintenance tools, then
+// replace every supported application entry with a tree-shaken tsdown bundle. This keeps
+// private test seams out of the public module graph while the published subpaths share
+// package-owned chunks and TypeGPU metadata compiled at publish time.
+// Cached runtime bakes are keyed on the bakers that made them, so the digest needs the finished modules.
+const bakerBuild = createHash('sha256');
+for (const wasm of [distributedFontBakerWasm, distributedWasm, distributedMtsdfWasm, distributedSlugWasm]) {
+  bakerBuild.update(await readFile(wasm));
+}
+await run(tsdown, ['--out-dir', fileURLToPath(stagingDirectory), '--no-clean'], {
+  ...process.env,
+  PMNDRS_GLYPH_BAKER_BUILD: bakerBuild.digest('hex').slice(0, 32),
+});
+await rewritePublishedSourceMaps(stagingPath, fileURLToPath(distributionDirectory), join(packageRoot, 'src'));
 await Promise.all([
   assertMtsdfArtifactBakerExports(distributedMtsdfWasm, mtsdfAbiJson),
   assertSlugArtifactBakerExports(distributedSlugWasm, slugAbiJson),

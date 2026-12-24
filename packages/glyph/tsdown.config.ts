@@ -1,6 +1,9 @@
 import typegpu from 'unplugin-typegpu/rolldown';
 import { defineConfig } from 'tsdown';
 
+const bakerBuild = process.env.PMNDRS_GLYPH_BAKER_BUILD;
+if (bakerBuild === undefined) throw new Error('build through scripts/build.mjs, which names the baker modules');
+
 const shared = defineConfig({
   // Preserve one emitted module per source file so package-owned integration tests can
   // exercise private contracts without turning them into public package exports.
@@ -11,6 +14,7 @@ const shared = defineConfig({
   target: 'es2025',
   format: 'esm',
   unbundle: true,
+  define: { __PMNDRS_GLYPH_BAKER_BUILD__: JSON.stringify(bakerBuild) },
   fixedExtension: false,
   outputOptions: {
     chunkFileNames: 'internal/[name]-[hash].js',

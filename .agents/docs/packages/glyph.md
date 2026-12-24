@@ -943,8 +943,9 @@ composes and validates one canonical GLB before transferring it. Its `asset.gene
 `@pmndrs/glyph`, independent of whether the producer was the CLI, Node API, or runtime Worker.
 
 The Worker caches only that final validated GLB in `CacheStorage`; partial preparation and raster outputs never become
-cache entries. Identity covers source bytes, face, normalized ranges, ordered raster descriptors and keys, and all
-relevant format/baker versions. Persistence is inherited from the source response: `no-store`, `no-cache`, missing
+cache entries. Identity covers source bytes, face, normalized ranges, ordered raster descriptors and keys, the
+format versions, and a digest of the baker modules that `scripts/build.mjs` writes into the package, so a font from
+another build of the bakers is not used and is pruned when it expires. Persistence is inherited from the source response: `no-store`, `no-cache`, missing
 freshness metadata, and already-expired responses remain memory-only, while `max-age` or `Expires` supplies the exact
 derived-artifact expiration. Browser quota eviction owns storage pressure. Cache absence, quota rejection, privacy
 restrictions, and storage corruption are transparent misses followed by the same canonical bake.

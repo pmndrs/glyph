@@ -10,6 +10,8 @@ const textEncoder = new TextEncoder();
 
 const CACHE_IDENTITY_VERSION = 1;
 const CACHE_NAME = `pmndrs-glyph-font-bakes-${FONT_FORMAT_VERSION}-${FONT_BAKER_VERSION}-${CACHE_IDENTITY_VERSION}`;
+/** A digest of the baker modules this build ships, written in by `scripts/build.mjs`. */
+declare const __PMNDRS_GLYPH_BAKER_BUILD__: string;
 const CACHE_PATH = '/.pmndrs-glyph/font-bakes/';
 const EXPIRES_HEADER = 'x-pmndrs-expires-at';
 const LENGTH_HEADER = 'x-pmndrs-byte-length';
@@ -39,11 +41,19 @@ export function createRuntimeFontCache(): RuntimeFontCache | undefined {
 }
 
 /** @internal Deterministic environment injection for cache policy tests. */
-export function createCache(storage: CacheStorage, origin: string, now: () => number): RuntimeFontCache {
+export function createCache(
+  storage: CacheStorage,
+  origin: string,
+  now: () => number,
+  bakerBuild: string = __PMNDRS_GLYPH_BAKER_BUILD__,
+): RuntimeFontCache {
   const requestFor = (key: string): Request => new Request(new URL(`${CACHE_PATH}${key}`, origin));
   return {
     key(sourceFingerprint, request) {
       const identity = canonicalJson({
+        // Another baker may prepare or draw the same source differently. The key holds it, not the cache's name, so
+        // entries of earlier builds are still pruned when they expire.
+        bakerBuild,
         face: request.font.fontFaceIndex,
         rasters: request.rasters ?? [],
         sourceFingerprint,
