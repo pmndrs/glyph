@@ -674,7 +674,7 @@ impl FlatParagraph {
 
     /// Fits every line again, after other settings.
     fn refit(&mut self, context: &mut FlatContext<'_>, old: FlatSettings) -> Flat<()> {
-        self.islands.compact();
+        self.islands.compact(self.flags.len());
         self.loosen(old);
         self.fit_lines(context, 0, 0, 0)?;
         let lines = self.lines.len();
@@ -738,7 +738,7 @@ impl FlatParagraph {
             delta,
             units,
         );
-        let compacted = self.islands.compact();
+        let compacted = self.islands.compact(self.flags.len());
         self.move_segments(&change, compacted);
         self.loosen(old);
 

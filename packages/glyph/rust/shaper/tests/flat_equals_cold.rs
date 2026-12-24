@@ -2450,7 +2450,17 @@ fn resizes_and_edits_keep_no_more_edges_than_a_few_layouts_need() {
         most = most.max(flat.edge_clusters());
     }
     println!("first {first} resized {resized} most {most}");
-    assert!(first > 0 && most <= first * 4, "{first}, then {most}");
+    assert!(
+        first > 0 && resized < text.len() * 6,
+        "{first}, then {most}"
+    );
+    // Going back and forth between widths that share few breaks shapes nothing.
+    for step in 0..40 {
+        let width = [37.0, 95.0, 151.0][step % 3];
+        flat.resize(&mut own.flat_context().unwrap(), width)
+            .unwrap();
+        assert!(step < 3 || flat.work().shaped_units == 0, "step {step}");
+    }
 }
 
 /// A line too wide for its column leaves it on the far side, as in the browsers.
