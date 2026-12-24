@@ -78,6 +78,8 @@ pub const FONTS: &[FontSpec] = &[
     synthetic("synthetic-long-ligature", "long-ligature-reject.sfnt"),
     synthetic("synthetic-value2-pair1", "value2-pair1-reject.sfnt"),
     synthetic("synthetic-value2-pair2", "value2-pair2-reject.sfnt"),
+    // `a` is `h` after `b`, and `c` is `g` after `a` and before `dde`.
+    synthetic("line-start", "line-start.sfnt"),
     adversarial(
         "hebrew",
         "noto-sans-hebrew/NotoSansHebrew-static-default-SYNTH.ttf",

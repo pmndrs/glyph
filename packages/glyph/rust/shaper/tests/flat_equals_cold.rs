@@ -169,6 +169,7 @@ fn library(keys: &[&str]) -> FontLibrary {
         let font = font_spec(key).expect("a font the oracle names");
         let root = match font.root {
             FontRoot::Repository => root.join("../../../../benches/fixtures/fonts"),
+            FontRoot::Synthetic => root.join("src/engine/adversarial-fonts"),
             _ => fetched_fonts().expect("the case was skipped"),
         };
         let bytes = fs::read(root.join(font.path)).expect("read the font");
@@ -2209,8 +2210,11 @@ fn a_line_is_drawn_as_its_text_alone() {
     ];
     // Rules look so far ahead here that no edge settles.
     const LOOKING_AHEAD: &[&str] = &["\u{627}\u{644}\u{644}\u{647} ", "\u{643}\u{62a}"];
+    // A rule the paragraph refuses for what is before the line, and the edge for what follows it.
+    const LOOKING_BACK: &[&str] = &["bacdde", "c", "d"];
     let mut corrected = 0;
     for (font, pieces, direction) in [
+        ("line-start", LOOKING_BACK, 1),
         ("fredoka", KERNED, 1),
         ("fredoka", KERNED, 2),
         ("source-serif", KERNED, 1),
@@ -2220,7 +2224,7 @@ fn a_line_is_drawn_as_its_text_alone() {
         ("amiri", LOOKING_AHEAD, 2),
         ("devanagari", CONJUNCTS, 1),
     ] {
-        let fetched = font_spec(font).unwrap().root != FontRoot::Repository;
+        let fetched = font_spec(font).unwrap().root == FontRoot::Adversarial;
         if fetched && fetched_fonts().is_none() {
             println!("{font}: SKIPPED, GLYPH_ADVERSARIAL_FONTS is not set");
             continue;

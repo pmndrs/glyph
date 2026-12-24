@@ -20,6 +20,7 @@ pub(super) struct Lanes<'a> {
     pub advance_units: &'a [i64],
     pub glyph_starts: &'a [u32],
     pub glyph_counts: &'a [u32],
+    pub shape: &'a ShapeArena,
     pub styles: &'a Styles,
     pub fonts: &'a Fonts,
 }
@@ -269,15 +270,20 @@ impl Islands {
             {
                 glyph += 1;
             }
-            // A pair that kerns across the boundary makes it unsafe to break. More than a pair can
-            // still find what it looks for in the text that follows.
-            if cluster > start
-                && (clear.is_none() || !lead)
-                && lanes.flags[cluster] & CLUSTER_SAFE_BEFORE != 0
-                && (first..glyph).all(|glyph| {
+            // A pair that kerns across the boundary makes it unsafe to break. A rule of more than a
+            // pair finds what follows it only in the paragraph, and what is before it only here.
+            let is_clear = |shape: &ShapeArena, mut glyphs: Range<usize>| {
+                glyphs.all(|glyph| {
                     shape.glyph_flags[glyph] & GLYPH_FLAG_UNSAFE_TO_BREAK == 0
                         && !shape.beyond_pairs[glyph]
                 })
+            };
+            let old = lanes.glyph_starts[cluster] as usize;
+            if cluster > start
+                && (clear.is_none() || !lead)
+                && lanes.flags[cluster] & CLUSTER_SAFE_BEFORE != 0
+                && is_clear(shape, first..glyph)
+                && is_clear(lanes.shape, old..old + lanes.glyph_counts[cluster] as usize)
             {
                 clear = Some(cluster);
             }

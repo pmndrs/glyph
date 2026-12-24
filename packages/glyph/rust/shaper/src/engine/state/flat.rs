@@ -54,6 +54,7 @@ macro_rules! lanes {
             advance_units: &$paragraph.advance_units,
             glyph_starts: &$paragraph.glyph_starts,
             glyph_counts: &$paragraph.glyph_counts,
+            shape: &$paragraph.shape,
             styles: &$paragraph.styles,
             fonts: &$paragraph.fonts,
         }
