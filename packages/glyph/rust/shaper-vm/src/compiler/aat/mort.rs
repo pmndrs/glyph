@@ -305,6 +305,6 @@ fn rewrite(bytes: Bytes, kind: u8, glyphs: u32) -> Result<Option<(Machine, BTree
         }
         _ => return Ok(None),
     };
-    let starts = starts_of(&machine, &BTreeSet::new());
+    let starts = starts_of(&machine);
     Ok(Some((machine, starts)))
 }

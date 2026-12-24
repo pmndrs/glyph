@@ -1036,7 +1036,7 @@ fn older_kerning_says_where_its_places_reach() {
         let bytes = pmndrs_glyph_shaper_vm::compiler::program::compile(&font, PROGRAM_OPTIONS);
         (made, bytes.unwrap())
     };
-    let holds = |what: &str, (made, bytes): (Vec<u8>, Vec<u8>), text: &str| {
+    let holds_in = |direction, what: &str, (made, bytes): (Vec<u8>, Vec<u8>), text: &str| {
         let font = FontRef::new(&made).unwrap();
         let sides = Sides {
             font: &font,
@@ -1044,9 +1044,10 @@ fn older_kerning_says_where_its_places_reach() {
             reference: harfbuzz::Font::new(&made, 0).unwrap(),
             maps_end: false,
         };
-        let alone = sides.shape(&Request::new("ab", 0, b"Latn"), 0, &Notes::default());
+        let alone = Request::new("ab", direction, b"Latn");
+        let alone = sides.shape(&alone, 0, &Notes::default());
         assert_eq!(difference(&alone.0, &alone.1), None, "{what}");
-        let r = Request::new(text, 0, b"Latn");
+        let r = Request::new(text, direction, b"Latn");
         let (expected, actual) = sides.shape(&r, 0, &Notes::default());
         assert_eq!(difference(&expected, &actual), None, "{what}");
         if let Some((at, _)) = wrong_break(&sides.compiled, &r, &actual) {
@@ -1058,6 +1059,7 @@ fn older_kerning_says_where_its_places_reach() {
         }
         true
     };
+    let holds = |what: &str, made, text: &str| holds_in(0, what, made, text);
     let nothing = (0, 0);
     // The ninth place it remembers makes it forget all of them.
     let forgets = machine(
@@ -1113,20 +1115,27 @@ fn older_kerning_says_where_its_places_reach() {
 
     // A glyph put back on the line stays there, whatever a later machine moves across it.
     const ACROSS: u16 = 0x4001;
-    let puts_back = machine(
-        (ACROSS, i16::MIN),
-        &[('c', 4), ('e', 4)],
-        &[
+    const UPRIGHT: u16 = 0x8000;
+    let puts_back = |way: u16| {
+        let states: [&[(u16, u16)]; 2] = [
             &[nothing, (1, 0), nothing, nothing, nothing],
             &[nothing, (1, PUSH), nothing, nothing, (0, 1)],
-        ],
-    );
+        ];
+        machine((way, i16::MIN), &[('c', 4), ('e', 4)], &states)
+    };
     let moves = machine(
         (ACROSS, -200),
         &[('a', 4)],
         &[&[nothing, nothing, nothing, nothing, (0, PUSH | 1)]],
     );
-    assert!(holds("stays", font_with(&[puts_back, moves]), "dac"));
+    assert!(holds(
+        "stays",
+        font_with(&[puts_back(ACROSS), moves]),
+        "dac"
+    ));
+    // In vertical text glyphs are beside the line from the start, and one machine is enough.
+    let puts_back = font_with(&[puts_back(ACROSS | UPRIGHT)]);
+    assert!(holds_in(2, "is put back", puts_back, "dac"));
 }
 
 #[test]

@@ -575,22 +575,6 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
     let first = order.len() as u32;
     let lowered = passes.lower(first, marks, &mut low, &mut kerning, &mut ops)?;
     triggers.extend((0..passes.count()).map(|_| Vec::new()));
-    let machine_of = |kern: &Kern| match &kern.work {
-        KernWork::Pairs(_) => None,
-        KernWork::Machine {
-            glyphs,
-            classes,
-            entries,
-        } => Some(passes::legacy(glyphs, *classes, entries)),
-    };
-    let none = BTreeSet::new();
-    let mut crossed = BTreeSet::new();
-    for kern in kerns.iter().filter(|kern| kern.crosses) {
-        match machine_of(kern) {
-            Some(machine) => crossed.extend(aat::starts_of(&machine, &none)),
-            None => crossed.extend((0..=aat::DELETED).filter(|glyph| kern.first.has(*glyph))),
-        }
-    }
     let mut legacy = Vec::new();
     for kern in &kerns {
         ops.num(match kern.work {
@@ -600,13 +584,23 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
         ops.num(marks);
         ops.num(if kern.crosses { CROSSES } else { 0 });
         let mut first = kern.first.clone();
-        if let KernWork::Pairs(tables) = &kern.work {
-            kerning.lower(tables, &mut ops);
-        }
-        if let Some(machine) = machine_of(kern) {
-            let crossed = if kern.crosses { &crossed } else { &none };
-            first = Set::of(aat::starts_of(&machine, crossed));
-            legacy.push(machine);
+        match &kern.work {
+            KernWork::Pairs(tables) => {
+                kerning.lower(tables, &mut ops);
+            }
+            KernWork::Machine {
+                glyphs,
+                classes,
+                entries,
+            } => {
+                let machine = passes::legacy(glyphs, *classes, entries);
+                let starts = Set::of(aat::starts_of(&machine));
+                // Machines that move glyphs across the line undo what others do, and the first to
+                // run hangs all glyphs on each other. Only one along the line stands alone.
+                let others = kern.crosses.then_some(&first);
+                first = Set::union(others.into_iter().chain([&starts]));
+                legacy.push(machine);
+            }
         }
         let is_gone = first.has(aat::DELETED);
         triggers.push(vec![vec![low.add(&first), 0, is_gone as u32]]);

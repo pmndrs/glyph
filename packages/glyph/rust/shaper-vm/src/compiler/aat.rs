@@ -79,15 +79,14 @@ pub enum Action {
 }
 
 impl Action {
-    /// Whether it can change or move a glyph. One that puts glyphs back on the line cannot without
-    /// another that moves them across it, before or after.
+    /// Whether it can change or move a glyph.
     fn happens(&self) -> bool {
         match self {
             Self::NeedsMark | Self::Mark | Self::Close | Self::Push(_) | Self::Clear => false,
             Self::Shift(by) | Self::Retrace(by) => {
                 let last = by.iter().position(|by| by & 1 != 0);
                 let by = &by[..last.map_or(by.len(), |last| last + 1)];
-                by.iter().any(|by| !matches!(by & !1, 0 | i16::MIN))
+                by.iter().any(|by| !matches!(by & !1, 0))
             }
             _ => true,
         }
@@ -829,10 +828,8 @@ impl Lower<BigEndian<u16>> for Anchors<'_> {
 
 /// The glyphs a machine is run for: all that start it, or where any does, listed ones that start it
 /// and those where something happens. Text without either stays as it is, and so do its parts, and
-/// breaks would be forbidden there for nothing. One that moves glyphs across the line may also put
-/// back what another `crossed`, and a glyph put back is not moved by those after it. So all of them
-/// are asked before the answers hold.
-pub fn starts_of(machine: &Machine, crossed: &BTreeSet<u16>) -> BTreeSet<u16> {
+/// breaks would be forbidden there for nothing.
+pub fn starts_of(machine: &Machine) -> BTreeSet<u16> {
     let happens = |column: usize| {
         let edges = machine.table.iter().map(|row| &machine.edges[row[column]]);
         edges.flat_map(|edge| &edge.actions).any(Action::happens)
@@ -843,11 +840,7 @@ pub fn starts_of(machine: &Machine, crossed: &BTreeSet<u16>) -> BTreeSet<u16> {
         let is_listed = !any_starts || happens[END] || machine.class_of.contains_key(glyph);
         is_listed && machine.starts_at(*glyph) || any_starts && happens[machine.column(*glyph)]
     };
-    let mut starts: BTreeSet<u16> = (0..=DELETED).filter(is_wanted).collect();
-    if any_starts {
-        starts.extend(crossed);
-    }
-    starts
+    (0..=DELETED).filter(is_wanted).collect()
 }
 
 /// The chains of the table that substitutes glyphs, or nothing without one.
@@ -972,7 +965,7 @@ fn rewrite<'a>(kind: &'a morx::SubtableKind<'a>, glyphs: u32) -> Result<(Machine
             machine(&table.state_table, glyphs, &mut lower)?
         }
     };
-    let starts = starts_of(&machine, &BTreeSet::new());
+    let starts = starts_of(&machine);
     Ok((machine, starts))
 }
 
@@ -985,7 +978,6 @@ pub fn placements(font: &FontRef) -> Result<Vec<Placement>> {
     let glyphs = base::glyph_count(font);
     let ankr = sound::table(font, b"ankr", sound::has_ankr).and(font.ankr().ok());
     let (mut start, mut left) = (8, table.n_tables());
-    let mut crossed = BTreeSet::new();
     let mut all = Vec::new();
     for subtable in table.subtables().iter().take(left as usize) {
         let Ok(subtable) = subtable else {
@@ -1019,11 +1011,8 @@ pub fn placements(font: &FontRef) -> Result<Vec<Placement>> {
         let crosses = subtable.is_cross_stream();
         let starts = match &kerning {
             Kerning::Pairs(pairs) => pairs.rows.keys().copied().collect(),
-            Kerning::Machine(machine) => starts_of(machine, &BTreeSet::new()),
+            Kerning::Machine(machine) => starts_of(machine),
         };
-        if crosses {
-            crossed.extend(&starts);
-        }
         all.push(Placement {
             horizontal: subtable.is_horizontal(),
             crosses,
@@ -1032,11 +1021,6 @@ pub fn placements(font: &FontRef) -> Result<Vec<Placement>> {
             kerning,
             starts,
         });
-    }
-    for placement in all.iter_mut().filter(|placement| placement.crosses) {
-        if let Kerning::Machine(machine) = &placement.kerning {
-            placement.starts = starts_of(machine, &crossed);
-        }
     }
     Ok(all)
 }
