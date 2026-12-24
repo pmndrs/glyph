@@ -29,6 +29,7 @@ import { renderScene } from '../support/three-render.mjs';
 const fonts = createFontCache({ inter: { file: 'inter-bitmap-16.font.glb', raster: bitmap({ strikes: [16] }) } });
 const run = promisify(execFile);
 const scenario = fileURLToPath(new URL('../support/capped-memory-scenario.mjs', import.meta.url));
+const behindRefusal = fileURLToPath(new URL('../support/growth-behind-refusal-scenario.mjs', import.meta.url));
 let nextHandle = 1;
 
 test.after(() => fonts.dispose());
@@ -84,6 +85,20 @@ for (const recovery of ['shrink', 'dispose']) {
       },
     );
   }
+}
+
+// The texts behind a refused one are prepared by calls of their own while the answers of later roots are unread.
+for (const memory of ['keeps its size', 'grows']) {
+  test(
+    `the texts behind one refused for want of memory are drawn if preparing them alone ${memory}`,
+    { timeout },
+    async () => {
+      const { stdout } = await run(process.execPath, [behindRefusal, memory]);
+      const { pages, ...drawn } = JSON.parse(stdout.trim().split('\n').at(-1));
+      assert.equal(pages.length, 1, 'the text behind the refused one was prepared alone');
+      assert.deepEqual(drawn, { refused: 'pending', behind: 'committed', elsewhere: 'committed' });
+    },
+  );
 }
 
 for (const call of ['engine_prepare_batch', 'engine_update_batch']) {
