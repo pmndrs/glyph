@@ -45,7 +45,8 @@ pub(crate) const CONCAT: u32 = 2;
 /// text, if both have the same settings and surroundings, the two clusters that meet there have the
 /// same text in both, and this is clear in those two and in the cluster after them, in both. Those
 /// three are enough because an attempt marks all it read but the first: what tells the shapes apart
-/// beyond the pair has marked one.
+/// beyond the pair has marked one. Not each fails alone where it is not clear: what marks one of
+/// them can always mark its neighbor too, and has to go on doing so.
 pub(crate) const BEYOND: u32 = 4;
 pub(crate) const FLAGS: u32 = 7;
 
@@ -689,7 +690,7 @@ impl Run {
     pub(super) fn place_glyphs(&mut self, program: &Program, down: bool) {
         self.positions.clear();
         self.positions.extend(self.glyphs.iter().map(|glyph| {
-            let glyph = program.metric_row(glyph);
+            let glyph = program.metric_row(glyph.glyph());
             let advance = program.advances[glyph];
             if !down {
                 return Position {

@@ -2,7 +2,6 @@
 
 use super::automaton::{Automaton, Transducer};
 use super::design::{self, Design, Numbers, NO_BOX};
-use super::record::Glyph;
 use super::unicode::steers;
 use super::wire::*;
 use super::Error;
@@ -532,8 +531,8 @@ impl Program {
     }
 
     /// The row of a glyph in tables that have one for each. A deleted one has the last.
-    pub(super) fn metric_row(&self, glyph: &Glyph) -> usize {
-        (glyph.glyph() as usize).min(self.advances.len() - 1)
+    pub(super) fn metric_row(&self, glyph: u16) -> usize {
+        (glyph as usize).min(self.advances.len() - 1)
     }
 
     /// How far along the line a glyph moves the pen.

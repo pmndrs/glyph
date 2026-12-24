@@ -179,7 +179,7 @@ impl Steps<'_> {
             PROPS => glyph.props,
             GLYPH => glyph.id & 0xFFFF,
             PART => component(glyph),
-            WIDTH => return self.program.advances[self.program.metric_row(glyph)],
+            WIDTH => return self.program.advances[self.program.metric_row(glyph.glyph())],
             ADVANCE | OFFSET => {
                 let position = self.run.positions.get(at);
                 let of = |p: &Position| {
