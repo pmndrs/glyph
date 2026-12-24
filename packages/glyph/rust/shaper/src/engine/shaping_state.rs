@@ -355,7 +355,43 @@ impl ShapeArena {
                 .push((flags & u32::from(GLYPH_FLAGS_PRODUCED)) as u16);
             self.beyond_pairs.push(flags & FLAG_BEYOND_PAIRS != 0);
         }
+        if let Some(direction) = shaped.turned_direction() {
+            self.order_by_text(glyph_start as usize, direction);
+        }
         Ok(())
+    }
+
+    /// Puts the glyphs from `start` on in the order of the text along `direction`. Text laid out
+    /// against its script's direction is turned around by graphemes of the shaper, and one of those
+    /// can hold several of the text's, a tab and a mark for one. Every glyph stays where it was
+    /// drawn, so of two that trade places the later in the text needs the earlier.
+    fn order_by_text(&mut self, start: usize, direction: harfrust::Direction) {
+        let backward = direction == harfrust::Direction::RightToLeft;
+        for glyph in start + 1..self.clusters.len() {
+            for b in (start + 1..=glyph).rev() {
+                let a = b - 1;
+                if self.clusters[a] == self.clusters[b]
+                    || (self.clusters[a] > self.clusters[b]) == backward
+                {
+                    break;
+                }
+                self.x_offsets[a] -= self.x_advances[b];
+                self.x_offsets[b] += self.x_advances[a];
+                let (earlier, later) = if backward { (a, b) } else { (b, a) };
+                self.glyph_flags[earlier] |= self.glyph_flags[later];
+                self.glyph_flags[later] = GLYPH_FLAGS_PRODUCED;
+                self.beyond_pairs[earlier] |= self.beyond_pairs[later];
+                self.beyond_pairs[later] = true;
+                self.glyph_ids.swap(a, b);
+                self.clusters.swap(a, b);
+                self.x_advances.swap(a, b);
+                self.y_advances.swap(a, b);
+                self.x_offsets.swap(a, b);
+                self.y_offsets.swap(a, b);
+                self.glyph_flags.swap(a, b);
+                self.beyond_pairs.swap(a, b);
+            }
+        }
     }
 
     pub(crate) fn append_from(
