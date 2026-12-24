@@ -2752,11 +2752,11 @@ function declaredFontFaceIndex(provenance: Readonly<Record<string, unknown>>): n
   return fontFaceIndex;
 }
 
-/** The program may differ: one font gives another with another compiler, and the one registered first stays in use. */
 function assertMatchingShapingShape(existing: RegisteredFontImpl, candidate: RuntimeFontArtifact): void {
   const current = getRegisteredFontData(existing);
   if (
     existing.glyphCount !== candidate.extension.metrics.glyphCount ||
+    current.shapingProgram.byteLength !== candidate.shapingProgram.byteLength ||
     current.glyphExtents.byteLength !== candidate.glyphExtents.byteLength ||
     current.glyphExtentsAvailability.byteLength !== candidate.glyphExtentsAvailability.byteLength
   ) {

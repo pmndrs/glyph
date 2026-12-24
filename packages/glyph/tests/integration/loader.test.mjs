@@ -241,14 +241,12 @@ test('shaping deduplication rejects equal stamps with contradictory payload shap
   );
 });
 
-test('a font baked by another compiler version joins the registered one, whose program stays', async () => {
+test('a second file of a font with another program is damaged', async () => {
   const registry = new FontRegistry();
   const first = await registry.registerAsset(embeddedBytes);
-  const { shapingProgram } = getRegisteredFontData(first);
-  const length = shapingProgram.byteLength;
+  const length = getRegisteredFontData(first).shapingProgram.byteLength;
   const other = replaceAscii(embeddedBytes, `"byteLength":${length}`, `"byteLength":${length - 4}`);
-  assert.equal(await registry.registerAsset(other), first);
-  assert.equal(getRegisteredFontData(first).shapingProgram, shapingProgram);
+  await assert.rejects(registry.registerAsset(other), /contradicts its declared payload/);
 });
 
 test('registration merges embedded and external delivery without changing raster identity', async () => {

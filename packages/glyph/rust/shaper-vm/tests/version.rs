@@ -1,0 +1,46 @@
+//! Font files name the version of their program, and those of another version are baked again. So the
+//! version has to rise whenever the compiler writes something else.
+
+use pmndrs_glyph_shaper_vm::compiler::{program::compile, FontRef, Options};
+use pmndrs_glyph_shaper_vm::program::VERSION;
+
+const FONTS: [&str; 7] = [
+    "benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf",
+    "benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf",
+    "benches/fixtures/fonts/noto-sans-cjk-showcase-v0/NotoSansCJKjp-Showcase.otf",
+    "benches/fixtures/fonts/noto-sans-devanagari/NotoSansDevanagari.ttf",
+    "benches/fixtures/fonts/source-serif-4.005/SourceSerif4-Regular.ttf",
+    "packages/glyph/rust/shaper/src/engine/adversarial-fonts/supported.sfnt",
+    "packages/glyph/rust/shaper/src/engine/adversarial-fonts/value2-pair2-reject.sfnt",
+];
+
+/// Each version with the hash of the programs of `FONTS`. Only add to it: changing a line lets font
+/// files with other programs pass for current ones.
+const WRITTEN: [(u32, u64); 1] = [(29, 9001509413925109248)];
+
+/// FNV-1a.
+fn hash(bytes: &[u8], from: u64) -> u64 {
+    let step = |hash: u64, byte: &u8| (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3);
+    bytes.iter().fold(from, step)
+}
+
+#[test]
+fn the_version_rises_when_the_compiler_writes_something_else() {
+    let written = FONTS.iter().fold(0xcbf2_9ce4_8422_2325, |from, path| {
+        let mut bytes = std::fs::read(format!("../../../../{path}")).unwrap();
+        // None of the fonts asks for its typographic line metrics where they differ from the others.
+        if let Some(record) = bytes.windows(4).position(|tag| tag == b"OS/2") {
+            let start = u32::from_be_bytes(bytes[record + 8..record + 12].try_into().unwrap());
+            bytes[start as usize + 62 + 1] |= 0x80;
+        }
+        let font = FontRef::new(&bytes).unwrap();
+        // As the baker compiles.
+        hash(&compile(&font, Options::default()).unwrap(), from)
+    });
+    assert!(WRITTEN.is_sorted_by(|a, b| a.0 < b.0 && a.1 != b.1));
+    assert_eq!(
+        WRITTEN[WRITTEN.len() - 1],
+        (VERSION, written),
+        "raise VERSION and add a line for it"
+    );
+}
