@@ -42,16 +42,7 @@ impl ClusterArena {
                 continue;
             }
             let flags = self.flags[cluster];
-            let word_spacing = if flags & CLUSTER_SPACE != 0 {
-                segment.style.word_spacing
-            } else {
-                0.0
-            };
-            let mut advance = if flags & CLUSTER_HARD_BREAK != 0 {
-                0.0
-            } else {
-                f64::from(segment.style.letter_spacing + word_spacing)
-            };
+            let mut advance = segment.style.spacing(flags);
             let glyph_start = usize::try_from(self.glyph_starts[cluster])
                 .map_err(|_| EngineError::InvalidRequest)?;
             let glyph_end = glyph_start

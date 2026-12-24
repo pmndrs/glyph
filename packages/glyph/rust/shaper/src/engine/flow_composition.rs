@@ -1625,9 +1625,7 @@ mod tests {
     /// One cluster per character at advance 1: a space is a soft break that hangs, a newline
     /// a hard break.
     fn prose_clusters(text: &str) -> ClusterArena {
-        use crate::engine::cluster_state::{
-            CLUSTER_ALLOWED_BREAK, CLUSTER_HARD_BREAK, space_flags,
-        };
+        use crate::engine::cluster_state::{CLUSTER_ALLOWED_BREAK, CLUSTER_HARD_BREAK, text_flags};
         let count = text.len();
         let mut clusters = quantized(ClusterArena {
             starts: (0..count as u32).collect(),
@@ -1639,7 +1637,7 @@ mod tests {
             flags: text
                 .bytes()
                 .map(|byte| match byte {
-                    b' ' => CLUSTER_SAFE_BEFORE | space_flags(0x20) | CLUSTER_ALLOWED_BREAK,
+                    b' ' => CLUSTER_SAFE_BEFORE | text_flags(&[0x20]) | CLUSTER_ALLOWED_BREAK,
                     b'\n' => CLUSTER_SAFE_BEFORE | CLUSTER_HARD_BREAK,
                     _ => CLUSTER_SAFE_BEFORE,
                 })

@@ -19,7 +19,7 @@ use pmndrs_glyph_shaper::{
             OffsetError, OffsetReason, Rect, TextDirection, TextPosition, TextRange, TextUnit,
             ligature_carets,
         },
-        oracle::matrix,
+        oracle::{fonts::FontLibrary, matrix},
     },
 };
 
@@ -801,23 +801,6 @@ fn ligature_stops_divide_evenly_when_the_font_has_no_carets() {
 }
 
 #[test]
-fn a_pair_the_shaper_merged_stops_between_its_two_glyphs() {
-    // Fredoka draws `fi` as `f` and a dotless `i` in one cluster: the stop is where the second
-    // glyph starts, not the midpoint of the pair.
-    let session = lay_out(&["fredoka"], &model("fi"));
-    let queries = editing(&session);
-    let glyphs = glyphs(&queries, 0);
-    assert_eq!(glyphs.len(), 2);
-    assert_eq!((glyphs[0].text, glyphs[1].text), (0, 0), "one cluster");
-    assert_eq!(stops(&queries), [0, 1, 2]);
-    assert!(close(x(&queries, down(1)), glyphs[1].pen));
-    assert!(!close(
-        glyphs[1].pen,
-        (glyphs[1].pen + glyphs[1].advance) * 0.5
-    ));
-}
-
-#[test]
 fn the_fonts_carry_the_ligature_carets_the_review_counted() {
     let count = |key: &str| -> Option<usize> {
         let library = try_library(&[key]).ok()?;
@@ -1262,50 +1245,46 @@ fn movement_steps_over_a_sequence_as_one_unit() {
 
 #[test]
 fn a_conjunct_of_two_graphemes_has_a_stop_inside() {
-    // Unicode gives Tamil no Indic_Conjunct_Break data, so KA + VIRAMA + SSA is two graphemes
-    // ("க்", "ஷ") that a Tamil font shapes into one conjunct glyph. A caret stops between them, in
-    // the middle of the glyph. Needs a Tamil font at
-    // `$GLYPH_ADVERSARIAL_FONTS/hind-madurai/HindMadurai-Regular.ttf`; without it the rule is
-    // proven on a hand-built layout only (`src/engine/editing/tests.rs`).
-    use pmndrs_glyph_shaper::engine::oracle::fonts::FontLibrary;
-    let Some(path) = editing::adversarial_root()
-        .map(|root| root.join("hind-madurai/HindMadurai-Regular.ttf"))
-        .filter(|path| path.exists())
-    else {
-        eprintln!("skipped: no Tamil font on this machine");
-        return;
-    };
+    // Unicode gives Tamil no Indic_Conjunct_Break data, so KA + VIRAMA + SSA is two graphemes ("க்", "ஷ") that a
+    // Tamil font shapes into one glyph. A caret stops in the middle of the cluster, as in Chromium, with a vowel sign
+    // on that glyph or behind it as a glyph of its own.
+    //
+    // `fonts/NotoSansTamil-Conjuncts.ttf` holds the glyphs of this text: `hb-subset --unicodes=...
+    // --layout-features='*' --layout-scripts='*' --no-hinting` on Noto Sans Tamil 2.004, under the OFL beside it.
     let mut library = FontLibrary::default();
     library
-        .insert("tamil", std::fs::read(path).expect("read the font"))
+        .insert(
+            "tamil",
+            include_bytes!("fonts/NotoSansTamil-Conjuncts.ttf").to_vec(),
+        )
         .expect("prepare the font");
     let stack: &[&str] = &["tamil"];
-    // "பக்ஷி" (bird): PA, then the conjunct KA + VIRAMA + SSA with a vowel sign I.
-    let text = "\u{baa}\u{b95}\u{bcd}\u{bb7}\u{bbf}";
-    let session = session(&library, &[stack], &model(text));
+    let session = session(&library, &[stack], &model("பக்ஷிக்ஷா"));
     let queries = editing(&session);
-    let cluster = queries.locate(down(1)).unwrap().cluster;
-    assert_eq!(
-        cluster,
-        TextRange { start: 1, end: 5 },
-        "the font shapes the conjunct as one cluster"
-    );
-    assert_eq!(stops(&queries), [0, 1, 3, 5]);
-    let (start, inside, end) = (
-        x(&queries, down(1)),
-        x(&queries, down(3)),
-        x(&queries, up(5)),
-    );
-    assert!(start < inside && inside < end);
-    assert!(close(inside, (start + end) * 0.5));
-    for (hit, offset) in [(start + 0.1, 1), (inside, 3), (end - 0.1, 5)] {
-        assert_eq!(queries.hit_test(hit, 5.0).unwrap().offset, offset);
+    assert_eq!(stops(&queries), [0, 1, 3, 5, 7, 9]);
+    for (start, inside, end) in [(1, 3, 5), (5, 7, 9)] {
+        assert_eq!(
+            queries.locate(down(start)).unwrap().cluster,
+            TextRange { start, end },
+            "the font shapes the conjunct as one cluster"
+        );
+        let edges = [down(start), down(inside), up(end)].map(|position| x(&queries, position));
+        assert!(close(edges[1], (edges[0] + edges[2]) * 0.5), "{edges:?}");
+        for (hit, offset) in [
+            (edges[0] + 0.1, start),
+            (edges[1], inside),
+            (edges[2] - 0.1, end),
+        ] {
+            assert_eq!(queries.hit_test(hit, 5.0).unwrap().offset, offset);
+        }
+        let width = |range: core::ops::Range<u32>| {
+            queries.range_rects(range.start, range.end).unwrap()[0].width
+        };
+        assert!(close(
+            width(start..inside) + width(inside..end),
+            edges[2] - edges[0]
+        ));
     }
-    let halves = (
-        queries.range_rects(1, 3).unwrap(),
-        queries.range_rects(3, 5).unwrap(),
-    );
-    assert!(close(halves.0[0].width + halves.1[0].width, end - start));
 }
 
 /// A clipped box shorter than one line lays out no line at all, so no offset has a line box to

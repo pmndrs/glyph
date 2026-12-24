@@ -10,17 +10,11 @@
 use crate::{FontInkTable, FontMetrics};
 
 use super::{
-    CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, CLUSTER_SPACE, ClusterArena, EngineError, FrameFault,
+    CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, ClusterArena, EngineError, FrameFault,
     GLYPH_UNSAFE_TO_BREAK, NO_SOURCE_RUN, ShapeArena, ShapingRun, StyleSegment, reserve,
-    space_flags,
+    text_flags,
 };
 use crate::engine::shaping_state::ShapedRun;
-
-/// U+000A..U+000D, U+0085, U+2028 and U+2029 end a line where they stand.
-#[inline]
-pub(super) const fn is_hard_break_unit(unit: u16) -> bool {
-    (unit.wrapping_sub(0x0a) < 4) | (unit == 0x85) | (unit.wrapping_sub(0x2028) < 2)
-}
 
 /// What one shaped run contributes to every cluster it owns.
 #[derive(Clone, Copy)]
@@ -158,28 +152,15 @@ impl ClusterArena {
             }
             let segment_end = cluster + inside;
             let style = segment.style;
-            // The sums are taken in f32, as the style states them.
-            let plain = f64::from(style.letter_spacing + 0.0);
-            let spaced = f64::from(style.letter_spacing + style.word_spacing);
             self.style_indexes.resize(
                 segment_end,
                 u32::try_from(style_index).map_err(|_| EngineError::ResultTooLarge)?,
             );
-            let first_units = self.starts[cluster..segment_end]
-                .iter()
-                .map(|start| text[*start as usize]);
-            for unit in first_units {
-                let hard_break = is_hard_break_unit(unit);
-                let space = space_flags(unit);
-                self.flags
-                    .push((u8::from(hard_break) * CLUSTER_HARD_BREAK) | space);
-                self.advances.push(if hard_break {
-                    0.0
-                } else if space & CLUSTER_SPACE != 0 {
-                    spaced
-                } else {
-                    plain
-                });
+            for index in cluster..segment_end {
+                let flags =
+                    text_flags(&text[self.starts[index] as usize..self.ends[index] as usize]);
+                self.flags.push(flags);
+                self.advances.push(style.spacing(flags));
             }
             cluster = segment_end;
         }

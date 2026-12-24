@@ -51,7 +51,7 @@ pub mod wire;
 
 pub use boundary::Location;
 pub use lig_caret::{MAX_LIGATURE_CARETS, ligature_carets};
-pub use line::is_hard_break_unit;
+pub use line::{is_hard_break_unit, is_invisible};
 pub use offset::{OffsetArgument, OffsetError, OffsetReason};
 pub use rebase::rebase_span;
 

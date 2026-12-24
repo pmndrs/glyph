@@ -12,10 +12,10 @@ use crate::{FontGlyphExtents, FontMetrics, unicode::UnicodeAnalysis};
 use super::{
     cluster_state::{
         CLUSTER_ALLOWED_BREAK, CLUSTER_HANGS, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE,
-        CLUSTER_SPACE, CanonicalCluster, CanonicalClusterView, CanonicalGlyph, IntrinsicWidths,
-        LAYOUT_CHUNK, LayoutRun, LayoutRunSourceKind, RunCanonicalInput, RunCanonicalSubject,
+        CanonicalCluster, CanonicalClusterView, CanonicalGlyph, IntrinsicWidths, LAYOUT_CHUNK,
+        LayoutRun, LayoutRunSourceKind, RunCanonicalInput, RunCanonicalSubject,
         assign_stable_glyph_ids_from_view, canonical_revision_for_run, intrinsic_widths_from_facts,
-        prepare_run_revision_index, space_flags, sparse_break_count,
+        prepare_run_revision_index, sparse_break_count, text_flags,
     },
     codec_gather::LayoutGlyph,
     flow_composition::{
@@ -376,18 +376,15 @@ impl InlineLeaf {
                 return Err(EngineError::StyleSplitsCluster(super::FrameFault::default()));
             }
             let offset = usize::try_from(start).map_err(|_| EngineError::InvalidRequest)?;
-            let unit = *text.get(offset).ok_or(EngineError::InvalidRequest)?;
-            let hard_break = matches!(unit, 0x0a | 0x0b | 0x0c | 0x0d | 0x85 | 0x2028 | 0x2029);
+            let end_offset = usize::try_from(end).map_err(|_| EngineError::InvalidRequest)?;
+            let flags = text_flags(
+                text.get(offset..end_offset)
+                    .ok_or(EngineError::InvalidRequest)?,
+            );
             // The bounded leaf is a single visible line. General owns required and hard breaks.
-            if hard_break {
+            if flags & CLUSTER_HARD_BREAK != 0 {
                 return Ok(false);
             }
-            let space = space_flags(unit);
-            let word_spacing = if space & CLUSTER_SPACE != 0 {
-                style.style.word_spacing
-            } else {
-                0.0
-            };
             self.clusters.push(LeafCluster {
                 text_start: start,
                 text_end: end,
@@ -396,10 +393,10 @@ impl InlineLeaf {
                     .ok_or(EngineError::InvalidRequest)?,
                 glyph_start: 0,
                 glyph_count: 0,
-                advance: f64::from(style.style.letter_spacing + word_spacing),
+                advance: style.style.spacing(flags),
                 advance_units: 0,
                 units_per_em: upem,
-                flags: space,
+                flags,
                 style_index: u32::try_from(style_index).map_err(|_| EngineError::ResultTooLarge)?,
                 source_run: 0,
                 binding_handle: run.binding_handle,

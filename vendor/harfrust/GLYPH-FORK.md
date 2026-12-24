@@ -87,6 +87,11 @@ as `i-a` resolves to a tag (`I-A `) that a private-use subtag cannot spell.
 `tags_from_language` keeps its `#[inline(never)]` from the earlier seam, so with the feature on it
 stays one function in an optimized binary.
 
+### `CharExt` is public
+
+`src/hb/mod.rs` and `src/lib.rs` export the trait, so that the shaper asks `is_default_ignorable` which characters
+HarfRust hides, and holds no second list.
+
 ### `SimpleTextPlan` (additive, not offered upstream)
 
 `src/hb/simple_text.rs` is new and nothing in the shaper calls it, so `shape` is unchanged. A

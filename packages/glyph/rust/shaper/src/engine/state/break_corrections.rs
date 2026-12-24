@@ -252,12 +252,7 @@ impl ShapedBreakCorrections<'_, '_> {
         let paragraph = &c.glyph_ids[c.glyph_starts[start] as usize
             ..(c.glyph_starts[end - 1] + c.glyph_counts[end - 1]) as usize];
         // Spacing first, then glyphs in order, as the arena sums: unchanged shapes correct by zero.
-        let mut advances: Vec<f64> = (start..end)
-            .map(|i| {
-                let space = c.flags[i] & CLUSTER_SPACE != 0;
-                f64::from(style.letter_spacing + if space { style.word_spacing } else { 0.0 })
-            })
-            .collect();
+        let mut advances: Vec<f64> = (start..end).map(|i| style.spacing(c.flags[i])).collect();
         let mut same = true;
         self.with_island((start, end), edges, slot, &mut |shaped, run| {
             let run = shaped.runs[run];
