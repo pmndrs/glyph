@@ -9,9 +9,9 @@ stage bidi value 8 89225c7551d0c7dd
 stage style value 26 c72fc73719f39097
 stage shaping_run value 5 cc38a0e10ff3fb36
 stage shape value 14 78450e7b6ea01fdf
-stage cluster value 29 94cfe7119893220a
+stage cluster value 29 986abb2d83fe4a7e
 stage cluster identity 4 74ba774def0a4974
-stage cluster repr 11 73c6dcd4b7b87851
+stage cluster repr 11 13cd2d0a456ea6bf
 stage run_local repr 16 b6b102f6502bb22e
 stage flow value 35 73f1bfc09ab83e5f
 stage positioned identity 3 478076d947424398
@@ -30,27 +30,27 @@ stage plan value 23 8b50686ed1defc05
 stage plan identity 7 b65a14036160df65
 stage doc value 3 9eff73b2158acdb7
 step 01 edit the last paragraph
-class value 256 af1d485c2ca69be4
+class value 256 ea76ae53dbfce390
 class identity 29 4315b369e33aeac8
-class repr 43 ed9a2814708b802d
+class repr 43 f3b71a23b97da0aa
 class wire 1 7bac6fa0c07035c7
 step 02 nothing changes
-class value 236 921fe12f33cd224b
+class value 236 e3a946086b2d8ce2
 class identity 27 2f789cd18acc795d
-class repr 43 ed9a2814708b802d
+class repr 43 f3b71a23b97da0aa
 class wire 1 fbb592b5158a9110
 step 03 order paragraph 1 at 200 + add paragraph 2
-class value 427 d4355bf432d8d350
+class value 427 c852e4e81d8029b7
 class identity 40 cc35abd88213db2b
-class repr 86 37f8be41c4830690
+class repr 86 36dab4d4aaad4429
 class wire 1 0b91dabb9ec862b4
 step 04 paragraph 2: replace 3 at 91
-class value 427 02955eadd3227470
+class value 427 de8de4f69183c645
 class identity 40 6317f2850a6561a7
-class repr 86 ec50626c053a586f
+class repr 86 a30312e949986fef
 class wire 1 4e7d021ada738d93
 step 05 paragraph 1: insert Word (1 units) at 325 + paragraph 2: insert Word (3 units) at 98 + add span 107..132 + width 420.01563 + paragraph 1: direction 1 + delete 6 at 352 + add span 423..424 + paragraph 2: add span 157..159 + metrics size 16 spacing 0 line 1.2 word 0 + align 1 + restyle span 3
-class value 451 6ce4017f0a1f3bd9
+class value 451 e6964963eb404586
 class identity 40 0ac849d9e6faba7e
-class repr 86 fab14f9adf282e49
+class repr 86 be7f8a972e611489
 class wire 1 dbbad229c1e48b9f

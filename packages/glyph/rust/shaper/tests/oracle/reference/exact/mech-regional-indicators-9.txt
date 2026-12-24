@@ -9,9 +9,9 @@ stage bidi value 8 0e75d6e91189b4a7
 stage style value 26 a0f3fa6ecd32e3a5
 stage shaping_run value 5 0bfa8ded523d4dcc
 stage shape value 14 34694fa9b2555ae0
-stage cluster value 29 192761046ac16232
+stage cluster value 29 1cb0ce67598c18cb
 stage cluster identity 4 9c4c6be053517ec2
-stage cluster repr 8 542ec81181850f80
+stage cluster repr 8 c8b92502dfc79cfb
 stage run_local repr 16 5ef0286f3aa6f1ec
 stage flow value 35 0ada869c635fa47b
 stage positioned identity 3 eb956b9643db31b0
@@ -27,28 +27,28 @@ stage gather value 36 2d8a84f15e2c67ba
 stage gpu identity 2 86d51b6e17001f37
 stage gpu value 3 8219cdac8843cec3
 step 01 insert one indicator
-class value 230 dc168b3ca831b9f2
-class identity 22 d259791971df15f2
-class repr 40 a52c1b77686b3b7b
+class value 230 a5ed574088c49c61
+class identity 22 19fe1cf901240326
+class repr 40 4f1282ce958ad94c
 class cache 5 c8579616ebf8c15a
-class wire 1 c905b215e69ac71a
+class wire 1 94897e5854dfe027
 step 02 restore
-class value 230 855ff4b3b08e266a
-class identity 22 cd9aebecced8d56a
-class repr 40 b1989a8e27af6f0c
+class value 230 f1fb637bbb3d0516
+class identity 22 7305bebaf4c2e2c9
+class repr 40 eaadffe60ecd2636
 class wire 1 5f95edd3e57a0e2c
 step 03 insert Bidi (1 units) at 30
-class value 230 6c223262e9362022
-class identity 22 26e89902986226cc
-class repr 40 5e8b5126000b4af3
-class wire 1 6e811f15d560cbef
+class value 230 58c6d981eed28898
+class identity 22 9ca7369f744dcf11
+class repr 40 f31f63b4d9f93480
+class wire 1 92bfb50bd6107262
 step 04 max lines 12 + delete 6 at 0 + width 119
-class value 230 737348107f999439
-class identity 22 cee853ead990c478
-class repr 40 3cec7c070c1db4ff
-class wire 1 3104ec0b85975b84
+class value 230 c0e89e78c47706b2
+class identity 22 0e54a2edd3a27fbe
+class repr 40 834dd7e55ca46e3b
+class wire 1 85e106a2f4f7d730
 step 05 max lines 0 + metrics size 16 spacing 0 line 1.2 word 0 + max lines 3
-class value 230 737348107f999439
-class identity 22 cee853ead990c478
-class repr 40 3cec7c070c1db4ff
+class value 230 c0e89e78c47706b2
+class identity 22 0e54a2edd3a27fbe
+class repr 40 834dd7e55ca46e3b
 class wire 1 c0d6f146c4f604f2

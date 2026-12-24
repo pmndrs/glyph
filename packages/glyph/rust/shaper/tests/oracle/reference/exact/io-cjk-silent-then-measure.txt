@@ -44,22 +44,22 @@ class identity 27 3987915bf1f87b3e
 class repr 40 5d51803146634532
 class wire 1 7488e30c6f964a24
 step 04 edit the text and leave the objects
-class value 233 761d35b6223c6589
+class value 233 19869053dd3f0649
 class identity 27 09de2f404cac0c23
-class repr 40 9cd4e4ca30f91540
+class repr 40 6aca6a7f2c1a8c06
 class wire 1 2db30811ab727133
 step 05 narrow the measure and re-anchor
-class value 233 bf4bcd511595c492
+class value 233 eb7a27b23ea06fba
 class identity 27 eda5b32a1db7ef71
-class repr 40 c11f2244c86506a0
+class repr 40 bd31a3ce8c9bf079
 class wire 1 53e76e7e8a4307c4
 step 06 remove every object
-class value 233 bf4bcd511595c492
+class value 233 eb7a27b23ea06fba
 class identity 27 eda5b32a1db7ef71
-class repr 40 c11f2244c86506a0
+class repr 40 bd31a3ce8c9bf079
 class wire 1 a3170255e002b93e
 step 07 put two back
-class value 233 bf4bcd511595c492
+class value 233 eb7a27b23ea06fba
 class identity 27 eda5b32a1db7ef71
-class repr 40 c11f2244c86506a0
+class repr 40 bd31a3ce8c9bf079
 class wire 1 0806540470378c7b

@@ -9,9 +9,9 @@ stage bidi value 8 ec354c2c8e20359f
 stage style value 26 016d1abaa9fbd1a8
 stage shaping_run value 5 2992ec16a9003284
 stage shape value 14 a94d5c2a51e40fab
-stage cluster value 29 5b40f6c3f849e0f1
+stage cluster value 29 9e2a8e0a12d79343
 stage cluster identity 4 a4c6b504746f14a1
-stage cluster repr 11 5a037ad1b32ea9f6
+stage cluster repr 11 a5a7bcd3e51fbbeb
 stage run_local repr 16 98a103cd923529b1
 stage flow value 35 e1d3c3ef7e1212d4
 stage positioned identity 3 756ed9fc6941926c
@@ -27,9 +27,9 @@ stage p2:bidi value 8 433d088a9360cc3f
 stage p2:style value 26 bef4e54114eaf9d1
 stage p2:shaping_run value 5 8ea5b0981ee0afb3
 stage p2:shape value 14 67db48cf9f9de8d2
-stage p2:cluster value 29 bfb5bb8bc258c8d8
+stage p2:cluster value 29 dffa72f1e38d8e93
 stage p2:cluster identity 4 bba77f9890db5190
-stage p2:cluster repr 11 362199228e6c6caf
+stage p2:cluster repr 11 da987146a8c7e729
 stage p2:run_local repr 16 8c84a03f8a7d629b
 stage p2:flow value 35 eb2bd6133475790a
 stage p2:positioned identity 3 3a059d6a42bca3f4
@@ -50,29 +50,29 @@ stage plan value 23 82762ad3869a2150
 stage plan identity 7 e4589a0e40621213
 stage doc value 3 78f7e067128eb5cb
 step 01 edit the last paragraph
-class value 427 7cf16fea0965ce5d
+class value 427 3520c29df391dc54
 class identity 40 f217503ad7d81422
-class repr 86 a9c4081eba65cf72
+class repr 86 58b97ea39cd20c53
 class wire 1 29fd4e2cbaad58d8
 step 02 nothing changes
-class value 407 431a09ccf2464f11
+class value 407 85aa5889c97c86b3
 class identity 38 d2565f7ad6aee7ff
-class repr 86 a9c4081eba65cf72
+class repr 86 58b97ea39cd20c53
 class wire 1 fbb592b5158a9110
 step 03 paragraph 1: insert HardBreak (1 units) at 115 + paragraph 1: delete 6 at 75 + add span 76..113 + rank paragraph 2 0/0
-class value 427 85f7705cb997135f
+class value 427 7e2f7dbd80c424a9
 class identity 40 f6ae63b59ea2b5e8
-class repr 86 69be0eb085e2bbd9
+class repr 86 04264d48a38d82cf
 class wire 1 c6b5c9d1b846d305
 step 04 add paragraph 3
-class value 598 26d1d700e9325155
+class value 598 0b77944b0aacb004
 class identity 51 124757e84904d3a3
-class repr 126 12c305d6a47d8e6c
+class repr 126 c354a5388a2abdf1
 class cache 3 65b56df577659cb2
 class wire 1 3190821f85332efa
 step 05 add paragraph 4 + paragraph 4: align 3 + max lines 0
-class value 769 c6679270a562b256
+class value 769 5588177f67471371
 class identity 62 a3aa79846dea158e
-class repr 169 b0307b351c2e8a07
+class repr 169 b580709ab69d9a1a
 class cache 3 65b56df577659cb2
 class wire 1 cc9025c0f1aefbbf

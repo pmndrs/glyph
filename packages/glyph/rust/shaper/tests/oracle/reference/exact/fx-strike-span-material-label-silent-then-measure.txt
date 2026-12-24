@@ -9,9 +9,9 @@ stage bidi value 8 a7e9f1055db59fb7
 stage style value 26 e9191fa676d71f81
 stage shaping_run value 5 31477ea3d3df3570
 stage shape value 14 f0eb794aad841f69
-stage cluster value 29 7191b9edc2bec7de
+stage cluster value 29 6531be727aa7b9f2
 stage cluster identity 4 f59f266359f8fdd5
-stage cluster repr 8 dd766069494e2f6f
+stage cluster repr 8 e7b54e0d26a23871
 stage run_local repr 16 49dfa0de8634ec3b
 stage flow value 35 089cf87053fd061c
 stage positioned identity 3 4534caadac20b9e0
@@ -29,27 +29,27 @@ stage gpu value 3 078907d31cb5d992
 stage plan value 23 84d23bc5caf17d6e
 stage plan identity 7 b65a14036160df65
 step 01 material swapped
-class value 245 234c4e9da1b768e3
+class value 245 4c1bd173ec6a9b3a
 class identity 27 27cd374ec3673502
-class repr 40 2515bff0baf0e257
+class repr 40 57ff61d7f928762f
 class wire 1 94644a64afc43f2a
 step 02 recolour
-class value 245 cca04bc7626c7966
+class value 245 56ab99cc243d4eb4
 class identity 27 d1668af1234eea4a
-class repr 40 2515bff0baf0e257
+class repr 40 57ff61d7f928762f
 class wire 1 6889dcc9c8c868ab
 step 03 material and edit
-class value 245 27b92ba0584f93f6
+class value 245 8b7fd2e8bcbbafbd
 class identity 27 5adc0c32aa682e41
-class repr 40 a1248ffa2a0e0c28
+class repr 40 688c9e99944c4cdb
 class wire 1 d21d67659a73f8aa
 step 04 material and same-length edit
-class value 245 e7756877a7135071
+class value 245 00095016b725bf06
 class identity 27 adda95f3485ed2a2
-class repr 40 e78402abd48849b9
+class repr 40 73ac892adf7c14a0
 class wire 1 5333a9a29b68e900
 step 05 material and width
-class value 245 41064e60d1816148
+class value 245 e32375a8b188086b
 class identity 27 df449f55221ddf8a
-class repr 40 e78402abd48849b9
+class repr 40 73ac892adf7c14a0
 class wire 1 1485eb364e4cb1c5

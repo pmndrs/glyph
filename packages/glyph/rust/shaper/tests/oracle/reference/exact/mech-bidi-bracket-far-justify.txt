@@ -9,9 +9,9 @@ stage bidi value 8 ac7eece1ea1d58cb
 stage style value 26 39c6f8294f57981b
 stage shaping_run value 5 53e92a6cea1ce0da
 stage shape value 14 5dae5dc481c7013b
-stage cluster value 29 0bfb14c6ee13458d
+stage cluster value 29 274895c6b60ed688
 stage cluster identity 4 5523e0991d1a16e9
-stage cluster repr 11 918f2f4da45f9119
+stage cluster repr 11 74a739088c861c1f
 stage run_local repr 16 a54cf28e1eaba4cc
 stage flow value 35 33f062b18d3100ed
 stage positioned identity 3 0fb3a577bb453e95
@@ -27,12 +27,12 @@ stage gather value 36 2f72c6976721c718
 stage gpu identity 2 f34e2ce5a8fd93ae
 stage gpu value 3 473517a1b7a5ec70
 step 01 open a bracket
-class value 230 748c4c6c296c8110
+class value 230 abc3c23ba325cc0b
 class identity 22 e9e89d35471e9c02
-class repr 43 770bee9a4f6fa173
+class repr 43 da0085049c07594c
 class wire 1 e7c9f92a9e3689f8
 step 02 restore
-class value 230 7f3294ef541ba2d0
+class value 230 5f20df70b8f96e67
 class identity 22 6f316818453a0ff3
-class repr 43 110df7f8c10c6011
+class repr 43 e078840a6d69ef99
 class wire 1 fc99724107932bbc

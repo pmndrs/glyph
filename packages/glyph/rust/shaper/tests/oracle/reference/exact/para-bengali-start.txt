@@ -9,9 +9,9 @@ stage bidi value 8 7e185cc7108a74fb
 stage style value 26 af3f2831733d4362
 stage shaping_run value 5 bccea5dd1ce58446
 stage shape value 14 62ab01f839399295
-stage cluster value 29 f8c0e5c822973382
+stage cluster value 29 40e0d10350c14c23
 stage cluster identity 4 2272f40824ccde50
-stage cluster repr 11 1d94829fbc422962
+stage cluster repr 11 0f031078bebd083e
 stage run_local repr 16 15b36cd784386b4a
 stage flow value 35 faa3f5dc3b83c56f
 stage positioned identity 3 af00695ea8f5f181
@@ -27,37 +27,37 @@ stage gather value 36 b226909994f04073
 stage gpu identity 2 c489a5a8e61fcb25
 stage gpu value 3 aa2ecfe1d0443c90
 step 01 width 417
-class value 230 35bc92dad41004ba
+class value 230 6da1b05d8d4ebba0
 class identity 22 6160fc75d00fb8c8
-class repr 43 3e7a034a53029ba7
+class repr 43 fa998843965e10de
 class wire 1 250f0f61e7116319
 step 02 width 418
-class value 230 9ef895e381497089
+class value 230 e3ee22823b7bd1e8
 class identity 22 ace3754144533866
-class repr 43 5b4f2f200184e7a0
+class repr 43 871b2def29945ff8
 class wire 1 25a2e004d7712566
 step 03 width 233.5
-class value 230 30423b179a3029d4
+class value 230 da517dcf715b94f0
 class identity 22 7712ff70bec95516
-class repr 43 88dbea558efa9a89
+class repr 43 4b6692e042c2c9a3
 class wire 1 eda27e1b8c3eb673
 step 04 width 600
-class value 230 061fdd5a2b71bc1e
+class value 230 723cadad8edc3d54
 class identity 22 9916c071558926a6
-class repr 43 cdca48255146d04d
+class repr 43 3e5f18d8f545d83f
 class wire 1 8734cfeabcaf1277
 step 05 replace 1 at 2371 + insert Foreign (183 units) at 0 + width 188
-class value 230 5fb81669708056d3
+class value 230 86a6187659040720
 class identity 22 c6be870c9a2fcbc9
-class repr 43 3357c292c9a30f3a
+class repr 43 0955d49336d32daf
 class wire 1 26cf8bab697d08c6
 step 06 insert Word (5 units) at 4397 + direction 2
-class value 230 0ad76b86511e32a8
+class value 230 3bc4a56caa54ef98
 class identity 22 cc869e65de07d16b
-class repr 43 3b92cd432ee0dbc9
+class repr 43 4c0f4cf4f8c327ae
 class wire 1 e365764b1628d8e9
 step 07 add span 1431..1439
-class value 230 4bc7ef95fa0cc1f0
+class value 230 d1a4d5661bd04430
 class identity 22 e3763c403803ccb1
-class repr 43 6c696679a8a24339
+class repr 43 dd37f81224c7108a
 class wire 1 509b8fdec8f782e9

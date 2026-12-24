@@ -9,9 +9,9 @@ stage bidi value 8 7062e55c691117db
 stage style value 26 57dd8e5a7d04299d
 stage shaping_run value 5 548cbad69f4d75d4
 stage shape value 14 000c0c3d8911d6b2
-stage cluster value 29 2990e27547318b91
+stage cluster value 29 c20b8eec547f8a1f
 stage cluster identity 4 cdd8f8d1245a330b
-stage cluster repr 11 d6cb4c050c34d91c
+stage cluster repr 11 9b21e39f60f6ab0b
 stage run_local repr 16 12edc149ec8eb060
 stage flow value 35 8fdc58c188aadf32
 stage positioned identity 3 5cf5b4344254b95a
@@ -27,37 +27,37 @@ stage gather value 36 3202fcd02dcb5435
 stage gpu identity 2 9a7568df867f386e
 stage gpu value 3 d6df7718bbd05e0a
 step 01 width 417
-class value 230 2d1781eafb5aeba7
+class value 230 137dda4efb79357e
 class identity 22 c3cca16ab28cf928
-class repr 43 44e8f1b7d947ba2c
+class repr 43 e2de3661d0605d00
 class wire 1 ece3311c76167694
 step 02 width 418
-class value 230 0a43dc4319b18551
+class value 230 f7a71a67ef147f06
 class identity 22 c3cca16ab28cf928
-class repr 43 44e8f1b7d947ba2c
+class repr 43 e2de3661d0605d00
 class wire 1 23b742ff173cbc8b
 step 03 width 233.5
-class value 230 9e6107e0913fb8a8
+class value 230 e7accd0e2149c53c
 class identity 22 5218ef45ac07097b
-class repr 43 b3f74105d5ad7601
+class repr 43 fe99ab05a20d5cf9
 class wire 1 bad01b83f9bf9a86
 step 04 width 600
-class value 230 2d73d7ec09e965ca
+class value 230 f69b3f1e9343ac9d
 class identity 22 288021ed65714935
-class repr 43 8ed45864bb1ecfe8
+class repr 43 11cf4554d28b5e81
 class wire 1 26c2eeb7edf88ccd
 step 05 insert Bidi (1 units) at 0
-class value 230 f5444db8c7b1dfb4
+class value 230 7a33eaab74d6ca88
 class identity 22 30315dd836a68e0d
-class repr 43 c088ce31634e8cb4
+class repr 43 764a143921aedb46
 class wire 1 cb1c6978071a83a0
 step 06 replace 2 at 538
-class value 230 e453e81deea5b12a
+class value 230 fccf5b3b78cbaa96
 class identity 22 fbb10d155ffd2f6a
-class repr 43 d6211a874eb011e8
+class repr 43 7baaa86e9c23b1e2
 class wire 1 74747d75a817af30
 step 07 insert Word (1 units) at 149 + width 73 + metrics size 16 spacing 0 line 1.2 word 3 + replace 2 at 1483
-class value 230 f7adca196eee16d4
+class value 230 c0dd743697bcd0aa
 class identity 22 a878200077500150
-class repr 43 900620527cf48dd5
+class repr 43 4c5c870aca3b54d0
 class wire 1 64e46f2fc12de95d

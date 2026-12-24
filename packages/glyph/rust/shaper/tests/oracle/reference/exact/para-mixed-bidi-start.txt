@@ -9,9 +9,9 @@ stage bidi value 8 59757ab16976f5de
 stage style value 26 059a2838df0c01a5
 stage shaping_run value 5 cec9f8a8c8db940a
 stage shape value 14 f11c55b9781c1967
-stage cluster value 29 52294ca09aed532b
+stage cluster value 29 c4722f20dd421302
 stage cluster identity 4 0ae875dc5ffe10b5
-stage cluster repr 11 2fa3dfa947dbdbee
+stage cluster repr 11 a32d5346f6728992
 stage run_local repr 16 ad97798dd341638b
 stage flow value 35 8b621e5128096214
 stage positioned identity 3 631c3a8a3f37d9f8
@@ -27,37 +27,37 @@ stage gather value 36 cbb57f8c15bb658f
 stage gpu identity 2 8ebe6e6aba29010e
 stage gpu value 3 b950a1a6569b77c9
 step 01 width 417
-class value 230 97b39be0b42339fd
+class value 230 e6bb47adfe8f128d
 class identity 22 94a764b8b6ebf098
-class repr 43 40af37396f100ac8
+class repr 43 21a621df75b2ef79
 class wire 1 5b348d832d38ada0
 step 02 width 418
-class value 230 96e33bc16a0afa36
+class value 230 8d9510c3149fcab5
 class identity 22 dc2db54d1967f8a8
-class repr 43 f0ed613649e43c6f
+class repr 43 077118beb4dc12cd
 class wire 1 b673e717e2b5c596
 step 03 width 233.5
-class value 230 bbabfe52f5b44cde
+class value 230 42a7ab14877bd461
 class identity 22 9a9dcc11fb64f6bc
-class repr 43 89149982ab60b010
+class repr 43 71872fc8478f1c9c
 class wire 1 29939a2e59d721b9
 step 04 width 600
-class value 230 ef31f93e9821acef
+class value 230 57e3c15e9ca2b8db
 class identity 22 573332a354cf3d7d
-class repr 43 84955859a7953ee1
+class repr 43 06cb0e6df1606c7d
 class wire 1 b2b6a4abbd36e76d
 step 05 direction 0 + width 600.0156 + flip case at 1124
-class value 230 24caa64e4e2a2e6d
+class value 230 254dba9bf2a35ddd
 class identity 22 23690b1ef0b7d895
-class repr 43 f378b2f7a3d625c1
+class repr 43 e834299548a0d327
 class wire 1 09e4768898f3022c
 step 06 add span 2278..2287 + width 600.03125 + metrics size 16 spacing 0 line 1.2 word 3 + width 807.75
-class value 230 0eeb10f0cf1dda1c
+class value 230 60155b68c3300480
 class identity 22 d7cac22842f2b785
-class repr 43 85d146006f28b952
+class repr 43 3acfa9cd5474a145
 class wire 1 f0aef9e19aa327e9
 step 07 insert Mark (196 units) at 0
-class value 230 7a6e615ec62542e4
+class value 230 c7757699c343b80b
 class identity 22 e773dc63e6147267
-class repr 43 e3c7b26831345b90
+class repr 43 95d782191182c8eb
 class wire 1 a4f89419ce40e43b

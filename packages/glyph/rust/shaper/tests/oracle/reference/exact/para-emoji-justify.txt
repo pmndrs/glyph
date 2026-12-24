@@ -9,9 +9,9 @@ stage bidi value 8 5f7e83703c58e28c
 stage style value 26 3b796b36227d2031
 stage shaping_run value 5 ee43a5dd0a62707e
 stage shape value 14 92fcdb6db60c96c4
-stage cluster value 29 e44c95cc36ea775c
+stage cluster value 29 9c92c8014ae1b75b
 stage cluster identity 4 d9066aca759f2aa3
-stage cluster repr 11 b01a142b82e2c4b3
+stage cluster repr 11 c51bc9ea6ce917ea
 stage run_local repr 16 3a2138ce4dee311d
 stage flow value 35 c15d5a2f7294d1a8
 stage positioned identity 3 56d794515f68dc49
@@ -27,39 +27,39 @@ stage gather value 36 d95c8850abd68e84
 stage gpu identity 2 b8203d34bdf7569d
 stage gpu value 3 a73950a5c6109273
 step 01 width 417
-class value 230 c602eb76f14015d6
+class value 230 e4b6910564d5caab
 class identity 22 0b9dcb103a377e7e
-class repr 43 8a9a36eb4c74d58e
+class repr 43 9898b6b272aa15f6
 class wire 1 4f4c220460a37b5b
 step 02 width 418
-class value 230 07016a78ca9d515f
+class value 230 d32ccf03b2c79660
 class identity 22 dcd3d3de17e2ecff
-class repr 43 902d661bfea0dbc0
+class repr 43 e77afdc2c783e0ec
 class wire 1 21a7589d873c04d2
 step 03 width 233.5
-class value 230 cc6d64e46977d759
+class value 230 ef0e567af72796ab
 class identity 22 a3d149a4a4d4ba9e
-class repr 43 a910402e9c6f5d6d
+class repr 43 3f8e2aa3eaaa5409
 class wire 1 9d7d52dfa8cc0666
 step 04 width 600
-class value 230 f2df66436d692399
+class value 230 e22238ea87bd383c
 class identity 22 f87720e958999741
-class repr 43 b079b28e9ca61a6f
+class repr 43 89b5961a62782562
 class wire 1 4d39d8113762b298
 step 05 insert Space (191 units) at 3059
-class value 230 6207dffc9059ee81
+class value 230 4c445e00498dea1d
 class identity 22 7b24dad6ad5e7a8d
-class repr 43 d83ab9f956c8597f
+class repr 43 b96d0ed26cfb024e
 class wire 1 1594d527a0dcca60
 step 06 insert Foreign (2 units) at 2320 + insert Mark (1 units) at 3641 + add span 3740..3792
-class value 230 08f32648d948c5a6
+class value 230 ceb6bcf5152c7746
 class identity 22 ade46d55d43b9a8a
-class repr 43 db50276251da8b56
+class repr 43 8e3d36e948489e7e
 class cache 3 e7dcbc18847e1c7d
 class wire 1 29890f8119009ec1
 step 07 width 720
-class value 230 de81c66a15bb4d9e
+class value 230 eedb0e9f5c5f9d64
 class identity 22 3e8a3fff3e642ff1
-class repr 43 d01a20c499a23b1f
+class repr 43 efc08b1256e3c30f
 class cache 3 e7dcbc18847e1c7d
 class wire 1 d8fdcc14634e8395

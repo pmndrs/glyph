@@ -9,9 +9,9 @@ stage bidi value 8 ec354c2c8e20359f
 stage style value 26 016d1abaa9fbd1a8
 stage shaping_run value 5 2992ec16a9003284
 stage shape value 14 a94d5c2a51e40fab
-stage cluster value 29 5b40f6c3f849e0f1
+stage cluster value 29 9e2a8e0a12d79343
 stage cluster identity 4 a4c6b504746f14a1
-stage cluster repr 11 5a037ad1b32ea9f6
+stage cluster repr 11 a5a7bcd3e51fbbeb
 stage run_local repr 16 98a103cd923529b1
 stage flow value 35 e1d3c3ef7e1212d4
 stage positioned identity 3 756ed9fc6941926c
@@ -27,9 +27,9 @@ stage p2:bidi value 8 0d022813043911b0
 stage p2:style value 26 7b71bb2daaa66822
 stage p2:shaping_run value 5 8761f4b1a8393cf6
 stage p2:shape value 14 b93b69e579983b83
-stage p2:cluster value 29 bd8d4f616323de70
+stage p2:cluster value 29 2e7c955075fbb2ff
 stage p2:cluster identity 4 c4af0341d5d49973
-stage p2:cluster repr 11 cfc7469bd52726b6
+stage p2:cluster repr 11 d370c5f303fa2239
 stage p2:run_local repr 16 67b0b7d4703c0a16
 stage p2:flow value 35 2adf5970758bf729
 stage p2:positioned identity 3 2823aceb279cdf2a
@@ -64,9 +64,9 @@ stage p4:bidi value 8 eebd0a81cebc8da2
 stage p4:style value 26 230df6f379c7b037
 stage p4:shaping_run value 5 6247524032dcb2f9
 stage p4:shape value 14 764343e3b42cec6b
-stage p4:cluster value 29 b01b86034d8dbba7
+stage p4:cluster value 29 107e33e4e424d7c4
 stage p4:cluster identity 4 981144f1d9d99fa5
-stage p4:cluster repr 11 ec42ec54e0399001
+stage p4:cluster repr 11 4e71343aa669e453
 stage p4:run_local repr 16 734058cf5d626f80
 stage p4:flow value 35 8e871b0ef2da9bf4
 stage p4:positioned identity 3 1f14b6e58107cc4f
@@ -91,14 +91,14 @@ stage plan value 23 c80e9de6d6b02b8e
 stage plan identity 7 0f8d2e29ded6dec0
 stage doc value 3 bc50abe8ec8b3781
 step 01 rank paragraphs 2 and 4 in a scope
-class value 749 83c810ec6a2caedf
+class value 749 170377e2ff392fa5
 class identity 60 7ee52ea7177b2c2b
-class repr 169 f190ab3d8fa82361
+class repr 169 ec0bb49027704de0
 class cache 3 95295bd90571493a
 class wire 1 4a0f7ced475b6f68
 step 02 remove paragraph 2
-class value 578 76dc579981f24111
+class value 578 234df3388b3c669d
 class identity 49 053e600db44e0391
-class repr 126 c70b392f55d21d85
+class repr 126 83a8d93159984001
 class cache 3 95295bd90571493a
 class wire 1 b59e6f47d2ec5608

@@ -9,9 +9,9 @@ stage bidi value 8 a7e9f1055db59fb7
 stage style value 26 ca6079df275c3fa3
 stage shaping_run value 5 31477ea3d3df3570
 stage shape value 14 f0eb794aad841f69
-stage cluster value 29 2bfeeba5f8f70198
+stage cluster value 29 f82e869d830f19f5
 stage cluster identity 4 f59f266359f8fdd5
-stage cluster repr 8 dd766069494e2f6f
+stage cluster repr 8 e7b54e0d26a23871
 stage run_local repr 16 49dfa0de8634ec3b
 stage flow value 35 089cf87053fd061c
 stage positioned identity 3 4534caadac20b9e0
@@ -29,47 +29,47 @@ stage gpu value 3 078907d31cb5d992
 stage plan value 23 84d23bc5caf17d6e
 stage plan identity 7 b65a14036160df65
 step 01 material on
-class value 265 74d653c3c074e6ce
+class value 265 e31baa594b8b5623
 class identity 29 12da22ea20f067fb
-class repr 40 2515bff0baf0e257
+class repr 40 57ff61d7f928762f
 class wire 1 e203a62551c39c48
 step 02 material swapped
-class value 265 810622b9ad5c451d
+class value 265 520449bcc4c21b20
 class identity 29 22e11050c9216f33
-class repr 40 2515bff0baf0e257
+class repr 40 57ff61d7f928762f
 class wire 1 e8ac74045acd3482
 step 03 material and width
-class value 265 eff3d8437356f1c6
+class value 265 308647d86c4fa3a2
 class identity 29 8ad6a3d5ec8c9965
-class repr 40 2515bff0baf0e257
+class repr 40 57ff61d7f928762f
 class wire 1 2290d01d87c41dc8
 step 04 material and edit
-class value 265 eb2a8adcfcb231e3
+class value 265 5583740e3b32ecee
 class identity 29 ac51896dd6f5e90f
-class repr 40 a1248ffa2a0e0c28
+class repr 40 688c9e99944c4cdb
 class wire 1 46564622ec6b78f6
 step 05 material and same-length edit
-class value 265 7efa2dc0374cd3b8
+class value 265 590c86279dacbdcf
 class identity 29 9659d9b837edec83
-class repr 40 e78402abd48849b9
+class repr 40 73ac892adf7c14a0
 class wire 1 90743b6beb2a618d
 step 06 material off
-class value 265 eb4ce6def8ab68fd
+class value 265 ceb35a63e89ebfb0
 class identity 29 8df2b7cc26a5304d
-class repr 40 e78402abd48849b9
+class repr 40 73ac892adf7c14a0
 class wire 1 b6a8c7e32c4d97d2
 step 07 add span 24..25
-class value 265 6ff1a8215fb9207c
+class value 265 b4264dd163b3fd11
 class identity 29 3aaae443451889d0
-class repr 40 e78402abd48849b9
+class repr 40 73ac892adf7c14a0
 class wire 1 6fa3e44aec31d672
 step 08 max lines 12
-class value 265 6ff1a8215fb9207c
+class value 265 b4264dd163b3fd11
 class identity 29 3aaae443451889d0
-class repr 40 e78402abd48849b9
+class repr 40 73ac892adf7c14a0
 class wire 1 1b27f3554992e61a
 step 09 width 300.01563 + max lines 0 + delete 2 at 16
-class value 265 f47b75f16f58c2d5
+class value 265 d9f3694181acc38c
 class identity 29 9652e9b77f05dd5f
-class repr 40 742d28bb34914fa5
+class repr 40 cbc93118e0cc4e71
 class wire 1 26e5e11fbff37452

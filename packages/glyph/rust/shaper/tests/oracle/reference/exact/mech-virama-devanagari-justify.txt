@@ -9,9 +9,9 @@ stage bidi value 8 e90190e773a7f4b2
 stage style value 26 1b65b189943b5279
 stage shaping_run value 5 5c500e72f4af8595
 stage shape value 14 64a57fd10ce90cdc
-stage cluster value 29 709f739203f61f21
+stage cluster value 29 66f004846f1601ca
 stage cluster identity 4 00fc2af545aa2799
-stage cluster repr 11 5c5e1de5aea61d9b
+stage cluster repr 11 f7f7180a52ee4837
 stage run_local repr 16 2a242f30fc12c6dc
 stage flow value 35 01131396d81036b1
 stage positioned identity 3 04bc1acdd0eb204a
@@ -27,12 +27,12 @@ stage gather value 36 e2ae62749235310e
 stage gpu identity 2 0cb69fa535edb0d9
 stage gpu value 3 fbf47b53db57a85c
 step 01 join a conjunct
-class value 230 47a9261c45c306e3
+class value 230 a6b8cc12e4203cc6
 class identity 22 c69c9d08c79f60e4
-class repr 43 31e49361c1f0e03e
+class repr 43 3f50b31637d04a0f
 class wire 1 7b08d6c0d834b784
 step 02 restore
-class value 230 cddbd92ba4885912
+class value 230 dbcc33891810c9ed
 class identity 22 e4def50c213fb48f
-class repr 43 1f11d411c0bcf101
+class repr 43 09b28c59fe0cda72
 class wire 1 08b71c3c68b17929

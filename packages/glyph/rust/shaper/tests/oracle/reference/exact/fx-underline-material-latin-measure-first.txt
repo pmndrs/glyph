@@ -9,9 +9,9 @@ stage bidi value 8 c12d7b90e0cb00d6
 stage style value 26 4678f9455ed0b994
 stage shaping_run value 5 c04b2c99301561f8
 stage shape value 14 da305f304ef2f60f
-stage cluster value 29 7324361e2cdb4172
+stage cluster value 29 25f6888a6365ae75
 stage cluster identity 4 7709950db8e94e35
-stage cluster repr 11 9df7cd678c989ce5
+stage cluster repr 11 2109efcaa09696a2
 stage cluster cache 5 ab968f21cb7a4012
 stage run_local repr 16 400061383a76cd67
 stage flow value 35 63c3af90ba3d6a98
@@ -32,38 +32,38 @@ stage gpu value 3 371bf5d8fb1e8fa6
 stage plan value 23 6e085fdd90adc5b0
 stage plan identity 7 b65a14036160df65
 step 01 material on
-class value 280 6303a2894e07fcde
+class value 280 f0051a237a5e6a43
 class identity 29 5bfc190c8978a681
-class repr 63 7e3eed3c2c4cbbaa
+class repr 63 73714a579c9345a0
 class cache 5 ab968f21cb7a4012
 class wire 1 94644a64afc43f2a
 step 02 material swapped
-class value 280 9e60b38578933f10
+class value 280 96fb2d1489e12406
 class identity 29 aa6331ebafb4b03c
-class repr 63 7e3eed3c2c4cbbaa
+class repr 63 73714a579c9345a0
 class cache 5 ab968f21cb7a4012
 class wire 1 6889dcc9c8c868ab
 step 03 material and width
-class value 280 0f398734c402e4de
+class value 280 19b49f864b2d1020
 class identity 29 bbc2375be927cafe
-class repr 63 34f4ba3cbdbaa6ba
+class repr 63 ff364e80197e655b
 class cache 5 06ed371bbb5668ae
 class wire 1 da0f1584917146c5
 step 04 material and edit
-class value 280 a9ea734334b3637a
+class value 280 a0dc2c0526f582d8
 class identity 29 425e158dffd97b50
-class repr 63 8ec7a1bf9028cf18
+class repr 63 0b7901d05e5a8b86
 class cache 5 8939a825104bb0bb
 class wire 1 aa13bb6e5e24ef7a
 step 05 material and same-length edit
-class value 280 a6112ecf41bf7a1f
+class value 280 af97ac9d243a1fb1
 class identity 29 4c86e3a7f06a45de
-class repr 63 ddfa6fe67e31a46a
+class repr 63 8c3d52422cb410e5
 class cache 5 8939a825104bb0bb
 class wire 1 a4bd74e57210c67a
 step 06 material off
-class value 280 6d3c61c800d90bd9
+class value 280 e29ba333c06d3039
 class identity 29 0f30be4233defbdf
-class repr 63 ddfa6fe67e31a46a
+class repr 63 8c3d52422cb410e5
 class cache 5 8939a825104bb0bb
 class wire 1 092cd7f4e719d47e

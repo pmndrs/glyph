@@ -9,9 +9,9 @@ stage bidi value 8 4e953887524303ce
 stage style value 26 6e561db66fd234ae
 stage shaping_run value 5 31477ea3d3df3570
 stage shape value 14 afeeaef85f97aeb3
-stage cluster value 29 819fad62cad0a7fd
+stage cluster value 29 dc392d052c4481e9
 stage cluster identity 4 ef0afef35c1d4745
-stage cluster repr 8 e3ae668de9a11d91
+stage cluster repr 8 a47621ed706f552e
 stage run_local repr 16 261467766c4e53b5
 stage flow value 35 59d12708b7a71214
 stage positioned identity 3 4aa0b4dc83c26bed
@@ -29,52 +29,52 @@ stage gpu value 3 fb76e6209b161179
 stage plan value 23 f0c1507de8530dcb
 stage plan identity 7 b65a14036160df65
 step 01 add one at the end
-class value 253 97d23af4c52d8e1a
+class value 253 ff212632acadfd94
 class identity 29 411a69fc26952ca7
-class repr 40 571d29ad4238e1d7
+class repr 40 6802a1084f46f105
 class wire 1 c72a0640a8a54452
 step 02 move and grow the middle one
-class value 253 97d23af4c52d8e1a
+class value 253 ff212632acadfd94
 class identity 29 411a69fc26952ca7
-class repr 40 571d29ad4238e1d7
+class repr 40 6802a1084f46f105
 class wire 1 a1d5943de7304179
 step 03 align to the text top with margins
-class value 253 97d23af4c52d8e1a
+class value 253 ff212632acadfd94
 class identity 29 411a69fc26952ca7
-class repr 40 571d29ad4238e1d7
+class repr 40 6802a1084f46f105
 class wire 1 22442407cd35e39e
 step 04 edit the text and leave the objects
-class value 253 7de88b6d1d5dc867
+class value 253 9efddc3d6536b8cc
 class identity 29 982639c0d240b114
-class repr 40 9b6e7a8223175fc9
+class repr 40 b7385ec80f07cf26
 class wire 1 d85db86ffca76db6
 step 05 narrow the measure and re-anchor
-class value 253 a687199ea709bd1f
+class value 253 4e56b5853fd9f811
 class identity 29 f9866038d7b7f93e
-class repr 40 a3c10f939d5a4be0
+class repr 40 e93b96097a44b18c
 class wire 1 30726bb71a371824
 step 06 remove every object
-class value 253 a687199ea709bd1f
+class value 253 4e56b5853fd9f811
 class identity 29 f9866038d7b7f93e
-class repr 40 a3c10f939d5a4be0
+class repr 40 e93b96097a44b18c
 class wire 1 25d864093caabb79
 step 07 put two back
-class value 253 a687199ea709bd1f
+class value 253 4e56b5853fd9f811
 class identity 29 f9866038d7b7f93e
-class repr 40 a3c10f939d5a4be0
+class repr 40 e93b96097a44b18c
 class wire 1 5cde50947bec5dd8
 step 08 alter inline object 1
-class value 253 a687199ea709bd1f
+class value 253 4e56b5853fd9f811
 class identity 29 f9866038d7b7f93e
-class repr 40 a3c10f939d5a4be0
+class repr 40 e93b96097a44b18c
 class wire 1 2236d1b7599e1a62
 step 09 metrics size 16 spacing 0 line 1.2 word 0
-class value 233 ab776c63e00d28f3
+class value 233 99c714d51262df17
 class identity 27 bda2889fdec32e5e
-class repr 40 a3c10f939d5a4be0
+class repr 40 e93b96097a44b18c
 class wire 1 956299db36e3c2be
 step 10 insert Word (1 units) at 29 + alter inline object 0
-class value 253 23ddea4641a90c45
+class value 253 e3ef5749cf99a966
 class identity 29 23348318a4a28453
-class repr 40 f24d5942bc314135
+class repr 40 0d02ea31b9dda3a8
 class wire 1 96457221b5f24b2e

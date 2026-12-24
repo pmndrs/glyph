@@ -32,17 +32,17 @@ class identity 22 45e4754f384ccea0
 class repr 40 9d2b3483b40ed305
 class wire 1 118602be720c0f7f
 step 02 width 217.75 + replace 1 at 0 + insert SpacedWord (207 units) at 2
-class value 266 ab53db605c42fa04
+class value 266 2f6ec5b8b4c76227
 class identity 24 50c7153bd23228d4
-class repr 63 ac7ac2915abd3f29
+class repr 63 a9c631c04b097618
 class wire 1 119def84e204fd72
 step 03 insert HardBreak (1 units) at 191
-class value 266 35befa65f67cf173
+class value 266 459b64b5c863d3ce
 class identity 24 75afcc13dab20735
-class repr 63 5eabcb57ecb595f9
+class repr 63 1cd39fa240288138
 class wire 1 f2bbcf088652210f
 step 04 add span 129..177 + insert Foreign (8 units) at 83 + replace 4 at 10
-class value 266 5b58e43af1c4973c
+class value 266 703e702748b6f7fb
 class identity 24 f918390ca645caa4
-class repr 63 0610b60f1a108006
+class repr 63 5e111dbdc29f185f
 class wire 1 9384546bf74c51c5
