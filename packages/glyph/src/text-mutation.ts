@@ -39,19 +39,18 @@ export function minimalTextReplacement(previous: string, next: string): TextRang
 }
 
 /**
- * @internal The replacement an edit stated, when applying it to `previous` gives exactly `next`; otherwise `undefined`
- * and the caller compares the two texts. A stated range is the only thing that tells the engine which of
- * several equal characters an edit inserted, and so which text unit keeps its identity.
+ * @internal A replacement an edit stated, between the two texts it joins. A stated range is the only thing that tells
+ * the engine which of several equal characters an edit inserted, and so which text unit keeps its identity.
  */
-export function statedTextReplacement(
-  stated: TextRangeReplacement | undefined,
-  previous: string | undefined,
-  next: string,
-): TextRangeReplacement | undefined {
-  if (stated === undefined || previous === undefined || previous === next) return undefined;
-  if (stated.start > stated.end || stated.end > previous.length) return undefined;
-  if (previous.length - (stated.end - stated.start) + stated.insert.length !== next.length) return undefined;
-  return previous.slice(0, stated.start) + stated.insert + previous.slice(stated.end) === next ? stated : undefined;
+export interface StatedReplacement extends TextRangeReplacement {
+  readonly previous: string;
+  readonly next: string;
+}
+
+/** @internal `previous` is well formed and the range splits no surrogate pair, so only `insert` can be ill formed. */
+export function statedReplacement(previous: string, { start, end, insert }: TextRangeReplacement): StatedReplacement {
+  const formed = insert.toWellFormed();
+  return { start, end, insert: formed, previous, next: previous.slice(0, start) + formed + previous.slice(end) };
 }
 
 function isHighSurrogate(unit: number): boolean {

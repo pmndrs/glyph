@@ -33,8 +33,8 @@ export interface TextQueryHost {
   /** `summary`: whether the caller is about to read what the layout measures too, as all but a check of the text are. */
   run<Result>(query: TextQuery<Result>, summary?: boolean): Result;
   anchorOffset(): LayoutPoint;
-  /** Records the exact range the text's next value replaces. */
-  stateReplacement(replacement: TextRangeReplacement): void;
+  /** Records the exact range the text's next value replaces, and returns that value. */
+  stateReplacement(replacement: TextRangeReplacement): string;
 }
 
 const wire = textShaperAbi.textQuery;
@@ -275,8 +275,7 @@ export function createTextEditingQueries(host: TextQueryHost): TextEditingQuerie
     rangeRects: (start: number, end: number) => queryRangeRects(host, start, end),
     beginReplace: (start: number, end: number, insert: string) => {
       const range = checkReplaceRange(host, start, end);
-      host.stateReplacement({ start: range.start, end: range.end, insert });
-      return range;
+      return { ...range, text: host.stateReplacement({ ...range, insert }) };
     },
   });
 }

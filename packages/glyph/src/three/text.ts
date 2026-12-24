@@ -1873,7 +1873,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
   replace(start: number, end: number, insert: string): void {
     if (typeof insert !== 'string') throw new GlyphInputError(['insert'], 'replace() insert must be a string');
     const range = this.#editing().beginReplace(start, end, insert);
-    const next = replaceInText(this.#desired.text, this.#desired.spans, range, insert);
+    const next = replaceInText(this.#desired.spans, range, insert);
     this.set({ text: next.spans.length === 0 ? next.text : next } as unknown as TextUpdate<Format>);
   }
 

@@ -86,7 +86,8 @@ import {
   changesLayoutStyle,
   LAYOUT_PHASE_WRITE_MESSAGE,
   minimalTextReplacement,
-  statedTextReplacement,
+  statedReplacement,
+  type StatedReplacement,
   type TextRangeReplacement,
 } from '../text-mutation.js';
 import type { TextQuery } from './text-queries.js';
@@ -312,8 +313,11 @@ export interface RetainedText {
   readGlyphs<Result>(read: (glyphs: BorrowedGlyphLayout) => Result): Result;
   /** Runs one editing query over the current desired state, preparing this paragraph first when it is dirty. */
   textQuery<Result>(query: TextQuery<Result>, summary?: boolean): Result;
-  /** States the exact range the next text value replaces, so the engine is told that range and not a compared one. */
-  stateReplacement(replacement: TextRangeReplacement): void;
+  /**
+   * States the exact range the next text value replaces, so the engine is told that range and not a compared one.
+   * Returns that value.
+   */
+  stateReplacement(replacement: TextRangeReplacement): string;
   /** Offers a complete checkpoint containing selected desired-layout stable glyph ids to one renderer target. */
   copyGlyphs(stableIds: ArrayLike<number>, target: PlanTarget): PlanAcceptance;
   /** Offers a complete checkpoint containing this paragraph's desired decorations. */
@@ -441,7 +445,7 @@ interface RetainedTextState {
   created: boolean;
   prepared: boolean;
   /** The range the last `replace()` named, used when it still takes the prepared text to the desired one. */
-  statedReplacement?: TextRangeReplacement;
+  statedReplacement?: StatedReplacement;
   /**
    * The error of a preparation the engine refused for this paragraph alone. The engine emptied the paragraph, so
    * it is restated from nothing once its input changes; until then it is left out of every batch.
@@ -917,7 +921,7 @@ class RenderPlannerImpl {
     this.#assertPublicationMutationAllowed();
     if (state.disposed) throw new Error('text engine text has been disposed');
     if (!isNonArrayObject(update)) throw new TypeError('text engine text update must be an object');
-    const textOnly = textOnlyUpdate(update, state.desired);
+    const textOnly = textOnlyUpdate(update, state);
     if (textOnly !== undefined && textOnly === state.desired.text) return;
     if (textOnly !== undefined) this.#assertTextUnits(textOnly);
     const desired =
@@ -926,6 +930,7 @@ class RenderPlannerImpl {
             this.#handleState,
             mergeRetainedTextOptions(state.desired.source, state.metrics.order, update),
             state.desired,
+            state.statedReplacement,
           )
         : forkResolvedTextWithText(state.desired, textOnly, state.metrics.order);
     try {
@@ -1727,9 +1732,13 @@ class RenderPlannerImpl {
       prepared === desired ? EMPTY_REQUEST_ITEMS : compileStyles(state, retainedStyleChanges(desired, prepared));
     const geometryChanged = state.geometryDirty || prepared === undefined;
     // An edit that stated its range is told to the engine as stated; a whole-string setter is compared.
+    const stated = state.statedReplacement;
     const replacement =
-      statedTextReplacement(state.statedReplacement, prepared?.text, desired.text) ??
-      minimalTextReplacement(prepared?.text ?? '', desired.text);
+      prepared?.text === desired.text
+        ? undefined
+        : stated !== undefined && stated.previous === prepared?.text && stated.next === desired.text
+          ? stated
+          : minimalTextReplacement(prepared?.text ?? '', desired.text);
     return {
       state,
       text:
@@ -2668,8 +2677,10 @@ class RetainedTextImpl implements RetainedText {
     return this.#planner._textQuery(this.#state, query, summary);
   }
 
-  stateReplacement(replacement: TextRangeReplacement): void {
-    this.#state.statedReplacement = replacement;
+  stateReplacement(replacement: TextRangeReplacement): string {
+    const stated = statedReplacement(this.#state.desired.text, replacement);
+    this.#state.statedReplacement = stated;
+    return stated.next;
   }
 
   copyGlyphs(stableIds: ArrayLike<number>, target: PlanTarget): PlanAcceptance {
@@ -2778,15 +2789,16 @@ function resolveTextOptions(
   handleState: GlyphHandleState,
   value: RetainedTextOptions,
   previous?: ResolvedTextOptions,
+  stated?: StatedReplacement,
 ): ResolvedTextOptions {
   if (!isNonArrayObject(value)) throw new TypeError('text engine text options must be an object');
   validateTextScalarOptions(value);
   const previousInput = typeof previous?.source.text === 'object' ? previous.source.text : undefined;
   const ownedText = ownTextInput(value.text, previousInput);
   // Lone surrogates are data, not a caller error: every integration reaches the engine with well-formed text.
-  // A text this planner already holds was made well formed when it arrived and is not scanned again.
+  // A text this planner already holds or made was made well formed then and is not scanned again.
   const formattedText =
-    ownedText.text === previous?.text || ownedText.text.isWellFormed()
+    ownedText.text === previous?.text || ownedText.text === stated?.next || ownedText.text.isWellFormed()
       ? ownedText
       : Object.freeze({ text: ownedText.text.toWellFormed(), spans: ownedText.spans });
   validateInlineObjects(value.inlineObjects, formattedText.text.length);
@@ -3031,7 +3043,10 @@ function mergeRetainedTextOptions(
   return retainedTextSource({ ...previous, order, ...update });
 }
 
-function textOnlyUpdate(update: RetainedTextUpdate, previous: ResolvedTextOptions): string | undefined {
+function textOnlyUpdate(
+  update: RetainedTextUpdate,
+  { desired: previous, statedReplacement: stated }: RetainedTextState,
+): string | undefined {
   const keys = Reflect.ownKeys(update);
   if (keys.length !== 1 || keys[0] !== 'text' || typeof update.text !== 'string' || previous.spans.length !== 0) {
     return undefined;
@@ -3040,6 +3055,7 @@ function textOnlyUpdate(update: RetainedTextUpdate, previous: ResolvedTextOption
   if (update.text.length !== previous.text.length) {
     assertTextStyleFeatureRanges(previous.source.style ?? {}, 0, update.text.length, 'text style');
   }
+  if (update.text === stated?.next) return update.text;
   return update.text.isWellFormed() ? update.text : update.text.toWellFormed();
 }
 

@@ -153,17 +153,18 @@ function rebaseSpans<Span extends TextRange>(
   return rebased;
 }
 
-/** The text and spans after one validated replacement. */
+/** The text and spans after one replacement that `beginReplace` checked. */
 export function replaceInText<Span extends TextRange>(
-  text: string,
   spans: readonly Span[],
-  range: TextRange,
+  { start, end, text }: TextReplacement,
   insert: string,
 ): { readonly text: string; readonly spans: readonly Span[] } {
-  return {
-    text: text.slice(0, range.start) + insert + text.slice(range.end),
-    spans: rebaseSpans(spans, range.start, range.end, insert.length),
-  };
+  return { text, spans: rebaseSpans(spans, start, end, insert.length) };
+}
+
+/** A replacement's checked range, in the text before it, and the whole text it makes. */
+export interface TextReplacement extends TextRange {
+  readonly text: string;
 }
 
 /**
@@ -184,7 +185,7 @@ export interface TextEditingQueries {
   /**
    * The first half of `replace(start, end, insert)`: checks the range against the current text, throwing
    * {@link TextOffsetError}, and states it so the engine is told exactly this edit. The caller then sets the
-   * text the replacement produces ({@link replaceInText}).
+   * `text` returned: handed back as it is, neither text is read again to find or check what changed.
    */
-  beginReplace(start: number, end: number, insert: string): TextRange;
+  beginReplace(start: number, end: number, insert: string): TextReplacement;
 }

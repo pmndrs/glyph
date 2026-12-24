@@ -374,10 +374,7 @@ export function createText<Selection extends TypeGpuFontSelection>(
       if (typeof insert !== 'string') throw new GlyphInputError(['insert'], 'replace() insert must be a string');
       const range = controller.editing.beginReplace(start, end, insert);
       const current = state.text;
-      const next =
-        typeof current === 'string'
-          ? replaceInText(current, [], range, insert)
-          : replaceInText(current.text, current.spans, range, insert);
+      const next = replaceInText(typeof current === 'string' ? [] : current.spans, range, insert);
       applyUpdate({
         text: next.spans.length === 0 ? next.text : next,
       } as TypeGpuTextUpdate<Selection>);
