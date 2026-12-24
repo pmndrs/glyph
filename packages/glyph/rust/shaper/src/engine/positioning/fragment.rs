@@ -70,7 +70,7 @@ impl PositionedGlyphArena {
         let step_start = self.pen_steps.len();
         let visual_start = self.visual_clusters.len();
         let paragraph_level = paragraph_level_at(bidi, fragment.line.text_start);
-        let mut cut_stops = CutStops::logical(boundary.is_some(), paragraph_level);
+        let mut cut_stops = CutStops::default();
         if !visually_ltr {
             prepare_line_levels(
                 &mut self.line_levels,
@@ -131,19 +131,12 @@ impl PositionedGlyphArena {
         };
         let cut = boundary.map(|boundary| record(cut_index, boundary));
         let lead = lead.map(|lead| record(fragment.lead_index, lead));
-        // In a right-to-left paragraph of left-to-right characters the marker precedes the lead.
-        while let (true, Some(cut), Some((0, unit))) = (visually_ltr, cut, cut_stops.peek()) {
-            self.position_cut_unit(cut, unit, &mut state, metrics_for)?;
-            cut_stops.next += 1;
-        }
-        if let Some(lead) = lead.filter(|_| visually_ltr) {
-            self.position_cut_unit(lead, CutUnit::Lead, &mut state, metrics_for)?;
-        }
-        let layout_run_order = visually_ltr && paragraph_level & 1 == 0;
-        if layout_run_order {
+        if visually_ltr {
+            if let Some(lead) = lead {
+                self.position_cut_unit(lead, CutUnit::Lead, &mut state, metrics_for)?;
+            }
             self.position_layout_run_fragment(
                 line,
-                fragment,
                 body_start,
                 retained_cluster_end,
                 hanging_start,
@@ -155,24 +148,17 @@ impl PositionedGlyphArena {
                 metrics_for,
             )?;
             if let Some(cut) = cut {
-                for (_, unit) in cut_stops.stops.into_iter().skip(cut_stops.next).flatten() {
+                for unit in [CutUnit::Island, CutUnit::Marker] {
                     self.position_cut_unit(cut, unit, &mut state, metrics_for)?;
                 }
             }
         } else {
             let span = VisualSpan {
-                visually_ltr,
-                body_start,
                 visual_start,
-                count: if visually_ltr {
-                    retained_cluster_end.saturating_sub(body_start)
-                } else {
-                    self.visual_clusters.len().saturating_sub(visual_start)
-                },
+                count: self.visual_clusters.len().saturating_sub(visual_start),
             };
             let body = BodyLine {
                 line,
-                text_start: fragment.line.text_start,
                 clusters,
                 runs,
                 styles,
@@ -188,14 +174,12 @@ impl PositionedGlyphArena {
                 &mut state,
                 metrics_for,
             )?;
-            if !visually_ltr {
-                self.record_hard_break_segments(
-                    body,
-                    cluster_start..retained_cluster_end,
-                    &mut layout_run_cache,
-                    &state,
-                )?;
-            }
+            self.record_hard_break_segments(
+                body,
+                cluster_start..retained_cluster_end,
+                &mut layout_run_cache,
+                &state,
+            )?;
         }
         if state.decorated_run.is_some() {
             self.flush_decorated_run(&mut state.decorated_run, line, metrics_for)?;
@@ -204,7 +188,7 @@ impl PositionedGlyphArena {
             self.fragment_topology.push(FragmentTopology {
                 steps: u32::try_from(self.pen_steps.len() - step_start)
                     .map_err(|_| EngineError::ResultTooLarge)?,
-                flags: fragment_topology_flags(layout_run_order, justify, hung_leads),
+                flags: fragment_topology_flags(visually_ltr, justify, hung_leads),
             });
         }
         Ok(fragment.indent
@@ -369,11 +353,7 @@ impl PositionedGlyphArena {
                 layout_run,
                 active.direction,
                 cluster,
-                (
-                    span.visually_ltr,
-                    span.visual_start + ordinal,
-                    stretch_end - ordinal,
-                ),
+                (span.visual_start + ordinal, stretch_end - ordinal),
                 active.occurrence.translation_inline,
                 active.placement_cluster,
                 body.justify,
@@ -390,7 +370,7 @@ impl PositionedGlyphArena {
                     first: cluster,
                     count,
                     reverse: active.direction & 1 != 0,
-                    levels: (!span.visually_ltr).then_some(span.visual_start + ordinal - 1),
+                    levels: Some(span.visual_start + ordinal - 1),
                 },
                 geometry,
                 true,
@@ -407,12 +387,8 @@ impl PositionedGlyphArena {
         span: VisualSpan,
         ordinal: usize,
     ) -> Result<usize, EngineError> {
-        if span.visually_ltr {
-            Ok(span.body_start + ordinal)
-        } else {
-            usize::try_from(self.visual_clusters[span.visual_start + ordinal])
-                .map_err(|_| EngineError::InvalidRequest)
-        }
+        usize::try_from(self.visual_clusters[span.visual_start + ordinal])
+            .map_err(|_| EngineError::InvalidRequest)
     }
 
     /// Places `cluster` and either joins it to the active segment (same run, block, anchor

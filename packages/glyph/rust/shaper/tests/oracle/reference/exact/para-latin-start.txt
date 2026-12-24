@@ -64,8 +64,8 @@ class repr 63 d2f378d85e29652a
 class cache 5 801bc445c60aae34
 class wire 1 474f5d05e38c64e9
 step 07 delete 6 at 1425 + insert Word (7 units) at 2475 + replace 3 at 745
-class value 265 1747d182c315dcee
-class identity 24 69ce7ce74c85ab09
-class repr 63 ece841234eb8eb60
+class value 265 8f16b930988a0bc6
+class identity 24 cdeba011b84f19fd
+class repr 63 b60b4fe1e75e50a6
 class cache 5 787202c1119ef68b
-class wire 1 0608e63c0eeeedc0
+class wire 1 3da42e391b128683

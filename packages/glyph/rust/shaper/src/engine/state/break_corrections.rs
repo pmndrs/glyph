@@ -26,7 +26,7 @@ impl ShapedBreakCorrections<'_, '_> {
         if let Some(correction) = slots[side].get() {
             return Ok(correction);
         }
-        let Some((start, end)) = c.reshapable_island(boundary) else {
+        let Some((start, end)) = self.island(boundary) else {
             // Too long to reshape: uncorrected, and refused as a break.
             slots[2].set(Some(Correction::ZERO));
             return Ok(Correction::ZERO);
@@ -43,6 +43,19 @@ impl ShapedBreakCorrections<'_, '_> {
             slots[2].set(Some(Correction::ZERO));
         }
         Ok(correction)
+    }
+
+    /// The clusters around `boundary` that a line edge there reshapes, up to a tab: that has the
+    /// direction of the paragraph, so the text on its two sides need not stand side by side.
+    fn island(&self, boundary: usize) -> Option<(usize, usize)> {
+        let (start, end) = self.clusters.reshapable_island(boundary)?;
+        let before = (start + 1..boundary).rfind(|index| self.is_tab(index - 1));
+        let after = (boundary..end).find(|index| self.is_tab(*index));
+        Some((before.unwrap_or(start), after.unwrap_or(end)))
+    }
+
+    fn is_tab(&self, cluster: usize) -> bool {
+        self.text[self.clusters.starts[cluster] as usize] == u16::from(b'\t')
     }
 
     /// Shapes clusters `[start, end)` and hands the glyphs to `consume`. `lead`/`trail` say the
@@ -157,7 +170,7 @@ impl ShapedBreakCorrections<'_, '_> {
         // The island a line edge at `boundary` reshapes, when that boundary is a corrected break.
         let island = |boundary: usize| {
             let corrected = boundary > 0 && c.flags[boundary - 1] & CORRECTED == CORRECTED;
-            corrected.then(|| c.reshapable_island(boundary)).flatten()
+            corrected.then(|| self.island(boundary)).flatten()
         };
         if line_start >= c.starts.len() {
             return Ok((NO_BOUNDARY, NO_BOUNDARY));
@@ -212,10 +225,10 @@ impl ShapedBreakCorrections<'_, '_> {
                 glyphs = out.shape.append_from(shaped, run)?;
                 append_boundary_source_ids(out, (c, previous), next_glyph_id)
             })?;
-            // What hangs at the end of the line keeps the paragraph's glyphs: in a line of two
-            // directions it stands apart from the word before it.
+            // What hangs at the end of the line or before a tab keeps the paragraph's glyphs: in a
+            // line of two directions it stands apart from the word before it.
             let at = |index: usize| (c.flags[index], c.advance_units[index]);
-            let end = if end == line_end {
+            let end = if end == line_end || self.is_tab(end) {
                 crate::engine::line_composition::hanging_run(at, start, end)
                     .0
                     .max(start + 1)
@@ -322,12 +335,12 @@ impl BreakCorrections for ShapedBreakCorrections<'_, '_> {
     fn whole_line(&mut self, start: usize, end: usize) -> Result<Option<Correction>, EngineError> {
         let c = self.clusters;
         let tail = if end < c.starts.len() {
-            c.reshapable_island(end)
+            self.island(end)
         } else {
             Some((end, end))
         };
         // Only islands that meet, and each short enough to reshape.
-        match (c.reshapable_island(start), tail) {
+        match (self.island(start), tail) {
             (Some(head), Some(tail)) if head.1 > tail.0 => self
                 .delta((start, end), (true, true), None)
                 .map(|(whole, _)| Some(whole)),

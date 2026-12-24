@@ -20,7 +20,7 @@ b95f5e344b8c842d doc-four-short-publish
 fda3a88a6b68dae3 doc-four-short-read-then-batch
 cde27e89262e03d8 doc-four-short-reads
 41486740d3211e01 doc-mount-labels-24-batch
-0975b2eaacf349b2 doc-mount-labels-24-publish
+750811f0ab9df233 doc-mount-labels-24-publish
 a81c67cce931bac6 doc-mount-labels-24-reads
 5cd2ed7639525e61 doc-mount-labels-64-batch
 16131d8ad66047b1 doc-mount-labels-64-publish
@@ -268,7 +268,7 @@ b602ada1abc9fb39 label-devanagari-12-center
 b58e79b4b9bd05fc label-devanagari-128-start
 e38b877cb3f3ad9f label-devanagari-256-center
 8c768a8b80395511 label-devanagari-256-end
-9121f0d4227acad4 label-devanagari-256-start
+95fb7eb37abb14a9 label-devanagari-256-start
 92d55bd8d7b2af5c label-devanagari-48-center
 abc3855764914132 label-devanagari-48-end
 8ee05874708acec6 label-devanagari-48-start
@@ -429,7 +429,7 @@ f13116d78a9a9825 label-thai-48-end
 30c7bd92c7c4d8e4 label-thai-64-start
 54e5799df0262535 label-thai-80-center
 6110fd7cd3dcd339 label-thai-80-end
-9e716c4a88c76c39 label-thai-80-start
+05ab497cbb2cf39b label-thai-80-start
 f3dad6d7c2a1c8bd label-thai-ellipsis
 cc840cb94ecab7b0 mech-bidi-bracket-far
 71b4dd360c2dbd5e mech-bidi-bracket-far-justify
@@ -476,8 +476,8 @@ b97f05adf072324a mech-regional-indicators-5-justify
 443773641146c75e mech-reshape-window-edge-flags
 172818ba7414b151 mech-reshape-window-edge-flags-justify
 07c829e04a8e45b8 mech-rtl-ellipsis-grapheme-across-runs
-832690058e31718a mech-rtl-ellipsis-leading-virama
-0493c0f15393b356 mech-rtl-leading-thai-mark
+7f7a206c42a74913 mech-rtl-ellipsis-leading-virama
+3bd81f14658cbfa8 mech-rtl-leading-thai-mark
 5365bb9d6b124014 mech-rtl-same-length-edit-with-span-removal
 91ef4f033086f1e6 mech-script-across-break-backward
 b8c21fb7705531be mech-script-across-break-backward-justify
@@ -554,7 +554,7 @@ e1d3c8f4de705b8c para-hebrew-start
 3b867b0a78d33efc para-latin-center
 6689968deffad88f para-latin-end
 0e10d90f7a4a656e para-latin-justify
-e6386d2de0a045c6 para-latin-start
+252d9291ec6013d6 para-latin-start
 3d7a855c27e36080 para-mixed-bidi-center
 ec8678e81d22787e para-mixed-bidi-end
 fbd8f55fb91e0450 para-mixed-bidi-justify
@@ -580,7 +580,7 @@ afb97ab3fda6abdb rg-columns-2-arabic-full
 6f2fe1626f972629 rg-columns-2-arabic-measure-first
 7abb92b5955ffd0c rg-columns-2-arabic-silent
 1ea83238a0442747 rg-columns-2-arabic-silent-then-measure
-bafb8da6d03407f6 rg-columns-2-drop-cap-latin-full
+f7203ece947fce27 rg-columns-2-drop-cap-latin-full
 c94df6748d2d3fc6 rg-columns-2-drop-cap-latin-measure-first
 21af38bbb2130391 rg-columns-2-drop-cap-latin-silent
 081c6a93a553b3c1 rg-columns-2-drop-cap-latin-silent-then-measure
@@ -609,4 +609,4 @@ c82710fa6958924e rg-columns-3-justify-latin-full
 dbb7871fbae50822 rg-columns-3-justify-latin-silent
 a2efb752d2950f90 rg-columns-3-justify-latin-silent-then-measure
 1e2f37ed70dad23b rg-columns-3-paragraph-latin-full
-c418188da6700030 set
+d7a776d1c101f545 set

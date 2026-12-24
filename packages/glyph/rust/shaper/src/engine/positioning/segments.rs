@@ -14,8 +14,8 @@ use super::{
     LayoutRunOwner, LayoutRunSourceKind, NO_LANE, OccurrenceSpan, PenStep, PlacementCluster,
     PositionedCluster, PositionedGlyphArena, RopeCursorRange, RunGeometry, STEP_CHECKED,
     STEP_JOINED, STEP_MERGEABLE, STEP_REVERSE, SegmentTranslation, SegmentWalk, SourceLine,
-    SourceLineFacts, apply_justification, boundary_role_index, cluster_level, finite_f32,
-    fragment_pen, paragraph_level_at, positioned_fragment_advance, reserve,
+    SourceLineFacts, apply_justification, boundary_role_index, finite_f32, fragment_pen,
+    paragraph_level_at, positioned_fragment_advance, reserve,
 };
 
 /// Whether a retained fragment's steps still cut where its justification now does, and if so
@@ -251,7 +251,7 @@ impl PositionedGlyphArena {
         layout_run: LayoutRun,
         direction: u8,
         cluster: usize,
-        (visually_ltr, next_visual, remaining): (bool, usize, usize),
+        (next_visual, remaining): (usize, usize),
         translation_inline: f32,
         placement: PlacementCluster,
         justify: JustifyDistribution,
@@ -282,11 +282,7 @@ impl PositionedGlyphArena {
                 &mut space_ordinal,
                 &mut gap_ordinal,
             );
-            let next = if visually_ltr {
-                current + 1
-            } else {
-                self.visual_clusters[next_visual + count - 1] as usize
-            };
+            let next = self.visual_clusters[next_visual + count - 1] as usize;
             let adjacent = if reverse {
                 next + 1 == current
             } else {
@@ -723,27 +719,11 @@ impl PositionedGlyphArena {
     ) -> Result<(), EngineError> {
         let clusters = body.clusters;
         let mut open: Option<OpenSpan> = None;
-        let mut level = 0_u8;
-        let mut level_source = None;
         for offset in 0..walk.count {
             let cluster = walk.cluster(offset);
             let glyph_count = clusters.glyph_counts[cluster];
             if clusters.flags[cluster] & CLUSTER_HARD_BREAK != 0 || glyph_count == 0 {
                 continue;
-            }
-            if let Some(levels) = walk.levels {
-                level = self.visual_levels[levels + offset];
-            } else if !self.line_levels.is_empty()
-                || level_source != Some(clusters.source_runs[cluster])
-            {
-                level = cluster_level(
-                    cluster,
-                    body.text_start,
-                    clusters,
-                    body.runs,
-                    &self.line_levels,
-                )?;
-                level_source = Some(clusters.source_runs[cluster]);
             }
             let next = OpenSpan {
                 owner: u32::try_from(cluster).map_err(|_| EngineError::ResultTooLarge)?,
@@ -751,7 +731,10 @@ impl PositionedGlyphArena {
                 glyph_start: clusters.glyph_starts[cluster],
                 glyph_count,
                 binding: clusters.binding_handles[cluster],
-                level,
+                level: match walk.levels {
+                    Some(levels) => self.visual_levels[levels + offset],
+                    None => body.runs[clusters.source_runs[cluster] as usize].bidi_level,
+                },
             };
             if let Some(span) = &mut open
                 && span.absorb(next)
