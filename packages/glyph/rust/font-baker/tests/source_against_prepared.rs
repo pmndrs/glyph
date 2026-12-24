@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use harfrust::{Direction, Script, ShapeOptions, Shaper, ShaperData, UnicodeBuffer};
+use harfrust::{BufferFlags, Direction, Script, ShapeOptions, Shaper, ShaperData, UnicodeBuffer};
 use pmndrs_glyph_font_baker::{BakeError, FontSelectionV0, UnicodeRangeV0, prepare_font};
 use skrifa::MetadataProvider;
 use write_fonts::{FontBuilder, read::FontRef, types::Tag};
@@ -33,8 +33,9 @@ fn prepare(source: &[u8], ranges: &[(u32, u32)]) -> Result<Vec<u8>, BakeError> {
 fn shape(shaper: &Shaper, script: &[u8; 4], text: &str) -> Placed {
     let mut buffer = UnicodeBuffer::new();
     buffer.push_str(text);
+    buffer.set_flags(BufferFlags::BEGINNING_OF_TEXT);
     buffer.set_direction(match script {
-        b"Arab" => Direction::RightToLeft,
+        b"Arab" | b"Hebr" => Direction::RightToLeft,
         _ => Direction::LeftToRight,
     });
     buffer.set_script(Script::from_iso15924_tag(harfrust::Tag::new(script)).expect("script"));
@@ -51,15 +52,10 @@ fn shape(shaper: &Shaper, script: &[u8; 4], text: &str) -> Placed {
         .collect()
 }
 
-/// Each character alone, then texts of two to seven neighbours, the same in every run. A character the font lacks is
-/// left out: shaping makes some of others, which a subset does not keep.
-fn texts(font: &[u8], ranges: &[(u32, u32)]) -> Vec<String> {
-    let charmap = FontRef::new(font).expect("font").charmap();
+/// Each character alone, then texts of two to seven neighbours, the same in every run.
+fn texts(ranges: &[(u32, u32)]) -> Vec<String> {
     let kept = ranges.iter().flat_map(|&(start, end)| start..=end);
-    let kept: Vec<char> = kept
-        .filter_map(char::from_u32)
-        .filter(|&c| charmap.map(c).is_some())
-        .collect();
+    let kept: Vec<char> = kept.filter_map(char::from_u32).collect();
     let mut state = 1_u32;
     let mut next = |below: usize| {
         state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -103,15 +99,15 @@ fn difference(
 type Case = (&'static str, &'static [u8; 4], &'static [(u32, u32)]);
 
 const FULL: &[(u32, u32)] = &[(0, 0x10_ffff)];
-const LATIN: &[(u32, u32)] = &[(0x20, 0x7e), (0xa1, 0x17f), (0x25cc, 0x25cc)];
+const LATIN: &[(u32, u32)] = &[(0x20, 0x7e), (0xa1, 0x17f), (0x300, 0x30c), (0x323, 0x323)];
 
 #[test]
 fn a_prepared_font_shapes_as_its_source() {
-    let cases: [Case; 9] = [
+    let cases: [Case; 12] = [
         (
             "amiri-1.002/Amiri-Regular.ttf",
             b"Arab",
-            &[(0x20, 0x20), (0x600, 0x6ff), (0x25cc, 0x25cc)],
+            &[(0x20, 0x20), (0x600, 0x6ff)],
         ),
         (
             "dancing-script-3.000/DancingScript-Regular.otf",
@@ -128,6 +124,12 @@ fn a_prepared_font_shapes_as_its_source() {
             b"Latn",
             &[(0x20, 0x7e), (0xf000, 0xf2ff)],
         ),
+        ("fredoka-issue-216/Fredoka-Regular.ttf", b"Latn", LATIN),
+        (
+            "fredoka-issue-216/Fredoka-Regular.ttf",
+            b"Hebr",
+            &[(0x20, 0x20), (0x5b0, 0x5ea)],
+        ),
         ("inter-v4.1/Inter-Regular.ttf", b"Latn", LATIN),
         (
             "noto-sans-cjk-2.004/NotoSansCJKjp-Regular.otf",
@@ -140,14 +142,14 @@ fn a_prepared_font_shapes_as_its_source() {
             &[(0x20, 0x20), (0x3000, 0x3029), (0x4e00, 0x4fff)],
         ),
         (
+            "noto-sans-cjk-showcase-v0/NotoSansCJKjp-Showcase.otf",
+            b"Kana",
+            &[(0x3001, 0x3096), (0x30a1, 0x30fc)],
+        ),
+        (
             "noto-sans-devanagari/NotoSansDevanagari.ttf",
             b"Deva",
-            &[
-                (0x20, 0x20),
-                (0x900, 0x97f),
-                (0x200c, 0x200d),
-                (0x25cc, 0x25cc),
-            ],
+            &[(0x20, 0x20), (0x900, 0x97f), (0x200c, 0x200d)],
         ),
         (
             "source-serif-4.005/SourceSerif4-Regular.ttf",
@@ -158,7 +160,7 @@ fn a_prepared_font_shapes_as_its_source() {
     let mut wrong = Vec::new();
     for (font, script, ranges) in cases {
         let source = read(&format!("benches/fixtures/fonts/{font}"));
-        let texts = texts(&source, ranges);
+        let texts = texts(ranges);
         for selection in [ranges, FULL] {
             // Preparing the whole of the 16 MB font takes longer than all the others.
             if selection == FULL && source.len() > 4_000_000 {
@@ -261,4 +263,75 @@ fn a_gdef_known_to_be_wrong_is_left_out() {
             None
         );
     }
+}
+
+/// A font can have a letter without having its character: Source Serif draws `Ĭ` with `I` and a breve. A subset for one
+/// text, by a font with nothing else, shows the same.
+#[test]
+fn a_subset_keeps_what_its_characters_are_made_of() {
+    let letters = read(".agents/docs/planning/lost-layout-rules/cursive-null-record.ttf");
+    let letters = FontRef::new(&letters).expect("font");
+    let cases: [(&[u8; 4], &str, &str); 19] = [
+        (b"Latn", "\u{12c}", "I\u{306}"),
+        (b"Latn", "\u{1d5}", "U\u{308}\u{304}"),
+        (b"Latn", "\u{1d5}", "\u{dc}\u{304}"),
+        (b"Latn", "\u{2000}", " "),
+        (b"Latn", "\u{2011}", "\u{2010}"),
+        (b"Hang", "\u{ac01}", "\u{ac00}\u{1100}\u{1161}\u{11a8}"),
+        // These are taken apart though the font has them.
+        (b"Deva", "\u{958}", "\u{958}\u{915}\u{93c}"),
+        (b"Taml", "\u{b95}\u{bca}", "\u{b95}\u{bca}\u{bc6}\u{bbe}"),
+        (b"Thai", "\u{e19}\u{e33}", "\u{e19}\u{e33}\u{e4d}\u{e32}"),
+        (b"Laoo", "\u{e99}\u{eb3}", "\u{e99}\u{eb3}\u{ecd}\u{eb2}"),
+        (b"Khmr", "\u{1780}\u{17be}", "\u{1780}\u{17be}\u{17c1}"),
+        // These come together.
+        (b"Latn", "e\u{301}", "e\u{301}\u{e9}"),
+        (b"Latn", "U\u{308}\u{304}", "U\u{308}\u{304}\u{dc}\u{1d5}"),
+        (
+            b"Latn",
+            "\u{ea}\u{323}",
+            "\u{ea}\u{323}e\u{302}\u{1eb9}\u{1ec7}",
+        ),
+        (b"Hebr", "\u{5e9}\u{5c1}", "\u{5e9}\u{5c1}\u{fb2a}"),
+        // Without GSUB a mark beside a tall letter is one of Windows' or the Mac's.
+        (b"Thai", "\u{e1b}\u{e48}", "\u{e1b}\u{e48}\u{f705}"),
+        (
+            b"Thai",
+            "\u{e1b}\u{e33}",
+            "\u{e1b}\u{e33}\u{e4d}\u{e32}\u{f899}",
+        ),
+        // A mark with nothing to stand on gets a circle.
+        (b"Latn", "\u{301}", "\u{301}\u{25cc}"),
+        (b"Deva", "\u{93f}", "\u{93f}\u{25cc}"),
+    ];
+    let mut wrong = Vec::new();
+    for (script, text, has) in cases {
+        let mut glyphs: Vec<_> = has.chars().map(u32::from).zip(1_u32..).collect();
+        glyphs.sort();
+        // Version 0 with one table at 12, for Windows and all of Unicode: format 12, a group for each character.
+        let mut cmap = vec![1, 0x3_000a, 12, 0xc_0000];
+        cmap.extend([16 + 12 * glyphs.len() as u32, 0, glyphs.len() as u32]);
+        cmap.extend(glyphs.iter().flat_map(|&(c, glyph)| [c, c, glyph]));
+        let cmap: Vec<u8> = cmap.iter().flat_map(|word| word.to_be_bytes()).collect();
+        let mut builder = FontBuilder::new();
+        builder.add_raw(Tag::new(b"cmap"), cmap);
+        for tag in [
+            b"OS/2", b"glyf", b"head", b"hhea", b"hmtx", b"loca", b"maxp", b"name",
+        ] {
+            let tag = Tag::new(tag);
+            builder.add_raw(tag, letters.table_data(tag).expect("table"));
+        }
+        let source = builder.build();
+        let font = harfrust::FontRef::new(&source).expect("font");
+        let shaped = shape(&ShaperData::new(&font).shaper(&font).build(), script, text);
+        assert!(
+            shaped.iter().all(|glyph| glyph.0 != 0),
+            "{text:?} is {shaped:?}"
+        );
+        let mut ranges: Vec<_> = text.chars().map(|c| (c as u32, c as u32)).collect();
+        ranges.sort();
+        let prepared = prepare(&source, &ranges).expect("prepared font");
+        wrong.extend(difference(&source, &prepared, script, &[text.into()]));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
