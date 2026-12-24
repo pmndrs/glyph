@@ -242,10 +242,17 @@ impl Ranges {
                 }
             }
         }
-        if out.len() > self.most {
-            let all = out[0].start..out[out.len() - 1].end;
-            out.clear();
-            out.push(all);
+        // Too many: the rows between them are sent along where those are fewest.
+        let mut gap = self.gap;
+        while out.len() > self.most {
+            gap = gap.saturating_mul(2).saturating_add(1);
+            out.dedup_by(|next, last| {
+                let near = next.start <= last.end.saturating_add(gap);
+                if near {
+                    last.end = next.end;
+                }
+                near
+            });
         }
         Ok(())
     }
@@ -762,5 +769,14 @@ mod tests {
         assert_eq!(ends(ranges(&far, (4 * PAGE, 0, 8))), (1, 0, 8 * PAGE));
         assert_eq!(ends(ranges(&far, (1, 5 * PAGE, 8))), (1, 0, 7 * PAGE));
         assert_eq!(ends(ranges(&far, (1, 0, 1))), (1, 0, 7 * PAGE));
+    }
+
+    #[test]
+    fn too_many_ranges_join_where_little_lies_between() {
+        const PAGE: u32 = Dirty::PAGE;
+        let marked = [0, 2, 4, 40].map(|page| page * PAGE..page * PAGE + 1);
+        let joined = vec![0..5 * PAGE, 40 * PAGE..41 * PAGE];
+        assert_eq!(ranges(&marked, (1, 0, 3)), joined);
+        assert_eq!(ranges(&marked, (1, 0, 2)), joined);
     }
 }
