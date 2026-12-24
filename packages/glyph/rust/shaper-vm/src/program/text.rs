@@ -109,12 +109,9 @@ pub(super) fn load(
     let waits = |g: &&Glyph| g.props & (CHARACTER_MARK | IGNORABLE | CONTINUES) != 0;
     let waiting = run.glyphs.iter().take_while(waits).count();
     run.unsafe_to_concat(0, waiting);
-    // A joiner that ends one would join a sign after it to its own. The first of that is marked as
-    // well: it keeps its mark where clusters merge.
+    // A joiner that ends one would join a sign after it to its own.
     if run.lane.last() == Some(&0x200D) {
-        let starts = |g: &Glyph| g.props & CONTINUES == 0;
-        let first = run.glyphs.iter().rposition(starts).unwrap_or(0);
-        run.unsafe_to_concat(first, run.glyphs.len());
+        run.unsafe_to_concat(run.lane.len() - 1, run.lane.len());
     }
     let circle =
         text.around[0].is_empty() && run.flags & (STARTS_TEXT | NO_DOTTED_CIRCLE) == STARTS_TEXT;
@@ -410,7 +407,7 @@ impl Rewrite<'_> {
                 continue;
             };
             if let Some(id) = self.program.variant(c, selector) {
-                // The base has its mark by now if it waited at an end of the text.
+                // Below level 2 the base has its mark by now if it waited at an end of the text.
                 self.merge_ahead();
                 self.keep(id);
                 self.at += 1;
@@ -576,7 +573,7 @@ fn compose(program: &Program, own: Option<Table>, marks_apart: bool, run: &mut R
                 if run.level < 2 {
                     run.merge(starter, run.write);
                 }
-                // The base has its mark by now if it waited at an end of the text.
+                // Below level 2 the base has its mark by now if it waited at an end of the text.
                 run.write -= 1;
                 run.lane[starter] = c;
                 run.glyphs[starter].id = id;

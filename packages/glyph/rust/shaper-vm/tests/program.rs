@@ -1639,9 +1639,9 @@ fn what_waits_at_an_end_says_so() {
     let glyph = |c: char| font.cmap().unwrap().map_codepoint(c).unwrap().to_u32() as u16;
     let [sign, letter, first, second, one, other] = ['\u{301}', 'b', 'f', 'x', 'q', 'z'].map(glyph);
     let to = [
-        (u32::from('b') as u16, letter),
-        (u32::from('f') as u16, first),
-        (u32::from('x') as u16, second),
+        ('b' as u32, letter),
+        ('f' as u32, first),
+        ('x' as u32, second),
         (0x301, sign),
         (0x930, letter),
         (0x939, letter),
@@ -1651,6 +1651,8 @@ fn what_waits_at_an_end_says_so() {
         (0xCF1, first),
         (0x1B13, letter),
         (0x1B44, sign),
+        (0x1F469, first),
+        (0x1F4BB, letter),
     ];
     let count = to.len() as u16;
     let mut cmap = vec![
@@ -1669,7 +1671,10 @@ fn what_waits_at_an_end_says_so() {
         0,
         count,
     ];
-    cmap.extend(to.iter().flat_map(|(c, to)| [0, *c, 0, *c, 0, *to]));
+    cmap.extend(to.iter().flat_map(|(c, to)| {
+        let c = [c >> 16, c & 0xFFFF].map(|half| half as u16);
+        [c[0], c[1], c[0], c[1], 0, *to]
+    }));
     let cmap = big_endian(&cmap);
     let ligature = |[a, b]: [u16; 2], to| [1, 8, 1, 14, 1, 1, a, 1, 4, to, 2, b];
     // Two lookups of one ligature each, or one lookup of both.
@@ -1717,6 +1722,14 @@ fn what_waits_at_an_end_says_so() {
             "\u{C95}",
         ),
         (b"Latn", [*b"la", *b"tn"], &apart, "fx\u{301}", "b"),
+        // Turned, the ligature is at the text's end.
+        (
+            b"Latn",
+            [*b"la", *b"tn"],
+            &apart,
+            "x\u{1F469}\u{200D}",
+            "\u{1F4BB}",
+        ),
     ] {
         let mut head = HEAD.to_vec();
         if lookups[0] == 2 {
@@ -1729,18 +1742,20 @@ fn what_waits_at_an_end_says_so() {
         let changes = [(*b"cmap", &cmap[..]), (*b"GSUB", &gsub), (*b"GPOS", &[])];
         let made = with_tables(&font, &changes);
         let program = load_program(&FontRef::new(&made).unwrap()).unwrap();
-        for level in [0, 1] {
-            if !joins_or_says_so(&program, script, [before, after], level, 0) {
-                wrong.push((before, level));
+        for (level, direction) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            if !joins_or_says_so(&program, script, [before, after], level, direction) {
+                wrong.push((before, level, direction));
             }
         }
     }
     // A mark goes to the letter that is before it, which here is another one in the whole.
     let bare = with_tables(&font, &[(*b"GSUB", &[]), (*b"GPOS", &[])]);
     let program = load_program(&FontRef::new(&bare).unwrap()).unwrap();
-    for level in [0, 1] {
-        if !joins_or_says_so(&program, b"Latn", ["h", "\u{301}ih"], level, 1) {
-            wrong.push(("\u{301}ih", level));
+    for [before, after] in [["h", "\u{301}ih"], [")\u{200B}\u{301}", ")"]] {
+        for level in [0, 1] {
+            if !joins_or_says_so(&program, b"Latn", [before, after], level, 1) {
+                wrong.push((before, level, 1));
+            }
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
@@ -2268,7 +2283,6 @@ fn parts_of_one_sign_join_nothing() {
         &[(*b"GSUB", named), (*b"GPOS", &[]), (*b"GDEF", &[])],
     );
     let program = load_program(&FontRef::new(&bare).unwrap()).unwrap();
-    let mut run = program::Run::default();
     let mut unmarked = Vec::new();
     for (script, before, after) in [
         (b"Thai", "\u{E01}\u{E48}", "\u{E33}"),
@@ -2284,26 +2298,7 @@ fn parts_of_one_sign_join_nothing() {
         (b"Deva", "\u{915}\u{94D}", "\u{937}"),
     ] {
         for (level, direction) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-            let mut shaped = |text: &str, from: usize| {
-                let mut r = Request::new(text, direction, script);
-                (r.flags, r.level) = (0x140, level);
-                let plan = program_plan(&program, &r).unwrap();
-                program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
-                let glyphs = run.glyphs().iter().zip(run.positions());
-                let of = |(g, p): (&program::Glyph, &program::Position)| {
-                    let shape = (g.glyph(), g.cluster as usize + from, p.advance, p.offset);
-                    (shape, g.flags())
-                };
-                glyphs.map(of).collect::<Vec<_>>()
-            };
-            let from = before.encode_utf16().count();
-            let mut parts = [shaped(before, 0), shaped(after, from)];
-            parts.rotate_left(direction as usize);
-            let meet = [parts[0].last(), parts[1].first()].map(|glyph| glyph.unwrap().0 .1);
-            let glyphs = || parts.iter().flatten();
-            let is_marked = glyphs().any(|(g, flags)| meet.contains(&g.1) && flags & 2 != 0);
-            let whole = shaped(&[before, after].concat(), 0);
-            if !is_marked && !glyphs().map(|g| g.0).eq(whole.iter().map(|g| g.0)) {
+            if !joins_or_says_so(&program, script, [before, after], level, direction) {
                 unmarked.push((before, after, level, direction));
             }
         }
