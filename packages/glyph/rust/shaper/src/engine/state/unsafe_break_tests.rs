@@ -202,3 +202,19 @@ fn a_geometry_only_relayout_shapes_no_island() {
     assert_eq!(shapings() - before, 0, "a relayout reshaped an island");
     assert_eq!(drawn(&again), drawn(&first));
 }
+
+/// The clusters ask for a virama or a joining letter only from U+0300 on. U+00AD, which joining skips, is always a
+/// cluster of its own, and alone it joins nothing.
+#[test]
+fn no_character_below_u0300_joins_the_next_letter() {
+    let beh = '\u{628}';
+    let joins = |before: &str| harfrust::joins(before.chars(), core::iter::once(beh));
+    let below: Vec<char> = ('\0'..'\u{300}').collect();
+    assert!(below.iter().all(|c| !joins(&c.to_string())));
+    let skipped: Vec<_> = below
+        .iter()
+        .filter(|c| joins(&format!("{beh}{c}")))
+        .collect();
+    assert_eq!(skipped, [&'\u{ad}']);
+    assert!(joins("\u{628}\u{34f}") && joins("\u{200d}") && joins("\u{94d}"));
+}

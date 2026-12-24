@@ -101,10 +101,10 @@ impl ClusterArena {
         text: &[u16],
         range: core::ops::Range<usize>,
     ) {
-        for index in range {
-            if self.joined_before(index + 1)
-                && self.flags[index + 1] & CLUSTER_HANGS == 0
+        for index in range.start..range.end.min(self.flags.len().saturating_sub(1)) {
+            if self.flags[index + 1] & (CLUSTER_SAFE_BEFORE | CLUSTER_HANGS) == 0
                 && self.flags[index] & CLUSTER_HARD_BREAK == 0
+                && self.same_owner(index, index + 1)
                 && self.glyph_counts[index + 1] != 0
                 && !self.joins_next(text, index)
             {
@@ -119,7 +119,8 @@ impl ClusterArena {
             let units = self.starts[cluster] as usize..self.ends[cluster] as usize;
             char::decode_utf16(text[units].iter().copied()).filter_map(Result::ok)
         };
-        harfrust::joins(of(index), of(index + 1))
+        // No letter below U+0300 joins the next one.
+        text[self.ends[index] as usize - 1] >= 0x300 && harfrust::joins(of(index), of(index + 1))
     }
 
     /// Records a UAX #14 optional opportunity that ends cluster `preceding`. A shaping-safe
