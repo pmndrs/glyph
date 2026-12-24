@@ -92,7 +92,7 @@ test('the runtime host transfers source and accepts one authoritative font artif
                 : []),
             ],
             report: {},
-            warnings: [],
+            warnings: [{ code: 'LAYOUT_FEATURES_KEPT', message: 'every feature is kept' }],
           },
         });
       });
@@ -144,9 +144,11 @@ test('the runtime host transfers source and accepts one authoritative font artif
   assert.equal(terminations, 3);
 
   const requests = [];
+  const warnings = [];
   const font = await new FontLoader({
     baseUrl: 'https://assets.test/',
     development: false,
+    onWarning: (warning) => warnings.push(warning),
     fetch: async (input) => {
       requests.push(String(input));
       if (String(input).endsWith('.font.glb')) return new Response(null, { status: 404 });
@@ -157,6 +159,13 @@ test('the runtime host transfers source and accepts one authoritative font artif
   assert.equal(font.glyphCount, 2937);
   assert.equal(terminations, 4);
   assert.deepEqual(requests, ['https://assets.test/Inter-Regular.font.glb', 'https://assets.test/Inter-Regular.ttf']);
+  assert.deepEqual(warnings, [
+    {
+      code: 'LAYOUT_FEATURES_KEPT',
+      message: 'every feature is kept',
+      url: 'https://assets.test/Inter-Regular.ttf',
+    },
+  ]);
   const controller = new AbortController();
   const cancelled = bakeFontInWorker({
     source: sourceCopy,

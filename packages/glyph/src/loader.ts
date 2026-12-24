@@ -39,7 +39,7 @@ import type {
   RasterSelection,
   RegisteredRaster,
 } from './raster.js';
-import type { BakeProgressListener, RasterBakeArtifact } from './bake.js';
+import type { BakeProgressListener, BakeWarning, RasterBakeArtifact } from './bake.js';
 import { normalizeLayoutFeatures, normalizeUnicodeRanges } from './internal/font-selection.js';
 import { canonicalJson, compatibilityFingerprint, deriveRasterKey } from './internal/raster-identity.js';
 import type { RuntimeBakeRaster, RuntimeBakeUnicodeRange } from './internal/runtime-bake-protocol.js';
@@ -161,6 +161,8 @@ export interface RuntimeFontBakeRequest {
   readonly rasters?: readonly RuntimeBakeRaster[];
   readonly signal?: AbortSignal;
   readonly onProgress?: BakeProgressListener;
+  /** Hears what the bake left out or repaired in the font. A font from the cache was reported when it was baked. */
+  readonly onWarning?: (warning: BakeWarning) => void;
 }
 
 export type RuntimeFontBake = (request: RuntimeFontBakeRequest) => Promise<ArrayBufferView>;
@@ -643,6 +645,7 @@ export class FontLoader {
       ...(request.bakedUrl === undefined ? {} : { bakedUrl: request.bakedUrl }),
       ...(sourceResponse.expiresAt === undefined ? {} : { cache: { expiresAt: sourceResponse.expiresAt } }),
       signal,
+      onWarning: ({ code, message }) => this.#warn({ code, message, url: sourceLabel }),
     });
     signal.throwIfAborted();
     return this.registry._registerAsset(baked, {
@@ -746,13 +749,16 @@ export class FontLoader {
   #warnMissing(url: string): void {
     if (!this.#development || this.#warnedMissing.has(url)) return;
     this.#warnedMissing.add(url);
-    const diagnostic = {
+    this.#warn({
       code: 'BAKED_FONT_MISSING',
       message: `No baked font asset was found at ${url}; using the runtime baker.`,
       url,
-    };
+    });
+  }
+
+  #warn(diagnostic: FontLoadDiagnostic): void {
     if (this.#onWarning !== undefined) this.#onWarning(diagnostic);
-    else console.warn(diagnostic.message);
+    else if (this.#development) console.warn(diagnostic.message);
   }
 
   #emitDiagnostic(error: GlyphFontError): void {

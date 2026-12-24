@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 
-import { createFontBaker, type FontBakeCore, type SerializedBakeError } from './font-baker/index.js';
+import { createFontBaker, type BakeWarning, type FontBakeCore, type SerializedBakeError } from './font-baker/index.js';
 import { fontBakerWasmUrl } from './font-baker/wasm-url.js';
 
 import {
@@ -92,7 +92,12 @@ async function handleMessage(value: RuntimeBakeRequest): Promise<void> {
   }
 }
 
-function postSuccess(id: number, artifact: CachedFontArtifact, report: unknown, warnings: readonly unknown[]): void {
+function postSuccess(
+  id: number,
+  artifact: CachedFontArtifact,
+  report: unknown,
+  warnings: readonly BakeWarning[],
+): void {
   const artifacts: RuntimeBakeSuccess['artifacts'] = [
     {
       role: 'font',

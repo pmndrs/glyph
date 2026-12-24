@@ -1,4 +1,4 @@
-import type { FontBakeDescriptor, SerializedBakeError } from '../font-baker/index.js';
+import type { BakeWarning, FontBakeDescriptor, SerializedBakeError } from '../font-baker/index.js';
 import type { Fingerprint, RasterKey } from '../identity.js';
 import type { JsonValue } from '../raster.js';
 import { isFingerprint } from './content-digest.js';
@@ -37,7 +37,7 @@ export interface RuntimeBakeSuccess {
   readonly ok: true;
   readonly artifacts: readonly [RuntimeBakeArtifact];
   readonly report: unknown;
-  readonly warnings: readonly unknown[];
+  readonly warnings: readonly BakeWarning[];
 }
 
 export interface RuntimeBakeArtifact {

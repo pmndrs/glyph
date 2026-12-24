@@ -43,8 +43,9 @@ const host = new SerialWorkerHost<
   },
   isResponse: isRuntimeBakeResult,
   responseId: (response) => response.id,
-  resolve(response) {
+  resolve(response, request) {
     if (!response.ok) throw new FontBakeError(response.error);
+    for (const warning of response.warnings) request.onWarning?.(warning);
     return new Uint8Array(response.artifacts[0]!.bytes);
   },
   progress: {
