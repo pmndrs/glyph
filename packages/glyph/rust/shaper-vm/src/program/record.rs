@@ -99,9 +99,6 @@ impl Glyph {
     }
 }
 
-/// How far apart records of a cluster are looked for: a syllable is arranged in pieces of this many.
-const FARTHEST: usize = 64;
-
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Position {
     /// Right and up.
@@ -409,11 +406,7 @@ impl Run {
                 start -= 1;
             }
         }
-        // Past those of the new cluster, which can have come between others.
-        let stays = |i: &usize| of(*i) != cluster;
-        let before = (0..start).rev().take(FARTHEST).find(stays);
-        let after = (end..self.len()).take(FARTHEST).find(stays);
-        let beside = [before, after].map(|i| self.place(i.unwrap_or(start)));
+        let beside = [start.saturating_sub(1), end].map(|i| self.place(i));
         for i in start..end {
             let place = self.place(i);
             self.leave(place, beside);
