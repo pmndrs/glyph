@@ -110,6 +110,7 @@ impl TextEngine {
             preparation_changed,
             gather_current: cached_gather == Some(current_gather_key),
             next_content_revision,
+            inputs_only: self.inputs_only,
         };
         planner.semantic_records.clear();
         let preparation = planner
@@ -187,6 +188,8 @@ struct UpdatePass<'u> {
     /// The gather workspace holds this root's last publication under this codec.
     gather_current: bool,
     next_content_revision: u32,
+    /// The flat engine lays out and publishes what this update holds.
+    inputs_only: bool,
 }
 
 /// The engine's one gather workspace and the caches that say whose output it holds.
@@ -258,7 +261,8 @@ fn prepare_root_update(
     if let Some(shaper) = shaper.as_deref() {
         planner.settle_owed_positioning(shaper)?;
     }
-    if reorder_only(planner, pass)
+    if !pass.inputs_only
+        && reorder_only(planner, pass)
         && try_prepare_reorder_only(planner, target, pass, *next_glyph_id)?
     {
         return Ok(false);
@@ -276,8 +280,12 @@ fn prepare_root_update(
             preflight_edit_scratch,
         )?;
     }
-    let positioned_changed = prepare_update_placement(planner, pass)?;
-    let gather_output_matches_next = if !pass.checkpoint
+    let positioned_changed = !pass.inputs_only && prepare_update_placement(planner, pass)?;
+    let gather_output_matches_next = if pass.inputs_only {
+        reuse_placement(planner, pass)?;
+        planner.plan.prepare_reuse().map_err(plan_error)?;
+        false
+    } else if !pass.checkpoint
         && !positioned_changed
         && !request.publish_bindings
         && request.compositing_independent == planner.compositing_independent
@@ -290,7 +298,9 @@ fn prepare_root_update(
         prepare_gathered_plan(planner, target, pass)?;
         true
     };
-    append_update_measurements(planner, shaper, pass)?;
+    if !pass.inputs_only {
+        append_update_measurements(planner, shaper, pass)?;
+    }
     planner.semantic_input_spans.clear();
     planner.pending_next_glyph_id = *next_glyph_id;
     planner.pending_next_content_revision = pass.next_content_revision;
@@ -338,12 +348,7 @@ fn try_prepare_reorder_only(
     if !reorder_prepared.map_err(plan_error)? {
         return Ok(false);
     }
-    planner
-        .placement_slots
-        .prepare_reuse(pass.publication_generation)
-        .map_err(placement_slot_error)?;
-    planner.pending_placement_slot_count = planner.placement_slot_count;
-    planner.session_placement_rows.clear();
+    reuse_placement(planner, pass)?;
     planner.pending_next_glyph_id = next_glyph_id;
     planner.pending_next_content_revision = pass.next_content_revision;
     planner.pending_compositing_independent = pass.request.compositing_independent;
@@ -512,7 +517,10 @@ fn prepare_dirty_paragraph(
             next_glyph_id,
             preflight_candidate,
             preflight_edit_scratch,
-            deferred_positioning::PositioningDemand::Now,
+            match pass.inputs_only {
+                true => deferred_positioning::PositioningDemand::Inputs,
+                false => deferred_positioning::PositioningDemand::Now,
+            },
         )
         .map_err(|error| error.in_paragraph(paragraph_id))?;
     Ok(())
@@ -540,14 +548,19 @@ fn prepare_update_placement(
             pass.checkpoint,
         )?;
     } else {
-        planner
-            .placement_slots
-            .prepare_reuse(pass.publication_generation)
-            .map_err(placement_slot_error)?;
-        planner.pending_placement_slot_count = planner.placement_slot_count;
-        planner.session_placement_rows.clear();
+        reuse_placement(planner, pass)?;
     }
     Ok(positioned_changed)
+}
+
+fn reuse_placement(planner: &mut PlannerState, pass: UpdatePass<'_>) -> Result<(), EngineError> {
+    planner
+        .placement_slots
+        .prepare_reuse(pass.publication_generation)
+        .map_err(placement_slot_error)?;
+    planner.pending_placement_slot_count = planner.placement_slot_count;
+    planner.session_placement_rows.clear();
+    Ok(())
 }
 
 /// Gathers the root's records (retained where the previous gather allows) and prepares the

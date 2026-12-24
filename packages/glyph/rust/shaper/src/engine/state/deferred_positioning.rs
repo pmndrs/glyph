@@ -17,13 +17,15 @@
 
 use super::*;
 
-/// Whether a preparation may leave positioning for later.
+/// How far a preparation goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PositioningDemand {
     /// Publication, an inspection read, or a read that asks for glyph info: position now.
     Now,
-    /// A summary-only read or the frame's batch ahead of publication.
+    /// A summary-only read or the frame's batch ahead of publication: positioning may wait.
     Deferrable,
+    /// Text, styles and constraints only: the flat engine lays them out.
+    Inputs,
 }
 
 /// The facts of a positioning run that depend on which stages its preparation staged, captured

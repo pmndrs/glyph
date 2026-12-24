@@ -1,14 +1,14 @@
-//! Answers a root's updates with the flat engine, for comparing what renderers draw.
+//! Answers a root's updates with the flat engine.
 //!
-//! The retained engine takes every update as always. The flat paragraph then takes the same text,
-//! styles and width from it, as an edit of its own, and its publication goes out instead.
+//! The other engine takes in an update's text, styles and constraints and lays out nothing
+//! (`TextEngine::inputs_only`). The flat paragraph takes them from it as an edit of its own.
 
 use super::*;
 use crate::engine::{
     flow_geometry::FlowGeometryArena,
     frame::{
-        ALIGN_START, AXIS_EXACT, AXIS_UNCONSTRAINED, OVERFLOW_VISIBLE, SHAPE_RECTANGLE,
-        WRITING_HORIZONTAL_TB,
+        ALIGN_START, AXIS_EXACT, AXIS_UNCONSTRAINED, OVERFLOW_VISIBLE, PreparedUpdate,
+        SHAPE_RECTANGLE, WRITING_HORIZONTAL_TB,
     },
     semantic_wire::FlowConstraint,
 };
@@ -22,13 +22,12 @@ struct Root {
 
 #[derive(Default)]
 pub(crate) struct StandIn {
-    pub is_on: bool,
     /// Publications that were sent.
     pub sent: u32,
     roots: Vec<Root>,
 }
 
-/// What a root's one paragraph is, as the retained engine committed it.
+/// What a root's one paragraph is after the update that is prepared.
 struct Source<'a> {
     text: &'a [u16],
     styles: FlatStyles,
@@ -74,20 +73,20 @@ impl TextEngine {
     fn flat_source(&self, root: u32) -> Flat<Source<'_>> {
         let missing = FlatError::Engine(EngineError::InvalidRequest);
         let planner = self.planners.get(&root).ok_or(missing)?;
-        let [ordered] = planner.ordered_paragraphs[..] else {
+        let [ordered] = planner.active_order()[..] else {
             return Err(missing);
         };
         let state = &planner.paragraph(ordered.id).ok_or(missing)?.state;
-        let geometry = state.geometry.committed();
+        let geometry = state.geometry.active();
         if let Some(name) = missing_setting(geometry) {
             return Err(FlatError::Unsupported(Unsupported::Setting(name)));
         }
         let ([constraint], [region]) = (&geometry.constraints[..], &geometry.regions[..]) else {
             return Err(missing);
         };
-        let styles = state.styles.committed();
+        let styles = state.styles.active();
         Ok(Source {
-            text: &state.text.committed().units,
+            text: &state.text.active().units,
             styles: FlatStyles::new(&styles.arena, styles.resolved.segments()),
             constraint: *constraint,
             owner: FlatOwner {
@@ -107,16 +106,15 @@ impl StandIn {
         &mut self,
         engine: &TextEngine,
         shaper: &mut ShaperRegistry,
-        root: u32,
-        (codec, capability_set): (u32, u32),
-        checkpoint: bool,
-    ) -> Flat<&FlatPublisher> {
+        prepared: PreparedUpdate,
+    ) -> Flat<RenderPlanView<'_>> {
+        let (root, codec) = (prepared.root_id, prepared.codec_handle);
         let source = engine.flat_source(root)?;
         // The wrap mode is fixed when a paragraph is made, so another one makes a new paragraph.
         self.roots
             .retain(|own| own.id != root || own.wrap == source.constraint.wrap);
         let mut context = engine
-            .flat_context(shaper, codec, capability_set)
+            .flat_context(shaper, codec, prepared.capability_set)
             .ok_or(EngineError::InvalidRequest)?;
         let at = match self.roots.iter().position(|own| own.id == root) {
             Some(at) => at,
@@ -164,13 +162,17 @@ impl StandIn {
             paragraph.set_styled(&mut context, source.text, source.styles)?;
         }
         paragraph.set_owner(&context, source.owner)?;
+        let checkpoint = prepared.checkpoint;
         own.publisher.publish(&context, paragraph, checkpoint)?;
-        Ok(&own.publisher)
+        if own.publisher.is_checkpoint() != checkpoint {
+            return Err(EngineError::RevisionConflict.into());
+        }
+        Ok(own.publisher.plan(codec))
     }
 
     pub fn sent(&mut self, root: u32) {
-        self.sent += 1;
         if let Some(own) = self.roots.iter_mut().find(|own| own.id == root) {
+            self.sent += 1;
             own.publisher.published(&mut own.paragraph);
         }
     }

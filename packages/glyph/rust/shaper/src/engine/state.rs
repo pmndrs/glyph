@@ -162,6 +162,8 @@ pub struct TextEngine {
     /// The next glyph id of the flat paragraphs, which share them.
     #[cfg(feature = "flat")]
     next_flat_id: core::cell::Cell<u32>,
+    /// Updates only take text, styles and constraints: the flat engine lays them out.
+    pub(crate) inputs_only: bool,
 }
 
 #[derive(Clone, Copy, Default)]

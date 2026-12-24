@@ -5,7 +5,6 @@ use crate::engine::{
     flat::{Dirty, FlatConfig, FlatError, FlatParagraph, FlatPublisher, StandIn},
     frame::{CommittedUpdate, RootRevision},
     render_plan_wire::publication_layout,
-    transport::StagedPlan,
 };
 
 const UNSUPPORTED: u32 = 0xffff;
@@ -25,7 +24,7 @@ pub(super) struct FlatHost {
     report: [u32; 12],
 }
 
-fn status(result: Result<(), FlatError>) -> u32 {
+pub(super) fn status(result: Result<(), FlatError>) -> u32 {
     match result {
         Ok(()) => STATUS_OK,
         Err(FlatError::Unsupported(_)) => UNSUPPORTED,
@@ -164,56 +163,16 @@ pub extern "C" fn pmndrs_glyph_flat_publish_status() -> u32 {
     with_state(|state| state.flat.status)
 }
 
-/// Turns on or off that updates answer with the flat engine's publication. A renderer that was
-/// sent the other engine's has to be a new one.
+/// Turns on or off that the flat engine alone answers updates, for engines without a root.
 #[unsafe(no_mangle)]
 pub extern "C" fn pmndrs_glyph_flat_stand_in(on: u32) {
-    with_state(|state| state.flat.stand_in.is_on = on != 0);
+    with_state(|state| state.engine.inputs_only = on != 0);
 }
 
-/// How many publications the flat engine made in place of the retained one's.
+/// How many publications the flat engine made for updates.
 #[unsafe(no_mangle)]
 pub extern "C" fn pmndrs_glyph_flat_stand_in_count() -> u32 {
     with_state(|state| state.flat.stand_in.sent)
-}
-
-/// Stages the flat engine's plan over the retained engine's, whose update `commit` is.
-pub(super) fn stand_in(
-    state: &mut WasmState,
-    commit: CommittedUpdate,
-    staged: StagedPlan,
-) -> Result<StagedPlan, u32> {
-    let host = &mut state.flat;
-    if !host.stand_in.is_on {
-        return Ok(staged);
-    }
-    let made = host.stand_in.publish(
-        &state.engine,
-        &mut state.registry,
-        commit.root_id,
-        (staged.codec_handle, staged.capability_set),
-        commit.checkpoint,
-    );
-    let publisher = match made {
-        Ok(publisher) => publisher,
-        Err(error) => {
-            host.status = status(Err(error));
-            return Err(host.status);
-        }
-    };
-    if publisher.is_checkpoint() != commit.checkpoint {
-        return Err(STATUS_REVISION_CONFLICT);
-    }
-    let plan = publisher.plan(staged.codec_handle);
-    let layout = publication_layout(plan, &[])?;
-    let transport = state
-        .frames
-        .get_mut(&commit.root_id)
-        .ok_or(STATUS_ROOT_MISSING)?;
-    transport.reserve_publish_capacity(layout.byte_length)?;
-    let staged = transport.stage_publication(plan, &[], layout)?;
-    host.stand_in.sent(commit.root_id);
-    Ok(staged)
 }
 
 fn publish(state: &mut WasmState, root_id: u32, checkpoint: bool) -> Result<u32, u32> {

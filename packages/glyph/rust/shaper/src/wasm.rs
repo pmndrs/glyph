@@ -534,7 +534,24 @@ fn update(
             return publish_engine_failure(state, root_id, revision, error);
         }
     };
-    let plan = match state.engine.prepared_plan(prepared) {
+    #[cfg(feature = "flat")]
+    let flat = state.engine.inputs_only.then(|| {
+        let host = &mut state.flat.stand_in;
+        host.publish(&state.engine, &mut state.registry, prepared)
+    });
+    #[cfg(feature = "flat")]
+    if let Some(Err(error)) = flat {
+        let status = flat::status(Err(error));
+        let fault = FrameFault::default();
+        return publish_prepared_failure(state, prepared, revision, status, fault, 0, 0);
+    }
+    let plan = state.engine.prepared_plan(prepared);
+    #[cfg(feature = "flat")]
+    let plan = match flat {
+        Some(Ok(plan)) => Ok(plan),
+        _ => plan,
+    };
+    let plan = match plan {
         Ok(plan) => plan,
         Err(error) => {
             return publish_prepared_failure(
@@ -649,11 +666,7 @@ fn update(
         }
     };
     #[cfg(feature = "flat")]
-    let staged = match flat::stand_in(state, commit, staged) {
-        Ok(staged) => staged,
-        // The update is made and cannot be taken back, so this ends a comparison.
-        Err(_) => return 0,
-    };
+    state.flat.stand_in.sent(root_id);
     let Some(transport) = state.frames.get_mut(&root_id) else {
         return 0;
     };
