@@ -775,6 +775,22 @@ mod tests {
     }
 
     #[test]
+    fn a_detached_checkpoint_grows_the_result_buffer_up_to_the_callers_limit() {
+        let mut transport = FrameTransport::new(256, ENGINE_RESULT_HEADER_SIZE).unwrap();
+        let revision = RootRevision { engine: 7, root: 5 };
+        let plan = RenderPlanView {
+            payload: &[1; 512],
+            ..plan()
+        };
+        let staged = transport.stage_detached_plan(3, revision, plan, 1024);
+        assert!(staged.is_ok(), "{staged:?}");
+        assert_eq!(
+            transport.stage_detached_plan(3, revision, plan, 256),
+            Err(STATUS_RESULT_TOO_LARGE)
+        );
+    }
+
+    #[test]
     fn detached_checkpoints_do_not_advance_source_publication_state() {
         let mut transport = FrameTransport::new(256, 1024).unwrap();
         let first_plan = transport.stage_plan(plan()).unwrap();

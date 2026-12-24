@@ -192,6 +192,19 @@ test('seeded pending split edits match freshly published Unicode layouts', async
   }
 });
 
+test('a long text splits after a letter is typed into it', async (t) => {
+  const mounted = await mount(t, await loadFont(), 'a'.repeat(10_000));
+  try {
+    mounted.node.text += 'a';
+    const [glyphs, decorations] = mounted.node.split();
+    assert.equal(glyphs.count, 10_001);
+    glyphs.dispose();
+    decorations?.dispose();
+  } finally {
+    unmount(mounted);
+  }
+});
+
 test('layout reads answer nothing once the root is disposed', async (t) => {
   const three = await createThreeTestHandle(t);
   const node = three.createText({ font: await loadFont(), text: 'gone' });
