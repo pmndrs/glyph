@@ -138,174 +138,166 @@ test('host topology authority refreshes metadata and rejects changed scope or st
 test('deterministic retained renderer mutations match cold checkpoints in indexed and direct modes', async (t) => {
   const font = await loadInterBitmap(t);
 
-  try {
-    for (const transformMode of ['indexed', 'direct']) {
-      await t.test(transformMode, async (subtest) => {
-        const three = await createThreeTestHandle(
-          subtest,
-          defineThreeConfig({ capacity: { size: 2, policy: 'grow' }, transformMode }),
-        );
-        const scene = new THREE.Scene();
-        const parent = new THREE.Group();
-        const entries = [];
-        const mounted = new Map();
-        let nextId = 0;
-        let randomState = transformMode === 'indexed' ? 0x247_1d : 0x247_d1;
-        const random = () => {
-          randomState = (Math.imul(randomState, 1_664_525) + 1_013_904_223) >>> 0;
-          return randomState;
+  for (const transformMode of ['indexed', 'direct']) {
+    await t.test(transformMode, async (subtest) => {
+      const three = await createThreeTestHandle(
+        subtest,
+        defineThreeConfig({ capacity: { size: 2, policy: 'grow' }, transformMode }),
+      );
+      const scene = new THREE.Scene();
+      const parent = new THREE.Group();
+      const entries = [];
+      const mounted = new Map();
+      let nextId = 0;
+      let randomState = transformMode === 'indexed' ? 0x247_1d : 0x247_d1;
+      const random = () => {
+        randomState = (Math.imul(randomState, 1_664_525) + 1_013_904_223) >>> 0;
+        return randomState;
+      };
+      const insert = () => {
+        const id = nextId++;
+        const entry = {
+          id,
+          batching: 'auto',
+          color: '#ffffff',
+          renderOrder: 0,
+          text: `retained first line ${String(id)}\nretained middle line\nlabel ${String(id)}`,
+          visible: true,
+          x: id * 3,
         };
-        const insert = () => {
-          const id = nextId++;
-          const entry = {
-            id,
-            batching: 'auto',
-            color: '#ffffff',
-            renderOrder: 0,
-            text: `retained first line ${String(id)}\nretained middle line\nlabel ${String(id)}`,
-            visible: true,
-            x: id * 3,
-          };
-          entries.splice(random() % (entries.length + 1), 0, entry);
-          mounted.set(id, mountRendererDifferentialEntry(three, font, parent, entry));
-          parent.add(...entries.map(({ id: entryId }) => mounted.get(entryId).group));
-        };
-        insert();
-        insert();
-        scene.add(parent);
-        scene.updateMatrixWorld(true);
-        const storageGenerations = new Set(
-          rootDraws(scene).map((draw) => draw.geometry.getAttribute(glyphAttribute(bitmapSchema.buffers.origin.id))),
-        );
-        let storageGenerationChanged = false;
+        entries.splice(random() % (entries.length + 1), 0, entry);
+        mounted.set(id, mountRendererDifferentialEntry(three, font, parent, entry));
+        parent.add(...entries.map(({ id: entryId }) => mounted.get(entryId).group));
+      };
+      insert();
+      insert();
+      scene.add(parent);
+      scene.updateMatrixWorld(true);
+      const storageGenerations = new Set(
+        rootDraws(scene).map((draw) => draw.geometry.getAttribute(glyphAttribute(bitmapSchema.buffers.origin.id))),
+      );
+      let storageGenerationChanged = false;
 
-        try {
-          for (let step = 0; step < 30; step += 1) {
-            const selected = entries[random() % entries.length];
-            assert.ok(selected);
-            const live = mounted.get(selected.id);
-            assert.ok(live);
-            switch (step % 10) {
-              case 0: {
-                if (entries.length < 5) insert();
-                else {
-                  selected.text += ' growing';
-                  live.label.text = selected.text;
-                }
-                break;
-              }
-              case 1: {
-                selected.text = `${selected.text} ${'growth '.repeat((step % 4) + 1)}`;
+      try {
+        for (let step = 0; step < 30; step += 1) {
+          const selected = entries[random() % entries.length];
+          assert.ok(selected);
+          const live = mounted.get(selected.id);
+          assert.ok(live);
+          switch (step % 10) {
+            case 0: {
+              if (entries.length < 5) insert();
+              else {
+                selected.text += ' growing';
                 live.label.text = selected.text;
-                break;
               }
-              case 2: {
-                selected.color = (random() & 1) === 0 ? '#00ff00' : '#ff00ff';
-                live.label.style = { ...live.label.style, color: selected.color };
-                // Earlier lines converge while the last line changes; keep their unpublished paint deltas.
-                live.label.text = `${selected.text} transient`;
-                live.label.text = selected.text;
-                break;
-              }
-              case 3: {
-                selected.x = (random() % 31) - 15;
-                live.group.position.x = selected.x;
-                break;
-              }
-              case 4: {
-                selected.visible = !selected.visible;
-                live.group.visible = selected.visible;
-                break;
-              }
-              case 5: {
-                entries.push(...entries.splice(random() % entries.length, 1));
-                selected.renderOrder = (random() % 7) - 3;
-                live.group.renderOrder = selected.renderOrder;
-                parent.add(...entries.map(({ id }) => mounted.get(id).group));
-                break;
-              }
-              case 6: {
-                selected.text =
-                  selected.text.length === 0 ? `retained first line\nrestored ${String(selected.id)}` : '';
-                live.label.text = selected.text;
-                break;
-              }
-              case 7: {
-                selected.batching = selected.batching === 'auto' ? 'shared' : 'auto';
-                live.group.batching = selected.batching;
-                break;
-              }
-              case 8: {
-                if (entries.length > 1) {
-                  const removed = entries.splice(random() % entries.length, 1)[0];
-                  const removedLive = mounted.get(removed.id);
-                  removedLive.label.dispose();
-                  removedLive.label.removeFromParent();
-                  removedLive.group.dispose();
-                  removedLive.group.removeFromParent();
-                  mounted.delete(removed.id);
-                }
-                break;
-              }
-              case 9: {
-                parent.visible = !parent.visible;
-                break;
-              }
+              break;
             }
-
-            const renderObject = scene.getObjectByName('@pmndrs/glyph:anonymous');
-            assert.ok(renderObject);
-            if ((step & 1) === 0) scene.add(parent);
-            else scene.add(renderObject);
-            scene.updateMatrixWorld(true);
-            for (const draw of rootDraws(scene)) {
-              const storage = draw.geometry.getAttribute(glyphAttribute(bitmapSchema.buffers.origin.id));
-              if (storageGenerations.has(storage)) continue;
-              storageGenerations.add(storage);
-              storageGenerationChanged = true;
+            case 1: {
+              selected.text = `${selected.text} ${'growth '.repeat((step % 4) + 1)}`;
+              live.label.text = selected.text;
+              break;
             }
-
-            const retained = rendererDifferentialSnapshot(scene, undefined, entries, mounted);
-            const coldName = `cold-${transformMode}-${String(step)}`;
-            const coldRoot = three(coldName);
-            const coldScene = new THREE.Scene();
-            const coldParent = new THREE.Group();
-            coldParent.visible = parent.visible;
-            const coldMounted = new Map();
-            for (const entry of [...entries].sort((left, right) => left.id - right.id)) {
-              coldMounted.set(entry.id, mountRendererDifferentialEntry(coldRoot, font, coldParent, entry));
+            case 2: {
+              selected.color = (random() & 1) === 0 ? '#00ff00' : '#ff00ff';
+              live.label.style = { ...live.label.style, color: selected.color };
+              // Earlier lines converge while the last line changes; keep their unpublished paint deltas.
+              live.label.text = `${selected.text} transient`;
+              live.label.text = selected.text;
+              break;
             }
-            coldParent.add(...entries.map(({ id }) => coldMounted.get(id).group));
-            coldScene.add(coldParent);
-            coldScene.updateMatrixWorld(true);
-            try {
-              assert.deepEqual(
-                retained,
-                rendererDifferentialSnapshot(coldScene, coldName, entries, coldMounted),
-                `retained step ${String(step)} must match a cold full checkpoint`,
-              );
-            } finally {
-              for (const { group, label } of coldMounted.values()) {
-                label.dispose();
-                group.dispose();
+            case 3: {
+              selected.x = (random() % 31) - 15;
+              live.group.position.x = selected.x;
+              break;
+            }
+            case 4: {
+              selected.visible = !selected.visible;
+              live.group.visible = selected.visible;
+              break;
+            }
+            case 5: {
+              entries.push(...entries.splice(random() % entries.length, 1));
+              selected.renderOrder = (random() % 7) - 3;
+              live.group.renderOrder = selected.renderOrder;
+              parent.add(...entries.map(({ id }) => mounted.get(id).group));
+              break;
+            }
+            case 6: {
+              selected.text = selected.text.length === 0 ? `retained first line\nrestored ${String(selected.id)}` : '';
+              live.label.text = selected.text;
+              break;
+            }
+            case 7: {
+              selected.batching = selected.batching === 'auto' ? 'shared' : 'auto';
+              live.group.batching = selected.batching;
+              break;
+            }
+            case 8: {
+              if (entries.length > 1) {
+                const removed = entries.splice(random() % entries.length, 1)[0];
+                const removedLive = mounted.get(removed.id);
+                removedLive.label.dispose();
+                removedLive.label.removeFromParent();
+                removedLive.group.dispose();
+                removedLive.group.removeFromParent();
+                mounted.delete(removed.id);
               }
-              coldRoot.dispose();
+              break;
+            }
+            case 9: {
+              parent.visible = !parent.visible;
+              break;
             }
           }
-          assert.equal(
-            storageGenerationChanged,
-            true,
-            'the mutation sequence must cross a retained storage generation',
-          );
-        } finally {
-          for (const { group, label } of mounted.values()) {
-            label.dispose();
-            group.dispose();
+
+          const renderObject = scene.getObjectByName('@pmndrs/glyph:anonymous');
+          assert.ok(renderObject);
+          if ((step & 1) === 0) scene.add(parent);
+          else scene.add(renderObject);
+          scene.updateMatrixWorld(true);
+          for (const draw of rootDraws(scene)) {
+            const storage = draw.geometry.getAttribute(glyphAttribute(bitmapSchema.buffers.origin.id));
+            if (storageGenerations.has(storage)) continue;
+            storageGenerations.add(storage);
+            storageGenerationChanged = true;
+          }
+
+          const retained = rendererDifferentialSnapshot(scene, undefined, entries, mounted);
+          const coldName = `cold-${transformMode}-${String(step)}`;
+          const coldRoot = three(coldName);
+          const coldScene = new THREE.Scene();
+          const coldParent = new THREE.Group();
+          coldParent.visible = parent.visible;
+          const coldMounted = new Map();
+          for (const entry of [...entries].sort((left, right) => left.id - right.id)) {
+            coldMounted.set(entry.id, mountRendererDifferentialEntry(coldRoot, font, coldParent, entry));
+          }
+          coldParent.add(...entries.map(({ id }) => coldMounted.get(id).group));
+          coldScene.add(coldParent);
+          coldScene.updateMatrixWorld(true);
+          try {
+            assert.deepEqual(
+              retained,
+              rendererDifferentialSnapshot(coldScene, coldName, entries, coldMounted),
+              `retained step ${String(step)} must match a cold full checkpoint`,
+            );
+          } finally {
+            for (const { group, label } of coldMounted.values()) {
+              label.dispose();
+              group.dispose();
+            }
+            coldRoot.dispose();
           }
         }
-      });
-    }
-  } finally {
+        assert.equal(storageGenerationChanged, true, 'the mutation sequence must cross a retained storage generation');
+      } finally {
+        for (const { group, label } of mounted.values()) {
+          label.dispose();
+          group.dispose();
+        }
+      }
+    });
   }
 });
 
