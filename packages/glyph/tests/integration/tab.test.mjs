@@ -32,21 +32,22 @@ for (const name of ['inter', 'amiri', 'source-serif-4', 'noto-sans-devanagari', 
       layout: { wrap: 'word', align },
       constraints: { width: { mode: 'exact', size } },
     });
-    const word = lay('....').layout.width;
+    // The CJK subset has no space, so its tab is as missing as its space.
+    assert.equal(lay('\t').missing, Number(name.includes('cjk')));
+    const word = lay('nnnn').layout.width;
     for (const [text, properties] of [
       ['\t'],
       ['.\t.'],
       ['\t.'],
       ['.\t\t.'],
       ['.\t.', column(100, 'rtl')],
-      ['....\t....', column(word + 1)], // The tab hangs at the end of its line.
-      ['....\t\t....', column(word + 1, 'ltr', 'end')],
-      ['....\t.... ....', column(word * 2 + 20, 'ltr', 'justify')],
+      ['nnnn\tnnnn', column(word + 1)], // The tab hangs at the end of its line.
+      ['nnnn\t\tnnnn', column(word + 1, 'ltr', 'end')],
+      ['nnnn\tnnnn nnnn', column(word * 2 + 20, 'ltr', 'justify')],
     ]) {
       const [tab, space] = [lay(text, properties), lay(text.replaceAll('\t', ' '), properties)];
       const label = JSON.stringify([text, properties]);
-      // The CJK subset has no space either: there both are missing, and fall back alike.
-      assert.equal(tab.missing, name.includes('cjk') ? space.missing : 0, label);
+      assert.equal(tab.missing, space.missing, label);
       assert.deepEqual(tab.layout, space.layout, label);
       const stops = [0];
       while (stops.at(-1) < text.length) {
@@ -58,6 +59,7 @@ for (const name of ['inter', 'amiri', 'source-serif-4', 'noto-sans-devanagari', 
         label,
       );
       assert.equal(tab.node.text, text);
+      if (properties !== undefined && text.startsWith('nnnn')) assert.equal(tab.layout.lines.length, 2, label);
     }
     assert.deepEqual(lay('.\t.').node.rangeRects(1, 2), lay('. .').node.rangeRects(1, 2));
   });
