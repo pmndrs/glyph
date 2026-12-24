@@ -1,8 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const encodedFlagSeparator = '\u001f';
+const stableCrateIdRustc = fileURLToPath(new URL('./stable-crate-id-rustc.sh', import.meta.url));
 
 /**
  * Where the toolchain selected for `workspaceRoot` keeps the standard library's source, and the commit rustc names in
@@ -30,6 +32,8 @@ export function reproducibleRustEnvironment(
   const { CARGO_ENCODED_RUSTFLAGS: _encodedFlags, RUSTFLAGS: _rustFlags, ...inherited } = environment;
   return {
     ...inherited,
+    // Windows cannot run the script, so a module built there works but its bytes differ.
+    ...(process.platform === 'win32' ? {} : { RUSTC_WRAPPER: stableCrateIdRustc }),
     CARGO_ENCODED_RUSTFLAGS: [
       `--remap-path-prefix=${workspaceRoot}=/workspace`,
       `--remap-path-prefix=${cargoHome}=/cargo`,
@@ -37,6 +41,8 @@ export function reproducibleRustEnvironment(
       // their path on this machine; one without it reports `/rustc/<commit>`. Mapping the first onto the second keeps
       // every artifact identical on both and keeps the local path out of panic locations.
       `--remap-path-prefix=${standardLibrary.directory}=/rustc/${standardLibrary.commit}`,
+      // Cargo rebuilds when flags change but not when the wrapper does, so this retires crates compiled without it.
+      '-Cmetadata=stable-crate-id',
     ].join(encodedFlagSeparator),
   };
 }

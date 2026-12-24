@@ -130,6 +130,7 @@ These affect code written against `@pmndrs/glyph/core` or the shader subpaths, n
 - The default Three text materials draw double-sided text in one pass instead of two, so a paragraph and its compatible labels take one draw. Glyphs of one draw that face opposite ways and overlap on screen now blend in instance order, not back faces first.
 - Fonts baked with outlines decode them inside the dynamically loaded font baker, not the text shaper.
 - Replaced the runtime `ktx-parse` dependency with a bounded native KTX2 payload reader, and removed the runtime `unicode-segmenter` dependency. The general KTX2 parser remains a development-only correctness oracle.
+- The Wasm bakers no longer contain panic messages or source locations, which nothing could display: together they are about 61 kB smaller gzipped (font 27 kB, MSDF 13 kB, Bitmap 11 kB, Slug 10 kB).
 - Default Wasm loading attempts streaming compilation before buffered fallback for a readable response with an unsupported MIME type.
 
 ### Fixed
