@@ -319,9 +319,13 @@ test('a runtime-bake cache hit returns before loading baker Wasm', async (t) => 
 test('the Worker prepares once and matches the Node canonical GLB for every built-in raster and feature selection', async (t) => {
   const { source } = await fixturePromise;
   const outputRoot = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-runtime-subset-parity-'));
-  const output = join(outputRoot, 'Inter-ascii.font.glb');
+  const output = join(outputRoot, 'Inter-subset.font.glb');
   t.after(() => rm(outputRoot, { recursive: true, force: true }));
-  const unicodeRanges = [{ start: 0x20, end: 0x7e }];
+  // The capitals, and f to i so ligature closure has something to add. MSDF cost follows the glyph count.
+  const unicodeRanges = [
+    { start: 0x41, end: 0x5a },
+    { start: 0x66, end: 0x69 },
+  ];
   const layoutFeatures = ['*', '-ss01'];
   const rasterPlans = [
     { baker: bitmapBaker, packaging: embeddedPackaging(), options: { strikes: [16] } },
