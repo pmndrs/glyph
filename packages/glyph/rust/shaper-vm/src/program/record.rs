@@ -351,24 +351,35 @@ impl Run {
     /// Drops the current record.
     #[inline(never)]
     pub(super) fn leave_out(&mut self) {
-        self.leave(self.write);
+        self.leave(self.write, self.write + 1);
         self.read += 1;
     }
 
-    /// What a record that leaves its cluster knows of it stays with those that are left, which others
-    /// can have come between.
-    fn leave(&mut self, number: usize) {
-        let glyph = self.glyphs[self.place(number)];
-        if glyph.mask & FLAGS == 0 {
-            return;
-        }
-        for i in number.saturating_sub(FARTHEST)..self.len().min(number + FARTHEST) {
+    /// What records that leave their clusters know of them stays with those that are left on either
+    /// side, which others that leave can have come between.
+    fn leave(&mut self, start: usize, end: usize) {
+        let of = |i: usize| self.glyphs[self.place(i)].cluster;
+        let clusters = (start..end).map(of);
+        let left = clusters.clone().min()..=clusters.max();
+        let count = self.len();
+        let mut keeps = |i: usize| {
             let place = self.place(i);
-            let other = &mut self.glyphs[place];
-            if other.cluster == glyph.cluster {
-                other.mask |= glyph.mask & FLAGS;
+            let cluster = self.glyphs[place].cluster;
+            if !left.contains(&Some(cluster)) {
+                return false;
             }
-        }
+            for i in start..end {
+                let other = self.glyphs[self.place(i)];
+                if other.cluster == cluster {
+                    self.glyphs[place].mask |= other.mask & FLAGS;
+                }
+            }
+            true
+        };
+        let _ = (start.saturating_sub(FARTHEST)..start)
+            .rev()
+            .all(&mut keeps);
+        let _ = (end..count.min(end + FARTHEST)).all(&mut keeps);
     }
 
     /// Closes the gap at the end of the run.
@@ -414,12 +425,10 @@ impl Run {
                 start -= 1;
             }
         }
+        self.leave(start, end);
         for i in start..end {
             let place = self.place(i);
-            if self.glyphs[place].cluster != cluster {
-                self.leave(i);
-                self.glyphs[place].join(cluster);
-            }
+            self.glyphs[place].join(cluster);
         }
     }
 
