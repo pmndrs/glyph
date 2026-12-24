@@ -15,14 +15,6 @@ impl PositionedGlyphArena {
         visually_ltr: bool,
         metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
     ) -> Result<f64, EngineError> {
-        if !visually_ltr {
-            prepare_line_levels(
-                &mut self.line_levels,
-                bidi,
-                cap.fragment.line.text_start,
-                cap.fragment.line.text_end,
-            )?;
-        }
         self.position_fragment(
             cap.line,
             cap.fragment,
@@ -78,6 +70,12 @@ impl PositionedGlyphArena {
         let paragraph_level = paragraph_level_at(bidi, fragment.line.text_start);
         let mut cut_stops = CutStops::logical(boundary.is_some(), paragraph_level);
         if !visually_ltr {
+            prepare_line_levels(
+                &mut self.line_levels,
+                bidi,
+                fragment.line.text_start,
+                fragment.line.text_end,
+            )?;
             self.reorder_fragment_clusters(
                 fragment.line.text_start,
                 cluster_start..retained_cluster_end,

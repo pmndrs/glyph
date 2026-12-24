@@ -1490,6 +1490,11 @@ mod tests {
             lead_index: NO_BOUNDARY,
             tail_index: NO_BOUNDARY,
         };
+        let bidi = BidiAnalysis {
+            levels: vec![0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0],
+            classes: vec![0; 12],
+            ..BidiAnalysis::default()
+        };
         let mut positioned = PositionedGlyphArena::default();
         positioned.placement.clear();
         positioned
@@ -1501,7 +1506,7 @@ mod tests {
                 &runs,
                 &BoundaryShapeArena::default(),
                 &styles,
-                &BidiAnalysis::default(),
+                &bidi,
                 false,
                 0.0,
                 JustifyControls::default(),

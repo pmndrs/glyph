@@ -399,16 +399,6 @@ impl PositionedGlyphArena {
         visually_ltr: bool,
         mut inline_end: f64,
     ) -> Result<f64, EngineError> {
-        let first = fragments.first().ok_or(EngineError::InvalidRequest)?;
-        let last = fragments.last().ok_or(EngineError::InvalidRequest)?;
-        if !visually_ltr {
-            prepare_line_levels(
-                &mut self.line_levels,
-                src.bidi,
-                first.line.text_start,
-                last.line.text_end,
-            )?;
-        }
         for fragment in fragments.iter().copied() {
             let indent = if fragment.line.cluster_start == 0 {
                 typography.first_line_indent

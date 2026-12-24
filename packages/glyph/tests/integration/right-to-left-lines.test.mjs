@@ -1,0 +1,54 @@
+// Where the parts of a right-to-left line stand, and in which order its letters are drawn.
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+
+import { bitmap } from '@pmndrs/glyph';
+
+import { loadFont } from '../../dist/loader.js';
+import { createThreeTestHandle } from '../support/three-handle.mjs';
+
+async function layout(t) {
+  const three = await createThreeTestHandle(t);
+  const url = new URL('../../../../benches/fixtures/rendering/amiri-bitmap-16-32.font.glb', import.meta.url);
+  const font = await loadFont({ baked: { bytes: await readFile(url) } }, bitmap({ strikes: [16, 32] }));
+  t.after(() => font.dispose());
+  return (text, properties) => {
+    const node = three.createText({ font, text, style: { fontSize: 16, direction: 'rtl' }, ...properties });
+    t.after(() => node.dispose());
+    return node;
+  };
+}
+
+test('a word that runs against its line is not reversed beside a box', async (t) => {
+  const lay = await layout(t);
+  for (const [direction, text, level, left] of [
+    ['rtl', 'إل ijt', 2, 60],
+    ['rtl', 'إل ijt ', 2, 60],
+    ['rtl', 'إل ٢٠٤', 2, 60],
+    ['ltr', 'il درو', 1, 20],
+  ]) {
+    const box = { key: 'box', shape: { kind: 'rectangle', bounds: [left, 0, 100, 30] }, wrapSide: 'both' };
+    const view = lay(text, {
+      style: { fontSize: 16, direction },
+      constraints: { width: { mode: 'exact', size: 130 } },
+      flow: { regions: [{ key: 'body', shape: { kind: 'rectangle', bounds: [0, 0, 130, 100] }, exclusions: [box] }] },
+    }).glyphs();
+    assert.equal(view.lineCount, 1);
+    const glyphs = [3, 4, 5].map((cluster) => view.clusters.indexOf(cluster));
+    const x = glyphs.map((glyph) => view.x[glyph]);
+    const inOrder = x.toSorted((a, b) => (level === 1 ? b - a : a - b));
+    assert.deepEqual(x, inOrder, text);
+    assert.deepEqual(
+      glyphs.map((glyph) => view.glyphBidiLevels[glyph]),
+      [level, level, level],
+      text,
+    );
+    if (direction === 'rtl') {
+      const last = glyphs[2];
+      assert.ok(Math.abs(x[2] + view.glyphAdvances[last] - 60) < 0.05, `"${text}" has to end at the box`);
+    } else {
+      assert.ok(Math.abs(x[2] - 100) < 0.05, `"${text}" has to end at the box, not at ${x[2]}`);
+    }
+  }
+});
