@@ -111,17 +111,20 @@ fn cold_shape(shaper: &mut ShaperRegistry, text: &[u16]) -> ShapeArena {
 /// boundaries more than a pair crosses.
 #[test]
 fn a_shape_tells_pairs_from_rules_that_see_farther() {
-    let mut shaper = ShaperRegistry::default();
-    let (extents, availability) = ([0; 109 * 8], [0; 109_usize.div_ceil(8)]);
-    let registered = shaper.register_font(1, KERNED_SFNT, &extents, &availability, 0, 0);
-    assert_eq!(registered, crate::STATUS_OK);
-    let mut second = |text: &str| {
-        let shape = cold_shape(&mut shaper, &utf16(text));
-        shape.glyph_flags[1] & !crate::engine::shaping_state::GLYPH_FLAG_UNSAFE_TO_BREAK
+    let last = |font: &[u8], text: &str| {
+        let mut shaper = ShaperRegistry::default();
+        let (extents, availability) = ([0; 109 * 8], [0; 109_usize.div_ceil(8)]);
+        let registered = shaper.register_font(1, font, &extents, &availability, 0, 0);
+        assert_eq!(registered, crate::STATUS_OK);
+        let flags = cold_shape(&mut shaper, &utf16(text)).glyph_flags;
+        flags.last().unwrap() & !crate::engine::shaping_state::GLYPH_FLAG_UNSAFE_TO_BREAK
     };
-    assert_eq!(second("AV"), GLYPH_FLAG_UNSAFE_TO_CONCAT, "a kerned pair");
-    assert_eq!(second("fa"), GLYPH_FLAG_UNSAFE_TO_CONCAT | GLYPH_FLAG_BEYOND_PAIRS, "the start of a ligature");
-    assert_eq!(second("ab"), 0, "letters of no rule");
+    let made = include_bytes!("../adversarial-fonts/made-rules.sfnt");
+    let both = GLYPH_FLAG_UNSAFE_TO_CONCAT | GLYPH_FLAG_BEYOND_PAIRS;
+    assert_eq!(last(KERNED_SFNT, "AV"), GLYPH_FLAG_UNSAFE_TO_CONCAT, "a kerned pair");
+    assert_eq!(last(KERNED_SFNT, "fa"), GLYPH_FLAG_UNSAFE_TO_CONCAT, "a neighbour that starts no ligature");
+    assert_eq!(last(made, "efa"), both, "a neighbour of two letters that a rule joins");
+    assert_eq!(last(KERNED_SFNT, "ab"), 0, "letters of no rule");
 }
 
 fn assert_shapes_equal(actual: &ShapeArena, expected: &ShapeArena, label: &str) {

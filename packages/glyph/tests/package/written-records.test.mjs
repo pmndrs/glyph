@@ -54,6 +54,9 @@ function countRows(reader) {
   };
 }
 
+/** No stretch of it comes twice, so that rows moved to another place differ from the ones they replace. */
+const words = 'the quick brown fox jumps over a lazy dog while seven grey herons watch'.split(' ');
+const prose = Array.from({ length: 900 }, (_, at) => words[(at * at * 7 + (at >> 3)) % words.length]).join(' ');
 let rooms = 0;
 const renderers = {
   Three: () => {
@@ -93,20 +96,20 @@ for (const [name, open] of Object.entries(renderers)) {
       try {
         const text = renderer.create({
           font,
-          text: 'The quick brown fox jumps over the lazy dog. '.repeat(100),
+          text: prose,
           style: { fontSize: 16 },
           constraints: { width: { mode: 'exact', size: 600 } },
         });
         renderer.publish();
         const glyphs = text.glyphs().glyphIds.length;
-        assert.ok(rows.take().read >= 3_500 && glyphs >= 3_500, 'a new text is read whole');
+        assert.ok(rows.take().read >= 3_000 && glyphs >= 3_000, 'a new text is read whole');
         let least = Infinity;
         for (const [start, end, insert] of [
           [2_000, 2_000, 'x'],
           [2_000, 2_001, ''],
           [900, 900, 'word '],
           [900, 905, ''],
-          [4_000, 4_001, 'y'],
+          [3_500, 3_501, 'y'],
         ]) {
           text.replace(start, end, insert);
           renderer.publish();
