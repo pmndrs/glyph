@@ -986,6 +986,8 @@ A successful baked Presentation preload retains one application-lifetime `Font` 
 
 The Presentation workload probe checks Billboard labels at its authored density of 100, so its settling predicate holds after switching from Icon Grid.
 
+`benchmark:bombadil` edits texts at random in a browser and compares every frame with a fresh scene; `benchmark:bombadil-replay` repeats and shortens a failed run, `benchmark:lines` asks many fresh layouts whether each is right by itself, and `benchmark:wrapped-lines` compares fresh wrapped lines with HarfBuzz. None of them runs in CI. What they require, found and cannot see is in [Browser property tests and the HarfBuzz line check](../planning/browser-property-tests.md).
+
 ## Package scripts
 
 `benchmark:renderer-recovery -- --artifact <archive.tgz> --expected-sha256 <sha256> --output <new-directory>`

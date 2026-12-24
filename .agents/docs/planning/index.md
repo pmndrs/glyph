@@ -3,6 +3,7 @@
 ## Product, API, and execution
 
 - [Publication frontier checklist](publication-frontier.md) — history of the held rope publication wave, merged with the [dense-stage layout refactor](segment-indexed-layout.md) in #325.
+- [Browser property tests and the HarfBuzz line check](browser-property-tests.md) — what the random browser suite and the HarfBuzz check require, what they found, and what neither can see.
 - [Release 0.2.0 runbook](release-0.2.0-runbook.md) — the remaining steps to tag and publish 0.2.0.
 - [Project brief](project-brief.md) — product intent, merged v0, target v1, and later horizon.
 - [Three.js text API](three-api.md) — authoritative `glyph.fontFace()`, `ThreeConfig`, `TextGroup`, and `Text` surface, including roots, font leases, ordering, and render-loop synchronization.

@@ -10,5 +10,5 @@
     "allowImportingTsExtensions": true,
     "types": ["node"]
   },
-  "include": ["labs.config.ts", "labs/**/*.ts", "scripts/**/*.mts"]
+  "include": ["bombadil/*.ts", "labs.config.ts", "labs/**/*.ts", "scripts/**/*.mts"]
 }
