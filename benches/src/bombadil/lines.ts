@@ -50,7 +50,8 @@ export type Avoids = (
     | 'flow-without-width'
     | 'exact-gap'
     | 'word-over-box'
-    | 'kerned-word-never-breaks',
+    | 'kerned-word-never-breaks'
+    | 'rtl-space-side',
 ) => boolean;
 export interface Lines {
   /** How many lines, letters or words a question looked at. */
@@ -156,7 +157,8 @@ export function linesOf(model: TextModel, layout: GlyphLayoutInspection, select:
     // order, and only a new column brings a line back up.
     const holding = (x: number): number => columns.findIndex(({ bounds }) => x >= bounds[0] - 1 && x <= bounds[2] + 1);
     const edges = inked.length === 0 ? [] : [leftOf(inked), rightOf(inked)];
-    if (startsAtRight(text, model, line.textStart)) edges.reverse();
+    // Letters set closer let the last one reach past the right edge.
+    if (startsAtRight(text, model, line.textStart) && edges.length > 0) edges.unshift(edges.pop()! - closerBy(model));
     const ends = edges.map(holding).filter((end) => end !== -1);
     const later = ends.filter((end) => (top < above - ROUNDING ? end > column : end >= column));
     column = later[0] ?? ends[0] ?? column;
@@ -242,9 +244,15 @@ function firstPiece({ text, model }: Lines, next: Line, anywhere = false): reado
 export function leavesOutBreak(all: Lines): boolean {
   const { text, model, lines } = all;
   if (model.layout.wrap === 'none') return false;
-  const width = model.layout.align === 'justify' ? undefined : lineWidth(all);
-  const inside = ({ clusters }: Line): Cluster | undefined =>
-    clusters.slice(1).find((one) => !one.safe && opens(text, one));
+  // Letters or spaces set closer hide how wide a line is, and so does justifying it.
+  const hidden = model.layout.align === 'justify' || closerBy(model) > 0 || narrowerBy(model) > 0;
+  const width = hidden ? undefined : lineWidth(all);
+  // Also after a joiner, where a word that is too long may break.
+  const left = ({ start, safe }: Cluster): boolean => !safe && !/^[\s\p{M}]/u.test(text.slice(start));
+  const inside = ({ clusters }: Line): Cluster | undefined => clusters.slice(1).find(left);
+  // Between a letter and a sign a line may break before a word is torn.
+  const sign = ({ start }: Cluster): boolean =>
+    !/\p{L}\p{M}*$/u.test(text.slice(0, start)) || !/^\p{L}/u.test(text.slice(start));
   return lines.some((line, index) => {
     const own = line.clusters.filter(({ start }) => start < hung(text, line.start, line.end));
     const next = lines[index + 1];
@@ -253,9 +261,11 @@ export function leavesOutBreak(all: Lines): boolean {
       return true;
     if (next === undefined || HARD_BREAK.test(text.slice(line.start, next.start))) return false;
     // In `word` wrap a word goes to the next line whole, unless it is torn here already.
-    if (model.layout.wrap !== 'character' && /\s$/u.test(text.slice(0, next.start))) return false;
+    const whole = /\s$/u.test(text.slice(0, next.start));
+    if (!whole && own.slice(1).some((one) => left(one) && sign(one))) return true;
+    if (model.layout.wrap !== 'character' && whole) return false;
     const second = next.clusters[1];
-    if (second === undefined || second.safe || !opens(text, second)) return false;
+    if (second === undefined || !left(second)) return false;
     return width === undefined || sum(line.clusters) + next.clusters[0]!.advance <= width + slack([next.clusters[0]!]);
   });
 }
@@ -650,10 +660,7 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
     const last = next === undefined || HARD_BREAK.test(text.slice(line.start, next.start));
     const align = model.layout.align ?? 'start';
     const what = `line ${String(line.index)} ${quote(text.slice(line.start, line.end))}, ${align}, ${rtl ? 'right to left' : 'left to right'}, leaves ${before.toFixed(2)} px before and ${after.toFixed(2)} px after it`;
-    // A justified line may widen a space at its edge, which shows no width of its own.
-    const outer = [leftOf(seen), rightOf(seen)];
-    const atEdge = seen.filter(({ left, right }) => left === outer[0] || right === outer[1]);
-    if (align === 'justify' && atEdge.some(({ start }) => /[ \t\u00a0]/u.test(text[start] ?? ''))) continue;
+    if (widensAtEdge(all, seen)) continue;
     if (align === 'justify' && /\u00a0[ \t\u3000]*$/u.test(text.slice(line.start, line.end))) continue;
     if (align === 'justify' && !last) {
       // With an upper limit for its spaces a line may end early.
@@ -678,6 +685,16 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
     return what;
   }
   return null;
+}
+
+/** Whether a text has a space with a mark on it, which `marked-space-hangs` is about. */
+export const marksSpace = (text: string): boolean => /\s[\p{M}\u200d]/u.test(text);
+
+/** Whether a justified line may widen a space at its left or right edge, which then shows no width of its own. */
+function widensAtEdge({ text, model }: Lines, seen: readonly Cluster[]): boolean {
+  if (model.layout.align !== 'justify') return false;
+  const [left, right] = [leftOf(seen), rightOf(seen)];
+  return seen.some((one) => (one.left === left || one.right === right) && /[ \t\u00a0]/u.test(text[one.start] ?? ''));
 }
 
 /** 6. The sizes a layout reports are those of its lines and glyphs. */
@@ -738,7 +755,7 @@ function trueSizes(all: Lines, avoids: Avoids): string | null {
       const indent = index === 0 ? (model.layout.firstLineIndent ?? 0) : 0;
       return (
         inkOf(`inkBounds of line ${String(index)}`, line.inkBounds, inks(line.glyphStart, line.glyphCount)) ??
-        (plain
+        (plain && !widensAtEdge(all, seen)
           ? differ(`advance of line ${String(index)}`, line.advance, rightOf(seen) - leftOf(seen) + indent, near)
           : null)
       );
@@ -841,11 +858,39 @@ const FORWARD =
   /^(?=\p{L})[\p{sc=Latn}\p{sc=Grek}\p{sc=Cyrl}\p{sc=Deva}\p{sc=Beng}\p{sc=Hang}\p{sc=Hani}\p{sc=Hira}\p{sc=Kana}]+$/u;
 const BACKWARD = /^(?=\p{L})(?:(?!\p{N})[\p{sc=Arab}\p{sc=Hebr}\p{Mn}])+$/u;
 
+/**
+ * The space that ends a line, and every tab, has the direction of the paragraph (UAX 9, L1). So the space hangs at the end of
+ * the line, and what stands before a tab in the text stands before it in the line.
+ */
+function spaceSides(all: Lines, line: Line): string | null {
+  const { text, model, columns } = all;
+  const [space, letters] = [line.clusters.at(-1), drawn(all, line)];
+  if (space === undefined || letters.length === 0) return null;
+  // Beside a box the line has several pieces, and letters set closer or a line cut short have no clear end.
+  if (closerBy(model) + narrowerBy(model) > 0 || (columns[line.column]?.boxes.length ?? 0) > 0) return null;
+  if (line === all.lines.at(-1) && all.layout.overflowed) return null;
+  const rtl = startsAtRight(text, model, line.start);
+  for (const tab of letters.filter(({ start }) => text[start] === '\t')) {
+    all.checked += 1;
+    const wrong = letters.find(
+      (one) => one !== tab && one.start < tab.start === (rtl ? one.left < tab.left : one.left > tab.left),
+    );
+    if (wrong !== undefined)
+      return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} runs ${rtl ? 'right to left' : 'left to right'}, and has ${quote(text[wrong.start]!)} at ${wrong.left.toFixed(2)} on the wrong side of its tab at ${tab.left.toFixed(2)}`;
+  }
+  if (!/^ $/u.test(text.slice(space.start, line.end))) return null;
+  all.checked += 1;
+  if (rtl ? space.right <= leftOf(letters) + ROUNDING : space.left >= rightOf(letters) - ROUNDING) return null;
+  return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} runs ${rtl ? 'right to left' : 'left to right'}, and its last space is at ${space.left.toFixed(2)}, the letters at ${leftOf(letters).toFixed(2)}..${rightOf(letters).toFixed(2)}`;
+}
+
 /** 10. The letters of a word stand in the order in which they are read. */
 function lettersInOrder(all: Lines, avoids: Avoids): string | null {
   const { text, columns, lines } = all;
   if (/[\u202d\u202e]/u.test(text)) return null;
   for (const line of lines) {
+    const side = spaceSides(all, line);
+    if (side !== null && !avoids('rtl-space-side')) return side;
     const boxes = (columns[line.column]?.boxes ?? []).filter(
       ({ wide, rect }) => !wide && rect[3] > line.top && rect[1] < line.bottom,
     );

@@ -213,7 +213,11 @@ try {
         ? outcome.exitCode === 0 && broken.length === 0 && gone.length === 0
         : outcome.exitCode === 2 &&
           outcome.violated.some(
-            (name) => name === SPECIFIED[expected] || (expected === 'errors' && BUILT_IN.has(name)),
+            (name) =>
+              name === SPECIFIED[expected] ||
+              (expected === 'errors' && BUILT_IN.has(name)) ||
+              // In a text whose letters all have a size of their own, only the underline shows the stale one.
+              (run.fault === 'stale-style' && name === SPECIFIED.pixels),
           );
     print(
       `${passed ? 'ok  ' : 'FAIL'} ${run.name}: ${String(outcome.actions)} actions, ${String(state?.ops ?? 0)} operations, ${String(state?.pixels.checks ?? 0)} frames compared, ${String(state?.caret.checked ?? 0)} carets, ${String(state?.fonts.checked ?? 0)} texts with a missing glyph, ${String(state?.failures.provoked ?? 0)} failures provoked, ${String(state?.idle.checks ?? 0)} idle and ${String(state?.released.checks ?? 0)} release checks, trace ${String(Math.round(size / 1024))} KiB`,

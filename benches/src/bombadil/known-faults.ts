@@ -49,6 +49,12 @@ export const KNOWN_FAULTS = {
     test: 'kerned-word-never-breaks',
     avoids: 'a word too long for its line was not broken where shaping reaches across, as between kerned letters',
   },
+  'rtl-space-side': {
+    renderers: EVERY,
+    test: 'rtl-space-side',
+    avoids:
+      'in a right-to-left paragraph of Latin letters the space that ends a line hung at the right, or a tab did not turn',
+  },
   'viewport-upload': {
     renderers: ['typegpu'],
     avoids: 'an idle frame uploaded only the 8 bytes of the viewport',

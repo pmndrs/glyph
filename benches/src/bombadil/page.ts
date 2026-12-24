@@ -30,7 +30,7 @@ import type { Backend, Format, Op, PageState, RendererName, Resources, TextModel
 import { FAULTS_OF_LINES, plantedFault } from './faults';
 import { loadStacks } from './fonts';
 import type { KnownFault } from './known-faults';
-import { ask, leavesOutBreak, linesOf, QUESTIONS, spoil, type Select } from './lines';
+import { ask, leavesOutBreak, linesOf, marksSpace, QUESTIONS, spoil, type Select } from './lines';
 import { boundaries, editSpans, random, textModel } from './model';
 import {
   isFlat,
@@ -494,12 +494,17 @@ function checkFonts(): void {
   publishState({ fonts: { checked, problem } });
 }
 
-/** The texts that both engines lay out alike: those whose words the retained one breaks where they are too long. */
+/** The texts that both engines lay out alike: those without a known fault of the retained one. */
 function comparable(): TextModel[] {
   return Array.from(texts.values())
     .filter(({ model, text }) => {
+      if (marksSpace(model.text) && avoids('marked-space-hangs')) return false;
       const read = linesOf(model, text.object.glyphs(), (start, end) => text.object.rangeRects(start, end));
-      return read === undefined || !leavesOutBreak(read) || !avoids('kerned-word-never-breaks');
+      if (read === undefined) return true;
+      if (leavesOutBreak(read) && avoids('kerned-word-never-breaks')) return false;
+      let met = false;
+      for (const question of QUESTIONS) ask(question, read, (name) => avoids(name) && (met = true));
+      return !met;
     })
     .map(({ model }) => model);
 }
