@@ -1140,7 +1140,8 @@ fn older_kerning_says_where_its_places_reach() {
     assert!(holds_in(2, "is put back", upright, "dac"));
 
     // Marks hang on their letters without a table that places them, and with one this table is only
-    // asked for pairs along the line. A shift by nothing hangs glyphs on each other all the same.
+    // asked for pairs along the line, so nothing here depends on where that one puts marks. A shift by
+    // nothing hangs glyphs on each other all the same.
     let gpos = base.table_data(Tag::new(b"GPOS")).unwrap();
     let mut gpos = gpos.as_bytes().to_vec();
     while let Some(at) = gpos.windows(4).position(|tag| tag == b"kern") {

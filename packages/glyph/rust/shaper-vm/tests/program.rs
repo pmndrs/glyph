@@ -1440,6 +1440,27 @@ fn forms_go_by_the_value_of_their_feature() {
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
 
+/// A tab can be shaped as a space is, and nothing else changes.
+#[test]
+fn a_character_can_be_shown_as_another() {
+    let data = inter_file();
+    let bytes = compile(&FontRef::new(&data).unwrap(), PROGRAM_OPTIONS).unwrap();
+    let plain = program::Program::new(&bytes).unwrap();
+    let showing = program::Program::showing(&bytes, b'\t', b' ').unwrap();
+    let shape = |program: &program::Program, text: &str| {
+        let r = Request::new(text, 0, b"Latn");
+        let mut run = program::Run::default();
+        let plan = program_plan(program, &r).unwrap();
+        program::shape(program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+        let glyphs = program_shaped(&run).glyphs.into_iter();
+        glyphs
+            .map(|g| (g.id, g.cluster, g.advance, g.offset, g.flags))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shape(&showing, "a\tb V"), shape(&plain, "a b V"));
+    assert_ne!(shape(&plain, "a\tb V"), shape(&plain, "a b V"));
+}
+
 /// Marks that start a text have no letter, and stay in the order their classes give them when text
 /// is turned around. Hamzas go before the vowels of their class.
 #[test]

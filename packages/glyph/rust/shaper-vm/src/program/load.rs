@@ -464,6 +464,11 @@ pub struct Shared {
 impl Program {
     /// Unpacks a compiled font.
     pub fn new(bytes: &[u8]) -> Result<Self, Error> {
+        Self::showing(bytes, 0, 0)
+    }
+
+    /// Unpacks one that shapes a character of ASCII as another.
+    pub fn showing(bytes: &[u8], character: u8, other: u8) -> Result<Self, Error> {
         let r = &mut Reader::new(bytes);
         if r.num() != VERSION {
             return Err(Error::Version);
@@ -471,6 +476,11 @@ impl Program {
         // Filled in place, so that what is dropped when it cannot be used is dropped in one place.
         let mut shared = Shared::default();
         shared.font(r).ok_or(Error::Malformed)?;
+        if let Some(page) = shared.pages.first().map(|page| *page as usize * PAGE) {
+            for lane in [&mut shared.chars, &mut shared.props] {
+                lane[page + usize::from(character)] = lane[page + usize::from(other)];
+            }
+        }
         let is_fixed = shared.design.axes.is_empty();
         let (advances, numbers) = if is_fixed {
             (take(&mut shared.advances), take(&mut shared.base))
@@ -498,18 +508,6 @@ impl Program {
             0 => self.unicode.row(c).shaping,
             page => self.props[page as usize * PAGE + c as usize % PAGE],
         }
-    }
-
-    /// The program with one character of ASCII shaped as another. Only for one that has no clones.
-    pub fn showing(mut self, character: u8, other: u8) -> Self {
-        let shared = Arc::get_mut(&mut self.shared).filter(|shared| !shared.pages.is_empty());
-        if let Some(shared) = shared {
-            let page = shared.pages[0] as usize * PAGE;
-            for lane in [&mut shared.chars, &mut shared.props] {
-                lane[page + usize::from(character)] = lane[page + usize::from(other)];
-            }
-        }
-        self
     }
 
     pub fn facts(&self) -> Facts {
