@@ -1330,7 +1330,10 @@ impl Lists<'_> {
             doing.extend(steps.map(|s| Doing::Step(s.1)));
         }
         let mut tests = Vec::new();
+        let font = crate::Font::new(ir.0);
+        let halant = font.and_then(|font| font.nominal_glyph(whom.script.parameters()[1]));
         for name in if table == 0 { whom.style.tested() } else { &[] } {
+            let mut beside = Vec::new();
             let Some(list) = found.get(&tag(name)) else {
                 continue;
             };
@@ -1343,9 +1346,22 @@ impl Lists<'_> {
                     let has_context = !rule.back.is_empty() || !rule.ahead.is_empty();
                     if (1..=2).contains(&rule.input.len()) && !(alone && has_context) {
                         let sets = [&rule.start].into_iter().chain(&rule.input);
-                        tests.push((slot(&tag(name)) as u32, sets.cloned().collect()));
+                        let sets: Vec<Set> = sets.cloned().collect();
+                        if let ([a, b], Some(halant)) = (&sets[..], halant) {
+                            let has = |set: &Set| set.has(halant.to_u32() as u16);
+                            beside.extend(has(a).then(|| b.clone()));
+                            beside.extend(has(b).then(|| a.clone()));
+                        }
+                        if matches!(*name, b"rphf" | b"pref") {
+                            tests.push((slot(&tag(name)) as u32, sets));
+                        }
                     }
                 }
+            }
+            // Of one glyph steps ask whether it has a form on either side of the halant.
+            let beside = Set::union(&beside);
+            if !beside.is_empty() {
+                tests.push((slot(&tag(name)) as u32, vec![beside]));
             }
         }
         let features = found.keys().map(slot).collect();

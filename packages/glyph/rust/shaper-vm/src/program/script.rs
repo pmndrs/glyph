@@ -229,29 +229,45 @@ impl Steps<'_> {
     }
 
     fn find(&mut self, word: Word, is_last: bool) -> i32 {
-        let (from, to) = (self.value(word, 2).max(0), self.value(word, 3));
-        let to = to.clamp(0, self.run.len() as i32);
+        let start = self.value(word, 2).max(0);
+        let to = self.value(word, 3).clamp(0, self.run.len() as i32);
+        let from = start.min(to);
+        let count = (to - from) as usize;
         let (field, test) = (word.plain(4), word.plain(5));
         let (low, high) = (self.value(word, 6), self.value(word, 7));
-        let passes = |at: &i32| {
-            let value = self.field(field, *at);
-            match test {
-                FIND_IN => among(value, low, high),
-                FIND_OUT => !among(value, low, high),
-                FIND_EQUAL => value == low,
-                FIND_OTHER => value != low,
-                _ => value & low != 0,
+        let passes = |value: i32| match test {
+            FIND_IN => among(value, low, high),
+            FIND_OUT => !among(value, low, high),
+            FIND_EQUAL => value == low,
+            FIND_OTHER => value != low,
+            _ => value & low != 0,
+        };
+        // What is in the sides is read from where they lie, unless the gap is among them.
+        let place = self.place(from);
+        let is_type = field == SYLLABLE_TYPE;
+        let is_side = field <= ORIGIN || is_type;
+        let passed = match self.run.side.get(place..place + count) {
+            Some(sides) if is_side && self.place(to) == place + count => {
+                let (shift, bits) = if is_type { (0, 15) } else { (field * 8, 255) };
+                let passes = |side: &u32| passes((side >> shift & bits) as i32);
+                if is_last {
+                    sides.iter().rev().position(passes)
+                } else {
+                    sides.iter().position(passes)
+                }
             }
+            _ => (0..to - from).position(|i| {
+                let at = if is_last { to - 1 - i } else { from + i };
+                passes(self.field(field, at))
+            }),
         };
-        let (found, seen) = if is_last {
-            let found = (from..to).rev().find(passes).unwrap_or(from - 1);
-            (found, to - found)
+        let passed = passed.unwrap_or(count);
+        self.burn(passed);
+        if is_last {
+            (to - 1 - passed as i32).max(start - 1)
         } else {
-            let found = (from..to).find(passes).unwrap_or(to.max(from));
-            (found, found - from)
-        };
-        self.burn(seen.max(0) as usize);
-        found
+            (from + passed as i32).max(start)
+        }
     }
 
     /// Takes note of work, so that a step ends.
@@ -505,7 +521,7 @@ impl Steps<'_> {
         let program = self.program;
         let class = |g: i32| program.class_of(g as u32);
         let classes = glyphs.map(class);
-        let length = 2 + classes[2].is_some() as usize;
+        let length = classes.iter().flatten().count();
         let tests = program.table_at(self.plan.tests);
         let own = (0..tests.len()).filter(|test| tests.at(*test, 0) + 1 == slot);
         own.map(|test| tests.at(test, 1)).any(|sets| {

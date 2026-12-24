@@ -23,7 +23,7 @@ type Names = &'static [(&'static str, u8)];
 const CATEGORIES: Names = &[
     ("X", 0), ("C", 1), ("V", 2), ("N", 3), ("H", 4), ("ZWNJ", 5), ("ZWJ", 6), ("M", 7), ("SM", 8),
     ("A", 9), ("PLACEHOLDER", 10), ("DOTTEDCIRCLE", 11), ("RS", 12), ("MPst", 13), ("Repha", 14),
-    ("Ra", 15), ("CM", 16), ("Symbol", 17), ("CS", 18), ("VAbv", 20), ("VBlw", 21), ("VPre", 22),
+    ("Ra", 15), ("CM", 16), ("Symbol", 17), ("CS", 18), ("LM", 19), ("VAbv", 20), ("VBlw", 21), ("VPre", 22),
     ("VPst", 23), ("Robatic", 25), ("Xgroup", 26), ("Ygroup", 27), ("As", 32), ("MH", 35),
     ("MR", 36), ("MW", 37), ("MY", 38), ("PT", 39), ("VS", 40), ("ML", 41), ("SMPst", 57),
 ];
@@ -47,18 +47,22 @@ const NO_POSITION: u32 = 14;
 // Grammars. The longest match wins, and of equals the first. `=> n` is a syllable of type `n`.
 
 /// Types: consonant 0, vowel 1, standalone 2, symbol 3, broken 4, other 5, and plain 6 for a letter
-/// with no more than a nukta, a matra or halant and a sign.
+/// with no more than a nukta, a matra or halant and a sign, 7 for a letter alone, 8 for one with a
+/// sign that stays, and 9 for letters joined by halants with one such sign at most.
 const INDIC: &str = "
     modified = ((ZWNJ? RS)? (N N?)?)
     joiner = (ZWJ | ZWNJ)
     reph = (Ra H | Repha)
     sign = (SM | SMPst)
     consonant = ((C | Ra) ZWJ? modified)
-    matra = (joiner* (M | sign? MPst) N? H?)
+    matra = (joiner* (M | LM | sign? MPst) N? H?)
     signs = ((joiner? sign sign? ZWNJ?)? A*)
     halant = (joiner? H (ZWJ N?)?)
     tail = ((halant consonant)* CM? (halant | H ZWNJ | matra*) signs)
-    => 6 (C | Ra | V) N? (M | H)? SM?
+    => 7 (C | Ra | V)
+    => 8 (C | Ra | V) (N | M | H | SM)
+    => 9 (C | Ra) (H (C | Ra)) (H (C | Ra))* (M | SM)?
+    => 6 (C | Ra | V) N? (M | LM | H)? SM?
     => 0 (Repha | CS)? consonant tail
     => 1 reph? V modified (ZWJ | tail)
     => 2 ((Repha | CS)? PLACEHOLDER | reph? DOTTEDCIRCLE) modified tail
@@ -239,7 +243,11 @@ fn syllabic_category(c: u32) -> u32 {
         0x11B0A | 0x11DF1 => 0x401,
         0x11DF0 => 0xD08,
         _ => {
-            let (category, position) = get_categories(c);
+            // A left matra has a category of its own, since it is what moves.
+            let (category, position) = match get_categories(c) {
+                (7, 2) => (19, 2),
+                other => other,
+            };
             category as u32 | (position as u32) << 8
         }
     }
@@ -565,8 +573,23 @@ impl Linked {
 
     pub fn write(&self, out: &mut Out, styles: &[Style], own: &Own, named: &[u32]) {
         let [classes, automata, tables] = &self.used;
+        let all = Own::all();
         let of = |name: &str| match name {
-            "SYLLABIC_LETTERS" => Runs::new(own, NO_POSITION << 8, syllabic_category),
+            "SYLLABIC_LETTERS" => {
+                let known = if named.binary_search(&super::tag(b"init")).is_ok() {
+                    &all
+                } else {
+                    own
+                };
+                Runs::new(known, NO_POSITION << 8, |c| {
+                    let is = if own.writes(c) {
+                        syllabic_category(c)
+                    } else {
+                        NO_POSITION << 8
+                    };
+                    is | (is_in_word(c) as u32) << 23
+                })
+            }
             "UNIVERSAL_LETTERS" => Runs::new(own, 0, universal_category),
             // Without a feature for what starts a word this only says where lines can be cut.
             "IN_WORDS" if named.binary_search(&super::tag(b"init")).is_err() => {
