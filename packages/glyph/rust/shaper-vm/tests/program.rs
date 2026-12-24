@@ -1061,9 +1061,13 @@ VithZmthKawiNagmGaraGukhKraiOnaoSunuTodrTutgBerfSidtTayoTolsJurcPcunSeal";
 #[test]
 fn scripts_a_font_lacks_run_their_way() {
     let devanagari = "noto-sans-devanagari/NotoSansDevanagari.ttf";
-    for name in [devanagari, "inter-v4.1/Inter-Regular.ttf"] {
+    let inter = "inter-v4.1/Inter-Regular.ttf";
+    for (name, every) in [devanagari, inter]
+        .into_iter()
+        .flat_map(|n| [(n, true), (n, false)])
+    {
         let data = fs::read(repository(&format!("benches/fixtures/fonts/{name}"))).unwrap();
-        let program = load_program(&FontRef::new(&data).unwrap()).unwrap();
+        let program = load_with(&FontRef::new(&data).unwrap(), every).unwrap();
         let reference = oracle::Font::new(&data, 0).unwrap();
         for script in SCRIPTS.as_chunks().0 {
             for text in [
@@ -1079,6 +1083,10 @@ fn scripts_a_font_lacks_run_their_way() {
                 "f\u{202D}\"",
                 "\u{B01}\u{2067}\u{663}",
             ] {
+                // Only a program for every script makes syllables of marks from elsewhere.
+                if !every && text.contains(['\u{940}', '\u{B01}']) {
+                    continue;
+                }
                 for direction in 0..4 {
                     let r = Request::new(text, direction, script);
                     let plan = program_plan(&program, &r);
