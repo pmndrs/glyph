@@ -114,9 +114,9 @@ export function PayloadInspector({
   const slugFixture = selectedSlugFixtures[0]?.fixture;
   const fontTransferBytes =
     technique === 'mtsdf'
-      ? sumOptionalBytes(selectedMtsdfFixtures.map(({ fixture }) => fixture.compressed.bytes))
+      ? sumOptionalBytes(selectedMtsdfFixtures.map(({ fixture }) => fixture.bytes))
       : technique === 'slug'
-        ? sumOptionalBytes(selectedSlugFixtures.map(({ fixture }) => fixture.compressed.bytes))
+        ? sumOptionalBytes(selectedSlugFixtures.map(({ fixture }) => fixture.bytes))
         : sumOptionalBytes(selectedBitmapFixtures.map(({ fixture }) => fixture.bytes));
   const textureGpuBytes =
     technique === 'mtsdf'

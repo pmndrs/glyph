@@ -1,6 +1,6 @@
+use pmndrs_glyph_shaper_vm::program::{Facts, Program};
 use read_fonts::{
     FontRef, TableProvider,
-    tables::os2::SelectionFlags,
     types::{GlyphId, Tag},
 };
 use skrifa::{
@@ -60,8 +60,11 @@ const UNSUPPORTED_SHAPING_TABLES: [Tag; 9] = [
     Tag::new(b"Gloc"),
 ];
 
+/// What the shaping view of an artifact holds.
+pub(crate) const SHAPING_FORMAT: &str = "glyph-program";
+
 pub(crate) struct ShapingPayload {
-    pub sfnt: Vec<u8>,
+    pub program: Vec<u8>,
     pub extents: Vec<u8>,
     pub extents_availability: Vec<u8>,
     pub shaping_fingerprint: String,
@@ -107,9 +110,6 @@ pub(crate) fn build_shaping_payload(
         ));
     }
 
-    let use_typo = os2
-        .fs_selection()
-        .contains(SelectionFlags::USE_TYPO_METRICS);
     // Decoration metrics: underline from `post`, strikeout from `OS/2`. `post` is not a
     // required shaping table, so a font without one falls back to a conservative derived
     // rule (thickness em/14, position -em/10) instead of baking invisible zero values.
@@ -123,58 +123,64 @@ pub(crate) fn build_shaping_payload(
             i16::try_from(units_per_em / 14).unwrap_or(i16::MAX).max(1),
         ),
     };
+    let (program, facts) = compile_program(source, face_index)?;
     let metrics = FontMetricsV0 {
         glyph_count,
         glyph_id_width: 16,
         units_per_em,
-        ascender: if use_typo {
-            os2.s_typo_ascender()
-        } else {
-            hhea.ascender().to_i16()
-        },
-        descender: if use_typo {
-            os2.s_typo_descender()
-        } else {
-            hhea.descender().to_i16()
-        },
-        line_gap: if use_typo {
-            os2.s_typo_line_gap()
-        } else {
-            hhea.line_gap().to_i16()
-        },
+        ascender: facts.ascender,
+        descender: facts.descender,
+        line_gap: facts.line_gap,
         underline_position,
         underline_thickness,
         strikeout_position: os2.y_strikeout_position(),
         strikeout_size: os2.y_strikeout_size(),
     };
 
-    let (sfnt, tables) = write_sfnt(&font, REQUIRED_TABLES.into_iter().chain(OPTIONAL_TABLES))?;
     let (extents, extents_availability) = collect_extents(&font, glyph_count)?;
+    // Names the tables and not the program, so rasters stay bound to the font when the compiler changes.
+    let (sfnt, _) = write_sfnt(&font, REQUIRED_TABLES.into_iter().chain(OPTIONAL_TABLES))?;
     let shaping_fingerprint = shaping_fingerprint(&sfnt, &extents, &extents_availability)?;
-    let compressed = compressed_lengths(&sfnt)?;
-    let total_raw_bytes = sfnt
+    let compressed = compressed_lengths(&program)?;
+    let total_raw_bytes = program
         .len()
         .checked_add(extents.len())
         .and_then(|value| value.checked_add(extents_availability.len()))
         .ok_or_else(overflow)?;
 
     Ok(ShapingPayload {
-        sfnt,
         extents,
         extents_availability,
         shaping_fingerprint,
         metrics,
         report: ShapingPayloadReportV0 {
-            format: "opentype-sfnt-harfrust-v0".to_owned(),
-            sfnt_directory_bytes: 12 + 16 * tables.len(),
-            tables,
+            format: SHAPING_FORMAT.to_owned(),
+            program_bytes: program.len(),
             extents_bytes: usize::from(glyph_count) * 8,
             extents_availability_bytes: usize::from(glyph_count).div_ceil(8),
             total_raw_bytes,
             gzip_bytes: compressed.map(|value| value.0),
             brotli_bytes: compressed.map(|value| value.1),
         },
+        program,
     })
+}
+
+/// Compiles a face for the runtime's shaper, which reads no font tables. The line metrics are the
+/// ones it will give the layout.
+fn compile_program(source: &[u8], face_index: u32) -> Result<(Vec<u8>, Facts), BakeError> {
+    let invalid = |error: &dyn core::fmt::Display| {
+        BakeError::new(
+            BakeErrorCode::InvalidFont,
+            format!("failed to compile font face {face_index}: {error}"),
+        )
+    };
+    let font = pmndrs_glyph_shaper_vm::compiler::FontRef::from_index(source, face_index)
+        .map_err(|error| invalid(&error))?;
+    let program = pmndrs_glyph_shaper_vm::compiler::program::compile(&font, Default::default())
+        .map_err(|error| invalid(&error))?;
+    let loaded = Program::new(&program).map_err(|error| invalid(&error))?;
+    Ok((program, loaded.facts()))
 }
 
 /// The face's typographic family name, else its family name, for messages that name the font.
@@ -392,9 +398,6 @@ fn overflow() -> BakeError {
 mod tests {
     use super::*;
 
-    const INTER: &[u8] =
-        include_bytes!("../../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
-
     #[test]
     fn checksum_pads_partial_words() {
         assert_eq!(checksum(&[1, 2, 3]), 0x0102_0300);
@@ -406,64 +409,5 @@ mod tests {
             encode_bounds([-1.25, -2.5, 3.25, 4.5]).unwrap(),
             [-2, -3, 4, 5]
         );
-    }
-
-    #[test]
-    fn optional_cjk_layout_tables_survive_as_exact_bounded_views() {
-        let mut source = INTER.to_vec();
-        let substitutions = [
-            (*b"cvt ", *b"BASE"),
-            (*b"fpgm", *b"vhea"),
-            (*b"gasp", *b"vmtx"),
-            (*b"name", *b"VORG"),
-        ];
-        let expected = substitutions
-            .map(|(source_tag, retained_tag)| {
-                let record = table_record(&source, source_tag);
-                let offset = read_u32(&source[record + 8..record + 12]) as usize;
-                let length = read_u32(&source[record + 12..record + 16]) as usize;
-                let bytes = source[offset..offset + length].to_vec();
-                source[record..record + 4].copy_from_slice(&retained_tag);
-                (Tag::new(&retained_tag), bytes)
-            })
-            .to_vec();
-
-        let payload = build_shaping_payload(&source, 0).unwrap();
-        let reduced = FontRef::new(&payload.sfnt).unwrap();
-        for (tag, expected_bytes) in expected {
-            assert_eq!(
-                reduced.table_data(tag).unwrap().as_bytes(),
-                expected_bytes,
-                "{tag} bytes must survive without interpretation"
-            );
-        }
-        assert_eq!(
-            payload.report.sfnt_directory_bytes,
-            12 + payload.report.tables.len() * 16
-        );
-        assert_eq!(
-            payload
-                .report
-                .tables
-                .iter()
-                .map(|table| table.tag.as_str())
-                .collect::<Vec<_>>(),
-            [
-                "BASE", "GDEF", "GPOS", "GSUB", "OS/2", "VORG", "cmap", "head", "hhea", "hmtx",
-                "maxp", "vhea", "vmtx"
-            ]
-        );
-    }
-
-    fn table_record(font: &[u8], wanted: [u8; 4]) -> usize {
-        let count = u16::from_be_bytes(font[4..6].try_into().unwrap());
-        (0..usize::from(count))
-            .map(|index| 12 + index * 16)
-            .find(|record| font[*record..*record + 4] == wanted)
-            .unwrap()
-    }
-
-    fn read_u32(bytes: &[u8]) -> u32 {
-        u32::from_be_bytes(bytes.try_into().unwrap())
     }
 }

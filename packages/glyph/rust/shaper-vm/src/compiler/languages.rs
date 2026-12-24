@@ -1,76 +1,117 @@
-//! Languages by their OpenType tags, as HarfBuzz 15.2.0 names them: `hb_ot_tag_to_language`. Fonts
-//! with Apple's tables name languages the other way.
+//! Which OpenType language systems a BCP 47 language leads to, as HarfBuzz 15.2.0 says. A font takes
+//! along the rules for the systems it has.
 
-/// Tags without their spaces, and the names that are not just the tag in small letters.
-#[rustfmt::skip]
-const NAMES: &[&str] = &[
-    "ABA=abq ABK=ab AFK=af AFR=aa AGW=ahg AKA=ak ALS=gsw AMH=am APPH=und-fonnapa ARA=ar ARG=an",
-    "ARI=aiw ARK=rki ASM=as AVR=av AYM=ay AZE=az BAD=bfq BAD0=bad BAG=bfy BAL=krc BAU=bci BBR=ber",
-    "BCH=bcq BEL=be BEN=bn BGR=bg BHI=bhb BIL=byn BIS=bi BKF=bla BLI=bal BLN=bjt BLT=bft BMB=bm",
-    "BML=bai BOS=bs BRE=br BRI=bra BRM=my BSH=ba BTI=beb CAT=ca CCHN=cco CHA=ch CHE=ce CHG=sgw",
-    "CHH=hne CHI=ny CHK=ckt CHK0=chk CHU=cv CMR=swb COR=kw COS=co CPP=crp CRE=cr CRR=crx CRT=crh",
-    "CSL=cu CSY=cs DAN=da DCR=cwd DEU=de DGR=doi DHV=dv DIV=dv DJR=dje DJR0=djr DNG=ada DNK=din",
-    "DRI=prs DUJ=dwu DUN=dng DZN=dz EBI=igb ECR=crj EDO=bin ELL=el ENG=en ERZ=myv ESP=es ETI=et",
-    "EUQ=eu EVK=evn EVN=eve EWE=ee FAN=acf FAN0=fan FAR=fa FIN=fi FJI=fj FLE=vls FNE=enf FOS=fo",
-    "FRA=fr FRI=fy FRL=fur FTA=fuf FUL=ff GAD=gaa GAE=gd GAL=gl GAW=gbm GIL=niv GIL0=gil GMZ=guk",
-    "GRN=kl GRO=grt GUA=gn GUJ=gu HAI=ht HAI0=hai HAL=cfm HAR=hoj HAU=ha HBN=amf HER=hz HIN=hi",
-    "HMA=mrj HMO=ho HO=hoc HRI=har HRV=hr HUN=hu HYE=hyw HYE0=hy IBO=ig IDO=io ILE=ie INA=ia IND=id",
-    "ING=inh INU=iu INUK=iu IPK=ik IPPH=und-fonipa IRI=ga IRT=ghc ISL=is ISM=smn ITA=it IWR=he",
-    "JAN=ja JAV=jv JII=yi JUD=lad JUL=dyu KAB=kbd KAB0=kab KAC=kfr KAL=kln KAN=kn KAR=krc KAT=ka",
-    "KAZ=kk KEB=ktb KGE=und-geok KHA=kjh KHK=kca KHM=km KHN=kht KHS=kca KHV=kca KIK=ki KIR=ky",
-    "KIS=kqs KKN=kex KLM=xal KMB=kam KMN=kfy KMO=kmw KMS=kxc KNR=kr KOD=kfa KOH=okm KOM=kv KON=ktu",
-    "KON0=kg KOP=koi KOR=ko KOZ=kpv KPL=kpe KRK=kaa KRM=kdr KRN=kar KRT=kqy KSH=ks KSH0=ksh KSI=kha",
-    "KSM=sjd KUA=kj KUI=uki KUL=kfx KUR=ku KUU=kru KUY=kdt KYK=kpy LAD=lld LAH=bfu LAK=lbe LAM=lmn",
-    "LAO=lo LAT=la LAZ=lzz LCR=crm LDK=lbj LIM=li LIN=ln LMA=mhr LMB=lif LMW=ngl LRC=bqi LSB=dsb",
-    "LSM=smj LTH=lt LTZ=lb LUB=lu LUG=lg LUH=luy LVI=lv MAH=mh MAJ=mpe MAK=vmw MAL=ml MAN=mns",
-    "MAP=arn MAR=mr MAW=mwr MBN=kmb MCH=mnc MCR=crm MDE=men MEN=mym MIZ=lus MKD=mk MKR=mak MLE=mdy",
-    "MLG=mg MLN=mlq MLR=ml MLY=ms MND=mnk MNG=mn MNK=man MNX=gv MOK=mdf MOL=ro-md MON=mnw MONT=mnw-",
-    "th MOR=ary MRI=mi MTH=mai MTS=mt MUN=unr NAN=gld NAS=nsk NAU=na NAV=nv NCR=csw NDB=nd NDG=ng",
-    "NEP=ne NHC=csw NIS=njz NKL=nyn NKO=nqo NLD=nl NOR=no NSM=se NTA=nod NTO=eo NYN=nn OCI=oc",
-    "OCR=ojs OJB=oj ORI=or ORO=om OSS=os PAA=sam PAL=pi PAN=pa PAP=plp PAP0=pap PAS=ps PGR=el-",
-    "polyton PIL=fil PLG=pce PLG0=plg PLK=pl PTG=pt QIN=bgr QUZ=qu RBU=bxr RCR=atj RMS=rm ROM=ro",
-    "ROY=rom RSY=rue RUA=rw RUN=rn RUS=ru SAD=sck SAN=sa SAY=chp SEK=xan SGO=sg SIB=sjo SIG=stv",
-    "SKS=sms SKY=sk SLA=den SLV=sl SML=so SMO=sm SNA=seh SNA0=sn SND=sd SNH=si SOG=gru SOT=st",
-    "SQI=sq SRB=sr SRD=sc SRK=skr SSL=xsl SSM=sma SUN=su SUR=suq SVE=sv SWA=aii SWK=sw SWZ=ss",
-    "SXT=xnj SYRE=und-syre SYRJ=und-syrj SYRN=und-syrn TAJ=tg TAM=ta TAT=tt TCR=cwd TEL=te TGL=tl",
-    "TGN=to TGR=tig TGY=ti THA=th THT=ty TIB=bo TKM=tk TMN=tem TNA=tn TNE=enh TNG=toi TOD=xwo",
-    "TOD0=tod TRK=tr TSG=ts TUA=tru TUL=tcy TUV=tyv TWI=tw UKR=uk UPPH=und-fonupa URD=ur USB=hsb",
-    "UYG=ug UZB=uz VEN=ve VIT=vi VOL=vo WA=wbm WAG=wbr WCR=crk WEL=cy WLF=wo WLN=wa XBD=khb XHS=xh",
-    "YAK=sah YBA=yo YCR=crj YIM=ii ZHA=za ZHH=zh-hk ZHS=zh-hans ZHT=zh-hant ZHTM=zh-mo ZND=zne",
-    "ZUL=zu",
-];
+use super::program::Column;
+use std::collections::BTreeSet;
 
-/// Tags of the languages a name takes in: the language itself, and with a region or script.
-pub fn within(name: &str) -> Vec<[u8; 4]> {
-    let name = name.to_ascii_lowercase().replace('_', "-");
-    let is_within = |of: &str| {
-        of.strip_prefix(&name)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
-    };
-    let known = NAMES.iter().flat_map(|line| line.split(' '));
-    let known: Vec<_> = known.filter_map(|entry| entry.split_once('=')).collect();
-    let mut tags: Vec<&str> = known
-        .iter()
-        .filter(|e| is_within(e.1))
-        .map(|e| e.0)
-        .collect();
-    let own = name.to_ascii_uppercase();
-    let is_own = own.len() == 3 && own.bytes().all(|c| c.is_ascii_uppercase());
-    if is_own && known.iter().all(|e| e.0 != own) {
-        tags.push(&own);
-    }
-    let pad = |tag: &str| {
-        let mut all = [b' '; 4];
-        all[..tag.len()].copy_from_slice(tag.as_bytes());
-        all
-    };
-    tags.into_iter().map(pad).collect()
+/// A rule on each line, of which the first that fits counts: what a language starts with, after `*`
+/// what it has further on, and tags, best first. Those with neither `*` nor `-` are for the closest
+/// language, `yue` in `zh-yue`, and each has only one. A language of three letters that has no rule
+/// is a tag itself. `scripts/generate-language-tag-data.mjs` writes them.
+const RULES: &str = include_str!("languages.txt");
+
+struct Rule<'a> {
+    start: &'a str,
+    part: &'a str,
+    tags: Vec<u32>,
 }
 
-/// The name of the language a tag stands for.
-pub fn name_of(tag: [u8; 4]) -> String {
-    let tag = String::from_utf8_lossy(&tag).trim_end().to_owned();
-    let mut known = NAMES.iter().flat_map(|line| line.split(' '));
-    let name = known.find_map(|entry| entry.strip_prefix(&tag)?.strip_prefix('='));
-    name.map_or_else(|| tag.to_ascii_lowercase(), str::to_owned)
+impl Rule<'_> {
+    /// Whether it says what systems the closest language has.
+    fn is_plain(&self) -> bool {
+        self.part.is_empty() && !self.start.contains('-')
+    }
+
+    /// Whether a language can fit both. It can have a closer one that the other rule is for.
+    fn meets(&self, other: &Self) -> bool {
+        let first = |rule: &Self| rule.start.split('-').next().map(str::to_owned);
+        let closer = self.start.split('-').nth(1);
+        self.start.is_empty()
+            || other.start.is_empty()
+            || first(self) == first(other)
+            || other.is_plain() && closer == Some(other.start)
+            // Only languages of two letters have closer ones.
+            || other.is_plain() && closer == Some("") && self.start.len() == 3 && other.start.len() == 3
+    }
+}
+
+fn number(tag: &str) -> u32 {
+    let mut all = [b' '; 4];
+    all[..tag.len()].copy_from_slice(tag.as_bytes());
+    u32::from_be_bytes(all)
+}
+
+/// Leaves out systems that do as the default one, but those that keep a language from another system.
+pub fn settle(systems: &mut Vec<(u32, usize)>, default: usize) {
+    let differ: Vec<_> = systems
+        .iter()
+        .filter(|s| s.1 != default)
+        .map(|s| s.0)
+        .collect();
+    let keeps = |system: u32| {
+        RULES.lines().any(|line| {
+            let mut tags = line
+                .split(' ')
+                .skip(1)
+                .map(number)
+                .skip_while(|tag| *tag != system);
+            tags.any(|tag| differ.contains(&tag))
+        })
+    };
+    systems.retain(|(system, does)| *does != default || keeps(*system));
+}
+
+/// The section `LANGUAGES` for a font with these systems, and names its Apple tables go by.
+pub fn rules(systems: &BTreeSet<u32>, names: &[String]) -> Vec<Column> {
+    let known: Vec<_> = RULES
+        .lines()
+        .map(|line| {
+            let mut words = line.split(' ');
+            let pattern = words.next().unwrap_or_default();
+            let (start, part) = pattern.split_once('*').unwrap_or((pattern, ""));
+            let tags = words
+                .map(number)
+                .filter(|tag| systems.contains(tag))
+                .collect();
+            Rule { start, part, tags }
+        })
+        .collect();
+    let own: Vec<_> = systems
+        .iter()
+        .filter_map(|tag| {
+            let name = String::from_utf8(tag.to_be_bytes().to_vec()).ok()?;
+            let name = name.strip_suffix(' ')?.to_ascii_lowercase();
+            (number(&name.to_ascii_uppercase()) == *tag && name.len() == 3 && !name.contains(' '))
+                .then_some((name, *tag))
+        })
+        .collect();
+    let mut kept: Vec<Rule> = own
+        .iter()
+        .filter(|(name, _)| known.iter().all(|rule| rule.start != name))
+        .map(|(name, tag)| Rule {
+            start: name,
+            part: "",
+            tags: vec![*tag],
+        })
+        .collect();
+    for rule in known.into_iter().rev() {
+        // One without systems keeps the language from those after it.
+        if !rule.tags.is_empty() || !rule.is_plain() && kept.iter().any(|other| rule.meets(other)) {
+            kept.push(rule);
+        }
+    }
+    let names = names.iter().map(|start| Rule {
+        start,
+        part: "",
+        tags: Vec::new(),
+    });
+    let rules: Vec<_> = names.chain(kept).collect();
+    let column = |of: fn(&Rule) -> Vec<u32>| {
+        Column::Tables(rules.iter().map(|rule| vec![of(rule).into()]).collect())
+    };
+    vec![
+        column(|rule| rule.start.bytes().map(u32::from).collect()),
+        column(|rule| rule.part.bytes().map(u32::from).collect()),
+        column(|rule| rule.tags.clone()),
+    ]
 }

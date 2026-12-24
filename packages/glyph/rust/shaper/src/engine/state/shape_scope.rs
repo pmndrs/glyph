@@ -103,18 +103,17 @@ impl ParagraphState {
                         language: styles.resolved_language(new_run.style),
                         features: styles.resolved_features(new_run.style),
                         direction: new_run.direction,
-                        cluster_level: 0,
-                        flags: SHAPE_FLAGS,
+                        graphemes: self.unicode.active().grapheme_boundaries(),
                     },
                     ShapeRangeRef {
                         item_start: window.probe_start,
                         item_end: window.probe_end,
                         context_start: new_run.text_start,
                         context_end: new_run.text_end,
-                        flags: SHAPE_FLAGS,
+                        edges: 0,
                     },
                     |shaped| {
-                        kern_table_flagged = shaped.kern_table_flagged();
+                        kern_table_flagged = shaped.kern_table;
                         scratch.append(
                             source_run_index,
                             fallback.font_handle,
@@ -127,12 +126,11 @@ impl ParagraphState {
                 );
                 #[cfg(test)]
                 crate::engine::work_attribution::record(|work| {
-                    work.incremental_window_shape_calls += work
-                        .harfrust_calls
-                        .saturating_sub(before_window.harfrust_calls);
+                    work.incremental_window_shape_calls +=
+                        work.shape_calls.saturating_sub(before_window.shape_calls);
                     work.incremental_window_shape_utf16_units += work
-                        .harfrust_utf16_units
-                        .saturating_sub(before_window.harfrust_utf16_units);
+                        .shape_utf16_units
+                        .saturating_sub(before_window.shape_utf16_units);
                 });
                 shaped.map_err(shaper_error)?;
                 if self.boundary_shape_scratch.glyph_ids.contains(&0) {
@@ -669,10 +667,9 @@ impl<'a> RunClusters<'a> {
         position == 0
             || position == self.len
             || (position..self.after(position)).all(|position| {
-                let glyph = self.glyph(position);
-                !self.shape.beyond_pairs[glyph]
-                    && (of_more_than_pairs
-                        || self.shape.glyph_flags[glyph] & GLYPH_FLAG_UNSAFE_TO_CONCAT == 0)
+                let flags = self.shape.glyph_flags[self.glyph(position)];
+                flags & GLYPH_FLAG_BEYOND_PAIRS == 0
+                    && (of_more_than_pairs || flags & GLYPH_FLAG_UNSAFE_TO_CONCAT == 0)
             })
     }
 
@@ -705,6 +702,9 @@ impl<'a> RunClusters<'a> {
 /// clusters outside the edit that stand alone (`RunClusters::stands_alone`): then only a pair
 /// adjustment of the two glyphs beside the boundary reaches across it, the two glyphs alone
 /// decide it, and both are the same glyphs in the old text and the new.
+///
+/// A window starts where a grapheme does, in the new text too: a run starts at one, and what
+/// starts a grapheme before the edit is decided by the text up to there.
 /// `widen` skips that many boundaries on each side, for an end a fresh shape refused.
 #[inline(never)]
 pub(super) fn build_edit_shape_window(
@@ -880,7 +880,7 @@ pub(super) fn edit_window_ends_hold(
 }
 
 /// Whether a window of a run that kerns through a legacy `kern` table keeps the flags a cold
-/// shape has. HarfRust flags every glyph of a buffer unsafe to concatenate when a subtable of
+/// shape has. The shaper flags every glyph of a buffer unsafe to concatenate when a subtable of
 /// that table can match one of its glyphs, so the flag of a retained glyph depends on glyphs
 /// anywhere in the run. `probe` is what the fresh probe reported (`None` without such a table).
 ///
@@ -904,7 +904,7 @@ pub(super) fn kern_table_flags_hold(
 }
 
 /// Whether a glyph is neither unsafe to concatenate nor marked beyond pairs, which a stage
-/// HarfRust leaves unflagged (a `kern` state machine) sets alone.
+/// the shaper leaves unflagged (a `kern` state machine) sets alone.
 fn unflagged(shape: &ShapeArena, glyph: usize) -> bool {
-    shape.glyph_flags[glyph] & GLYPH_FLAG_UNSAFE_TO_CONCAT == 0 && !shape.beyond_pairs[glyph]
+    shape.glyph_flags[glyph] & (GLYPH_FLAG_UNSAFE_TO_CONCAT | GLYPH_FLAG_BEYOND_PAIRS) == 0
 }

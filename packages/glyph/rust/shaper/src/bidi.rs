@@ -1,15 +1,10 @@
 use crate::cold_growth::ColdGrowth as _;
 use alloc::vec::Vec;
+use pmndrs_glyph_unicode::unicode;
 use unicode_bidi::{
     BidiClass, BidiDataSource, LTR_LEVEL, RTL_LEVEL, data_source::BidiMatchedOpeningBracket,
     utf16::BidiInfo,
 };
-
-mod generated {
-    include!("generated/bidi_data.rs");
-}
-
-pub use generated::UNICODE_VERSION;
 
 pub const DIRECTION_AUTO: u8 = 0;
 pub const DIRECTION_LTR: u8 = 1;
@@ -220,40 +215,11 @@ fn is_low_surrogate(unit: u16) -> bool {
     (0xdc00..=0xdfff).contains(&unit)
 }
 
-/// `class_code` of each trie value, so a lookup yields the code with no enum round trip.
-static VALUE_CODES: [u8; 32] = {
-    let mut codes = [0u8; 32];
-    let mut index = 0;
-    while index < generated::BIDI_CLASS_VALUES.len() {
-        codes[index] = class_code(generated::BIDI_CLASS_VALUES[index]);
-        index += 1;
-    }
-    codes
-};
-
-/// The class code of `code_point`, which must be at most U+10FFFF: `trie::lookup` over the class
-/// trie, written out so the ASCII table below is built from the same tables at compile time.
-const fn code_point_class(code_point: u32) -> u8 {
-    const LEAF: u32 = generated::BIDI_CLASS_LEAF_SHIFT;
-    const MIDDLE: u32 = generated::BIDI_CLASS_MIDDLE_SHIFT;
-    let code_point = code_point as usize;
-    let block = generated::BIDI_CLASS_ROOT[code_point >> (LEAF + MIDDLE)] as usize;
-    let middle = (block << MIDDLE) | ((code_point >> LEAF) & ((1 << MIDDLE) - 1));
-    let leaf = generated::BIDI_CLASS_MIDDLE[middle] as usize;
-    let value = generated::BIDI_CLASS_LEAVES[(leaf << LEAF) | (code_point & ((1 << LEAF) - 1))];
-    VALUE_CODES[value as usize]
+/// The class code of a character.
+#[inline]
+fn code_point_class(code_point: u32) -> u8 {
+    unicode().row(code_point).bidi
 }
-
-/// The class code of every ASCII unit. None of them needs the full algorithm.
-static ASCII_CODES: [u8; 128] = {
-    let mut codes = [0u8; 128];
-    let mut unit = 0;
-    while unit < 128 {
-        codes[unit] = code_point_class(unit as u32);
-        unit += 1;
-    }
-    codes
-};
 
 /// The class codes `BidiParagraphCounts::include` counts, one bit per code: R, AL, AN and every
 /// embedding, isolate and override control. A paragraph with none of them at base level 0 is
@@ -322,7 +288,7 @@ fn classify_plain(text: &[u16], classes: &mut [u8], start: usize) -> PlainScan {
             // No ASCII unit needs the full algorithm, so only a separator stops the lane.
             let mut separator = false;
             for (code, unit) in codes.iter_mut().zip(units) {
-                *code = ASCII_CODES[usize::from(*unit & 0x7f)];
+                *code = code_point_class(u32::from(*unit));
                 separator |= *code == CLASS_PARAGRAPH_SEPARATOR;
             }
             separator
@@ -371,6 +337,90 @@ fn walk_plain(text: &[u16], classes: &mut [u8], mut index: usize, to: usize) -> 
         }
     }
     Walk::Continue(index)
+}
+
+/// What a character can do to the levels around it.
+#[cfg(feature = "flat")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Reach {
+    /// Class L (0), or R and AL (1). Nothing resolves across it but what it is part of.
+    Strong(u8),
+    /// Between two strong characters of one direction, and no number, it takes their level.
+    Neutral,
+    /// Numbers, brackets, separators and explicit controls.
+    Far,
+}
+
+/// The reach of the character at `index` and its length in units.
+#[cfg(feature = "flat")]
+pub(crate) fn reach(text: &[u16], index: usize) -> (Reach, usize) {
+    let (class, length) = unit_class(text, index);
+    let reach = match class {
+        0 => Reach::Strong(0),
+        1 | 2 => Reach::Strong(1),
+        // ES, ET, CS, NSM and WS.
+        4 | 5 | 7 | 8 | 12 => Reach::Neutral,
+        13 if unicode().bracket(u32::from(text[index])).is_none() => Reach::Neutral,
+        _ => Reach::Far,
+    };
+    (reach, length)
+}
+
+/// How many characters of `text` can give a level other than 0 to a paragraph.
+#[cfg(feature = "flat")]
+pub(crate) fn count_complex(text: &[u16]) -> usize {
+    let mut index = 0;
+    let mut count = 0;
+    while index < text.len() {
+        if text[index] < 0x80 {
+            index += 1;
+            continue;
+        }
+        let (class, length) = unit_class(text, index);
+        count += usize::from(NEEDS_RESOLUTION >> class & 1 != 0);
+        index += length;
+    }
+    count
+}
+
+/// Whether a bidi paragraph starts at `position`, which is not the start of the text.
+#[cfg(feature = "flat")]
+pub(crate) fn separates(text: &[u16], position: usize) -> bool {
+    is_paragraph_separator(text[position - 1])
+}
+
+/// Rule L1 over the levels of one line, whose text is `text`.
+#[cfg(feature = "flat")]
+pub(crate) fn reset_line_levels(text: &[u16], levels: &mut [u8], paragraph: u8) {
+    let mut reset_from = Some(0);
+    let mut previous = paragraph;
+    let mut index = 0;
+    while index < text.len() {
+        let (class, length) = unit_class(text, index);
+        let end = index + length;
+        match class {
+            // B and S.
+            10 | 11 => {
+                levels[reset_from.unwrap_or(index)..end].fill(paragraph);
+                reset_from = None;
+            }
+            // WS and the isolates.
+            12 | 19..=22 => {
+                reset_from.get_or_insert(index);
+            }
+            // BN and the embeddings.
+            9 | 14..=18 => {
+                reset_from.get_or_insert(index);
+                levels[index..end].fill(previous);
+            }
+            _ => reset_from = None,
+        }
+        previous = levels[end - 1];
+        index = end;
+    }
+    if let Some(from) = reset_from {
+        levels[from..].fill(paragraph);
+    }
 }
 
 impl BidiAnalysis {
@@ -512,36 +562,26 @@ pub struct Unicode17BidiData;
 
 impl BidiDataSource for Unicode17BidiData {
     fn bidi_class(&self, character: char) -> BidiClass {
-        // Deliberate: a trie, not a range table. Three reads and no search, against a binary
-        // probe per call — this runs once per character on every bidi analysis. Do not
-        // "optimize" this back to a range table to save raw bytes.
-        // `char` is a scalar value, so every index is in range by construction.
-        let index = crate::unicode::trie::lookup(
-            generated::BIDI_CLASS_ROOT,
-            generated::BIDI_CLASS_MIDDLE,
-            generated::BIDI_CLASS_LEAVES,
-            generated::BIDI_CLASS_LEAF_SHIFT,
-            generated::BIDI_CLASS_MIDDLE_SHIFT,
-            character as u32,
-        );
-        generated::BIDI_CLASS_VALUES[usize::from(index)]
+        CLASSES[usize::from(code_point_class(character as u32))]
     }
 
     fn bidi_matched_opening_bracket(&self, character: char) -> Option<BidiMatchedOpeningBracket> {
-        // Every paired bracket is in the BMP.
-        let code_point = u16::try_from(character as u32).ok()?;
-        generated::BIDI_BRACKETS
-            .binary_search_by_key(&code_point, |entry| entry.0)
-            .ok()
-            .and_then(|index| {
-                let (_, opening, is_open) = generated::BIDI_BRACKETS[index];
-                Some(BidiMatchedOpeningBracket {
-                    opening: char::from_u32(u32::from(opening))?,
-                    is_open,
-                })
-            })
+        let (opening, is_open) = unicode().bracket(character as u32)?;
+        Some(BidiMatchedOpeningBracket {
+            opening: char::from_u32(opening)?,
+            is_open,
+        })
     }
 }
+
+/// Every class at its code.
+const CLASSES: [BidiClass; 23] = {
+    use BidiClass::*;
+    [
+        L, R, AL, EN, ES, ET, AN, CS, NSM, BN, B, S, WS, ON, LRE, LRO, RLE, RLO, PDF, LRI, RLI,
+        FSI, PDI,
+    ]
+};
 
 pub const fn class_code(class: BidiClass) -> u8 {
     match class {

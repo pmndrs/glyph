@@ -26,6 +26,9 @@ use crate::{
     },
 };
 
+#[cfg(feature = "flat")]
+mod flat;
+
 type TextQueries<'a> = Editing<ParagraphSource<'a>>;
 
 #[cfg(target_arch = "wasm32")]
@@ -84,14 +87,9 @@ pub extern "C" fn pmndrs_glyph_shaper_abi_version() -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pmndrs_glyph_shaper_initialize() -> u32 {
-    with_state(|state| {
-        if let Err(status) = state.registry.initialize() {
-            return status;
-        }
-        match state.engine.initialize() {
-            Ok(()) => STATUS_OK,
-            Err(error) => engine_status(error),
-        }
+    with_state(|state| match state.engine.initialize() {
+        Ok(()) => STATUS_OK,
+        Err(error) => engine_status(error),
     })
 }
 
@@ -108,8 +106,8 @@ pub unsafe extern "C" fn pmndrs_glyph_shaper_dealloc(pointer: u32, length: u32) 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pmndrs_glyph_shaper_register_font(
     handle: u32,
-    sfnt_pointer: u32,
-    sfnt_length: u32,
+    program_pointer: u32,
+    program_length: u32,
     extents_pointer: u32,
     extents_length: u32,
     availability_pointer: u32,
@@ -123,7 +121,7 @@ pub unsafe extern "C" fn pmndrs_glyph_shaper_register_font(
             allocations,
             ..
         } = state;
-        let Some(sfnt) = owned_bytes(allocations, sfnt_pointer, sfnt_length) else {
+        let Some(program) = owned_bytes(allocations, program_pointer, program_length) else {
             return 2;
         };
         let Some(extents) = owned_bytes(allocations, extents_pointer, extents_length) else {
@@ -136,7 +134,7 @@ pub unsafe extern "C" fn pmndrs_glyph_shaper_register_font(
         };
         registry.register_font(
             handle,
-            sfnt,
+            program,
             extents,
             availability,
             underline_packed,
@@ -166,8 +164,8 @@ pub extern "C" fn pmndrs_glyph_shaper_font_count() -> u32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn pmndrs_glyph_shaper_retained_font_bytes() -> u32 {
-    with_state(|state| state.registry.retained_font_bytes())
+pub extern "C" fn pmndrs_glyph_shaper_registered_font_bytes() -> u32 {
+    with_state(|state| state.registry.registered_font_bytes())
 }
 
 #[unsafe(no_mangle)]
@@ -386,6 +384,8 @@ pub extern "C" fn pmndrs_glyph_engine_dispose_root(handle: u32) -> u32 {
             return engine_status(error);
         }
         state.frames.remove(&handle);
+        #[cfg(feature = "flat")]
+        state.flat.stand_in.forget(handle);
         0
     })
 }
@@ -534,7 +534,24 @@ fn update(
             return publish_engine_failure(state, root_id, revision, error);
         }
     };
-    let plan = match state.engine.prepared_plan(prepared) {
+    #[cfg(feature = "flat")]
+    let flat = state.engine.inputs_only.then(|| {
+        let host = &mut state.flat.stand_in;
+        host.publish(&state.engine, &mut state.registry, prepared)
+    });
+    #[cfg(feature = "flat")]
+    if let Some(Err(error)) = flat {
+        let status = flat::status(Err(error));
+        let fault = FrameFault::default();
+        return publish_prepared_failure(state, prepared, revision, status, fault, 0, 0);
+    }
+    let plan = state.engine.prepared_plan(prepared);
+    #[cfg(feature = "flat")]
+    let plan = match flat {
+        Some(Ok(plan)) => Ok(plan),
+        _ => plan,
+    };
+    let plan = match plan {
         Ok(plan) => plan,
         Err(error) => {
             return publish_prepared_failure(
@@ -648,6 +665,8 @@ fn update(
             );
         }
     };
+    #[cfg(feature = "flat")]
+    state.flat.stand_in.sent(root_id);
     let Some(transport) = state.frames.get_mut(&root_id) else {
         return 0;
     };
@@ -1086,6 +1105,9 @@ fn text_query(
 ) -> u32 {
     with_state(|state| {
         state.text_query = TextQueryResult::default();
+        if state.engine.inputs_only {
+            return engine_status(EngineError::Unsupported("glyph and caret queries"));
+        }
         if state
             .engine
             .settle_paragraph_positioning(&state.registry, root_id, paragraph_id)
@@ -1202,6 +1224,8 @@ struct WasmState {
     borrowed_glyphs: Vec<crate::engine::SemanticGlyph>,
     text_query: TextQueryResult,
     text_rects: Vec<Rect>,
+    #[cfg(feature = "flat")]
+    flat: flat::FlatHost,
 }
 
 struct Allocation {
@@ -1286,6 +1310,10 @@ fn engine_status(error: EngineError) -> u32 {
         EngineError::StyleNestingInvalid(_) => crate::STATUS_STYLE_NESTING_INVALID,
         EngineError::StyleRootInvalid(_) => crate::STATUS_STYLE_ROOT_INVALID,
         EngineError::FontMetricsMissing(_) => crate::STATUS_FONT_METRICS_MISSING,
+        EngineError::Unsupported(name) => {
+            let at = crate::UNSUPPORTED.iter().position(|own| *own == name);
+            crate::STATUS_UNSUPPORTED + at.unwrap_or(crate::UNSUPPORTED.len()) as u32
+        }
     }
 }
 

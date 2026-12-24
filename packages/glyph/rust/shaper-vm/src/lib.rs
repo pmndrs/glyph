@@ -13,8 +13,11 @@ extern crate alloc;
 pub mod compiler;
 pub mod format;
 pub mod program;
+// The port that leaves this crate is not linted until then.
+#[allow(warnings, clippy::all)]
 mod shape;
 mod types;
+#[allow(warnings, clippy::all)]
 mod vm;
 
 pub use shape::{shape, Buffer, Glyphs, Lanes};

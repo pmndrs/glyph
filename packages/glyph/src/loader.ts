@@ -353,7 +353,7 @@ export class FontRegistry {
                 ...(context.fetch === undefined ? {} : { fetch: context.fetch }),
               },
             ],
-      shapingSfnt: artifact.shapingSfnt,
+      shapingProgram: artifact.shapingProgram,
       glyphExtents: artifact.glyphExtents,
       glyphExtentsAvailability: artifact.glyphExtentsAvailability,
       ...(glyphOutlines === undefined ? {} : { glyphOutlines }),
@@ -705,7 +705,7 @@ export class FontLoader {
               ? 'BAKED_FONT_RESOURCE_LIMIT'
               : 'BAKED_FONT_INVALID',
           incompatible
-            ? 'baked font asset uses an incompatible version contract'
+            ? 'baked font asset is for another version of @pmndrs/glyph; bake its source font again'
             : resourceLimited
               ? 'baked font asset exceeds a configured resource limit'
               : 'baked font asset is invalid',
@@ -2754,12 +2754,17 @@ function declaredFontFaceIndex(provenance: Readonly<Record<string, unknown>>): n
 
 function assertMatchingShapingShape(existing: RegisteredFontImpl, candidate: RuntimeFontArtifact): void {
   const current = getRegisteredFontData(existing);
+  const views = ['shapingProgram', 'glyphExtents', 'glyphExtentsAvailability'] as const;
   if (
     existing.glyphCount !== candidate.extension.metrics.glyphCount ||
-    current.shapingSfnt.byteLength !== candidate.shapingSfnt.byteLength ||
-    current.glyphExtents.byteLength !== candidate.glyphExtents.byteLength ||
-    current.glyphExtentsAvailability.byteLength !== candidate.glyphExtentsAvailability.byteLength
+    views.some((view) => {
+      const bytes = candidate[view];
+      return current[view].byteLength !== bytes.byteLength || current[view].some((byte, at) => byte !== bytes[at]);
+    })
   ) {
-    throw new GlyphFontError('INVALID_FONT_ASSET', 'font shaping fingerprint contradicts its declared payload shape');
+    throw new GlyphFontError(
+      'INVALID_FONT_ASSET',
+      'font shaping fingerprint names two different shaping programs or glyph extents',
+    );
   }
 }

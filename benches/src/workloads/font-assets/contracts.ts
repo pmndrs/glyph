@@ -21,8 +21,8 @@ export interface AuthenticatedArtifactSize {
 /** An authenticated non-production Slug fixture used only by the comparison candidate lane. */
 export interface BakedSlugArtifactSource {
   readonly url: string;
-  readonly compressed: AuthenticatedArtifactSize;
-  readonly uncompressed: AuthenticatedArtifactSize;
+  readonly bytes: number;
+  readonly sha256: string;
 }
 
 /** Mutable measurements populated by the selected public loader and optional runtime baker. */

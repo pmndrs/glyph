@@ -67,6 +67,24 @@ sources:
   - id: native-ktx-reader
     resource: ../../../packages/glyph/src/internal/raster-ktx.ts
     title: Bounded native KTX2 reader and validation policy
+  - id: 'raster-inflate'
+    resource: ../../../packages/glyph/src/internal/raster-inflate.ts
+    title: Bounded inflation for compressed rasters
+  - id: 'raster-unfilter'
+    resource: ../../../packages/glyph/src/internal/raster-unfilter.ts
+    title: Inverses of the filtered payload encodings
+  - id: 'raster-storage'
+    resource: ../../../packages/glyph/src/internal/raster-storage.ts
+    title: Reader of the payloadEncoding and compression fields
+  - id: 'raster-unzstd'
+    resource: ../../../packages/glyph/src/internal/raster-unzstd.ts
+    title: Loader of the Zstandard decoder
+  - id: 'zstd-decoder'
+    resource: ../../../packages/glyph/rust/zstd-decoder/src/frame.rs
+    title: One-frame Zstandard decoder
+  - id: 'raster-compress'
+    resource: ../../../packages/glyph/src/node/raster-compress.ts
+    title: Node-side compression of built-in rasters
   - id: native-ktx-writer
     resource: ../../../packages/glyph/rust/raster-artifact/src/ktx.rs
     title: Package-owned native KTX2 writer
@@ -180,10 +198,12 @@ one package-owned `RenderFailures` per root (`src/render-failures.ts`) and throw
 entry: a Three root's outermost `Scene.onAfterRender`, after Three restored its output target and drew the frame; a
 TypeGPU root's `draw()`, after recording. In a Scene of a React Three Fiber or Tres canvas
 (`frameworkScenes`), it is reported with `reportError` instead, since a throw would end the framework's loop
-([decision](../planning/decisions/framework-canvases-report-render-failures.md)). The Three root counts the Scene's `onBeforeRender`/`onAfterRender` pairs to
+([decision](../planning/decisions/framework-canvases-report-render-failures.md)). The Three root counts the `onBeforeRender`/`onAfterRender` pairs of its
+Scene, and of every Scene that one is nested in, since Three calls only the hooks of the Scene it renders, to
 tell the outermost render from a shadow, reflection or pass render nested in it, and returns the count to zero in a
 microtask queued by the first `onBeforeRender` of a task: Three skips `onAfterRender` when a render throws, and a count
-left above zero would read every later frame as nested and publish nothing. A failure the next frame finds again is standing and is not rethrown; Glyph's
+left above zero would read every later frame as nested and publish nothing. The roots that count one Scene share one pair
+of hooks, removed with the last of them. A failure the next frame finds again is standing and is not rethrown; Glyph's
 bookkeeping settles when the failure is found, so the failed text draws nothing until its input changes and its
 siblings draw. Explicit `glyph.shape()`/`glyph.prepare()` still throw what their roots reject; a Three traversal catches
 that throw and defers it to its render. A text whose own request
@@ -431,6 +451,7 @@ Three configs select a private typed shader set carried by each handle's rendere
 Every TypeScript subpath also publishes a custom `source` condition. Workspace Vite applications opt into that condition
 for direct TS/TSX hot reload, while ordinary Node and package consumers continue to resolve built declarations and ESM.
 Wasm and `package.json` exports remain distribution artifacts because they have no TypeScript source equivalent.
+`./text-shaper.wasm` is the bare engine: it does not check the bytes of a codec, which `compileCodec` does for every public call.
 
 The font-baker Rust source, direct-memory wrapper, schemas, tests, build pipeline, optimized Wasm, and generated ABI are
 owned by this package. There is no separately published font-baker package. The root entry has no static edge to the
@@ -726,7 +747,7 @@ handle of `/react`, `/pixi3d/react` and `/vue`: it keeps the rejected promise, s
 it when a retry was requested or the application's own `init()` is in flight or done. `src/internal/retry.ts` is the
 request: a counter that each cached `Attempt` (the default handle, a font face's load, a font hook's resource) compares
 with its value when it failed. `GlyphErrorBoundary`'s `reset` and a provider's `dismiss`
-(`src/internal/react-error-boundaries.ts`, shared by both React entries) advance it and remount, so each failure the
+(`src/internal/react/error-boundaries.ts`) advance it and remount, so each failure the
 children meet is attempted once more, wherever it is cached; a pending attempt is joined. `reset` first awaits the
 engine's restart if it is dead, with the fallback shown. An application with its own boundary awaits `glyph.init()` and
 its fonts' `load()`, then remounts. Vue has no such constraint: setup runs once per mount and an error does not unmount,
@@ -1653,6 +1674,26 @@ The native reader replaced `ktx-parse` after a measured comparison (fresh-proces
 versus 1.033 ms; warm 4.5× faster; about 92% fewer sampled allocation bytes on Node 24.18.0, Apple M2 Pro). The one-off
 comparison workflows were retired once the decision was made; `ktx-parse` stays only as the independent test oracle in
 `raster-ktx.test.mjs`.
+
+That reader serves `payloadEncoding: 'ktx2'`. A Node bake writes the built-in rasters filtered and deflated, with no KTX2
+wrapper, unless `--compression` or `compression` asks for `zstd` or `none`; the runtime bakers write `ktx2` + `none`.
+The [raster data contract](../planning/raster-data-contract.md#payload-encoding-and-compression) defines the two fields.
+`src/node/raster-compress.ts` holds the encoders and the `--check` comparison and is Node-only.
+`src/internal/raster-storage.ts` reads the two fields for decoders and validators and names each algorithm's
+decompressor, `src/internal/raster-inflate.ts` holds bounded inflation, and `src/internal/raster-unfilter.ts` holds each
+filter's inverse. Third-party rasters are left as they are.
+
+`rust/zstd-decoder` is a Zstandard decoder for one frame of known length: `no_std`, no dependencies, no allocator. It
+builds to `dist/zstd-decoder.wasm`, and `src/internal/raster-unzstd.ts` fetches it for the first font that declares
+`zstd`, as the shaper is fetched. A failed fetch is forgotten, so the next `load()` tries again. Every payload gets an
+instance of its own, whose memory holds the frame and the output, so that memory goes when the payload is unfiltered.
+Unlike `DecompressionStream`, it runs on the calling thread, so each payload starts in a task of its own and a page can
+draw between them. `loadPackagedWasm()` in `src/internal/compile-wasm-response.ts` loads every Wasm file the package
+ships: it reads from disk in Node, compiles while streaming elsewhere, and decodes a `data:` URL that a bundler inlined
+without a request, which a strict Content Security Policy would refuse.
+With either compression, a damaged payload or a decoder that could not be fetched rejects the load with a
+`GlyphFontError` (`RASTER_DECOMPRESSION`), so a provider's `errorFallback` renders it.
+`tests/fuzz/zstd-decoder-fuzz-smoke.test.mjs` compares it with Node's libzstd on every part of the format.
 
 ## Glyph outlines
 
@@ -2720,11 +2761,13 @@ bytes; measured sort bodies fell from 115.5 KiB in 64 functions to 79.5 KiB in 4
 and unreachable without a fork. The 22k-glyph benchmark lanes are unchanged within noise (cold 16.41 vs 16.51 ms,
 suffix-edit 14.01 vs 13.93 ms medians).
 
-The shaper resolves BCP 47 languages to OpenType language-system tags itself (`rust/shaper/src/language_tags.rs`, over
-generated tables in `generated/language_tag_data.rs`) and builds the HarfRust fork without its `language-tags`
-feature, passing the tags through `ShapePlan::new_with_language_tags`: HarfRust's resolution is about 150 subtag tests
-compiled as comparison code plus a 1,433-row table, and the data form reproduces it exactly, quirks included, as a
-differential test against `harfrust::opentype_language_tags` proves.
+A baked font has the rules by which its language systems are chosen: the compiler takes them from HarfBuzz's own table
+(`rust/shaper-vm/src/compiler/languages.txt`), and `rust/shaper-vm/src/program/language.rs` reads them against the BCP 47 name.
+`tests/language.rs` there compares every name of two and three letters and every rule with HarfBuzz 15.2.0.
+
+What layout, segmentation and shaping know of characters is one packed file in `rust/unicode`, unpacked when something first
+asks. `scripts/generate-unicode-data.mjs` writes it. Layout and segmentation follow Unicode 17, shaping the Unicode of HarfBuzz
+15.2.0, and the generator reads the latter only when it is given HarfBuzz's source.
 
 Each cached shape plan also derives, once, a `SimpleTextPlan` from the vendored HarfRust fork: the characters the plan
 shapes to their nominal glyphs whatever surrounds them, or none when the plan runs a stage that view does not model.
@@ -2963,7 +3006,8 @@ UAX #29 extended grapheme, and intersects the result with HarfRust unsafe-to-bre
 no dictionary segmentation, language-specific hyphenation, or locale tailoring. A Unicode-legal break that HarfRust
 marks unsafe stays allowed within one run, binding, and font, as in browser line breaking: the line fitter prices it
 from boundary-local shaping corrections, computed lazily per boundary and stored in a cluster lane, so line layout is
-exact at the breaks it takes (D-372). A break no space precedes is refused when its island shaped alone draws other glyph ids than the paragraph (a ligature or contextual unit), so Glyph never splits such a unit, unlike Chromium; a positioning-only difference keeps the break. The check is lazy: it rides the `L` pricing shaping at the breaks the fitter evaluates, and an island longer than `ISLAND_CAP` clusters is never reshaped and stays a non-break. Min-content reads the paragraph shaping's word widths uncorrected, like Blink's fast
+exact at the breaks it takes (D-372). The flat engine follows [another rule](../planning/decisions/flat-line-edges.md): it
+takes every such break and shapes both sides again. In the engine that ships, a break no space precedes is refused when its island shaped alone draws other glyph ids than the paragraph (a ligature or contextual unit), so Glyph never splits such a unit, unlike Chromium; a positioning-only difference keeps the break. The check is lazy: it rides the `L` pricing shaping at the breaks the fitter evaluates, and an island longer than `ISLAND_CAP` clusters is never reshaped and stays a non-break. Min-content reads the paragraph shaping's word widths uncorrected, like Blink's fast
 min-content path, so it never prices every corrected boundary. A line that starts at such a corrected boundary draws the glyphs of the island it opens shaped alone, in
 the same pass that prices it (`line_edge_records`, boundary-shape records beside the ellipsis one), so it matches the
 line shaped by itself. A line that ends at one, unless a space ends it, draws the island it closes shaped alone too
@@ -3500,6 +3544,10 @@ ones that load them, and each loads one shader language, which `esm-only.test.mj
   sphere, and all share their geometry's: transparent draws are sorted by that one, which must not reorder a group.
   A stroke in pixels has no bound in scene units, so a draw that holds one is not culled.
 
+A ray is tested against the outline (`inkContains`). Three, React Three Fiber and TresJS sort hits by distance alone, the
+last two over casts at one object each, so a group's shapes in one plane report a distance shorter by 1e-10 of it for
+every shape painted before them, and the top one comes first. Shapes outside a group have no such order.
+
 `dispose()` on `Shape`, `ShapeGroup` and `Svg` releases their draws and leaves the object in the scene, as
 `Text.dispose()` does.
 
@@ -3735,7 +3783,8 @@ renders a `pixiContainer3D` holder, which takes every prop that is not a text op
 `/react`'s does, as `Pixi3DText` does. A text belongs to one
 root, so a change of root mounts a new holder and text. The text ends with the component's
 passive effects: a Suspense boundary that hides the holder keeps the text, its edits and its listeners, and empties the
-caller's `ref` until it shows again. `Text` suspends on `font.load()` through `use` when `font` is a FontFace; a failed
+caller's `ref` until it shows again. `Text` suspends on `font.load()` through `use` when `font` is a FontFace, after
+its other hooks and in the same order on a replay; a failed
 load stays failed for that face until `reset`, `dismiss` or the application's own `font.load()`. A failed load, invalid children and input `createText()` or `update()` refuses reach an error boundary
 inside the Application, whose children render in a root of their own. `GlyphErrorBoundary` is one, the same component as
 `/react`'s: it catches every error below it, and its `reset` follows the one retry rule.
@@ -3747,15 +3796,28 @@ Glyph system. `GlyphProvider` selects a handle, a root or a named root of the en
 It shares `/react`'s provider surface: an immutable `handle` and `fontFaces` table (a change throws), string `font`
 names resolved through the nearest provider's table and then the FontFace catalog (an unknown name throws
 `GlyphFontError`), `fallback` (a Suspense boundary, also implied by `fontFaces`) and `errorFallback` for
-`GlyphFontError` with `dismiss`. A nested provider replaces the outer handle and table, as in `/react`. Provider faces
-and the provider's retain are passive effects, unlike `/react`'s layout effects, so a Suspense hide keeps them with the
-texts that draw them. `useFont`, `useMsdf`, `useBitmap` and `useSlug` (`src/pixi3d/react/fonts.ts`), each with
-`preload` and `clear`, are a copy of `/react`'s: one `suspend-react` resource per handle font store, source and format,
+`GlyphFontError` with `dismiss`. A nested provider replaces the outer handle and table, as in `/react`. Each
+entry's `useHold` keeps a provider's faces, a font hook's lease and `/react`'s default root and text leases until the
+component unmounts.
+A Suspense boundary ends the layout effects of the tree it hides and React `Activity` the passive ones too, so `/react`
+holds in an insertion effect, which neither ends. `@pixi/react` 9 cannot render an `Activity`, and its React renderer never
+ends an insertion effect in a tree removed while hidden, so `/pixi3d/react` holds in both a layout and a passive effect:
+the last other user can leave before the passive one runs. `/react` applies props to a text or group only when they or
+the object changed, so what the application wrote through a ref outlives hiding.
+A mounting provider or font hook calls `expectMount` in its render, because the last mounted user can leave before React
+commits that render; an abandoned one keeps the font until its next user
+leaves, a hook's until `useFont.clear` and a provider's until its table is collected. `useFont`, `useMsdf`, `useBitmap` and `useSlug`, each with
+`preload` and `clear`, are `/react`'s implementation (`src/internal/react/`, below): one `suspend-react` resource per handle font store, source and format,
 loaded by the selected root's `fonts.load`, a borrowed `fonts.peek` source during render and an immutable `fonts.acquire`
 lease per mounted component, with `/react`'s shared pending load, StrictMode reuse, a rejection kept until a preload
 retries, and `clear` leaving mounted consumers their lease. Preloads go through the default handle. The hooks reach
 the root's font store through a private symbol on the root extension (`pixi3dRootFonts`, not exported). The entry is one text per component: nested spans and an
 ordered group stay with `/react`.
+
+Both React entries share `src/internal/react/`: `font-hooks.ts` (`createUseFont` takes the entry's default handle and how
+to read a handle's font store), `provider.ts` (the immutable props check, provider FontFaces and boundaries),
+`error-boundaries.ts` and `retention.ts`. It imports neither a renderer nor a React binding, and has no package subpath;
+each entry adds its context, its root and its `Text`.
 
 Evidence: `tests/package/pixi3d-*.test.mjs` cover realization, native records, materials, anchors, split, rejection and
 the generated shaders; `esm-only.test.mjs` proves the root, `/core`, `/three`, `/three/typegpu`, `/typegpu` and

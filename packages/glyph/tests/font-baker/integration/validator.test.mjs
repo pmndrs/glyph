@@ -10,7 +10,6 @@ const JSON_CHUNK = 0x4e4f534a;
 const BIN_CHUNK = 0x004e4942;
 let artifact;
 let outlinedArtifact;
-let cjkProfileArtifact;
 
 before(async () => {
   const [source, wasm] = await Promise.all([
@@ -21,50 +20,6 @@ before(async () => {
   artifact = baker.bake({ source, descriptor: { formatVersion: 0, fontFaceIndex: 0 } }).artifacts[0].bytes;
   outlinedArtifact = baker.bake({ source, descriptor: { formatVersion: 0, fontFaceIndex: 0, outlines: true } })
     .artifacts[0].bytes;
-  const cjkProfileSource = source.slice();
-  for (const [sourceTag, retainedTag] of [
-    ['cvt ', 'BASE'],
-    ['fpgm', 'vhea'],
-    ['gasp', 'vmtx'],
-    ['name', 'VORG'],
-  ]) {
-    const record = sourceTableRecord(cjkProfileSource, sourceTag);
-    cjkProfileSource.write(retainedTag, record, 4, 'ascii');
-  }
-  cjkProfileArtifact = baker.bake({
-    source: cjkProfileSource,
-    descriptor: { formatVersion: 0, fontFaceIndex: 0 },
-  }).artifacts[0].bytes;
-});
-
-test('accepts only the expanded closed CJK shaping-table profile', async () => {
-  const validated = await validateFontArtifact(cjkProfileArtifact);
-  assert.deepEqual(sourceTableTags(validated.shapingSfnt), [
-    'BASE',
-    'GDEF',
-    'GPOS',
-    'GSUB',
-    'OS/2',
-    'VORG',
-    'cmap',
-    'head',
-    'hhea',
-    'hmtx',
-    'maxp',
-    'vhea',
-    'vmtx',
-  ]);
-
-  const outsideProfile = artifact.slice();
-  const decoded = decodeDocument(outsideProfile);
-  const shaping = decoded.document.extensions.PMNDRS_font.shaping;
-  const shapingView = decoded.document.bufferViews[shaping.bufferView];
-  outsideProfile.set(new TextEncoder().encode('JSTF'), decoded.binStart + shapingView.byteOffset + 12);
-  await rejectsWithCode(outsideProfile, 'SFNT_TABLE_PROFILE');
-
-  const nonAsciiTag = artifact.slice();
-  nonAsciiTag[decoded.binStart + shapingView.byteOffset + 12] |= 0x80;
-  await rejectsWithCode(nonAsciiTag, 'SFNT_TABLE_PROFILE');
 });
 
 test('rejects malformed GLB framing before schema or payload work', async () => {
@@ -115,7 +70,7 @@ test('covers every PMNDRS_font required field and raster-source union one field 
       'sourceFingerprint',
       'fontFaceIndex',
       'bakerVersion',
-      'harfrustVersion',
+      'programVersion',
       'harfbuzzReferenceVersion',
       'unicodeVersion',
     ].map((name) => [...fontPath, 'provenance', name]),
@@ -159,7 +114,7 @@ test('rejects semantic and embedded-payload mutations deterministically', async 
   const decoded = decodeDocument(artifact);
 
   const incompatible = structuredClone(decoded.document);
-  incompatible.extensions.PMNDRS_font.provenance.harfrustVersion = '0.13.0';
+  incompatible.extensions.PMNDRS_font.provenance.harfbuzzReferenceVersion = '13.0.0';
   await rejectsWithCode(encodeDocument(artifact, incompatible), 'FONT_VERSION_INCOMPATIBLE');
 
   const malformedFingerprint = structuredClone(decoded.document);
@@ -175,9 +130,13 @@ test('rejects semantic and embedded-payload mutations deterministically', async 
   extentsMutation[decoded.binStart + extentsView.byteOffset] ^= 1;
   assert.equal((await validateFontArtifact(extentsMutation)).shapingFingerprint, '0c522d6ea0db73ba74bcc389dc50263b');
 
-  const sfntMutation = artifact.slice();
-  sfntMutation[decoded.binStart + 16] ^= 1;
-  await rejectsWithCode(sfntMutation, 'SFNT_TABLE_CHECKSUM');
+  const programMutation = artifact.slice();
+  programMutation[decoded.binStart] ^= 1;
+  await rejectsWithCode(programMutation, 'SHAPING_PROGRAM');
+
+  const otherMetrics = structuredClone(decoded.document);
+  otherMetrics.extensions.PMNDRS_font.metrics.ascender += 1;
+  await rejectsWithCode(encodeDocument(artifact, otherMetrics), 'SHAPING_PROGRAM_METRICS');
 
   const reciprocal = structuredClone(decoded.document);
   reciprocal.extensionsUsed.push('PMNDRS_font_bitmap');
@@ -315,21 +274,4 @@ function encodeDocument(source, document) {
 
 function atPath(root, path) {
   return path.slice(0, -1).reduce((value, key) => value[key], root);
-}
-
-function sourceTableRecord(font, wanted) {
-  const count = font.readUInt16BE(4);
-  for (let index = 0; index < count; index += 1) {
-    const record = 12 + index * 16;
-    if (font.toString('ascii', record, record + 4) === wanted) return record;
-  }
-  throw new Error(`missing source table ${wanted}`);
-}
-
-function sourceTableTags(font) {
-  const view = new DataView(font.buffer, font.byteOffset, font.byteLength);
-  const count = view.getUint16(4, false);
-  return Array.from({ length: count }, (_, index) =>
-    new TextDecoder().decode(font.subarray(12 + index * 16, 16 + index * 16)),
-  );
 }

@@ -68,7 +68,7 @@ pub(crate) struct RetainedStyle {
     pub root: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct StyleArena {
     records: Vec<RetainedStyle>,
     languages: Vec<u8>,
@@ -221,7 +221,7 @@ impl Default for ResolvedStyle {
 }
 
 impl ResolvedStyle {
-    fn same_layout_scalars(self, other: Self) -> bool {
+    pub(crate) fn same_layout_scalars(self, other: Self) -> bool {
         self.font_stack_handle == other.font_stack_handle
             && self.font_size.to_bits() == other.font_size.to_bits()
             && self.line_height.to_bits() == other.line_height.to_bits()
@@ -231,6 +231,15 @@ impl ResolvedStyle {
             && self.baseline_shift.to_bits() == other.baseline_shift.to_bits()
             && self.direction == other.direction
             && self.bidi_override == other.bidi_override
+    }
+
+    /// Whether they differ in nothing but where their language and features are stored.
+    pub(crate) fn same_scalars(self, other: Self) -> bool {
+        Self {
+            language_source: other.language_source,
+            features_source: other.features_source,
+            ..self
+        } == other
     }
 
     pub(crate) fn same_layout_sources(self, other: Self) -> bool {
@@ -814,6 +823,14 @@ impl StyleArena {
         self.records.get(index).map(|source| self.language(*source))
     }
 
+    /// Moves the ends of every feature's range, which are text positions, after an edit.
+    #[cfg(feature = "flat")]
+    pub(crate) fn move_features(&mut self, moved: impl Fn(u32) -> u32) {
+        for feature in &mut self.features {
+            (feature.start, feature.end) = (moved(feature.start), moved(feature.end));
+        }
+    }
+
     pub(crate) fn resolved_features(&self, style: ResolvedStyle) -> &[FeatureRecord] {
         let Ok(index) = usize::try_from(style.features_source) else {
             return &[];
@@ -829,17 +846,8 @@ impl StyleArena {
             && self.resolved_features(left) == self.resolved_features(right)
     }
 
-    fn same_resolved(&self, left: ResolvedStyle, right: ResolvedStyle) -> bool {
-        let same_scalars = ResolvedStyle {
-            language_source: NO_STYLE_SOURCE,
-            features_source: NO_STYLE_SOURCE,
-            ..left
-        } == ResolvedStyle {
-            language_source: NO_STYLE_SOURCE,
-            features_source: NO_STYLE_SOURCE,
-            ..right
-        };
-        same_scalars
+    pub(crate) fn same_resolved(&self, left: ResolvedStyle, right: ResolvedStyle) -> bool {
+        left.same_scalars(right)
             && self.resolved_language(left) == self.resolved_language(right)
             && self.resolved_features(left) == self.resolved_features(right)
     }

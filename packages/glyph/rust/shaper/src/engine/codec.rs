@@ -7,23 +7,19 @@ use crate::cold_growth::ColdGrowth as _;
 
 use alloc::vec::Vec;
 
-pub const MAX_PROGRAMS: usize = 32;
-pub const MAX_CAPABILITY_SETS: usize = 8;
 pub const MAX_BUFFERS_PER_PROGRAM: usize = 16;
-pub const MAX_OPERATIONS_PER_PROGRAM: usize = 128;
 pub const MAX_REGISTERS: usize = 32;
-pub const MAX_INPUT_FIELDS_PER_PROGRAM: usize = MAX_REGISTERS * 2;
 pub const MAX_VECTOR_WIDTH: u8 = 4;
 const MAX_OUTPUT_LANES: usize = MAX_BUFFERS_PER_PROGRAM * MAX_VECTOR_WIDTH as usize;
 const NOT_A_STORE: u8 = u8::MAX;
+/// A slot behind the registers, for operations with fewer than three sources; nothing loads it.
+const NO_REGISTER: u8 = MAX_REGISTERS as u8;
 
 pub const CAP_STORAGE_BUFFERS: u32 = 1 << 0;
 pub const CAP_INDIRECT_DRAWS: u32 = 1 << 1;
 pub const CAP_ALIAS_VEC2: u32 = 1 << 2;
 pub const CAP_ALIAS_VEC4: u32 = 1 << 3;
 pub const CAP_ORDERED_DIRECT: u32 = 1 << 4;
-const CAPABILITY_FLAGS: u32 =
-    CAP_STORAGE_BUFFERS | CAP_INDIRECT_DRAWS | CAP_ALIAS_VEC2 | CAP_ALIAS_VEC4 | CAP_ORDERED_DIRECT;
 
 pub const BATCH_TECHNIQUE: u32 = 1 << 0;
 pub const BATCH_RESOURCE: u32 = 1 << 1;
@@ -33,22 +29,10 @@ pub const BATCH_CLIP: u32 = 1 << 4;
 pub const BATCH_DEPTH: u32 = 1 << 5;
 pub const BATCH_ORDER: u32 = 1 << 6;
 pub const BATCH_TRANSFORM: u32 = 1 << 7;
-const BATCH_FIELDS: u32 = BATCH_TECHNIQUE
-    | BATCH_RESOURCE
-    | BATCH_PROGRAM
-    | BATCH_MATERIAL
-    | BATCH_CLIP
-    | BATCH_DEPTH
-    | BATCH_ORDER
-    | BATCH_TRANSFORM;
-const STORAGE_KEY_FIELDS: u32 = BATCH_FIELDS & !(BATCH_ORDER | BATCH_TRANSFORM);
-const REQUIRED_STORAGE_KEYS: u32 = BATCH_TECHNIQUE | BATCH_RESOURCE | BATCH_PROGRAM | BATCH_DEPTH;
-const REQUIRED_DRAW_KEYS: u32 = REQUIRED_STORAGE_KEYS | BATCH_ORDER;
 
 pub const BUFFER_USAGE_VERTEX: u32 = 1 << 0;
 pub const BUFFER_USAGE_STORAGE: u32 = 1 << 1;
 pub const BUFFER_USAGE_COPY_DST: u32 = 1 << 2;
-const BUFFER_USAGE_FLAGS: u32 = BUFFER_USAGE_VERTEX | BUFFER_USAGE_STORAGE | BUFFER_USAGE_COPY_DST;
 
 pub const OP_LOAD_F32: u8 = 1;
 pub const OP_LOAD_U32: u8 = 2;
@@ -68,10 +52,6 @@ pub const INPUT_SEMANTIC: u8 = 1;
 pub const INPUT_GLYPH: u8 = 2;
 pub const INPUT_RESOURCE: u8 = 3;
 pub const INPUT_STRIKE: u8 = 4;
-
-const UNINITIALIZED: u8 = 0;
-const F32_REGISTER: u8 = 1;
-const U32_REGISTER: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(transparent)]
@@ -281,6 +261,8 @@ pub struct CodecDescriptor {
     pub programs: Vec<ProgramDescriptor>,
 }
 
+/// A codec that `compileCodec` checked: every codec, ours or an app's, passes there before it has bytes, and no
+/// public call takes bytes. A broken one here is a fault of ours and traps.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ValidatedCodec {
     capability_sets: Vec<CapabilitySet>,
@@ -294,7 +276,9 @@ impl ValidatedCodec {
     /// row when the glyphs laid out before it change in number.
     pub(crate) fn reads_layout_index(&self) -> bool {
         self.programs.iter().any(|program| {
-            program.inputs.iter().any(|input| {
+            // F32 fields have numbers of their own: 9 is the green of the foreground there.
+            let mut u32_inputs = program.inputs.iter().skip(program.f32_input_count.into());
+            u32_inputs.any(|input| {
                 input.scope == InputScope::Semantic
                     && input.field == super::frame::SEMANTIC_U32_GLYPH_INDEX
             })
@@ -311,7 +295,6 @@ impl ValidatedCodec {
     }
 
     pub fn new(descriptor: CodecDescriptor) -> Result<Self, CodecError> {
-        validate_codec(&descriptor)?;
         let mut execution = Vec::new();
         execution
             .try_reserve_exact_cold(descriptor.programs.len())
@@ -676,55 +659,51 @@ struct ExecutableProgram {
 
 impl ExecutableProgram {
     fn new(program: &ProgramDescriptor) -> Result<Self, CodecError> {
-        let operation_buffer_masks = operation_buffer_masks(program)?;
-        let mut store_buffer_indices = Vec::new();
-        let mut buffer_dependency_masks = Vec::new();
-        let mut buffer_f32_input_masks = Vec::new();
-        let mut buffer_u32_input_masks = Vec::new();
-        store_buffer_indices
-            .try_reserve_exact_cold(program.operations.len())
-            .map_err(|_| CodecError::AllocationFailed)?;
-        buffer_dependency_masks
-            .try_reserve_exact_cold(program.buffers.len())
-            .map_err(|_| CodecError::AllocationFailed)?;
-        buffer_f32_input_masks
-            .try_reserve_exact_cold(program.buffers.len())
-            .map_err(|_| CodecError::AllocationFailed)?;
-        buffer_u32_input_masks
-            .try_reserve_exact_cold(program.buffers.len())
-            .map_err(|_| CodecError::AllocationFailed)?;
-        buffer_dependency_masks.resize(program.buffers.len(), 0);
-        buffer_f32_input_masks.resize(program.buffers.len(), 0);
-        buffer_u32_input_masks.resize(program.buffers.len(), 0);
-        let mut register_dependencies = [0_u16; MAX_REGISTERS];
-        let mut register_f32_inputs = [0_u32; MAX_REGISTERS];
-        let mut register_u32_inputs = [0_u32; MAX_REGISTERS];
-        for operation in &program.operations {
-            let index = match store_buffer(operation) {
-                Some(buffer) => program
-                    .buffers
-                    .iter()
-                    .position(|schema| schema.id == buffer)
-                    .ok_or(CodecError::UnknownBuffer)?
-                    .try_into()
-                    .map_err(|_| CodecError::TooManyBuffers)?,
-                None => NOT_A_STORE,
+        let mut store_buffer_indices = filled(NOT_A_STORE, program.operations.len())?;
+        let mut operation_buffer_masks = filled(0, program.operations.len())?;
+        let mut buffer_dependency_masks = filled(0, program.buffers.len())?;
+        let mut buffer_f32_input_masks = filled(0, program.buffers.len())?;
+        let mut buffer_u32_input_masks = filled(0, program.buffers.len())?;
+        // What reaches each register: F32 inputs, U32 inputs, what makes those change.
+        let mut registers = [(0, 0, 0); NO_REGISTER as usize + 1];
+        for (at, operation) in program.operations.iter().enumerate() {
+            let mut reached = match *operation {
+                Operation::LoadF32 { field, .. } => {
+                    let source = program.inputs[usize::from(field)];
+                    (1 << field, 0, f32_input_dependency(source))
+                }
+                Operation::LoadU32 { field, .. } => {
+                    let source = program.inputs[usize::from(program.f32_input_count + field)];
+                    (0, 1 << field, u32_input_dependency(source))
+                }
+                _ => (0, 0, 0),
             };
-            store_buffer_indices.push(index);
-            propagate_dependencies(
-                program,
-                operation,
-                &mut register_dependencies,
-                &mut buffer_dependency_masks,
-            )?;
-            propagate_input_dependencies(
-                program,
-                operation,
-                &mut register_f32_inputs,
-                &mut register_u32_inputs,
-                &mut buffer_f32_input_masks,
-                &mut buffer_u32_input_masks,
-            )?;
+            for source in operation_sources(operation) {
+                let from = registers[usize::from(source)];
+                reached = (reached.0 | from.0, reached.1 | from.1, reached.2 | from.2);
+            }
+            if let Some(target) = operation_target(operation) {
+                registers[usize::from(target)] = reached;
+                continue;
+            }
+            let mut buffers = program.buffers.iter();
+            let index = buffers.position(|schema| Some(schema.id) == store_buffer(operation));
+            let index = index.ok_or(CodecError::UnknownBuffer)?;
+            store_buffer_indices[at] = index as u8;
+            buffer_f32_input_masks[index] |= reached.0;
+            buffer_u32_input_masks[index] |= reached.1;
+            buffer_dependency_masks[index] |= reached.2;
+        }
+        let mut consumers = [0_u32; NO_REGISTER as usize + 1];
+        for (at, operation) in program.operations.iter().enumerate().rev() {
+            let mask = match operation_target(operation) {
+                Some(target) => core::mem::take(&mut consumers[usize::from(target)]),
+                None => 1 << store_buffer_indices[at],
+            };
+            operation_buffer_masks[at] = mask;
+            for source in operation_sources(operation) {
+                consumers[usize::from(source)] |= mask;
+            }
         }
         Ok(Self {
             store_buffer_indices,
@@ -736,38 +715,13 @@ impl ExecutableProgram {
     }
 }
 
-fn operation_buffer_masks(program: &ProgramDescriptor) -> Result<Vec<u32>, CodecError> {
-    let mut masks = Vec::new();
-    masks
-        .try_reserve_exact_cold(program.operations.len())
+fn filled<T: Clone>(value: T, length: usize) -> Result<Vec<T>, CodecError> {
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact_cold(length)
         .map_err(|_| CodecError::AllocationFailed)?;
-    masks.resize(program.operations.len(), 0);
-    let mut register_consumers = [0_u32; MAX_REGISTERS];
-    for (operation_index, operation) in program.operations.iter().enumerate().rev() {
-        if let Some(buffer) = store_buffer(operation) {
-            let buffer_index = program
-                .buffers
-                .iter()
-                .position(|schema| schema.id == buffer)
-                .ok_or(CodecError::UnknownBuffer)?;
-            let mask = 1_u32 << buffer_index;
-            masks[operation_index] = mask;
-            register_consumers[usize::from(operation_sources(operation)[0])] |= mask;
-            continue;
-        }
-        let Some(target) = operation_target(operation) else {
-            continue;
-        };
-        let mask = register_consumers[usize::from(target)];
-        masks[operation_index] = mask;
-        register_consumers[usize::from(target)] = 0;
-        for source in operation_sources(operation) {
-            if source != u8::MAX {
-                register_consumers[usize::from(source)] |= mask;
-            }
-        }
-    }
-    Ok(masks)
+    values.resize(length, value);
+    Ok(values)
 }
 
 fn operation_target(operation: &Operation) -> Option<u8> {
@@ -793,7 +747,7 @@ fn operation_sources(operation: &Operation) -> [u8; 3] {
         Operation::AddF32 { left, right, .. }
         | Operation::SubtractF32 { left, right, .. }
         | Operation::MultiplyF32 { left, right, .. }
-        | Operation::LessThanF32 { left, right, .. } => [left, right, u8::MAX],
+        | Operation::LessThanF32 { left, right, .. } => [left, right, NO_REGISTER],
         Operation::SelectF32 {
             condition,
             when_true,
@@ -803,158 +757,12 @@ fn operation_sources(operation: &Operation) -> [u8; 3] {
         Operation::ConvertU32ToF32 { source, .. }
         | Operation::StoreF32 { source, .. }
         | Operation::StoreU32 { source, .. }
-        | Operation::StoreU16 { source, .. } => [source, u8::MAX, u8::MAX],
+        | Operation::StoreU16 { source, .. } => [source, NO_REGISTER, NO_REGISTER],
         Operation::LoadF32 { .. }
         | Operation::LoadU32 { .. }
         | Operation::ConstantF32 { .. }
-        | Operation::ConstantU32 { .. } => [u8::MAX; 3],
+        | Operation::ConstantU32 { .. } => [NO_REGISTER; 3],
     }
-}
-
-fn propagate_input_dependencies(
-    program: &ProgramDescriptor,
-    operation: &Operation,
-    f32_registers: &mut [u32; MAX_REGISTERS],
-    u32_registers: &mut [u32; MAX_REGISTERS],
-    f32_buffers: &mut [u32],
-    u32_buffers: &mut [u32],
-) -> Result<(), CodecError> {
-    match *operation {
-        Operation::LoadF32 { target, field } => {
-            f32_registers[usize::from(target)] = 1_u32 << field;
-            u32_registers[usize::from(target)] = 0;
-        }
-        Operation::LoadU32 { target, field } => {
-            f32_registers[usize::from(target)] = 0;
-            u32_registers[usize::from(target)] = 1_u32 << field;
-        }
-        Operation::ConstantF32 { target, .. } | Operation::ConstantU32 { target, .. } => {
-            f32_registers[usize::from(target)] = 0;
-            u32_registers[usize::from(target)] = 0;
-        }
-        Operation::AddF32 {
-            target,
-            left,
-            right,
-        }
-        | Operation::SubtractF32 {
-            target,
-            left,
-            right,
-        }
-        | Operation::MultiplyF32 {
-            target,
-            left,
-            right,
-        }
-        | Operation::LessThanF32 {
-            target,
-            left,
-            right,
-        } => {
-            f32_registers[usize::from(target)] =
-                f32_registers[usize::from(left)] | f32_registers[usize::from(right)];
-            u32_registers[usize::from(target)] =
-                u32_registers[usize::from(left)] | u32_registers[usize::from(right)];
-        }
-        Operation::SelectF32 {
-            target,
-            condition,
-            when_true,
-            when_false,
-        } => {
-            f32_registers[usize::from(target)] = f32_registers[usize::from(condition)]
-                | f32_registers[usize::from(when_true)]
-                | f32_registers[usize::from(when_false)];
-            u32_registers[usize::from(target)] = u32_registers[usize::from(condition)]
-                | u32_registers[usize::from(when_true)]
-                | u32_registers[usize::from(when_false)];
-        }
-        Operation::ConvertU32ToF32 { target, source } => {
-            f32_registers[usize::from(target)] = f32_registers[usize::from(source)];
-            u32_registers[usize::from(target)] = u32_registers[usize::from(source)];
-        }
-        Operation::StoreF32 { source, buffer, .. }
-        | Operation::StoreU32 { source, buffer, .. }
-        | Operation::StoreU16 { source, buffer, .. } => {
-            let index = program
-                .buffers
-                .iter()
-                .position(|schema| schema.id == buffer)
-                .ok_or(CodecError::UnknownBuffer)?;
-            f32_buffers[index] |= f32_registers[usize::from(source)];
-            u32_buffers[index] |= u32_registers[usize::from(source)];
-        }
-    }
-    Ok(())
-}
-
-fn propagate_dependencies(
-    program: &ProgramDescriptor,
-    operation: &Operation,
-    registers: &mut [u16; MAX_REGISTERS],
-    buffers: &mut [u16],
-) -> Result<(), CodecError> {
-    match *operation {
-        Operation::LoadF32 { target, field } => {
-            registers[usize::from(target)] =
-                f32_input_dependency(program.inputs[usize::from(field)]);
-        }
-        Operation::LoadU32 { target, field } => {
-            let input = usize::from(program.f32_input_count) + usize::from(field);
-            registers[usize::from(target)] = u32_input_dependency(program.inputs[input]);
-        }
-        Operation::ConstantF32 { target, .. } | Operation::ConstantU32 { target, .. } => {
-            registers[usize::from(target)] = 0;
-        }
-        Operation::AddF32 {
-            target,
-            left,
-            right,
-        }
-        | Operation::SubtractF32 {
-            target,
-            left,
-            right,
-        }
-        | Operation::MultiplyF32 {
-            target,
-            left,
-            right,
-        }
-        | Operation::LessThanF32 {
-            target,
-            left,
-            right,
-        } => {
-            registers[usize::from(target)] =
-                registers[usize::from(left)] | registers[usize::from(right)];
-        }
-        Operation::SelectF32 {
-            target,
-            condition,
-            when_true,
-            when_false,
-        } => {
-            registers[usize::from(target)] = registers[usize::from(condition)]
-                | registers[usize::from(when_true)]
-                | registers[usize::from(when_false)];
-        }
-        Operation::ConvertU32ToF32 { target, source } => {
-            registers[usize::from(target)] = registers[usize::from(source)];
-        }
-        Operation::StoreF32 { source, buffer, .. }
-        | Operation::StoreU32 { source, buffer, .. }
-        | Operation::StoreU16 { source, buffer, .. } => {
-            let index = program
-                .buffers
-                .iter()
-                .position(|schema| schema.id == buffer)
-                .ok_or(CodecError::UnknownBuffer)?;
-            buffers[index] |= registers[usize::from(source)];
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn f32_input_dependency(source: InputSource) -> u16 {
@@ -1012,48 +820,7 @@ pub enum CodecExecutionError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CodecError {
     AllocationFailed,
-    EmptyCapabilitySets,
-    TooManyCapabilitySets,
-    InvalidCapabilitySetId,
-    DuplicateCapabilitySetId,
-    InvalidCapabilityFlags,
-    InvalidCapabilityLimits,
-    InvalidUpdateAlignment,
-    InvalidUploadCostModel,
-    EmptyCodec,
-    TooManyPrograms,
-    InvalidTechniqueId,
-    InvalidProgramId,
-    DuplicateTechniqueVariant,
-    DuplicateProgramId,
-    UnknownCapabilitySet,
-    InvalidResourceKinds,
-    InvalidBatchKey,
-    UnsupportedAllocationStrategy,
-    TooManyInputFields,
-    InvalidInputSources,
-    EmptyBuffers,
-    TooManyBuffers,
-    TooManyBuffersPerDraw,
-    InvalidBufferId,
-    DuplicateBufferId,
-    InvalidVectorWidth,
-    InvalidBufferAlignment,
-    InvalidBufferStride,
-    InvalidBufferUsage,
-    InvalidCapacityClass,
-    EmptyOperations,
-    TooManyOperations,
-    InvalidRegister,
-    UninitializedRegister,
-    RegisterTypeMismatch,
-    InvalidInputField,
-    NonFiniteConstant,
     UnknownBuffer,
-    StoreTypeMismatch,
-    InvalidStoreLane,
-    DuplicateStore,
-    IncompleteBuffer,
 }
 
 fn execute_program(
@@ -1515,371 +1282,6 @@ fn store_buffer(operation: &Operation) -> Option<BufferId> {
     }
 }
 
-fn validate_codec(descriptor: &CodecDescriptor) -> Result<(), CodecError> {
-    validate_capability_sets(&descriptor.capability_sets)?;
-    if descriptor.programs.is_empty() {
-        return Err(CodecError::EmptyCodec);
-    }
-    if descriptor.programs.len() > MAX_PROGRAMS {
-        return Err(CodecError::TooManyPrograms);
-    }
-    for (index, program) in descriptor.programs.iter().enumerate() {
-        if program.technique.0 == 0 {
-            return Err(CodecError::InvalidTechniqueId);
-        }
-        if program.id.0 == 0 {
-            return Err(CodecError::InvalidProgramId);
-        }
-        if program.capability_set.0 != 0
-            && !descriptor
-                .capability_sets
-                .iter()
-                .any(|set| set.id == program.capability_set)
-        {
-            return Err(CodecError::UnknownCapabilitySet);
-        }
-        // Decoration programs draw without raster resources; every other program must
-        // declare the resource kinds it accepts.
-        if program.resource_kind_mask == 0
-            && program.primitive_kind != super::render_plan::PRIMITIVE_DECORATION
-        {
-            return Err(CodecError::InvalidResourceKinds);
-        }
-        if program.storage_key_mask & !STORAGE_KEY_FIELDS != 0
-            || program.storage_key_mask & REQUIRED_STORAGE_KEYS != REQUIRED_STORAGE_KEYS
-            || program.draw_key_mask & !BATCH_FIELDS != 0
-            || program.draw_key_mask & REQUIRED_DRAW_KEYS != REQUIRED_DRAW_KEYS
-        {
-            return Err(CodecError::InvalidBatchKey);
-        }
-        if descriptor.capability_sets.iter().any(|set| {
-            (program.capability_set.0 == 0 || program.capability_set == set.id)
-                && set.flags & CAP_ORDERED_DIRECT == 0
-        }) {
-            return Err(CodecError::UnsupportedAllocationStrategy);
-        }
-        for previous in &descriptor.programs[..index] {
-            if previous.capability_set == program.capability_set
-                && previous.technique == program.technique
-                && previous.variant == program.variant
-            {
-                return Err(CodecError::DuplicateTechniqueVariant);
-            }
-            if previous.id == program.id {
-                return Err(CodecError::DuplicateProgramId);
-            }
-        }
-        validate_program(program)?;
-    }
-    // Resolve only after every program is valid: a set-specific glyph program
-    // shadows its wildcard, while decorations intentionally use first match.
-    for set in &descriptor.capability_sets {
-        if descriptor
-            .programs
-            .iter()
-            .enumerate()
-            .any(|(index, program)| {
-                program_serves_capability_set(&descriptor.programs, index, set.id)
-                    && program.buffers.len() > usize::from(set.max_buffers_per_draw)
-            })
-        {
-            return Err(CodecError::TooManyBuffersPerDraw);
-        }
-    }
-    if descriptor.capability_sets.iter().any(|set| {
-        !descriptor
-            .programs
-            .iter()
-            .any(|program| program.capability_set.0 == 0 || program.capability_set == set.id)
-    }) {
-        return Err(CodecError::UnknownCapabilitySet);
-    }
-    Ok(())
-}
-
-fn program_serves_capability_set(
-    programs: &[ProgramDescriptor],
-    candidate_index: usize,
-    capability_set: CapabilitySetId,
-) -> bool {
-    let program = &programs[candidate_index];
-    if program.primitive_kind == super::render_plan::PRIMITIVE_DECORATION {
-        return decoration_program_index(programs, capability_set) == Some(candidate_index);
-    }
-    program_index(programs, capability_set, program.technique, program.variant)
-        == Some(candidate_index)
-}
-
-fn validate_capability_sets(capability_sets: &[CapabilitySet]) -> Result<(), CodecError> {
-    if capability_sets.is_empty() {
-        return Err(CodecError::EmptyCapabilitySets);
-    }
-    if capability_sets.len() > MAX_CAPABILITY_SETS {
-        return Err(CodecError::TooManyCapabilitySets);
-    }
-    for (index, set) in capability_sets.iter().enumerate() {
-        if set.id.0 == 0 {
-            return Err(CodecError::InvalidCapabilitySetId);
-        }
-        if capability_sets[..index]
-            .iter()
-            .any(|previous| previous.id == set.id)
-        {
-            return Err(CodecError::DuplicateCapabilitySetId);
-        }
-        if set.flags & !CAPABILITY_FLAGS != 0 || set.flags & CAP_ORDERED_DIRECT == 0 {
-            return Err(CodecError::InvalidCapabilityFlags);
-        }
-        if set.max_buffer_bytes == 0
-            || set.max_buffers_per_draw == 0
-            || usize::from(set.max_buffers_per_draw) > MAX_BUFFERS_PER_PROGRAM
-            || set.max_resources_per_draw == 0
-            || set.fragmentation_budget == 0
-        {
-            return Err(CodecError::InvalidCapabilityLimits);
-        }
-        if !set.update_alignment.is_power_of_two() || set.update_alignment > 256 {
-            return Err(CodecError::InvalidUpdateAlignment);
-        }
-        if set.coalesce_gap_bytes > set.max_buffer_bytes
-            || set.range_call_penalty_bytes > set.max_buffer_bytes
-            || !(1..=10_000).contains(&set.whole_buffer_threshold_basis_points)
-        {
-            return Err(CodecError::InvalidUploadCostModel);
-        }
-        if (set.flags & CAP_INDIRECT_DRAWS == 0) != (set.max_indirect_draws == 0) {
-            return Err(CodecError::InvalidCapabilityLimits);
-        }
-    }
-    Ok(())
-}
-
-fn validate_program(program: &ProgramDescriptor) -> Result<(), CodecError> {
-    if usize::from(program.f32_input_count) > MAX_REGISTERS
-        || usize::from(program.u32_input_count) > MAX_REGISTERS
-    {
-        return Err(CodecError::TooManyInputFields);
-    }
-    if program.inputs.len()
-        != usize::from(program.f32_input_count) + usize::from(program.u32_input_count)
-    {
-        return Err(CodecError::InvalidInputSources);
-    }
-    if program.buffers.is_empty() {
-        return Err(CodecError::EmptyBuffers);
-    }
-    if program.buffers.len() > MAX_BUFFERS_PER_PROGRAM {
-        return Err(CodecError::TooManyBuffers);
-    }
-    for (index, buffer) in program.buffers.iter().enumerate() {
-        if buffer.id.0 == 0 {
-            return Err(CodecError::InvalidBufferId);
-        }
-        if buffer.vector_width == 0 || buffer.vector_width > MAX_VECTOR_WIDTH {
-            return Err(CodecError::InvalidVectorWidth);
-        }
-        if buffer.alignment == 0 || !buffer.alignment.is_power_of_two() || buffer.alignment > 256 {
-            return Err(CodecError::InvalidBufferAlignment);
-        }
-        let packed_width = buffer
-            .scalar
-            .byte_width()
-            .checked_mul(usize::from(buffer.vector_width))
-            .ok_or(CodecError::InvalidBufferStride)?;
-        if usize::from(buffer.stride) < packed_width
-            || usize::from(buffer.stride) % usize::from(buffer.alignment) != 0
-        {
-            return Err(CodecError::InvalidBufferStride);
-        }
-        if buffer.usage == 0
-            || buffer.usage & !BUFFER_USAGE_FLAGS != 0
-            || buffer.usage & BUFFER_USAGE_COPY_DST == 0
-        {
-            return Err(CodecError::InvalidBufferUsage);
-        }
-        if buffer.capacity_class == 0 {
-            return Err(CodecError::InvalidCapacityClass);
-        }
-        if program.buffers[..index]
-            .iter()
-            .any(|previous| previous.id == buffer.id)
-        {
-            return Err(CodecError::DuplicateBufferId);
-        }
-    }
-    if program.operations.is_empty() {
-        return Err(CodecError::EmptyOperations);
-    }
-    if program.operations.len() > MAX_OPERATIONS_PER_PROGRAM {
-        return Err(CodecError::TooManyOperations);
-    }
-
-    let mut registers = [UNINITIALIZED; MAX_REGISTERS];
-    let mut stored_lanes = [0_u8; MAX_BUFFERS_PER_PROGRAM];
-    for operation in &program.operations {
-        validate_operation(program, operation, &mut registers, &mut stored_lanes)?;
-    }
-    for (index, buffer) in program.buffers.iter().enumerate() {
-        let required = (1_u8 << buffer.vector_width) - 1;
-        if stored_lanes[index] != required {
-            return Err(CodecError::IncompleteBuffer);
-        }
-    }
-    Ok(())
-}
-
-fn validate_operation(
-    program: &ProgramDescriptor,
-    operation: &Operation,
-    registers: &mut [u8; MAX_REGISTERS],
-    stored_lanes: &mut [u8; MAX_BUFFERS_PER_PROGRAM],
-) -> Result<(), CodecError> {
-    match *operation {
-        Operation::LoadF32 { target, field } => {
-            if field >= program.f32_input_count {
-                return Err(CodecError::InvalidInputField);
-            }
-            initialize(registers, target, F32_REGISTER)
-        }
-        Operation::LoadU32 { target, field } => {
-            if field >= program.u32_input_count {
-                return Err(CodecError::InvalidInputField);
-            }
-            initialize(registers, target, U32_REGISTER)
-        }
-        Operation::ConstantF32 { target, bits } => {
-            if !f32::from_bits(bits).is_finite() {
-                return Err(CodecError::NonFiniteConstant);
-            }
-            initialize(registers, target, F32_REGISTER)
-        }
-        Operation::ConstantU32 { target, .. } => initialize(registers, target, U32_REGISTER),
-        Operation::AddF32 {
-            target,
-            left,
-            right,
-        }
-        | Operation::SubtractF32 {
-            target,
-            left,
-            right,
-        }
-        | Operation::MultiplyF32 {
-            target,
-            left,
-            right,
-        } => {
-            require(registers, left, F32_REGISTER)?;
-            require(registers, right, F32_REGISTER)?;
-            initialize(registers, target, F32_REGISTER)
-        }
-        Operation::LessThanF32 {
-            target,
-            left,
-            right,
-        } => {
-            require(registers, left, F32_REGISTER)?;
-            require(registers, right, F32_REGISTER)?;
-            initialize(registers, target, U32_REGISTER)
-        }
-        Operation::SelectF32 {
-            target,
-            condition,
-            when_true,
-            when_false,
-        } => {
-            require(registers, condition, U32_REGISTER)?;
-            require(registers, when_true, F32_REGISTER)?;
-            require(registers, when_false, F32_REGISTER)?;
-            initialize(registers, target, F32_REGISTER)
-        }
-        Operation::ConvertU32ToF32 { target, source } => {
-            require(registers, source, U32_REGISTER)?;
-            initialize(registers, target, F32_REGISTER)
-        }
-        Operation::StoreF32 {
-            source,
-            buffer,
-            lane,
-        } => {
-            require(registers, source, F32_REGISTER)?;
-            validate_store(program, buffer, lane, ScalarType::F32, stored_lanes)
-        }
-        Operation::StoreU32 {
-            source,
-            buffer,
-            lane,
-        } => {
-            require(registers, source, U32_REGISTER)?;
-            validate_store(program, buffer, lane, ScalarType::U32, stored_lanes)
-        }
-        Operation::StoreU16 {
-            source,
-            buffer,
-            lane,
-        } => {
-            require(registers, source, U32_REGISTER)?;
-            validate_store(program, buffer, lane, ScalarType::U16, stored_lanes)
-        }
-    }
-}
-
-fn initialize(
-    registers: &mut [u8; MAX_REGISTERS],
-    target: u8,
-    register_type: u8,
-) -> Result<(), CodecError> {
-    let slot = registers
-        .get_mut(usize::from(target))
-        .ok_or(CodecError::InvalidRegister)?;
-    *slot = register_type;
-    Ok(())
-}
-
-fn require(
-    registers: &[u8; MAX_REGISTERS],
-    register: u8,
-    register_type: u8,
-) -> Result<(), CodecError> {
-    let actual = *registers
-        .get(usize::from(register))
-        .ok_or(CodecError::InvalidRegister)?;
-    if actual == UNINITIALIZED {
-        return Err(CodecError::UninitializedRegister);
-    }
-    if actual != register_type {
-        return Err(CodecError::RegisterTypeMismatch);
-    }
-    Ok(())
-}
-
-fn validate_store(
-    program: &ProgramDescriptor,
-    buffer: BufferId,
-    lane: u8,
-    scalar: ScalarType,
-    stored_lanes: &mut [u8; MAX_BUFFERS_PER_PROGRAM],
-) -> Result<(), CodecError> {
-    let index = program
-        .buffers
-        .iter()
-        .position(|candidate| candidate.id == buffer)
-        .ok_or(CodecError::UnknownBuffer)?;
-    let schema = program.buffers[index];
-    if schema.scalar != scalar {
-        return Err(CodecError::StoreTypeMismatch);
-    }
-    if lane >= schema.vector_width {
-        return Err(CodecError::InvalidStoreLane);
-    }
-    let mask = 1_u8 << lane;
-    if stored_lanes[index] & mask != 0 {
-        return Err(CodecError::DuplicateStore);
-    }
-    stored_lanes[index] |= mask;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2039,6 +1441,22 @@ mod tests {
     }
 
     #[test]
+    fn only_the_integer_field_nine_is_the_layout_index() {
+        let reads = |program| {
+            let codec = ValidatedCodec::new(descriptor(vec![program])).unwrap();
+            codec.reads_layout_index()
+        };
+        let field = super::super::frame::SEMANTIC_U32_GLYPH_INDEX;
+        let mut program = valid_program();
+        // The green of the foreground.
+        program.inputs[1] = InputSource::semantic(field);
+        assert!(!reads(program.clone()));
+        program.u32_input_count = 1;
+        program.inputs.push(InputSource::semantic(field));
+        assert!(reads(program));
+    }
+
+    #[test]
     fn input_sources_are_exact_and_participate_in_codec_identity() {
         let program = valid_program();
         let first = ValidatedCodec::new(descriptor(vec![program.clone()])).unwrap();
@@ -2049,113 +1467,10 @@ mod tests {
         };
         let second = ValidatedCodec::new(descriptor(vec![changed])).unwrap();
         assert_ne!(first.fingerprint(), second.fingerprint());
-
-        let mut missing = program;
-        missing.inputs.pop();
-        assert_eq!(
-            ValidatedCodec::new(descriptor(vec![missing])),
-            Err(CodecError::InvalidInputSources)
-        );
     }
 
     #[test]
-    fn rejects_uninitialized_and_wrong_type_registers() {
-        let mut uninitialized = valid_program();
-        uninitialized.operations[2] = Operation::StoreF32 {
-            source: 4,
-            buffer: ORIGINS,
-            lane: 0,
-        };
-        assert_eq!(
-            ValidatedCodec::new(descriptor(vec![uninitialized])),
-            Err(CodecError::UninitializedRegister)
-        );
-
-        let mut wrong_type = valid_program();
-        wrong_type.operations[0] = Operation::ConstantU32 {
-            target: 0,
-            value: 1,
-        };
-        assert_eq!(
-            ValidatedCodec::new(descriptor(vec![wrong_type])),
-            Err(CodecError::RegisterTypeMismatch)
-        );
-    }
-
-    #[test]
-    fn rejects_partial_duplicate_and_out_of_range_stores() {
-        let mut partial = valid_program();
-        partial.operations.pop();
-        assert_eq!(
-            ValidatedCodec::new(descriptor(vec![partial])),
-            Err(CodecError::IncompleteBuffer)
-        );
-
-        let mut duplicate = valid_program();
-        duplicate.operations[3] = Operation::StoreF32 {
-            source: 1,
-            buffer: ORIGINS,
-            lane: 0,
-        };
-        assert_eq!(
-            ValidatedCodec::new(descriptor(vec![duplicate])),
-            Err(CodecError::DuplicateStore)
-        );
-
-        let mut out_of_range = valid_program();
-        out_of_range.operations[3] = Operation::StoreF32 {
-            source: 1,
-            buffer: ORIGINS,
-            lane: 2,
-        };
-        assert_eq!(
-            ValidatedCodec::new(descriptor(vec![out_of_range])),
-            Err(CodecError::InvalidStoreLane)
-        );
-    }
-
-    #[test]
-    fn rejects_duplicate_technique_variants_and_program_ids() {
-        let first = valid_program();
-        let mut same_variant = valid_program();
-        same_variant.id = ProgramId(2);
-        assert_eq!(
-            ValidatedCodec::new(descriptor(vec![first.clone(), same_variant])),
-            Err(CodecError::DuplicateTechniqueVariant)
-        );
-
-        let mut duplicate_id = valid_program();
-        duplicate_id.technique = TechniqueId(2);
-        assert_eq!(
-            ValidatedCodec::new(descriptor(vec![first, duplicate_id])),
-            Err(CodecError::DuplicateProgramId)
-        );
-    }
-
-    #[test]
-    fn storage_and_draw_keys_validate_independently() {
-        let mut missing_storage_resource = valid_program();
-        missing_storage_resource.storage_key_mask = BATCH_TECHNIQUE | BATCH_PROGRAM;
-        assert_eq!(
-            ValidatedCodec::new(descriptor(vec![missing_storage_resource])).unwrap_err(),
-            CodecError::InvalidBatchKey,
-        );
-
-        let mut missing_draw_order = valid_program();
-        missing_draw_order.draw_key_mask = BATCH_TECHNIQUE | BATCH_PROGRAM | BATCH_RESOURCE;
-        assert_eq!(
-            ValidatedCodec::new(descriptor(vec![missing_draw_order])).unwrap_err(),
-            CodecError::InvalidBatchKey,
-        );
-
-        let mut material_partitioned = valid_program();
-        material_partitioned.storage_key_mask |= BATCH_MATERIAL;
-        material_partitioned.draw_key_mask |= BATCH_MATERIAL;
-        assert!(ValidatedCodec::new(descriptor(vec![material_partitioned])).is_ok());
-    }
-
-    #[test]
-    fn capability_sets_select_exact_programs_and_reject_invalid_costs() {
+    fn capability_sets_select_exact_programs() {
         let mut webgpu = valid_capability_set();
         webgpu.id = CapabilitySetId(1);
         webgpu.flags = CAP_ORDERED_DIRECT;
@@ -2182,30 +1497,10 @@ mod tests {
             ProgramId(2)
         );
         assert_eq!(codec.program(CapabilitySetId(3), BITMAP, 0), None);
-
-        let mut retired_stable = valid_capability_set();
-        retired_stable.flags |= 1 << 5;
-        assert_eq!(
-            ValidatedCodec::new(CodecDescriptor {
-                capability_sets: vec![retired_stable],
-                programs: vec![valid_program()],
-            }),
-            Err(CodecError::InvalidCapabilityFlags)
-        );
-
-        let mut invalid_cost = valid_capability_set();
-        invalid_cost.whole_buffer_threshold_basis_points = 10_001;
-        assert_eq!(
-            ValidatedCodec::new(CodecDescriptor {
-                capability_sets: vec![invalid_cost],
-                programs: vec![valid_program()],
-            }),
-            Err(CodecError::InvalidUploadCostModel)
-        );
     }
 
     #[test]
-    fn decoration_buffer_limits_follow_first_matching_program_order() {
+    fn decorations_take_the_first_matching_program() {
         let mut narrow = valid_capability_set();
         narrow.max_buffers_per_draw = 1;
         let mut wide = valid_capability_set();
@@ -2220,14 +1515,6 @@ mod tests {
         narrow_program.capability_set = narrow.id;
         narrow_program.primitive_kind = super::super::render_plan::PRIMITIVE_DECORATION;
         narrow_program.resource_kind_mask = 0;
-
-        assert_eq!(
-            ValidatedCodec::new(CodecDescriptor {
-                capability_sets: vec![narrow, wide],
-                programs: vec![wildcard.clone(), narrow_program.clone()],
-            }),
-            Err(CodecError::TooManyBuffersPerDraw)
-        );
 
         let codec = ValidatedCodec::new(CodecDescriptor {
             capability_sets: vec![narrow, wide],
@@ -2672,17 +1959,7 @@ mod tests {
     }
 
     #[test]
-    fn codec_and_executor_reject_nonfinite_physical_values() {
-        let mut constant = valid_program();
-        constant.operations[0] = Operation::ConstantF32 {
-            target: 0,
-            bits: f32::INFINITY.to_bits(),
-        };
-        assert_eq!(
-            ValidatedCodec::new(descriptor(vec![constant])),
-            Err(CodecError::NonFiniteConstant)
-        );
-
+    fn executor_rejects_nonfinite_physical_values() {
         let mut overflow = valid_program();
         overflow.operations.insert(
             2,

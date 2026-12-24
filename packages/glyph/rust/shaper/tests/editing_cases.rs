@@ -22,6 +22,11 @@ use pmndrs_glyph_shaper::{
         oracle::matrix,
     },
 };
+use pmndrs_glyph_shaper_vm::{
+    compiler::{Options, program::compile},
+    program::Program,
+};
+use read_fonts::FontRef;
 
 const ALIGN_CENTER: u8 = 2;
 const ALIGN_END: u8 = 3;
@@ -822,10 +827,12 @@ fn the_fonts_carry_the_ligature_carets_the_review_counted() {
     let count = |key: &str| -> Option<usize> {
         let library = try_library(&[key]).ok()?;
         let font = library.get(key)?;
+        let source = FontRef::new(&font.bytes).ok()?;
+        let program = Program::new(&compile(&source, Options::default()).ok()?).ok()?;
         let mut carets = [0; MAX_LIGATURE_CARETS];
         Some(
             (0..font.glyph_count.min(u32::from(u16::MAX)))
-                .filter(|glyph| ligature_carets(&font.sfnt, *glyph as u16, &mut carets).is_some())
+                .filter(|glyph| ligature_carets(&program, *glyph as u16, &mut carets).is_some())
                 .count(),
         )
     };

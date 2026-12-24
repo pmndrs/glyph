@@ -14,5 +14,5 @@ pub mod frozen;
 mod library;
 mod request;
 
-pub use library::{is_expected_build, library, library_path, Font, VERSION};
+pub use library::{is_expected_build, language_systems, library, library_path, Font, VERSION};
 pub use request::*;

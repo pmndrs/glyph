@@ -1,6 +1,6 @@
 [package]
 name = "pmndrs-glyph-shaper"
-description = "HarfRust Wasm runtime shaper for pmndrs/glyph"
+description = "Wasm text engine for pmndrs/glyph"
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.97.1"
@@ -23,6 +23,11 @@ path = "src/bin/layout-oracle.rs"
 required-features = ["std", "oracle"]
 
 [[test]]
+name = "conjuncts_match_harfbuzz"
+path = "tests/conjuncts_match_harfbuzz.rs"
+required-features = ["oracle"]
+
+[[test]]
 name = "layout_oracle"
 path = "tests/layout_oracle.rs"
 required-features = ["std", "oracle"]
@@ -30,6 +35,16 @@ required-features = ["std", "oracle"]
 [[test]]
 name = "incremental_equals_cold"
 path = "tests/incremental_equals_cold.rs"
+required-features = ["std", "oracle"]
+
+[[test]]
+name = "flat_equals_cold"
+path = "tests/flat_equals_cold.rs"
+required-features = ["std", "oracle", "flat"]
+
+[[test]]
+name = "corrected_edge_graphemes"
+path = "tests/corrected_edge_graphemes.rs"
 required-features = ["std", "oracle"]
 
 [[test]]
@@ -60,18 +75,19 @@ required-features = ["std", "oracle"]
 [features]
 default = ["std"]
 std = ["serde_json/std", "compiler"]
+# Registers font files by compiling them. Native tools and tests only.
+compiler = ["pmndrs-glyph-shaper-vm/compiler", "pmndrs-glyph-shaper-vm/syllabic", "dep:read-fonts"]
 simd128 = []
 # The layout correctness oracle: lane capture, fixture matrix and the seeded differential
 # driver. Off in every shipped artifact.
-oracle = ["compiler", "dep:harfrust"]
-# Compiles fonts at registration when their SFNT holds no compiled table. Native tools and tests.
-compiler = ["pmndrs-glyph-shaper-vm/compiler"]
+oracle = []
+# The flat paragraph engine under measurement beside the retained one.
+flat = []
 
 [dependencies]
-pmndrs-glyph-shaper-vm = { path = "../shaper-vm" }
-# The layout oracle's reference shaper; never part of the runtime.
-harfrust = { version = "0.12.0", default-features = false, features = ["libm"], optional = true }
-read-fonts = { version = "0.41.0", default-features = false, features = ["libm"] }
+pmndrs-glyph-shaper-vm = { path = "../shaper-vm", default-features = false }
+pmndrs-glyph-unicode = { path = "../unicode" }
+read-fonts = { version = "0.41.0", default-features = false, features = ["libm"], optional = true }
 serde_json = { version = "1.0.145", default-features = false, features = ["alloc"] }
 unicode-bidi = { version = "0.3.18", default-features = false }
 unicode-segmentation = { version = "=1.13.3", default-features = false, features = ["no_std"] }
@@ -81,8 +97,6 @@ serde_json = "1.0.145"
 
 [dev-dependencies]
 flate2 = "1.1.9"
-# Tests only: the differential test compares `language_tags` with HarfRust's own resolution.
-harfrust = { version = "0.12.0", default-features = false, features = ["libm", "language-tags"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 talc = "=5.0.4"
@@ -93,10 +107,7 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
-# HarfRust is forked in-tree (vendor/harfrust, see GLYPH-FORK.md there). The fork adds default-on
-# `aat` and `rand` cargo features; the dependency above leaves both off.
 [patch.crates-io]
-harfrust = { path = "../../../../vendor/harfrust" }
 # unicode-segmentation is vendored (vendor/unicode-segmentation, see GLYPH-FORK.md there) with its
 # category range tables re-encoded as one trie.
 unicode-segmentation = { path = "../../../../vendor/unicode-segmentation" }

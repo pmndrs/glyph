@@ -35,7 +35,7 @@ fn harfbuzz(font: &oracle::Font, r: &Request, actual: &Shaped) -> Shaped {
         item: r.item.clone(),
         direction: r.direction,
         script: r.script,
-        language: r.language.map(|l| oracle::language_of(l.to_be_bytes())),
+        language: r.language.map(language_of),
         features: r.features.iter().map(feature).collect(),
         starts: Vec::new(),
         level: r.level,

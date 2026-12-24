@@ -48,6 +48,9 @@ keywords = [
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/unicode-rs/unicode-segmentation"
 
+[dependencies.pmndrs-glyph-unicode]
+path = "../../packages/glyph/rust/unicode"
+
 [features]
 no_std = []
 

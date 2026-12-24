@@ -83,7 +83,7 @@ test('deterministically embeds a companion while preserving both validated paylo
     validateBitmapArtifact(bitmapEmbedded.artifacts[0].bytes, context),
     validateBitmapArtifact(first.artifacts[0].bytes, context),
   ]);
-  assert.deepEqual(combinedFont.shapingSfnt, bareFont.shapingSfnt);
+  assert.deepEqual(combinedFont.shapingProgram, bareFont.shapingProgram);
   assert.deepEqual(combinedFont.glyphExtents, bareFont.glyphExtents);
   assert.deepEqual(combinedBitmap.strikes[0].records, splitBitmap.strikes[0].records);
   assert.deepEqual(combinedBitmap.strikes[0].pages[0].bytes, splitBitmap.strikes[0].pages[0].bytes);

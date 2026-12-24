@@ -1,8 +1,9 @@
-import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { assert, bench, group } from '@pmndrs/labs';
+
+import { bakeBitmapFixture, fixtureSources } from './package/bake-fixture.ts';
 
 const packageRoot = process.env.GLYPH_LABS_PACKAGE_ROOT;
 if (packageRoot === undefined) {
@@ -18,19 +19,18 @@ const threePackage = (await import(
 
 const { bitmap, glyph } = glyphPackage;
 const { defineThreeConfig } = threePackage;
-const safeFontBytes = await readFile(new URL('../fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url));
-const unsafeBoundaryFontBytes = await readFile(
-  new URL('../fixtures/rendering/fredoka-issue-216-bitmap-16.font.glb', import.meta.url),
-);
+const safeFontBytes = await bakeBitmapFixture(packageRoot, fixtureSources.inter);
+const unsafeBoundaryFontBytes = await bakeBitmapFixture(packageRoot, fixtureSources.fredoka, [16], {
+  unicodeRanges: [{ start: 0x20, end: 0x7e }],
+});
 
 await glyph.init();
-const safeFont = glyph.fontFace(new Blob([new Uint8Array(safeFontBytes)], { type: 'model/gltf-binary' }), {
+const safeFont = glyph.fontFace(new Blob([safeFontBytes], { type: 'model/gltf-binary' }), {
   format: bitmap({ strikes: [16] }),
 });
-const unsafeBoundaryFont = glyph.fontFace(
-  new Blob([new Uint8Array(unsafeBoundaryFontBytes)], { type: 'model/gltf-binary' }),
-  { format: bitmap({ strikes: [16] }) },
-);
+const unsafeBoundaryFont = glyph.fontFace(new Blob([unsafeBoundaryFontBytes], { type: 'model/gltf-binary' }), {
+  format: bitmap({ strikes: [16] }),
+});
 await Promise.all([safeFont.load(), unsafeBoundaryFont.load()]);
 
 const safeText =

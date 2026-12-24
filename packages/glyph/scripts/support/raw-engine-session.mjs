@@ -1,5 +1,4 @@
 import { readFile } from 'node:fs/promises';
-import { gunzipSync } from 'node:zlib';
 
 import { validateFontArtifact } from '@pmndrs/glyph/bake';
 
@@ -32,6 +31,7 @@ export function rawEngineCases(corpus) {
 export async function createRawEngineSession({
   techniqueName = 'bitmap',
   corpus = 'latin',
+  flow = false,
   glyphs = 22_000,
   wasmPath,
 } = {}) {
@@ -42,7 +42,10 @@ export async function createRawEngineSession({
   const validated = await validateFontArtifact(artifact);
   const raster = await validateRaster(techniqueName, artifact, validated);
   const technique = techniqueProof(abi, techniqueName, raster);
-  const outputCapacity = technique.outputBytesPerGlyph > 48 ? 8 * 1024 * 1024 : 4 * 1024 * 1024;
+  const outputCapacity = Math.max(
+    technique.outputBytesPerGlyph > 48 ? 8 * 1024 * 1024 : 4 * 1024 * 1024,
+    glyphs * technique.outputBytesPerGlyph * 2,
+  );
   const instance = await WebAssembly.instantiate(await WebAssembly.compile(wasm), {});
   const memory = instance.exports[abi.memory];
   const fn = Object.fromEntries(
@@ -54,10 +57,12 @@ export async function createRawEngineSession({
   registerStack();
   registerCodec();
 
-  const text = paragraphTextForGlyphs(glyphs, corpus);
+  const corpusText = paragraphTextForGlyphs(glyphs, corpus);
+  // One hard line, where every edit is in the middle of the paragraph's only flow.
+  const text = flow ? corpusText.replaceAll(/\s*\n\s*/g, ' ') : corpusText;
   const utf16 = stringToUtf16(text);
   const limits = { maxClusters: utf16.length + 1, maxLines: utf16.length + 1, maxOutputBytes: outputCapacity };
-  const baseGeometry = { width: 600, height: 100_000, maxLines: utf16.length + 1, revision: 1 };
+  const baseGeometry = { width: 600, height: 10_000_000, maxLines: utf16.length + 1, revision: 1 };
   const baseStyle = { textEnd: utf16.length, fontSize: 24, lineHeight: 1.2, rasterPixelRatio: 1 };
 
   return {
@@ -66,7 +71,120 @@ export async function createRawEngineSession({
       if (name === 'cold') return createColdCase();
       return createWarmCase(name);
     },
+    createEditSession,
+    createFlatSession,
   };
+
+  // One paragraph under a cumulative edit script, for stage profiles and A/B runs. Every step returns the engine
+  // time of its own request; building the request bytes and the undo of a paste are not timed.
+  function createEditSession() {
+    let units = utf16.slice();
+    let width = baseGeometry.width;
+    let revision = 1;
+    const slack = 65_536;
+    limits.maxClusters = limits.maxLines = utf16.length + slack;
+    requireStatus(
+      fn.createRoot(rootId, 1_048_576 + utf16.length * 2, outputCapacity, utf16.length + slack),
+      'create edit planner',
+    );
+    let state = execute(
+      updateBytes({
+        textMutation: { start: 0, deleteCount: 0, insert: units },
+        style: baseStyle,
+        geometry: baseGeometry,
+      }),
+      true,
+    );
+    return {
+      text: () => units,
+      replace(start, deleteCount, insert) {
+        units.splice(start, deleteCount, ...insert);
+        return apply({
+          textMutation: { start, deleteCount, insert },
+          style: { ...baseStyle, textEnd: units.length },
+          geometry: { ...baseGeometry, width, revision },
+        });
+      },
+      resize(next) {
+        width = next;
+        revision += 1;
+        return apply({ geometry: { ...baseGeometry, width, revision } });
+      },
+      dispose() {
+        requireStatus(fn.disposeRoot(rootId), 'dispose edit planner');
+      },
+    };
+
+    function apply(fields) {
+      const bytes = updateBytes({
+        expectedEngineRevision: state.engineRevision,
+        consumedRevision: state.revision,
+        acknowledgedPublicationGeneration: state.publicationGeneration,
+        ...fields,
+      });
+      const started = performance.now();
+      state = execute(bytes, true);
+      return { ms: performance.now() - started, writeBytes: state.writeBytes, glyphs: state.glyphCount };
+    }
+  }
+
+  // The same edit script through the flat paragraph, for a wasm built with the `flat` feature. The time covers copying
+  // the inserted text in and the call, as the retained engine's covers its request bytes.
+  function createFlatSession() {
+    const flat = (name, ...values) => instance.exports[`pmndrs_glyph_flat_${name}`](...values);
+    let units = utf16.slice();
+    const capacity = utf16.length * 2;
+    const pointer = fn.allocate(capacity);
+    const put = (inserted) => new Uint16Array(memory.buffer, pointer, inserted.length).set(inserted);
+    const report = () => new Uint32Array(memory.buffer, flat('report'), 12).slice();
+    requireStatus(
+      flat(
+        'create',
+        fontStackHandle,
+        codecHandle,
+        1,
+        baseStyle.fontSize,
+        baseStyle.lineHeight,
+        baseGeometry.width,
+        abi.engine.wrapModes.word,
+      ),
+      'create flat paragraph',
+    );
+    const coldStarted = performance.now();
+    put(units);
+    requireStatus(flat('set_text', pointer, units.length), 'set flat text');
+    const coldMs = performance.now() - coldStarted;
+    return {
+      coldMs,
+      text: () => units,
+      replace(start, deleteCount, insert) {
+        units.splice(start, deleteCount, ...insert);
+        return timed(() => {
+          put(insert);
+          return flat('replace', start, deleteCount, insert.length === 0 ? 0 : pointer, insert.length);
+        });
+      },
+      resize: (next) => timed(() => flat('resize', next)),
+      dispose() {
+        fn.deallocate(pointer, capacity);
+      },
+    };
+
+    function timed(call) {
+      const started = performance.now();
+      const status = call();
+      const ms = performance.now() - started;
+      requireStatus(status, 'flat update');
+      const [dirty, spans, placements, placementSpans, records, lines, shaped, fitted, placed, gathered, , stride] =
+        report();
+      return {
+        ms,
+        writeBytes: dirty * stride + placements * 8,
+        glyphs: records,
+        work: { shaped, fitted, placed, gathered, lines, spans: spans + placementSpans },
+      };
+    }
+  }
 
   function createColdCase() {
     const initial = initialBytes('cold');
@@ -278,7 +396,7 @@ export async function createRawEngineSession({
   }
 
   function registerFont() {
-    const allocations = [validated.shapingSfnt, validated.glyphExtents, validated.glyphExtentsAvailability].map(
+    const allocations = [validated.shapingProgram, validated.glyphExtents, validated.glyphExtentsAvailability].map(
       (bytes) => ({ pointer: copyIntoAllocation(memory, fn.allocate, bytes), length: bytes.byteLength }),
     );
     requireStatus(
@@ -328,26 +446,24 @@ async function loadArtifact(techniqueName, corpus) {
   const fixtures =
     corpus === 'cjk'
       ? {
-          bitmap: ['noto-sans-cjk-showcase-bitmap-16.font.glb', false],
-          mtsdf: ['noto-sans-cjk-showcase-mtsdf.font.glb.gz', true],
-          slug: ['noto-sans-cjk-showcase-slug.font.glb.gz', true],
+          bitmap: 'noto-sans-cjk-showcase-bitmap-16.font.glb',
+          mtsdf: 'noto-sans-cjk-showcase-mtsdf.font.glb',
+          slug: 'noto-sans-cjk-showcase-slug.font.glb',
         }
       : corpus === 'bidi'
         ? {
-            bitmap: ['amiri-bitmap-16.font.glb', false],
-            mtsdf: ['amiri-mtsdf.font.glb.gz', true],
-            slug: ['amiri-slug.font.glb.gz', true],
+            bitmap: 'amiri-bitmap-16.font.glb',
+            mtsdf: 'amiri-mtsdf.font.glb',
+            slug: 'amiri-slug.font.glb',
           }
         : {
-            bitmap: ['inter-bitmap-16.font.glb', false],
-            mtsdf: ['inter-mtsdf.font.glb.gz', true],
-            slug: ['inter-slug.font.glb.gz', true],
+            bitmap: 'inter-bitmap-16.font.glb',
+            mtsdf: 'inter-mtsdf.font.glb',
+            slug: 'inter-slug.font.glb',
           };
   const entry = fixtures[techniqueName];
   if (entry === undefined) throw new Error(`corpus ${corpus} has no pinned ${techniqueName} artifact`);
-  const [file, compressed] = entry;
-  const bytes = await readFile(new URL(`../../../../benches/fixtures/rendering/${file}`, import.meta.url));
-  return compressed ? gunzipSync(bytes) : bytes;
+  return readFile(new URL(`../../../../benches/fixtures/rendering/${entry}`, import.meta.url));
 }
 
 async function validateRaster(techniqueName, bytes, core) {

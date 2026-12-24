@@ -555,12 +555,7 @@ fn reference_request(r: &Request) -> harfbuzz::Request {
     let mut request = harfbuzz::Request::new("", r.direction, r.script);
     request.text = r.text.clone();
     request.item = r.item.clone();
-    // The name and the tag, which Apple's tables and the others go by.
-    request.language = r.language.map(|tag| {
-        let tag = tag.to_be_bytes();
-        let name = pmndrs_glyph_shaper_vm::compiler::languages::name_of(tag);
-        format!("{name}-{}", harfbuzz::language_of(tag))
-    });
+    request.language = r.language.map(language_of);
     let features = r.features.iter();
     let features = features.map(|f| harfbuzz::Feature::ranged(f.0, f.1, f.2, f.3));
     request.features = features.collect();
@@ -646,10 +641,11 @@ fn compare(
     inventory.features.dedup();
     let chains = aat::substitutions(font).map_err(|e| e.to_string())?;
     let languages = aat::languages(font, &chains);
-    let languages = languages.iter().filter(|(tag, _)| *tag != 0);
-    inventory
-        .languages
-        .extend(languages.map(|(tag, _)| Tag::from_be_bytes(tag.to_be_bytes())));
+    let names: Vec<_> = languages.into_iter().filter_map(|l| l.0).collect();
+    let known = language_names().filter(|known| names.iter().any(|name| known.0.starts_with(name)));
+    let tags = known.flat_map(|known| known.1);
+    let tags = tags.map(|tag| Tag::new_checked(tag.as_bytes()).unwrap());
+    inventory.languages.extend(tags);
     let sentences = sentences(&inventory);
     let sides = Sides {
         font,

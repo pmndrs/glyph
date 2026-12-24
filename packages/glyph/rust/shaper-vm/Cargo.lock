@@ -95,10 +95,15 @@ dependencies = [
  "bytemuck",
  "harfrust",
  "pmndrs-glyph-harfbuzz-oracle",
+ "pmndrs-glyph-unicode",
  "read-fonts",
  "serde_json",
  "smallvec",
 ]
+
+[[package]]
+name = "pmndrs-glyph-unicode"
+version = "0.0.0"
 
 [[package]]
 name = "proc-macro2"

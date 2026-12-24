@@ -1,0 +1,11 @@
+[package]
+name = "pmndrs-glyph-unicode"
+description = "What layout, segmentation and shaping know of characters, for pmndrs/glyph"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.97.1"
+license = "MIT"
+repository = "https://github.com/pmndrs/glyph"
+
+[lib]
+doctest = false

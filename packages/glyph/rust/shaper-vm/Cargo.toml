@@ -31,6 +31,7 @@ oracle-full = ["oracle", "variations", "rand", "harfrust/variations", "harfrust/
 bitflags = "2"
 bytemuck = { version = "1", features = ["derive", "extern_crate_alloc"] }
 smallvec = "1.14"
+pmndrs-glyph-unicode = { path = "../unicode" }
 read-fonts = { version = "0.41.0", default-features = false, features = ["libm"], optional = true }
 harfrust = { version = "0.12.0", default-features = false, features = ["std"], optional = true }
 
@@ -78,6 +79,10 @@ required-features = ["compiler"]
 
 [[test]]
 name = "sound"
+required-features = ["oracle"]
+
+[[test]]
+name = "language"
 required-features = ["oracle"]
 
 [[test]]

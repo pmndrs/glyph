@@ -15,12 +15,12 @@ use crate::{
         EXCLUSION_WRAP_BOTH, LAST_LINE_AUTO, LAST_LINE_JUSTIFY, ORIENTATION_MIXED,
         OVERFLOW_VISIBLE, PARAGRAPH_MUTATION_REMOVE, PARAGRAPH_MUTATION_UPSERT, SHAPE_POLYGON,
         SHAPE_RECTANGLE, STYLE_FIELD_BASELINE_SHIFT, STYLE_FIELD_DECORATION, STYLE_FIELD_DIRECTION,
-        STYLE_FIELD_FONT_SIZE, STYLE_FIELD_FONT_STACK, STYLE_FIELD_FOREGROUND,
-        STYLE_FIELD_LETTER_SPACING, STYLE_FIELD_LINE_HEIGHT, STYLE_FIELD_MATERIAL,
-        STYLE_FIELD_OPACITY, STYLE_FIELD_OUTLINE, STYLE_FIELD_RASTER_PIXEL_RATIO,
-        STYLE_FIELD_SHADOW, STYLE_FIELD_WORD_SPACING, STYLE_FLAG_ROOT, STYLE_MUTATION_REMOVE,
-        STYLE_MUTATION_UPSERT, TEXT_ENCODING_UTF16_LE, TEXT_MUTATION_REPLACE_UTF16, WRAP_WORD,
-        WRITING_HORIZONTAL_TB,
+        STYLE_FIELD_FEATURES, STYLE_FIELD_FONT_SIZE, STYLE_FIELD_FONT_STACK,
+        STYLE_FIELD_FOREGROUND, STYLE_FIELD_LANGUAGE, STYLE_FIELD_LETTER_SPACING,
+        STYLE_FIELD_LINE_HEIGHT, STYLE_FIELD_MATERIAL, STYLE_FIELD_OPACITY, STYLE_FIELD_OUTLINE,
+        STYLE_FIELD_RASTER_PIXEL_RATIO, STYLE_FIELD_SHADOW, STYLE_FIELD_WORD_SPACING,
+        STYLE_FLAG_ROOT, STYLE_MUTATION_REMOVE, STYLE_MUTATION_UPSERT, TEXT_ENCODING_UTF16_LE,
+        TEXT_MUTATION_REPLACE_UTF16, WRAP_WORD, WRITING_HORIZONTAL_TB,
     },
     wire::write_u32,
 };
@@ -94,7 +94,14 @@ pub struct SpanStyle {
     pub font_stack: Option<u32>,
     pub font_size: Option<f32>,
     pub letter_spacing: Option<f32>,
+    pub word_spacing: Option<f32>,
+    pub line_height: Option<f32>,
     pub baseline_shift: Option<f32>,
+    pub language: Option<&'static str>,
+    /// An OpenType feature of the span's text and its value.
+    pub feature: Option<([u8; 4], u32)>,
+    /// 1 is left to right and 2 right to left, whatever the text resolves to.
+    pub direction: Option<u8>,
     pub foreground: Option<u32>,
     pub underline: bool,
     /// Paint beyond the two legacy fields above; a decoration here replaces `underline`.
@@ -740,6 +747,16 @@ impl RequestWriter {
                 abi::ENGINE_STYLE_MUTATION_LETTER_SPACING,
             ),
             (
+                style.word_spacing,
+                STYLE_FIELD_WORD_SPACING,
+                abi::ENGINE_STYLE_MUTATION_WORD_SPACING,
+            ),
+            (
+                style.line_height,
+                STYLE_FIELD_LINE_HEIGHT,
+                abi::ENGINE_STYLE_MUTATION_LINE_HEIGHT,
+            ),
+            (
                 style.baseline_shift,
                 STYLE_FIELD_BASELINE_SHIFT,
                 abi::ENGINE_STYLE_MUTATION_BASELINE_SHIFT,
@@ -750,6 +767,41 @@ impl RequestWriter {
                 mask |= field;
                 self.f32(record + offset, value);
             }
+        }
+        if let Some(language) = style.language {
+            mask |= STYLE_FIELD_LANGUAGE;
+            let payload = self.table(language.len(), 1, 1);
+            self.bytes[payload..payload + language.len()].copy_from_slice(language.as_bytes());
+            self.u32(
+                record + abi::ENGINE_STYLE_MUTATION_LANGUAGE_OFFSET,
+                payload as u32,
+            );
+            self.u16(
+                record + abi::ENGINE_STYLE_MUTATION_LANGUAGE_LENGTH,
+                language.len() as u16,
+            );
+        }
+        if let Some((tag, value)) = style.feature {
+            mask |= STYLE_FIELD_FEATURES;
+            let payload = self.table(1, abi::FEATURE_RECORD_SIZE, abi::FEATURE_RECORD_ALIGNMENT);
+            let fields = [
+                (abi::FEATURE_TAG, u32::from_be_bytes(tag)),
+                (abi::FEATURE_VALUE, value),
+                (abi::FEATURE_START, span.start),
+                (abi::FEATURE_END, span.end),
+            ];
+            for (offset, field) in fields {
+                self.u32(payload + offset, field);
+            }
+            self.u32(
+                record + abi::ENGINE_STYLE_MUTATION_FEATURES_OFFSET,
+                payload as u32,
+            );
+            self.u16(record + abi::ENGINE_STYLE_MUTATION_FEATURE_COUNT, 1);
+        }
+        if let Some(direction) = style.direction {
+            mask |= STYLE_FIELD_DIRECTION;
+            self.bytes[record + abi::ENGINE_STYLE_MUTATION_DIRECTION] = direction;
         }
         if let Some(foreground) = style.foreground {
             mask |= STYLE_FIELD_FOREGROUND;

@@ -38,24 +38,20 @@ pub(crate) struct ShapedRun {
 }
 
 /// A line break before this glyph may change how the surrounding text shapes.
-pub(crate) const GLYPH_FLAG_UNSAFE_TO_BREAK: u16 = 1 << 0;
+pub(crate) const GLYPH_FLAG_UNSAFE_TO_BREAK: u8 = 1 << 0;
 /// Concatenating another run at this boundary may change how the surrounding text shapes.
-pub(crate) const GLYPH_FLAG_UNSAFE_TO_CONCAT: u16 = 1 << 1;
+pub(crate) const GLYPH_FLAG_UNSAFE_TO_CONCAT: u8 = 1 << 1;
 
-/// Every bit the engine can produce in a glyph's flags. HarfRust owns both the bit positions and
-/// their meaning: `push_shaped` below stores `GlyphFlags::to_bits()` verbatim, so these constants
-/// are a published *name* for the shaper's answer, never a pmndrs remapping of it.
-///
-/// `SAFE_TO_INSERT_TATWEEL` (bit 2) is deliberately absent. Producing it requires the
-/// `PRODUCE_SAFE_TO_INSERT_TATWEEL` buffer flag, which no shaping call in `state.rs` sets, so the
-/// bit is unconditionally zero. Naming it would invite a consumer to branch on a fact this engine
-/// never reports; the name arrives with the buffer flag that makes it true.
-pub(crate) const GLYPH_FLAGS_PRODUCED: u16 =
+/// The second flag, and more than a pair adjustment of two adjacent glyphs is why.
+pub(crate) const GLYPH_FLAG_BEYOND_PAIRS: u8 = 1 << 2;
+
+/// The bits that are published. Why a glyph is unsafe to concatenate stays inside the engine.
+pub(crate) const GLYPH_FLAGS_PRODUCED: u8 =
     GLYPH_FLAG_UNSAFE_TO_BREAK | GLYPH_FLAG_UNSAFE_TO_CONCAT;
 
-/// The HarfRust fork's `UNSAFE_TO_CONCAT_BEYOND_PAIRS`, which shares `SAFE_TO_INSERT_TATWEEL`'s
-/// bit. It is kept beside the published flags, never in them.
-const FLAG_BEYOND_PAIRS: u32 = 1 << 2;
+pub(crate) fn published(flags: u8) -> u16 {
+    u16::from(flags & GLYPH_FLAGS_PRODUCED)
+}
 
 #[derive(Default)]
 pub(crate) struct ShapeArena {
@@ -66,11 +62,8 @@ pub(crate) struct ShapeArena {
     pub y_advances: Vec<i32>,
     pub x_offsets: Vec<i32>,
     pub y_offsets: Vec<i32>,
-    pub glyph_flags: Vec<u16>,
-    /// Whether each glyph is unsafe to concatenate for more than a pair adjustment of two
-    /// adjacent glyphs (HarfRust fork: `GlyphFlags::UNSAFE_TO_CONCAT_BEYOND_PAIRS`). Only the
-    /// shapings that ask for it set it; it is not part of a glyph's published flags.
-    pub beyond_pairs: Vec<bool>,
+    /// `GLYPH_FLAG_*`, as the shaper gives them.
+    pub glyph_flags: Vec<u8>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -300,8 +293,7 @@ impl ShapeArena {
         reserve_vec(&mut self.y_advances, capacity)?;
         reserve_vec(&mut self.x_offsets, capacity)?;
         reserve_vec(&mut self.y_offsets, capacity)?;
-        reserve_vec(&mut self.glyph_flags, capacity)?;
-        reserve_vec(&mut self.beyond_pairs, capacity)
+        reserve_vec(&mut self.glyph_flags, capacity)
     }
 
     #[inline(never)]
@@ -314,7 +306,19 @@ impl ShapeArena {
         self.x_offsets.clear();
         self.y_offsets.clear();
         self.glyph_flags.clear();
-        self.beyond_pairs.clear();
+    }
+
+    /// Keeps the first `runs` and `glyphs`.
+    #[cfg(feature = "flat")]
+    pub(crate) fn truncate(&mut self, runs: usize, glyphs: usize) {
+        self.runs.truncate(runs);
+        self.glyph_ids.truncate(glyphs);
+        self.clusters.truncate(glyphs);
+        self.x_advances.truncate(glyphs);
+        self.y_advances.truncate(glyphs);
+        self.x_offsets.truncate(glyphs);
+        self.y_offsets.truncate(glyphs);
+        self.glyph_flags.truncate(glyphs);
     }
 
     pub(crate) fn append(
@@ -324,7 +328,7 @@ impl ShapeArena {
         binding_handle: u32,
         text_start: u32,
         text_end: u32,
-        shaped: &pmndrs_glyph_shaper_vm::Glyphs<'_>,
+        shaped: &crate::shaping::Lanes,
     ) -> Result<(), u32> {
         let glyph_start =
             u32::try_from(self.glyph_ids.len()).map_err(|_| crate::STATUS_RESULT_TOO_LARGE)?;
@@ -341,20 +345,13 @@ impl ShapeArena {
             glyph_start,
             glyph_count,
         });
-        for (info, position) in shaped.infos().iter().zip(shaped.positions()) {
-            self.glyph_ids
-                .push(u16::try_from(info.glyph_id).map_err(|_| crate::STATUS_RESULT_TOO_LARGE)?);
-            self.clusters.push(info.cluster);
-            self.x_advances.push(position.x_advance);
-            self.y_advances.push(position.y_advance);
-            self.x_offsets.push(position.x_offset);
-            self.y_offsets.push(position.y_offset);
-            let flags = info.flags().to_bits();
-            // Two bits, so the cast keeps them.
-            self.glyph_flags
-                .push((flags & u32::from(GLYPH_FLAGS_PRODUCED)) as u16);
-            self.beyond_pairs.push(flags & FLAG_BEYOND_PAIRS != 0);
-        }
+        self.glyph_ids.extend_from_slice(&shaped.glyphs);
+        self.clusters.extend_from_slice(&shaped.clusters);
+        self.x_advances.extend_from_slice(&shaped.x_advances);
+        self.y_advances.resize(self.glyph_ids.len(), 0);
+        self.x_offsets.extend_from_slice(&shaped.x_offsets);
+        self.y_offsets.extend_from_slice(&shaped.y_offsets);
+        self.glyph_flags.extend_from_slice(&shaped.flags);
         Ok(())
     }
 
@@ -419,12 +416,6 @@ impl ShapeArena {
         self.glyph_flags.extend_from_slice(
             source
                 .glyph_flags
-                .get(source_start..source_end)
-                .ok_or(EngineError::InvalidRequest)?,
-        );
-        self.beyond_pairs.extend_from_slice(
-            source
-                .beyond_pairs
                 .get(source_start..source_end)
                 .ok_or(EngineError::InvalidRequest)?,
         );
@@ -549,8 +540,6 @@ impl ShapeArena {
             .extend_from_slice(&source.y_offsets[selected_start..selected_end]);
         self.glyph_flags
             .extend_from_slice(&source.glyph_flags[selected_start..selected_end]);
-        self.beyond_pairs
-            .extend_from_slice(&source.beyond_pairs[selected_start..selected_end]);
         #[cfg(test)]
         super::work_attribution::record(|work| {
             work.shape_range_copied_glyphs += selected_end - selected_start
@@ -643,7 +632,7 @@ fn direction(style: ResolvedStyle, level: u8) -> u8 {
     }
 }
 
-fn forced_level(style: ResolvedStyle, level: u8) -> u8 {
+pub(crate) fn forced_level(style: ResolvedStyle, level: u8) -> u8 {
     let direction = direction(style, level);
     if level & 1 == direction {
         level

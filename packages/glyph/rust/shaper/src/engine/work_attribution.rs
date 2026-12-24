@@ -10,12 +10,9 @@ pub(crate) struct CodecRunCountBin {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Work {
-    pub harfrust_calls: usize,
-    pub harfrust_utf16_units: usize,
-    /// Items the simple-text path shaped without HarfRust, outside the HarfRust meter.
-    pub simple_text_calls: usize,
-    pub simple_text_utf16_units: usize,
-    /// Producer-specific counts within the inclusive HarfRust meter.
+    pub shape_calls: usize,
+    pub shape_utf16_units: usize,
+    /// Producer-specific counts within the inclusive shaping meter.
     pub main_full_run_shape_calls: usize,
     pub main_full_run_shape_utf16_units: usize,
     pub incremental_window_shape_calls: usize,
@@ -204,10 +201,8 @@ pub(crate) struct Work {
 
 std::thread_local! {
     static WORK: Cell<Work> = const { Cell::new(Work {
-        harfrust_calls: 0,
-        harfrust_utf16_units: 0,
-        simple_text_calls: 0,
-        simple_text_utf16_units: 0,
+        shape_calls: 0,
+        shape_utf16_units: 0,
         main_full_run_shape_calls: 0,
         main_full_run_shape_utf16_units: 0,
         incremental_window_shape_calls: 0,

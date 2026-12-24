@@ -129,7 +129,7 @@ interface BinaryResource {
 
 interface TextureVariant {
   source: ResourceSource;
-  container: 'ktx2';
+  container?: 'ktx2'; // present for the `ktx2` payload encoding, omitted for a filtered one
   gpuFormat:
     | 'r8unorm'
     | 'rgba8unorm'
@@ -150,7 +150,7 @@ Embedded bytes occupy the complete referenced glTF `bufferView`. An external sou
 
 A variant whose KTX2 `vkFormat` names a native GPU format can be uploaded directly only when the device supports it. A Basis payload requires a dynamically imported transcoder and is not described as direct upload. The runtime selects the first supported variant in listed order. Page sources may be fetched, decoded, uploaded, cached, and evicted independently; all variants belonging to one logical page reconstruct the same declared texel content within their quality class.
 
-Before decompression, transcoding, or upload, the raster module MUST validate the selected source length and stamped fingerprint, parse every KTX2 level, and prove that its decoded byte count equals the size implied by the declared dimensions, mip count, and GPU format. Dimensions MUST fit the active device limits and the configured per-font/per-raster GPU-byte budget. Reversible supercompression and Basis/native transcoding run off the main thread. A size mismatch, identity mismatch, unsupported dimension, arithmetic overflow, or budget excess rejects the page before allocation or GPU submission.
+Before decompression, transcoding, or upload of a KTX2 source, the raster module MUST validate the selected source length and stamped fingerprint, parse every KTX2 level, and prove that its decoded byte count equals the size implied by the declared dimensions, mip count, and GPU format. Dimensions MUST fit the active device limits and the configured per-font/per-raster GPU-byte budget. Reversible supercompression and Basis/native transcoding run off the main thread. A size mismatch, identity mismatch, unsupported dimension, arithmetic overflow, or budget excess rejects the page before allocation or GPU submission. The built-in [filtered payload encodings](#payload-encoding-and-compression) have no KTX2 wrapper: their declared dimensions are checked against the budget before any page is inflated, and they are inflated and unfiltered as that section states.
 
 Every V0 raster MUST provide a lossless baseline variant. GPU-native block-compressed variants are additive. They cannot be the sole variant until the supported platform matrix guarantees them.
 
@@ -196,7 +196,7 @@ For bitmap V0, `planeUnitsPerEm` equals the strike ppem and the four plane value
 
 Runtime selection keeps paragraph geometry in logical CSS units. The rendering integration supplies a positive `rasterPixelRatio`; for each font slot the bitmap module computes `targetPpem = maximum CSS font size × rasterPixelRatio` and selects the nearest declared strike, with the lower canonical strike winning an exact tie. This selection rebuilds raster batches while reusing the paragraph. Density strikes remain independent grayscale record/texture sets; they are not packed into RGB(A) channels. The [language and strike bundle plan](language-and-strike-bundles.md) owns external density delivery and display-change residency.
 
-Grayscale strikes use a lossless `r8unorm` KTX2 variant. Optional BC4/EAC/native ASTC variants may reduce GPU residency; the lossless R8 variant remains the correctness baseline. Embedded color emoji uses a separate bitmap raster or strike with `rgba8unorm`, `colorSpace: 'srgb'`, and its own dense records; it is not mixed into a grayscale page.
+Grayscale strikes use a lossless `r8unorm` variant; under the `split` payload encoding it is the page's only variant. Optional BC4/EAC/native ASTC variants may reduce GPU residency; the lossless R8 variant remains the correctness baseline. Embedded color emoji uses a separate bitmap raster or strike with `rgba8unorm`, `colorSpace: 'srgb'`, and its own dense records; it is not mixed into a grayscale page.
 
 Hinted grayscale strikes and optional four-phase coverage packing are bounded by the [bitmap hinting research note](bitmap-hinting-research.md). LCD/ClearType subpixel rendering is outside the format's scope.
 
@@ -232,7 +232,7 @@ The package default remains 64/8 and preserves its established raster key. These
 
 One resource and one batch family serve both ordinary text and distance effects. Fill coverage uses the median of RGB; outline, shadow, glow, or another effect may use alpha where true geometric distance is required. A fill-only shader may ignore alpha, but it consumes the same MTSDF atlas. Paint/material differences may still split draws; field encoding never creates separate MSDF and MTSDF batches. Merged v0 and target v1 do not generate or attach a second plain-MSDF atlas.
 
-The required baseline is lossless linear `rgba8unorm` KTX2. UASTC/native BC7, ETC2 RGBA, and ASTC variants are allowed only as `quality-gated` variants because channel error moves reconstructed edges. Their post-GPU-decode images must pass the visual/error corpus; they do not replace the lossless baseline by declaration alone.
+The required baseline is lossless linear `rgba8unorm`. UASTC/native BC7, ETC2 RGBA, and ASTC variants are allowed only as `quality-gated` variants because channel error moves reconstructed edges. Their post-GPU-decode images must pass the visual/error corpus; they do not replace the lossless baseline by declaration alone.
 
 Exact costs:
 
@@ -348,6 +348,55 @@ Measured/modelled evidence:
 | Font Awesome legacy subset, 350 glyphs |       1,048,576 B combined derived textures |                                                     generator report required |                    exact formula above |
 
 The Lucide V0 target is about 2.10 MiB and is quality-preserving. It does not count the speculative lossy curve-compression experiment.
+
+## Payload encoding and compression
+
+Every `PMNDRS_font_distance_field`, `PMNDRS_font_bitmap`, and `PMNDRS_font_slug` declares two fields:
+
+- `payloadEncoding`: how each payload's bytes are arranged before compression.
+- `compression`: the lossless algorithm applied to each payload.
+
+MSDF's `encoding: 'mtsdf'` is a different thing: it says what the texels mean, while `payloadEncoding` says how the bytes are arranged.
+
+| Extension | Uncompressed    | Compressed                          |
+| --------- | --------------- | ----------------------------------- |
+| MSDF      | `ktx2` + `none` | `rows-up` + `deflate` or `zstd`     |
+| Slug      | `ktx2` + `none` | `delta-split` + `deflate` or `zstd` |
+| Bitmap    | `ktx2` + `none` | `split` + `deflate` or `zstd`       |
+
+A writer MUST write both fields, as one of the pairs in its row. A reader MUST reject every other pair, a file that has exactly one field, and a value it does not know, naming the field and the value. A file with neither field predates them and MUST be read as `ktx2` + `none`; the extension schemas describe what is written now and do not accept it.
+
+Every pair holds the same data: the raster version stays 0, and `rasterKey` and `fingerprint` are the same. A companion therefore declares its own storage, whatever the core was baked beside. Under `ktx2`, a page variant has `container: 'ktx2'`; under a filtered encoding it has no `container`. A reader MUST reject a variant that disagrees.
+
+### Streams
+
+Each payload is one stream occupying its own buffer view:
+
+- With `deflate`, one zlib stream (RFC 1950, `DecompressionStream('deflate')`).
+- With `zstd`, one Zstandard frame (RFC 8878) that needs no dictionary, with no skippable frame before or after it. A writer SHOULD write the content checksum, as the built-in one does. A reader MUST check it when it is present, and MUST accept every block, literal and sequence type of the format. A decoder reads matches from the output itself, so the frame's window size does not matter.
+
+The decoded length comes only from declared dimensions and counts, never from the stream. A stream that decompresses to any other length is rejected. A payload's stream fills its whole buffer view; a reader MUST reject bytes after it. A compressed Bitmap page has exactly one variant. Records, pages, curves, headers, and references are separate streams. Coverage and shaping data are not compressed.
+
+Multi-byte integers are little-endian, and every subtraction and addition wraps at the element's width. `split(k)` of `n` elements of `k` bytes stores byte 0 of every element in order, then byte 1 of every element, through byte `k - 1`: element `i`'s byte `b` is at offset `b × n + i`.
+
+### Filtered encodings
+
+An encoding covers every payload of its raster and is independent of the algorithm that compresses the result.
+
+| `payloadEncoding` | Payload         | Decoded bytes                                                           | Arranged as                                                                              |
+| ----------------- | --------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| all three         | Glyph records   | `glyphCount × recordStride` (20, or 40 for Slug), per strike for Bitmap | `split(recordStride)` over the records                                                   |
+| `rows-up`         | MSDF page       | `width × height × 4` RGBA8                                              | row filter below                                                                         |
+| `split`           | Bitmap page     | `width × height` R8                                                     | the texels, row by row, unfiltered                                                       |
+| `delta-split`     | Slug curves     | `width × height × 8` RGBA16F, as `u16` values                           | `d[i] = v[i] - v[i - 2]` (`d[0] = v[0]`, `d[1] = v[1]`), then `split(2)`                 |
+| `delta-split`     | Slug headers    | `headerWidth × headerHeight × 4`, as `u32` values                       | `d[0] = v[0]`, `d[i] = v[i] - v[i - 1]`, then `split(4)`                                 |
+| `delta-split`     | Slug references | `referenceWidth × referenceHeight × 2`, as `u16` values                 | the same difference read as `i16` `s`, mapped to `(s << 1) ^ (s >> 15)`, then `split(2)` |
+
+`rows-up` keeps the page's row order and each row's `width × 4` bytes. A stored row is four runs of `width` bytes: all R, then all G, all B, all A. Each byte is the texel's channel value minus the same channel of the texel directly above it; the first row subtracts zero.
+
+### Reader
+
+The built-in decoders check every declared page size against the 256 MiB raster budget, and the 16,384 texel dimension limit, before decompressing a page. Glyph records are outside that budget and may be decompressed first; their length is fixed by the glyph count. `deflate` goes through `DecompressionStream`, and `zstd` through `zstd-decoder.wasm`, which is fetched for the first font that declares it. The filter is undone on the calling thread.
 
 ## Loader and API behavior
 

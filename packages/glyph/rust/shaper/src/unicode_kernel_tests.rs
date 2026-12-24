@@ -3,6 +3,8 @@
 use alloc::{string::String, vec::Vec};
 
 use super::{UnicodeAnalysis, kernel};
+use pmndrs_glyph_unicode::line_break::{ALPHANUMERIC, LETTER, PICTOGRAPH};
+use pmndrs_glyph_unicode::unicode;
 
 struct Pair {
     dense: UnicodeAnalysis,
@@ -97,11 +99,24 @@ fn exhaustive(pair: &mut Pair, prefix: &[u32], alphabet: &[u32], length: usize) 
     }
 }
 
+/// The first character of each kind that line breaking, segmentation or the kernel tells apart.
+fn representatives() -> Vec<u32> {
+    let mut seen = alloc::collections::BTreeSet::new();
+    let mut is_new = |scalar: &u32| {
+        let row = unicode().row(*scalar);
+        let line = row.line & !(ALPHANUMERIC | LETTER | PICTOGRAPH);
+        let class = u16::try_from(*scalar).map_or(0, kernel::unit_class);
+        seen.insert((class, line, row.category, *scalar < 0x1_0000))
+    };
+    let scalars = (0..0xd800).chain(0xe000..0x11_0000);
+    scalars.filter(|scalar| is_new(scalar)).collect()
+}
+
 /// One representative per kernel class byte, plus one per residue line-break behaviour.
 fn reduced_alphabet() -> Vec<u32> {
     let mut seen = alloc::collections::BTreeSet::new();
     let mut alphabet = Vec::new();
-    for scalar in kernel::KERNEL_TEST_REPRESENTATIVES {
+    for scalar in &representatives() {
         let class = u16::try_from(*scalar).map_or(0, kernel::unit_class);
         if class != 0 && seen.insert(class) {
             alphabet.push(*scalar);
@@ -121,7 +136,7 @@ fn kernel_equals_scalar_on_every_representative_string_up_to_two() {
     let mut pair = Pair::new();
     pair.check_scalars(&[]);
     for length in 1..=2 {
-        exhaustive(&mut pair, &[], kernel::KERNEL_TEST_REPRESENTATIVES, length);
+        exhaustive(&mut pair, &[], &representatives(), length);
     }
     assert!(pair.checked > 16_000);
 }

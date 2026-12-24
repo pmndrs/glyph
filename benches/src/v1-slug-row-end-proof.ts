@@ -1,10 +1,10 @@
 import { glyph, msdf, type FontFace, type slug } from '@pmndrs/glyph';
 import * as THREE from 'three/webgpu';
-import interMsdfFontUrl from '../fixtures/rendering/inter-mtsdf.font.glb.gz?url';
+import interMsdfFontUrl from '../fixtures/rendering/inter-mtsdf.font.glb?url';
 import msdfManifest from '../fixtures/rendering/showcase-mtsdf-fixtures-v0.json' with { type: 'json' };
 import { oppositeCoverage, ROW_END_TEXTS } from './row-end-coverage';
 import { createBenchmarkThreeRoot, disposeBenchmarkThreeRoot } from './three-root';
-import { fetchAuthenticatedGzipAsset } from './workloads/font-assets/authenticated-gzip';
+import { fetchAuthenticatedAsset } from './workloads/font-assets/authenticated-asset';
 
 /**
  * Draws the first three row-end glyphs at 96 px through Slug and through MSDF and counts the pixels only one of them
@@ -17,7 +17,7 @@ export async function proveSlugRowEnd(
 ): Promise<number> {
   const manifest = msdfManifest.artifacts.find((artifact) => artifact.fontFixture === 'inter');
   if (manifest === undefined) throw new Error('MTSDF Inter fixture manifest is missing');
-  const artifact = await fetchAuthenticatedGzipAsset(interMsdfFontUrl, manifest, 'MTSDF font fixture');
+  const artifact = await fetchAuthenticatedAsset(interMsdfFontUrl, manifest, 'MTSDF font fixture');
   const msdfFont = glyph.fontFace(new Blob([artifact], { type: 'model/gltf-binary' }), { format: msdf });
   await msdfFont.load();
   const root = createBenchmarkThreeRoot('v1-slug-row-end');

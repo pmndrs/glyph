@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { gunzipSync } from 'node:zlib';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
@@ -15,13 +14,13 @@ import { compileNodeMaterialBackends, compiledNodeMaterialTextures } from '../su
 import { assertCommitted } from '../support/three-render.mjs';
 
 const fontUrl = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
-const msdfFontUrl = new URL('../../../../benches/fixtures/rendering/inter-mtsdf.font.glb.gz', import.meta.url);
-const slugFontUrl = new URL('../../../../benches/fixtures/rendering/inter-slug.font.glb.gz', import.meta.url);
+const msdfFontUrl = new URL('../../../../benches/fixtures/rendering/inter-mtsdf.font.glb', import.meta.url);
+const slugFontUrl = new URL('../../../../benches/fixtures/rendering/inter-slug.font.glb', import.meta.url);
 
 const loadFormatFont = {
   'pmndrs.bitmap': async () => loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] })),
-  'pmndrs.msdf': async () => loadFont({ baked: { bytes: gunzipSync(await readFile(msdfFontUrl)) } }, msdf),
-  'pmndrs.slug': async () => loadFont({ baked: { bytes: gunzipSync(await readFile(slugFontUrl)) } }, slug),
+  'pmndrs.msdf': async () => loadFont({ baked: { bytes: await readFile(msdfFontUrl) } }, msdf),
+  'pmndrs.slug': async () => loadFont({ baked: { bytes: await readFile(slugFontUrl) } }, slug),
 };
 const shaderConfigs = { stable: defineStableThreeConfig, typegpu: defineTypeGpuThreeConfig };
 

@@ -9,7 +9,7 @@
 //! that can be reached, so a malformed table means here what it means there. States nothing leads
 //! to, classes that act alike and states that act alike are gone from the result.
 
-use super::{base, languages, refuse, sound, OrRefuse, Result};
+use super::{base, refuse, sound, OrRefuse, Result};
 use read_fonts::tables::aat::{ExtendedStateTable, Lookup, LookupU16, LookupValue, StateEntry};
 use read_fonts::tables::ankr::Ankr;
 use read_fonts::tables::feat::FeatureName;
@@ -1268,8 +1268,8 @@ pub fn choices(font: &FontRef) -> Vec<Choice> {
 /// The kind of feature whose settings stand for languages, by one more than their numbers.
 pub const LANGUAGES: u16 = 39;
 
-/// Settings by the language that turns them on, as an OpenType tag: zero for text without one.
-pub fn languages(font: &FontRef, chains: &[Chain]) -> Vec<(u32, u16)> {
+/// Settings by the BCP 47 language that turns them on, in small letters: none for text without one.
+pub fn languages(font: &FontRef, chains: &[Chain]) -> Vec<(Option<String>, u16)> {
     let bytes = sound::table(font, b"ltag", sound::has_ltag);
     let bytes = bytes.as_ref().map_or(&[][..], |bytes| bytes.as_bytes());
     let word = |at: usize| {
@@ -1291,24 +1291,17 @@ pub fn languages(font: &FontRef, chains: &[Chain]) -> Vec<(u32, u16)> {
         // Anything else ends it.
         let is_part = |c: &&u8| c.is_ascii_alphanumeric() || matches!(**c, b'-' | b'_');
         let name = name.iter().take_while(is_part).map(|c| *c as char);
-        Some(name.collect::<String>())
+        let name = name.collect::<String>().to_ascii_lowercase();
+        Some(name.replace('_', "-"))
     };
     let switches = chains.iter().flat_map(|chain| &chain.switches);
     let settings = switches.filter(|s| s.kind == LANGUAGES && s.setting != 0);
     let settings: BTreeSet<u16> = settings.map(|s| s.setting).collect();
-    let mut all = Vec::new();
-    for setting in settings {
-        let Some(name) = name(setting - 1) else {
-            // The reference takes the lack of a name for the lack of a language.
-            all.push((0, setting));
-            continue;
-        };
-        // A request names its language by an OpenType tag, so none can ask for the forms of one that
-        // has no tag.
-        let tags = languages::within(&name).into_iter();
-        all.extend(tags.map(|tag| (u32::from_be_bytes(tag), setting)));
-    }
-    all
+    // The reference takes the lack of a name for the lack of a language.
+    settings
+        .into_iter()
+        .map(|setting| (name(setting - 1), setting))
+        .collect()
 }
 
 /// Settings that turn a switch: its own, and the one it was replaced by.

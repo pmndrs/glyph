@@ -42,9 +42,7 @@ impl ClusterArena {
                 }
                 self.placement_segment_anchors.push(anchor);
                 if self.word_sidecar_mode != WordSidecarMode::Dense
-                    && self.flags[cluster]
-                        & (CLUSTER_ALLOWED_BREAK | CLUSTER_REQUIRED_BREAK | CLUSTER_HARD_BREAK)
-                        != 0
+                    && self.flags[cluster] & (CLUSTER_ALLOWED_BREAK | CLUSTER_HARD_BREAK) != 0
                     && cluster + 1 < run_end
                 {
                     word_anchor = self.stable_ids[cluster + 1];

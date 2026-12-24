@@ -1,12 +1,9 @@
 use crate::cold_growth::ColdGrowth as _;
 use alloc::{boxed::Box, string::String, vec::Vec};
+use pmndrs_glyph_unicode::unicode;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::line_break::{LineBreak, LineBreakAnalysis};
-
-mod generated {
-    include!("generated/script_data.rs");
-}
 
 #[path = "unicode_kernel.rs"]
 pub(crate) mod kernel;
@@ -17,19 +14,19 @@ pub mod resync;
 #[path = "unicode_boundaries.rs"]
 pub mod boundaries;
 
-#[path = "unicode_trie.rs"]
-pub(crate) mod trie;
+#[cfg(test)]
+#[path = "unicode_tests.rs"]
+mod table_tests;
 
 pub use boundaries::{
     BoundaryLanes, BreakSource, GRAPHEME_BOUNDARY, SENTENCE_BOUNDARY, Segmentation,
     Uax29BreakSource, WORD_BOUNDARY,
 };
-pub use generated::UNICODE_VERSION;
 pub use kernel::KernelCoverage;
-
-pub const COMMON_SCRIPT: u32 = generated::COMMON_SCRIPT;
-pub const INHERITED_SCRIPT: u32 = generated::INHERITED_SCRIPT;
-pub const UNKNOWN_SCRIPT: u32 = generated::UNKNOWN_SCRIPT;
+pub use pmndrs_glyph_unicode::{
+    COMMON as COMMON_SCRIPT, INHERITED as INHERITED_SCRIPT, UNKNOWN as UNKNOWN_SCRIPT,
+    line_break::VERSION as UNICODE_VERSION,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnicodeError {
@@ -53,6 +50,20 @@ struct DeferredScript {
     forward: u32,
     candidates_start: u32,
     candidates_end: u32,
+}
+
+/// What one edit made `UnicodeAnalysis::analyze_window` recompute, in offsets of the new text.
+#[cfg(feature = "flat")]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct EditWindow {
+    /// Graphemes and line breaks outside `[from, to)` are the ones before the edit.
+    pub from: u32,
+    pub to: u32,
+    /// `to` in the text before the edit.
+    pub old_to: u32,
+    /// The text analysed, which scripts are read from.
+    pub analysed_from: u32,
+    pub analysed_to: u32,
 }
 
 #[derive(Default)]
@@ -199,7 +210,7 @@ impl UnicodeAnalysis {
         let (from, to) = (from as u32, to as u32);
         let old_to = to.wrapping_sub(shift);
         let Some((window_from, window_to)) =
-            self.script_window(previous, text, from, old_to, shift)?
+            self.script_window(&previous.grapheme_boundaries, text, from, old_to, shift)?
         else {
             return self.analyze(text);
         };
@@ -323,6 +334,53 @@ impl UnicodeAnalysis {
         Ok(())
     }
 
+    /// `analyze_edited` for a caller that owns its lanes and splices them in place: analyses only
+    /// the window around the edit into this analysis' own lanes, in offsets of the window.
+    /// `boundaries` are the grapheme boundaries of the text before the edit.
+    #[cfg(feature = "flat")]
+    pub(crate) fn analyze_window(
+        &mut self,
+        boundaries: &[u32],
+        text: &[u16],
+        start: usize,
+        removed: usize,
+        inserted: usize,
+    ) -> Result<EditWindow, UnicodeError> {
+        let length = u32::try_from(text.len()).map_err(|_| UnicodeError::ResultTooLarge)?;
+        let old_length = boundaries.last().copied().unwrap_or(0);
+        let mut window = EditWindow {
+            from: 0,
+            to: length,
+            old_to: old_length,
+            analysed_from: 0,
+            analysed_to: length,
+        };
+        if old_length != 0 && length != 0 {
+            let (from, to) = resync::resync_window(
+                resync::Lane::LineBreak,
+                text,
+                start.saturating_sub(2),
+                (start + inserted + 2).min(text.len()),
+            );
+            let shift = (inserted as u32).wrapping_sub(removed as u32);
+            let (from, to) = (from as u32, to as u32);
+            let old_to = to.wrapping_sub(shift);
+            if let Some((analysed_from, analysed_to)) =
+                self.script_window(boundaries, text, from, old_to, shift)?
+            {
+                window = EditWindow {
+                    from,
+                    to,
+                    old_to,
+                    analysed_from,
+                    analysed_to,
+                };
+            }
+        }
+        self.analyze(&text[window.analysed_from as usize..window.analysed_to as usize])?;
+        Ok(window)
+    }
+
     /// The window `analyze_edited` analyses, in offsets of `text`: from the start of the last
     /// explicit-script grapheme ending at or before `from` (or the text's start) to the end of
     /// the first one starting at or after the restart that was at `old_to` in `previous` (or
@@ -330,13 +388,12 @@ impl UnicodeAnalysis {
     /// has no boundary at a restart, which a consistent analysis always has.
     fn script_window(
         &mut self,
-        previous: &Self,
+        boundaries: &[u32],
         text: &[u16],
         from: u32,
         old_to: u32,
         shift: u32,
     ) -> Result<Option<(u32, u32)>, UnicodeError> {
-        let boundaries = previous.grapheme_boundaries.as_slice();
         let (Ok(before), Ok(after)) = (
             boundaries.binary_search(&from),
             boundaries.binary_search(&old_to),
@@ -539,9 +596,9 @@ impl UnicodeAnalysis {
                     grapheme_script_atom(text, index, index + 1, &mut self.candidate_scratch)?;
                 self.feed_scratch_script(start, end, preferred, has_candidates);
             } else if id >= kernel::KERNEL_SCRIPT_SET_BASE {
-                self.feed_script(start, end, COMMON_SCRIPT, kernel::script_set(id));
+                self.feed_script(start, end, COMMON_SCRIPT, unicode().candidates(id));
             } else {
-                let script = kernel::KERNEL_SCRIPT_TAGS[usize::from(id)];
+                let script = unicode().scripts[usize::from(id)];
                 if self.deferred_scripts.is_empty() {
                     // A script switch with nothing waiting: the new item starts here.
                     self.previous_script = script;
@@ -784,11 +841,12 @@ fn grapheme_script_atom(
     while index < end {
         let (character, consumed) = decode_scalar(text, index)?;
         index += consumed;
-        let primary = script(character as u32).ok_or(UnicodeError::InvalidUtf16)?;
+        let row = unicode().row(character as u32);
+        let primary = unicode().scripts[usize::from(row.script)];
         if !is_neutral_script(primary) && preferred == COMMON_SCRIPT {
             preferred = primary;
         }
-        let extensions = script_extensions(character as u32).ok_or(UnicodeError::InvalidUtf16)?;
+        let extensions = unicode().extensions(row);
         if !extensions
             .iter()
             .copied()
@@ -834,43 +892,8 @@ fn same_script_run(scripts: &[u8], start: usize, script: u8) -> usize {
     index
 }
 
-pub fn script(code_point: u32) -> Option<u32> {
-    // A trie: three reads instead of a binary probe per call. `script` runs per character in the
-    // scalar analysis. See D-341.
-    script_index(code_point).map(|index| generated::SCRIPT_VALUES[index])
-}
-
-fn script_index(code_point: u32) -> Option<usize> {
-    if code_point > 0x10_ffff {
-        return None;
-    }
-    Some(usize::from(trie::lookup(
-        generated::SCRIPT_ROOT,
-        generated::SCRIPT_MIDDLE,
-        generated::SCRIPT_LEAVES,
-        generated::SCRIPT_LEAF_SHIFT,
-        generated::SCRIPT_MIDDLE_SHIFT,
-        code_point,
-    )))
-}
-
-pub fn script_extensions(code_point: u32) -> Option<&'static [u32]> {
-    let index = script_index(code_point)?;
-    let set = usize::from(trie::lookup(
-        generated::SCRIPT_EXTENSION_ROOT,
-        generated::SCRIPT_EXTENSION_MIDDLE,
-        generated::SCRIPT_EXTENSION_LEAVES,
-        generated::SCRIPT_EXTENSION_LEAF_SHIFT,
-        generated::SCRIPT_EXTENSION_MIDDLE_SHIFT,
-        code_point,
-    ));
-    if set == 0 {
-        // The extensions are the code point's own script alone.
-        return Some(core::slice::from_ref(&generated::SCRIPT_VALUES[index]));
-    }
-    let start = usize::from(generated::SCRIPT_EXTENSION_OFFSETS[set - 1]);
-    let end = usize::from(generated::SCRIPT_EXTENSION_OFFSETS[set]);
-    Some(&generated::SCRIPT_EXTENSION_TAGS[start..end])
+pub fn script(code_point: u32) -> u32 {
+    unicode().scripts[usize::from(unicode().row(code_point).script)]
 }
 
 fn reserve<T>(values: &mut Vec<T>, capacity: usize) -> Result<(), UnicodeError> {

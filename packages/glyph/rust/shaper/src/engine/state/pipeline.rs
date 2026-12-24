@@ -278,6 +278,10 @@ impl ParagraphState {
                 .binary_search_by_key(&handle, |stack| stack.handle)
                 .is_ok()
         })?;
+        if positioning == deferred_positioning::PositioningDemand::Inputs {
+            self.prepare_geometry(geometry)?;
+            return Ok(true);
+        }
         if self.staged_paint_only(geometry.is_empty()) {
             self.republish_retained_rows();
             return Ok(true);
@@ -399,9 +403,7 @@ impl ParagraphState {
                     deferred_positioning::PositioningDemand::Now => {
                         self.prepare_positioned(shaper)?;
                     }
-                    deferred_positioning::PositioningDemand::Deferrable => {
-                        self.skip_positioning();
-                    }
+                    _ => self.skip_positioning(),
                 }
             }
         }

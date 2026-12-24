@@ -26,34 +26,12 @@ impl TextEngine {
         if requested.windows(2).any(|ids| ids[0] == ids[1]) {
             return Err(EngineError::InvalidRequest);
         }
-        let planner = self
-            .planners
-            .get(&root_id)
-            .ok_or(EngineError::RootMissing)?;
-        let binding = planner.codec_binding.ok_or(EngineError::InvalidRequest)?;
-        if binding.handle != codec_handle {
-            return Err(EngineError::InvalidRequest);
-        }
-        let codec = self
-            .codecs
-            .get(&codec_handle)
-            .ok_or(EngineError::CodecMissing)?;
-        if binding.fingerprint != codec.fingerprint() {
-            return Err(EngineError::InvalidRequest);
-        }
         let capability_set = CapabilitySetId(capability_set_id);
-        if codec.capability_set(capability_set).is_none() {
-            return Err(EngineError::InvalidRequest);
-        }
+        let (_, codec, paragraph) =
+            self.copied_paragraph(root_id, paragraph_id, codec_handle, capability_set)?;
 
         let mut gather = CodecGatherWorkspace::default();
         gather.begin(codec, requested.len()).map_err(gather_error)?;
-        let paragraph = planner
-            .paragraph(paragraph_id)
-            .ok_or(EngineError::InvalidRequest)?;
-        if paragraph.state.positioning_owed() {
-            return Err(EngineError::InvalidRequest);
-        }
         if let Some(leaf) = paragraph.state.committed_inline() {
             let mut selected_sources = Vec::new();
             let mut selected_placement_slots = Vec::new();
@@ -238,18 +216,21 @@ impl TextEngine {
         Ok(compiler)
     }
 
-    /// Builds a complete independent plan for one current paragraph's decorations.
-    pub(crate) fn copy_decorations(
+    /// The paragraph a copy reads, once it is positioned.
+    fn copied_paragraph(
         &self,
         root_id: u32,
-        codec_handle: u32,
-        capability_set_id: u32,
         paragraph_id: u32,
-    ) -> Result<RenderPlanCompiler, EngineError> {
+        codec_handle: u32,
+        capability_set: CapabilitySetId,
+    ) -> Result<(&PlannerState, &ValidatedCodec, &RetainedParagraph), EngineError> {
         let planner = self
             .planners
             .get(&root_id)
             .ok_or(EngineError::RootMissing)?;
+        if planner.inputs_only {
+            return Err(EngineError::Unsupported("glyph and caret queries"));
+        }
         let binding = planner.codec_binding.ok_or(EngineError::InvalidRequest)?;
         if binding.handle != codec_handle {
             return Err(EngineError::InvalidRequest);
@@ -261,7 +242,6 @@ impl TextEngine {
         if binding.fingerprint != codec.fingerprint() {
             return Err(EngineError::InvalidRequest);
         }
-        let capability_set = CapabilitySetId(capability_set_id);
         if codec.capability_set(capability_set).is_none() {
             return Err(EngineError::InvalidRequest);
         }
@@ -271,6 +251,20 @@ impl TextEngine {
         if paragraph.state.positioning_owed() {
             return Err(EngineError::InvalidRequest);
         }
+        Ok((planner, codec, paragraph))
+    }
+
+    /// Builds a complete independent plan for one current paragraph's decorations.
+    pub(crate) fn copy_decorations(
+        &self,
+        root_id: u32,
+        codec_handle: u32,
+        capability_set_id: u32,
+        paragraph_id: u32,
+    ) -> Result<RenderPlanCompiler, EngineError> {
+        let capability_set = CapabilitySetId(capability_set_id);
+        let (planner, codec, paragraph) =
+            self.copied_paragraph(root_id, paragraph_id, codec_handle, capability_set)?;
         let positioned = paragraph.state.positioned.committed();
 
         let mut gather = CodecGatherWorkspace::default();

@@ -23,6 +23,23 @@
       "type": "string",
       "pattern": "^[0-9a-f]{32}$"
     },
+    "payloadEncoding": {
+      "description": "How each payload's bytes are arranged: as KTX2 and raw integers, or filtered for compression.",
+      "type": "string",
+      "enum": [
+        "ktx2",
+        "rows-up"
+      ]
+    },
+    "compression": {
+      "description": "The lossless algorithm applied to each payload.",
+      "type": "string",
+      "enum": [
+        "none",
+        "deflate",
+        "zstd"
+      ]
+    },
     "coverage": {
       "$ref": "#/definitions/rasterCoverage"
     },
@@ -99,10 +116,71 @@
       }
     }
   },
+  "oneOf": [
+    {
+      "properties": {
+        "payloadEncoding": {
+          "enum": [
+            "ktx2"
+          ]
+        },
+        "compression": {
+          "enum": [
+            "none"
+          ]
+        },
+        "pages": {
+          "items": {
+            "properties": {
+              "variants": {
+                "items": {
+                  "required": [
+                    "container"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "payloadEncoding": {
+          "enum": [
+            "rows-up"
+          ]
+        },
+        "compression": {
+          "enum": [
+            "deflate",
+            "zstd"
+          ]
+        },
+        "pages": {
+          "items": {
+            "properties": {
+              "variants": {
+                "items": {
+                  "not": {
+                    "required": [
+                      "container"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "required": [
     "version",
     "rasterKey",
     "fingerprint",
+    "payloadEncoding",
+    "compression",
     "encoding",
     "emSize",
     "pixelRange",

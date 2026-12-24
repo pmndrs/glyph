@@ -310,7 +310,7 @@ class DrawBounds {
     if (placement !== undefined) {
       if (versions[index] !== attributes[index]!.version) {
         versions[index] = attributes[index]!.version;
-        changed ||= this.#placementsChanged(placement.table.array);
+        changed ||= this.#placementsChanged(placement.table);
       }
       index += 1;
     }
@@ -326,10 +326,10 @@ class DrawBounds {
   }
 
   /** Whether any placement entry the measured records name no longer holds the offset they were measured with. */
-  #placementsChanged(table: RetainedBuffer['array']): boolean {
+  #placementsChanged({ array: table, vectorWidth }: RetainedBuffer): boolean {
     const placements = this.#placements;
     for (let index = 0; index < this.#placementsLength; index += 3) {
-      const offset = placements[index]! * 2;
+      const offset = placements[index]! * vectorWidth;
       if (table[offset] !== placements[index + 1] || table[offset + 1] !== placements[index + 2]) return true;
     }
     return false;
@@ -443,6 +443,7 @@ class DrawBounds {
     const slotStride = placement?.slot.buffer.vectorWidth ?? 0;
     const slotLane = placement?.slot.lane ?? 0;
     const tableArray = placement?.table.array;
+    const tableStride = placement?.table.vectorWidth ?? 0;
     const indices = indexed?.indices.array;
     const matrices = glyphTransforms?.array as Float32Array | undefined;
     this.#recordBoxes.clear();
@@ -460,6 +461,11 @@ class DrawBounds {
     let bottom = -Infinity;
     let transform = -1;
     for (let record = start; record < start + count; record += 1) {
+      const sizeOffset = record * sizeStride + sizeLane;
+      const width = sizeArray[sizeOffset]!;
+      const height = sizeArray[sizeOffset + 1]!;
+      // Slack between records is zeros and draws nothing, wherever its slot and transform would put it.
+      if (width === 0 && height === 0) continue;
       const recordTransform = indices === undefined ? 0 : indices[record]!;
       if (recordTransform !== transform) {
         if (transform !== -1) this.#unionQuadExtent(transform, left, top, right, bottom);
@@ -468,15 +474,12 @@ class DrawBounds {
         right = bottom = -Infinity;
       }
       const originOffset = record * originStride + originLane;
-      const sizeOffset = record * sizeStride + sizeLane;
       let x = originArray[originOffset]!;
       let y = originArray[originOffset + 1]!;
-      const width = sizeArray[sizeOffset]!;
-      const height = sizeArray[sizeOffset + 1]!;
       if (slotArray !== undefined && tableArray !== undefined) {
         const slot = slotArray[record * slotStride + slotLane]!;
-        const offsetX = tableArray[slot * 2]!;
-        const offsetY = tableArray[slot * 2 + 1]!;
+        const offsetX = tableArray[slot * tableStride]!;
+        const offsetY = tableArray[slot * tableStride + 1]!;
         // Neighbouring records mostly share a slot, so remembering each change of slot remembers every entry read.
         if (slot !== placed) {
           placed = slot;

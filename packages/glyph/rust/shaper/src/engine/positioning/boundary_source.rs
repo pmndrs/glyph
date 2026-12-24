@@ -57,10 +57,7 @@ impl PositionedGlyphArena {
                 let owner = if block_glyph == piece_start {
                     cluster
                 } else {
-                    clusters
-                        .starts
-                        .binary_search(&arena.shape.clusters[block_glyph as usize])
-                        .unwrap_or(cluster)
+                    clusters.index_at[arena.shape.clusters[block_glyph as usize] as usize] as usize
                 };
                 let slice = self.record_boundary_slice(
                     _boundary_index,
@@ -352,10 +349,7 @@ impl PositionedGlyphArena {
             let cluster_index = if cluster_override.is_some() {
                 fallback_cluster
             } else {
-                clusters
-                    .starts
-                    .binary_search(&shaped_cluster)
-                    .unwrap_or(fallback_cluster)
+                clusters.index_at[shaped_cluster as usize] as usize
             };
             let style_index = usize::try_from(
                 *clusters

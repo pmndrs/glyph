@@ -1,20 +1,15 @@
 import { slug as slugFormat } from '@pmndrs/glyph';
-import amiriCompressedFontUrl from '../../../fixtures/rendering/amiri-slug.font.glb.gz?url';
-import dancingScriptCompressedFontUrl from '../../../fixtures/rendering/dancing-script-slug.font.glb.gz?url';
-import dotGothicCompressedFontUrl from '../../../fixtures/rendering/dot-gothic-16-slug.font.glb.gz?url';
-import fontAwesomeCompressedFontUrl from '../../../fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb.gz?url';
-import interCompressedFontUrl from '../../../fixtures/rendering/inter-slug.font.glb.gz?url';
-import devanagariCompressedFontUrl from '../../../fixtures/rendering/noto-sans-devanagari-slug.font.glb.gz?url';
-import notoCjkShowcaseCompressedFontUrl from '../../../fixtures/rendering/noto-sans-cjk-showcase-slug.font.glb.gz?url';
-import sourceSerifCompressedFontUrl from '../../../fixtures/rendering/source-serif-4-slug.font.glb.gz?url';
+import amiriFontUrl from '../../../fixtures/rendering/amiri-slug.font.glb?url';
+import dancingScriptFontUrl from '../../../fixtures/rendering/dancing-script-slug.font.glb?url';
+import dotGothicFontUrl from '../../../fixtures/rendering/dot-gothic-16-slug.font.glb?url';
+import fontAwesomeFontUrl from '../../../fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb?url';
+import interFontUrl from '../../../fixtures/rendering/inter-slug.font.glb?url';
+import devanagariFontUrl from '../../../fixtures/rendering/noto-sans-devanagari-slug.font.glb?url';
+import notoCjkShowcaseFontUrl from '../../../fixtures/rendering/noto-sans-cjk-showcase-slug.font.glb?url';
+import sourceSerifFontUrl from '../../../fixtures/rendering/source-serif-4-slug.font.glb?url';
 import showcaseManifest from '../../../fixtures/rendering/showcase-slug-fixtures-v0.json' with { type: 'json' };
 import type { BenchmarkFontFixture } from '../../benchmark/font-fixtures';
-import type {
-  AuthenticatedArtifactSize,
-  BakedSlugArtifactSource,
-  BenchmarkFontAsset,
-  BenchmarkFontAssetRequest,
-} from './contracts';
+import type { BakedSlugArtifactSource, BenchmarkFontAsset, BenchmarkFontAssetRequest } from './contracts';
 import { compiledSlugData } from './compiled-data';
 import {
   createFontDeliveryMetrics,
@@ -31,19 +26,19 @@ export type SlugFontAsset = Extract<BenchmarkFontAsset, { readonly technique: 's
 
 interface SlugFixtureManifest {
   readonly fontFixture: BenchmarkFontFixture;
-  readonly compressed: AuthenticatedArtifactSize;
-  readonly uncompressed: AuthenticatedArtifactSize;
+  readonly bytes: number;
+  readonly sha256: string;
 }
 
-const compressedFontUrls: Readonly<Record<BenchmarkFontFixture, string>> = {
-  inter: interCompressedFontUrl,
-  amiri: amiriCompressedFontUrl,
-  'noto-sans-devanagari': devanagariCompressedFontUrl,
-  'noto-sans-cjk-showcase': notoCjkShowcaseCompressedFontUrl,
-  'dot-gothic-16': dotGothicCompressedFontUrl,
-  'font-awesome-free-6.7.2': fontAwesomeCompressedFontUrl,
-  'source-serif-4': sourceSerifCompressedFontUrl,
-  'dancing-script': dancingScriptCompressedFontUrl,
+const fontUrls: Readonly<Record<BenchmarkFontFixture, string>> = {
+  inter: interFontUrl,
+  amiri: amiriFontUrl,
+  'noto-sans-devanagari': devanagariFontUrl,
+  'noto-sans-cjk-showcase': notoCjkShowcaseFontUrl,
+  'dot-gothic-16': dotGothicFontUrl,
+  'font-awesome-free-6.7.2': fontAwesomeFontUrl,
+  'source-serif-4': sourceSerifFontUrl,
+  'dancing-script': dancingScriptFontUrl,
 };
 
 const fixtureManifests = new Map(
@@ -60,7 +55,7 @@ export async function preloadSlugFontAssets(
   await Promise.all(
     fixtures.map((fixture) =>
       preloadBakedFont({
-        artifact: compressedFontUrls[fixture],
+        artifact: fontUrls[fixture],
         raster: slugFormat(),
         ...(signal === undefined ? {} : { signal }),
       }),
@@ -99,9 +94,9 @@ export async function loadSlugFontAsset(
   });
   return {
     technique: 'slug',
-    artifactBytes: source.uncompressed.bytes,
+    artifactBytes: source.bytes,
     atlasGpuBytes: 0,
-    compressedBytes: source.compressed.bytes,
+    compressedBytes: source.bytes,
     loaded,
     data: compiledSlugData(loaded),
     metrics,
@@ -111,5 +106,5 @@ export async function loadSlugFontAsset(
 function fixtureManifestSource(fixture: BenchmarkFontFixture): BakedSlugArtifactSource {
   const manifest = fixtureManifests.get(fixture);
   if (manifest === undefined) throw new RangeError(`Unknown Slug font fixture: ${fixture}`);
-  return { url: compressedFontUrls[fixture], compressed: manifest.compressed, uncompressed: manifest.uncompressed };
+  return { url: fontUrls[fixture], bytes: manifest.bytes, sha256: manifest.sha256 };
 }

@@ -11,7 +11,7 @@ use core::fmt::Write;
 
 use super::{
     capture::{EXTENDED_STAGES, capture},
-    fonts::{FONTS, FontLibrary, FontRoot},
+    fonts::FontLibrary,
     fuzz::{self, Planned, incremental_differences, remap_spans},
     lanes::{Capture, LaneClass, LaneDifference, digest, golden_differences, golden_line_lane},
     matrix::{self, Case, Step, Tier},
@@ -301,7 +301,6 @@ pub fn command(library: &FontLibrary, files: &dyn Files, line: &str, payload: &s
     };
     let answer = match fields.as_slice() {
         ["list", tier] => matrix::parse_tier(tier).map(list),
-        ["fonts"] => Ok(fonts()),
         ["reference", name] => with_case(library, name, |case| {
             let reference = reference(library, case, &[])?;
             Ok(format!("ok\n{}", reference.text))
@@ -371,19 +370,6 @@ pub fn list(tier: Tier) -> String {
             u8::from(case.fuzz),
             case.font_keys().join(",")
         );
-    }
-    text
-}
-
-fn fonts() -> String {
-    let mut text = "ok\n".to_string();
-    for font in FONTS {
-        let root = match font.root {
-            FontRoot::Repository => "repository",
-            FontRoot::Synthetic => "synthetic",
-            FontRoot::Adversarial => "adversarial",
-        };
-        let _ = writeln!(text, "{} {root} {}", font.key, font.path);
     }
     text
 }

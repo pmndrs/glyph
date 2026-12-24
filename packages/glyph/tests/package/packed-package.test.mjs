@@ -63,6 +63,7 @@ test('the packed package exposes every ESM subpath and no CommonJS entry', async
     'CHANGELOG.md',
     'LICENSE',
     'MIGRATION-0.2.md',
+    'MIGRATION-0.3.md',
     'README.md',
     'bin',
     'dist',
@@ -139,7 +140,13 @@ test('the packed package exposes every ESM subpath and no CommonJS entry', async
     context,
   );
 
-  for (const subpath of ['./text-shaper.wasm', './bitmap-baker.wasm', './mtsdf-baker.wasm', './slug-baker.wasm']) {
+  for (const subpath of [
+    './text-shaper.wasm',
+    './bitmap-baker.wasm',
+    './mtsdf-baker.wasm',
+    './slug-baker.wasm',
+    './zstd-decoder.wasm',
+  ]) {
     const specifier = `@pmndrs/glyph${subpath.slice(1)}`;
     const resolved = import.meta.resolve(specifier, consumerEntry);
     assert.ok((await readFile(fileURLToPath(resolved))).byteLength > 0, `${specifier} must be packed`);

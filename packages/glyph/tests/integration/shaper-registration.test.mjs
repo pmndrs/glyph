@@ -33,25 +33,24 @@ test('the shaper registers only the exact shaping views retained from the valida
   const initial = shaper.memoryReport();
   assert.deepEqual(initial, {
     fontCount: 0,
-    retainedFontBytes: 0,
+    registeredFontBytes: 0,
     shapePlanCount: 0,
     wasmMemoryBytes: initial.wasmMemoryBytes,
   });
   shaper.registerFont(font);
   const expectedBytes =
-    validated.shapingSfnt.byteLength +
+    validated.shapingProgram.byteLength +
     validated.glyphExtents.byteLength +
     validated.glyphExtentsAvailability.byteLength;
-  assert.equal(expectedBytes, 171_056);
   assert.equal(shaper.memoryReport().fontCount, 1);
-  assert.equal(shaper.memoryReport().retainedFontBytes, expectedBytes);
+  assert.equal(shaper.memoryReport().registeredFontBytes, expectedBytes);
   assert.equal(shaper.memoryReport().shapePlanCount, 0);
 
   shaper.registerFont(font);
-  assert.equal(shaper.memoryReport().retainedFontBytes, expectedBytes);
+  assert.equal(shaper.memoryReport().registeredFontBytes, expectedBytes);
   font.dispose();
   assert.equal(shaper.memoryReport().fontCount, 0);
-  assert.equal(shaper.memoryReport().retainedFontBytes, 0);
+  assert.equal(shaper.memoryReport().registeredFontBytes, 0);
   assert.throws(() => shaper.registerFont(font), /not active/);
   shaper.dispose();
   assert.throws(() => shaper.memoryReport(), /disposed/);

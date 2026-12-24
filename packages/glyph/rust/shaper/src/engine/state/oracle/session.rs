@@ -189,12 +189,39 @@ impl Plan<'_> {
 impl Session {
     /// `stacks` lists font keys per font stack; a style names a stack by index.
     pub fn new(library: &FontLibrary, stacks: &[&[&str]]) -> Result<Self, String> {
+        Self::build(library, stacks, 0, SEMANTIC_U32_FIELD_COUNT)
+    }
+
+    /// Every font has `pages` resources of its own, which its glyphs take turns to read, and the
+    /// fonts take turns at two programs. With none, all glyphs read one resource. The programs
+    /// also read the glyph's index in its layout.
+    pub fn with_pages(
+        library: &FontLibrary,
+        stacks: &[&[&str]],
+        pages: u32,
+    ) -> Result<Self, String> {
+        let fields = crate::engine::frame::SEMANTIC_U32_GLYPH_INDEX + 1;
+        Self::build(library, stacks, pages, fields)
+    }
+
+    fn build(
+        library: &FontLibrary,
+        stacks: &[&[&str]],
+        pages: u32,
+        u32_fields: u8,
+    ) -> Result<Self, String> {
         let mut registry = ShaperRegistry::default();
-        registry.initialize().map_err(status)?;
         let mut engine = TextEngine::default();
         engine.initialize().map_err(debug)?;
         engine
-            .register_codec(CODEC_HANDLE, every_field_codec()?)
+            .register_codec(
+                CODEC_HANDLE,
+                codec(every_field_descriptor(u32_fields), pages)?,
+            )
+            .map_err(debug)?;
+        #[cfg(feature = "flat")]
+        engine
+            .register_codec(FLAT_CODEC_HANDLE, codec(stored_field_descriptor(), pages)?)
             .map_err(debug)?;
         let mut keys: Vec<&str> = Vec::new();
         for (stack_index, stack) in stacks.iter().enumerate() {
@@ -206,7 +233,7 @@ impl Session {
                         let font = library
                             .get(key)
                             .ok_or_else(|| format!("font {key} is not loaded"))?;
-                        register_font(&mut registry, &mut engine, keys.len() as u32, &font)?;
+                        register_font(&mut registry, &mut engine, keys.len() as u32, &font, pages)?;
                         keys.push(key);
                         keys.len() - 1
                     }
@@ -237,6 +264,29 @@ impl Session {
     /// The engine alone, for the one editing call that fills a lazy lane.
     pub fn engine_mut(&mut self) -> &mut TextEngine {
         &mut self.engine
+    }
+
+    /// The resolved styles of the paragraph the engine holds.
+    #[cfg(feature = "flat")]
+    pub fn flat_styles(&self) -> Option<crate::engine::flat::FlatStyles> {
+        self.engine.flat_styles(PARAGRAPH_ID)
+    }
+
+    /// The session's fonts and codec, for a flat paragraph beside its own layout.
+    #[cfg(feature = "flat")]
+    pub fn flat_context(&mut self) -> Option<crate::engine::flat::FlatContext<'_>> {
+        self.engine
+            .flat_context(&mut self.registry, FLAT_CODEC_HANDLE, 1)
+    }
+
+    /// Forgets a stack of one font and its binding, as when the last text with them is gone.
+    #[cfg(feature = "flat")]
+    pub fn dispose_stack(&mut self, index: u32) -> Result<(), String> {
+        let stack = FIRST_STACK_HANDLE + index;
+        self.engine.dispose_font_stack(stack).map_err(debug)?;
+        self.engine
+            .dispose_font_binding(FIRST_BINDING_HANDLE + index);
+        Ok(())
     }
 
     pub fn document(&self) -> Option<&Document> {
@@ -659,6 +709,72 @@ impl HostBuffers {
         Ok(drawn)
     }
 
+    /// Applies what a flat paragraph publishes, after a trip through its encoding's checks.
+    #[cfg(feature = "flat")]
+    pub fn receive(
+        &mut self,
+        publisher: &crate::engine::flat::FlatPublisher,
+    ) -> Result<(), String> {
+        let plan = publisher.plan(FLAT_CODEC_HANDLE);
+        let layout = publication_layout(plan, &[]).map_err(status)?;
+        let mut encoded = vec![0; layout.byte_length as usize];
+        crate::engine::render_plan_wire::encode_publication(plan, &[], layout, &mut encoded)
+            .map_err(status)?;
+        let before = self.objects();
+        self.apply(plan, publisher.publishes_bindings())?;
+        if publisher.is_checkpoint() {
+            // A renderer lets go of what a buffer replaces, as the message that said so may be lost.
+            for buffer in plan.buffers.iter().chain(plan.session_buffers) {
+                self.buffers.retain(|(id, generation), _| {
+                    *id != buffer.id || *generation == buffer.generation
+                });
+            }
+        }
+        let same = before == self.objects() && !publisher.is_checkpoint();
+        if plan.retained_host_topology != same {
+            return Err(format!("draw objects stay: {same}, published otherwise"));
+        }
+        Ok(())
+    }
+
+    /// All that the objects a renderer draws with are made of.
+    #[cfg(feature = "flat")]
+    fn objects(&self) -> impl PartialEq + use<> {
+        let buffers = self.bindings.iter();
+        let buffers: Vec<_> = buffers.map(|own| (own.id, own.generation)).collect();
+        let draws = self.draws.iter().zip(&self.primitives).map(|(draw, span)| {
+            let draw = DrawRecord { id: 0, ..*draw };
+            let span = PrimitiveRecord {
+                id: 0,
+                inline_start: 0.0,
+                block_start: 0.0,
+                inline_extent: 0.0,
+                block_extent: 0.0,
+                ..*span
+            };
+            (draw, span)
+        });
+        // The placement table is not among the bindings.
+        let shared = self.buffers.keys().copied();
+        let placements = crate::engine::render_plan::SESSION_PLACEMENT_BUFFER_ID;
+        let shared = shared.filter(|(id, _)| *id == placements);
+        (
+            buffers,
+            draws.collect::<Vec<_>>(),
+            shared.collect::<Vec<_>>(),
+        )
+    }
+
+    /// How many buffers the renderer holds, those of replaced generations too.
+    pub fn buffer_count(&self) -> usize {
+        self.buffers.len()
+    }
+
+    /// The buffers the draws read, as last bound.
+    pub fn bindings(&self) -> &[BufferRecord] {
+        &self.bindings
+    }
+
     fn apply(&mut self, plan: RenderPlanView<'_>, replace_bindings: bool) -> Result<(), String> {
         if replace_bindings {
             self.bindings = plan.buffers.to_vec();
@@ -738,10 +854,11 @@ fn register_font(
     engine: &mut TextEngine,
     index: u32,
     font: &Rc<PreparedFont>,
+    pages: u32,
 ) -> Result<(), String> {
     let handle = FIRST_FONT_HANDLE + index;
     let registered =
-        registry.register_font(handle, &font.sfnt, &font.extents, &font.availability, 0, 0);
+        registry.register_font(handle, &font.bytes, &font.extents, &font.availability, 0, 0);
     if registered != 0 {
         return Err(status(registered));
     }
@@ -750,32 +867,34 @@ fn register_font(
             FIRST_BINDING_HANDLE + index,
             handle,
             font.glyph_count,
-            render_binding(font.glyph_count)?,
+            render_binding(font.glyph_count, index, pages)?,
         )
         .map_err(debug)
 }
 
-fn render_binding(glyph_count: u32) -> Result<FontRenderBinding, String> {
+fn render_binding(glyph_count: u32, font: u32, pages: u32) -> Result<FontRenderBinding, String> {
     fn empty<T>(rows: u32) -> Result<FieldTable<T>, String> {
         FieldTable::new(rows, 0, vec![]).map_err(debug)
     }
     FontRenderBinding::new(
         TechniqueId(1),
-        0,
+        if pages == 0 { 0 } else { (font % 2) as u16 },
         glyph_count,
         vec![FontStrike { ppem: 0 }],
-        vec![FontResource {
-            id: 1,
-            generation: 1,
-            kind: 1,
-            reference: 0,
-        }],
+        (0..pages.max(1))
+            .map(|page| FontResource {
+                id: 1 + font * pages + page,
+                generation: 1,
+                kind: 1,
+                reference: 0,
+            })
+            .collect(),
         (0..glyph_count)
             .map(|glyph| {
                 if glyph == 0 {
                     MISSING_RESOURCE_INDEX
                 } else {
-                    0
+                    glyph / 4 % pages.max(1)
                 }
             })
             .collect(),
@@ -783,15 +902,24 @@ fn render_binding(glyph_count: u32) -> Result<FontRenderBinding, String> {
         empty(glyph_count)?,
         empty(glyph_count)?,
         empty(glyph_count)?,
-        empty(1)?,
-        empty(1)?,
+        empty(pages.max(1))?,
+        empty(pages.max(1))?,
     )
     .map_err(debug)
 }
 
+fn codec(mut descriptor: CodecDescriptor, pages: u32) -> Result<ValidatedCodec, String> {
+    if pages != 0 {
+        let mut second = descriptor.programs[0].clone();
+        (second.variant, second.id) = (1, ProgramId(2));
+        descriptor.programs.push(second);
+    }
+    ValidatedCodec::new(descriptor).map_err(debug)
+}
+
 /// A codec whose one program declares every semantic field as an input, so the gather
 /// materializes every column the engine can project and the oracle can capture all of them.
-fn every_field_codec() -> Result<ValidatedCodec, String> {
+fn every_field_descriptor(u32_fields: u8) -> CodecDescriptor {
     let capability_set = |id| CapabilitySet {
         id: CapabilitySetId(id),
         flags: CAP_ORDERED_DIRECT,
@@ -806,7 +934,7 @@ fn every_field_codec() -> Result<ValidatedCodec, String> {
         whole_buffer_threshold_basis_points: 10_000,
     };
     let storage_key = BATCH_TECHNIQUE | BATCH_PROGRAM | BATCH_RESOURCE | BATCH_DEPTH;
-    ValidatedCodec::new(CodecDescriptor {
+    CodecDescriptor {
         capability_sets: vec![capability_set(1)],
         programs: vec![ProgramDescriptor {
             primitive_kind: 1,
@@ -819,9 +947,9 @@ fn every_field_codec() -> Result<ValidatedCodec, String> {
             storage_key_mask: storage_key,
             draw_key_mask: storage_key | BATCH_ORDER | BATCH_TRANSFORM,
             f32_input_count: SEMANTIC_F32_FIELD_COUNT,
-            u32_input_count: SEMANTIC_U32_FIELD_COUNT,
+            u32_input_count: u32_fields,
             inputs: (0..SEMANTIC_F32_FIELD_COUNT)
-                .chain(0..SEMANTIC_U32_FIELD_COUNT)
+                .chain(0..u32_fields)
                 .map(InputSource::semantic)
                 .collect(),
             capabilities: ProgramCapabilities::default(),
@@ -844,8 +972,137 @@ fn every_field_codec() -> Result<ValidatedCodec, String> {
                 },
             ],
         }],
-    })
-    .map_err(debug)
+    }
+}
+
+#[cfg(feature = "flat")]
+const FLAT_CODEC_HANDLE: u32 = CODEC_HANDLE + 1;
+
+/// A codec that stores what the flat paragraph is compared by: the first sixteen float fields,
+/// four to a buffer, then the placement slot, the stable glyph id, and what else tells glyphs
+/// apart, four to a buffer.
+#[cfg(feature = "flat")]
+fn stored_field_descriptor() -> CodecDescriptor {
+    let mut descriptor = every_field_descriptor(SEMANTIC_U32_FIELD_COUNT);
+    let program = &mut descriptor.programs[0];
+    let identities = [
+        crate::engine::frame::SEMANTIC_U32_PLACEMENT_SLOT,
+        crate::engine::frame::SEMANTIC_U32_STABLE_GLYPH_ID,
+        crate::engine::frame::SEMANTIC_U32_CLUSTER_ID,
+        crate::engine::frame::SEMANTIC_U32_GLYPH_INDEX,
+        crate::engine::frame::SEMANTIC_U32_TRANSFORM_INDEX,
+        crate::engine::frame::SEMANTIC_U32_REGION_ID,
+    ];
+    program.draw_key_mask |= crate::engine::codec::BATCH_MATERIAL;
+    (program.f32_input_count, program.u32_input_count) = (16, 6);
+    program.inputs = (0..16)
+        .chain(identities)
+        .map(InputSource::semantic)
+        .collect();
+    let usage = BUFFER_USAGE_STORAGE | BUFFER_USAGE_COPY_DST;
+    program.buffers = (1..=4)
+        .map(|id| BufferSchema::packed(BufferId(id), ScalarType::F32, 4, usage, 1))
+        .chain((5..=6).map(|id| BufferSchema::packed(BufferId(id), ScalarType::U32, 1, usage, 1)))
+        .chain([BufferSchema::packed(
+            BufferId(7),
+            ScalarType::U32,
+            4,
+            usage,
+            1,
+        )])
+        .collect();
+    program.operations = (0..16_u8)
+        .flat_map(|field| {
+            [
+                Operation::LoadF32 {
+                    target: field,
+                    field,
+                },
+                Operation::StoreF32 {
+                    source: field,
+                    buffer: BufferId(u16::from(field / 4) + 1),
+                    lane: field % 4,
+                },
+            ]
+        })
+        .chain((0..6_u8).flat_map(|field| {
+            let (buffer, lane) = if field < 2 {
+                (5 + u16::from(field), 0)
+            } else {
+                (7, field - 2)
+            };
+            [
+                Operation::LoadU32 {
+                    target: 16 + field,
+                    field,
+                },
+                Operation::StoreU32 {
+                    source: 16 + field,
+                    buffer: BufferId(buffer),
+                    lane,
+                },
+            ]
+        }))
+        .collect();
+    for set in &mut descriptor.capability_sets {
+        set.max_buffers_per_draw = 7;
+    }
+    let decoration = decoration_program(&descriptor.programs[0]);
+    descriptor.programs.push(decoration);
+    descriptor
+}
+
+/// Stores the lanes of a decoration: eight floats, four to a buffer, and four integers.
+#[cfg(feature = "flat")]
+fn decoration_program(glyphs: &ProgramDescriptor) -> ProgramDescriptor {
+    let usage = BUFFER_USAGE_STORAGE | BUFFER_USAGE_COPY_DST;
+    let lanes = |lane: u8| (BufferId(u16::from(lane / 4) + 1), lane % 4);
+    let floats = (0..8_u8).flat_map(|field| {
+        let (buffer, lane) = lanes(field);
+        [
+            Operation::LoadF32 {
+                target: field,
+                field,
+            },
+            Operation::StoreF32 {
+                source: field,
+                buffer,
+                lane,
+            },
+        ]
+    });
+    let integers = (0..4_u8).flat_map(|field| {
+        let (buffer, lane) = lanes(8 + field);
+        [
+            Operation::LoadU32 {
+                target: 8 + field,
+                field,
+            },
+            Operation::StoreU32 {
+                source: 8 + field,
+                buffer,
+                lane,
+            },
+        ]
+    });
+    ProgramDescriptor {
+        primitive_kind: crate::engine::render_plan::PRIMITIVE_DECORATION,
+        technique: TechniqueId(2),
+        id: ProgramId(3),
+        resource_kind_mask: 0,
+        f32_input_count: 8,
+        u32_input_count: 4,
+        inputs: (0..8).chain(0..4).map(InputSource::semantic).collect(),
+        buffers: [
+            (1, ScalarType::F32),
+            (2, ScalarType::F32),
+            (3, ScalarType::U32),
+        ]
+        .map(|(id, scalar)| BufferSchema::packed(BufferId(id), scalar, 4, usage, 1))
+        .to_vec(),
+        operations: floats.chain(integers).collect(),
+        ..glyphs.clone()
+    }
 }
 
 fn status(code: u32) -> String {

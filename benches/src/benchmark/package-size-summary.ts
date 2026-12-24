@@ -17,6 +17,7 @@ export interface SizeLimitRow {
 export const packageSizeSurfaces = [
   { id: 'browser-core', label: 'Core JS' },
   { id: 'text-shaper-wasm', label: 'Shaper Wasm' },
+  { id: 'zstd-decoder-wasm', label: 'Zstandard decoder Wasm' },
   { id: 'three-runtime-js', label: 'Three.js adapter JS' },
   { id: 'react-runtime-js', label: 'React adapter JS' },
   { id: 'vue-runtime-js', label: 'Vue adapter JS' },
@@ -47,6 +48,7 @@ const compactColumns = {
   left: [
     'browser-core',
     'text-shaper-wasm',
+    'zstd-decoder-wasm',
     'three-runtime-js',
     'react-runtime-js',
     'vue-runtime-js',

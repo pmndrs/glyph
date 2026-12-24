@@ -28,7 +28,7 @@ The app uses React 19, the React Compiler, the WebGPU R3F entry point, and Three
 Both checked assets are produced directly through the published CLI through `pnpm glyph bake`, with `--input`,
 `--output`, `--unicodes`, `--bitmap`, `--msdf`, and `--slug`. Unicode subsetting uses the package-owned baker Wasm;
 no platform font binary is required. The check
-uses the same commands with `--check`, which rebuilds into temporary storage and requires a byte-identical GLB without
+uses the same commands with `--check`, which rebuilds into temporary storage and requires the same GLB, comparing payloads once inflated, without
 rewriting the checked asset.
 
 ```sh

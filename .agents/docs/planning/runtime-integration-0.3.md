@@ -1,0 +1,448 @@
+---
+type: Plan
+title: Joining the shaper VM and the flat engine for 0.3.0
+description: What called HarfRust and read-fonts at run time, what answers each now, who covers each part of the public API, and the ordered steps to one runtime with the proof of each.
+status: draft
+sources:
+  - id: shaping
+    resource: ../../../packages/glyph/rust/shaper/src/shaping.rs
+    title: The one way into the shaping core
+  - id: flat-engine
+    resource: ../../../packages/glyph/rust/shaper/src/engine/state/flat.rs
+    title: The flat paragraph engine
+  - id: stand-in
+    resource: ../../../packages/glyph/rust/shaper/src/engine/state/flat/stand_in.rs
+    title: Where the flat engine answers a root's updates today
+  - id: font-baker
+    resource: ../../../packages/glyph/rust/font-baker/src/sfnt.rs
+    title: What a baked font carries
+generated:
+  by: process:integration-lane
+  at: '2026-12-23T00:00:00Z'
+---
+
+# Joining the shaper VM and the flat engine for 0.3.0
+
+Branch `spike/integration-0.3`: the flat engine at `a66025c57` with the VM at `5fd2c5a51` merged in.
+
+## What asked HarfRust or read-fonts at run time
+
+All of it went through `shaping.rs`, except ligature carets.
+
+| Question                                            | Asked by                                         | Answered now by                                                   |
+| --------------------------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------- |
+| Glyphs, clusters, positions, flags                  | main shaping, edit windows, line edges, ellipsis | `program::shape`, with the starts of graphemes as clusters        |
+| Which characters a font lacks                       | fallback in both engines, by glyph 0             | the same: glyph 0 in the output                                   |
+| Plan for script, language, direction, features      | every shaping call                               | `program::Plan::new`, cached by the same key                      |
+| Language tags                                       | plan keys                                        | our own `language_tags`, unchanged; HarfRust only in its test     |
+| Feature ranges                                      | styled spans                                     | `Text::ranges`                                                    |
+| Whether text may be cut or joined at a place        | line breaks, edit windows, splices               | the three flag bits, same numbers as before                       |
+| Whether a legacy `kern` table could match           | edit windows                                     | `Run::kern_table`                                                 |
+| Ascender, descender, line gap, em, cap and x height | registration                                     | `Program::facts`                                                  |
+| Glyph count                                         | registration                                     | the extents table; a program can name glyphs a font does not have |
+| Glyph boxes for marks without anchors               | a callback over the baked extents                | boxes inside the program, for the fonts that need them            |
+| Ink bounds                                          | layout and publication                           | the baked extents table, unchanged                                |
+| Ligature carets                                     | caret queries, from `GDEF`                       | `Program::ligature_carets`; contour points are resolved at bake   |
+| Variation axes                                      | nobody: variable fonts are refused when baking   | `Program::set_position` exists; no API                            |
+| Vertical metrics                                    | nobody                                           | `Program::vertical_metrics` exists; no API                        |
+
+Nothing is missing in the VM for what the API offers today.
+
+**Code without a caller since then:** the shaping adapter for HarfRust, its fast path for simple text with the module in
+`vendor/harfrust`, `read_font`, the `GDEF` reader, and 32,768 reserved buffer entries. HarfRust stays as a
+dev-dependency for one test of language tags.
+
+## The public API: who covers it
+
+"Flat" means drawn from the flat engine; "retained" means only today's engine has it. The VM shapes for both.
+
+| Part of the API                                                                  | Today                                                            |
+| -------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `text`, `replace()`, spans                                                       | flat                                                             |
+| `font`: one, a stack, on a span; fallback                                        | flat                                                             |
+| Size, line height, letter and word spacing, language, direction, features        | flat; features and languages answered by the VM                  |
+| Colour, opacity, outline, shadow, decorations, material                          | flat                                                             |
+| `wrap`, exact `width`                                                            | flat                                                             |
+| No `width`, `at-most`, any `height`                                              | retained                                                         |
+| `maxLines`, `overflow`, `align`, `justify`, indents, spacing, columns, `dropCap` | retained                                                         |
+| `flow`: regions, clips, exclusions                                               | retained                                                         |
+| `measure()`, `constraints.anchor`                                                | retained                                                         |
+| `glyphs()`, `readGlyphs()`, `measureGlyphs()`, `split()`                         | retained                                                         |
+| `caret()`, `hitTest()`, `move()`, `boundary()`, `rangeRects()`                   | retained; ligature carets from the VM                            |
+| Several texts in a root, `order`, `TextGroup`                                    | retained                                                         |
+| One missing glyph for all fonts                                                  | nobody; designed in `flat-missing-glyph.md`                      |
+| Three                                                                            | draws flat                                                       |
+| TypeGPU, PixiJS 3D                                                               | retained; flat's records need the changes in the record contract |
+| Fonts baked ahead of time                                                        | the baker, step 2                                                |
+| Fonts baked in a worker at run time                                              | the same baker in Wasm, step 2                                   |
+| Fonts baked by earlier versions                                                  | nobody: an error that asks for a new bake                        |
+| Variable fonts, Apple tables                                                     | refused by the baker today; the VM shapes both                   |
+
+## Steps
+
+1. **First text.** Done. Inter, Amiri and Noto Sans Devanagari, drawn by Three on WebGPU from the flat engine with the VM.
+   Proof: 0 pixels differ from `origin/main`, before and after an edit; the module links neither HarfRust nor read-fonts.
+2. **The baker writes programs.** The shaping view of `PMNDRS_font` holds the program, format `glyph-program`, and the
+   provenance names the program's version, which is the only one a runtime reads. The shaping fingerprint goes on naming
+   the source tables, so an atlas does not depend on the compiler's version. An old file is refused with the advice to
+   bake its source again: its tables lack the outlines that boxes for marks are measured from.
+   Left to do: a 0.3 guide and a `rebake-fonts` rule for it in `src/node/migrate.ts`, which knows only 0.1 to 0.2; and the
+   documents of the old format, `extensions/PMNDRS_font/` (whose copy of the schema goes, the package has the real one),
+   `shaping-data-contract.md`, `version-contract.md`.
+   Proof: raster bytes unchanged in every fixture; Node suites.
+3. **Difficult fonts.** A variable font at its default position, a font with Apple tables, Noto Sans CJK, a colour font's
+   outlines, a stack of fallback fonts. Proof: drawn, and each line against HarfBuzz 15.2.0.
+4. **Flat answers alone.** The engine's update hands text, styles and constraints to the flat paragraph, and the retained
+   pipeline does not run for that root. What flat lacks is an error. Proof: the retained engine's work counters stay
+   at zero; pictures as in step 1. From here on speed can be measured, native and Wasm.
+5. **Several texts in a root.** Shared lanes in the publisher. Nearly every scene needs it.
+6. **`measure()` and the width modes**, then glyph reads, caret, hit test and ranges; with the flat agent, who builds the
+   layout features. React, Vue and bounding boxes wait for `measure()`.
+7. **TypeGPU and PixiJS 3D** read flat's records, as the record contract lists.
+8. **Delete**, each part once its last users have something else:
+   - The adapter's lanes (`shaping::Lanes`): when `ShapeArena` can read `Run`.
+   - `vendor/harfrust` (37,890 lines) and `vendor/harfrust-parity`. Users: the shaper's tests of language tags and
+     `resized_window_tests.rs`; `scripts/generate-language-tag-data.mjs`, which reads its tag table; font-baker's
+     `oracle` feature with `generate-shaping-oracle.rs`, for the end-to-end tests of the baker; the VM crate's
+     `tests/{program,splice,differential,aat}.rs` and `bench/`; `scripts/{check,test,test-harfrust-fork}.mts` and CI;
+     the paragraph contracts in `benches/scripts`. Tests that ask it for glyphs can ask HarfBuzz 15.2.0.
+   - The old port in the VM crate (`src/vm`, `src/shape.rs`, about 17,600 lines). Users: the compiler, for Unicode
+     properties, categories, vowel constraints and glyph digests; a test in `program/unicode.rs`; the crate's
+     differential tests. The tables the compiler needs move first.
+   - Retained publishing (about 13,600 lines), then retained layout (about 20,200), as the table above empties. What flat
+     borrows moves out first: `LineCursor`, `layout_next_line_integer_facts`, line extents, cluster flags,
+     `apply_opacity`, `same_decoration_group` and the sRGB table.
+     Order: `vendor/harfrust` and `harfrust-parity` first (the shaper crate no longer uses HarfRust, not even in tests), with the tests that ask
+     HarfRust given frozen HarfBuzz results; then the old port, after the VM's faults; then the retained engine.
+     Proof: the suites, the size of the module, net lines.
+
+## Tests that are red on purpose
+
+| Test                                                    | Cause                                                                                            | Green with                              |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------- |
+| `layout_oracle`, 109 of 158 cases                       | flags at glyphs, nearly all; `para-mixed-bidi-start` breaks a line elsewhere, as below           | new references, once clusters are final |
+| Two `length_edit_*` tests of the shaper                 | they read a font baked by an older version of the compiler; green with fonts of the same version | the font files                          |
+| Font baker, `shaping`                                   | next section                                                                                     | `fix/skera-delta`                       |
+| VM crate: `aat`, and four Vedic texts in `differential` | not explained yet                                                                                | the VM lead                             |
+
+`para-mixed-bidi-start`: "? 100%" is shaped with script `Hebr`. Digits decide the direction of such a run, so "? " cut from
+them would be turned around. The VM flags that cut as unsafe, HarfBuzz 15.2.0 does not. The retained engine then drops the line
+break between them, since it corrects unsafe breaks only where all of the text runs left to right. Flat shapes both sides anew.
+
+## Baked files against original fonts
+
+`font-baker/tests/shaping.rs` bakes the 17 test fonts, whole with every feature and as a subset with the usual ones, and
+compares the program in the file with HarfBuzz 15.2.0 on the original font (frozen results, no library needed). It is red
+for one font, Noto Sans CJK, in 13 requests: skera 0.5.1 drops a single substitution whose delta wraps at 65,536
+(`gsub/single_subst.rs`, line 65: the sum is not cut to 16 bits), so `calt` loses the wide Korean space. With that one cast
+added in a scratch copy, all requests of this font are right.
+
+It leaves out what files do not promise: characters the font lacks, features that are not kept, and in a subset the
+figure and punctuation spaces (U+2007, U+2008). Those are as wide as a digit and a point, and a subset without these has
+the wrong width, whichever subsetter makes it. Likewise a subset shows the parts of `í` when it lacks the composed letter.
+
+## A question: the compiler in place of the subsetter
+
+Could the compiler take the original font, the wanted characters and features, and write only the rules they reach, with
+the new glyph numbers? Yes. Nothing is decided and nothing is written.
+
+**What the compiler has.** Every lookup as sets and maps of glyphs, and `follow`, which finds the glyphs substitutions
+lead to. `follow` serves boxes for marks and takes too many: it ignores context, and the features asked for. Ligatures
+count as reached by their first glyph alone. The characters and features a bake keeps are not inputs yet.
+
+**What it needs.**
+
+| Part                                                                                            | Lines, about |
+| ----------------------------------------------------------------------------------------------- | -----------: |
+| Characters and features as inputs                                                               |           40 |
+| A closure that asks for all glyphs of a ligature and follows the lookups of kept features only  |           80 |
+| Leaving out and renumbering in lookups, kerning, attachment, classes, metrics, boxes and carets |      200–300 |
+| The same for Apple's tables, with their state machines                                          |       80–150 |
+| The list from new to old glyph numbers as an output, and its use by the baker                   |           60 |
+| Gone from `source_font.rs`                                                                      |   about −200 |
+
+So 260 to 430 more lines on balance, as long as raster bakers go on reading a prepared font.
+
+**What skera would still do.** Cut out `glyf`, `loca`, `hmtx`, `cmap` and `post` for the raster bakers and for files that
+carry outlines. It would no longer see `GSUB`, `GPOS`, `GDEF`, `kern`, or Apple's tables. If raster bakers read the
+original font by the list of glyphs, skera is left with outlines carried in the file, for which a `glyf` cutter with
+composites is about 150 lines; skera, its 21,900 lines and its part of `font-baker.wasm` could then go.
+
+**Which workarounds go.** In `source_font.rs`: the copy of `kern`, keeping glyph numbers because of it, finding the kept
+glyphs from a first subset (`reachable_glyphs`), and the second subset that is checked against it (`renumbers_to`).
+`postscript_outlines.rs` (1,525 lines without tests) stays: skera cannot cut `CFF `, and neither would the compiler. Its
+renumbering of subroutines only saves bytes. It goes when raster bakers read the original and files carry no `CFF `.
+
+**What it gains.** No second library's faults in shaping; widths of U+2007 and U+2008 that are right without digits; one
+answer to which glyphs are reached; variable fonts and Apple's tables, which skera drops, in subsets.
+
+**Rules that skera 0.5.1 loses without a word.** Cursive attachment with a covered glyph that has no anchors, context rules
+with a glyph class past the last rule set, references to variations that are not there, and `BASE`. No fixture and none of 237 system
+fonts has them. Seven small fonts with text and HarfBuzz's answers are kept for the test of this change
+(`lost-layout-rules.md`, on `fix/skera-delta`). A compiler that reads the original never meets them.
+
+**Who reads `GSUB`, `GPOS`, `GDEF`, `kern` and `BASE` once HarfRust is gone.** Only the compiler, the list of a font's features
+(`layout_features.rs`, which already reads the original) and the closure. `shaping_fingerprint` hashes them, to bind rasters
+to a font; it would hash the program's source tables of the original or the kept glyphs instead. The runtime, the raster bakers and
+the outline view do not read them.
+
+**What it saves.**
+
+| Where                                            | Bytes                                                                                                         |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| Baked files                                      | none: they carry the program and, if asked, `head`, `maxp` and the outlines, never the layout tables          |
+| The prepared font, which only bakers see         | its layout tables; whole, they are 109 of Inter's 412 kB, 92 of Amiri's 431 and 225 of Noto Sans CJK's 16,468 |
+| `font-baker.wasm`, skera's layout code           | 136 kB raw, about 40 kB Brotli by itself                                                                      |
+| `font-baker.wasm`, the rest of skera, if it goes | 215 kB raw, about 62 kB Brotli by itself, less the `glyf` cutter that replaces it                             |
+
+The sizes are of functions sorted by name in a build with names, 2,437 kB. read-fonts' layout code (144 kB) stays, because the compiler
+uses it. The 260 to 430 lines above come back out of the first 40 kB.
+
+**How the kept glyphs are found.** Start with `.notdef`, the glyphs of the kept characters, and those of their variation
+sequences. Add what the substitutions of the kept features and all scripts make of them, until nothing is added: read-fonts has this as
+`Gsub::closure_glyphs`, which `reachable_glyphs` already calls on the subset. Called on the original with the kept features it needs no
+first subset. Then add the parts of composites, `seac` accents and colour layers, for drawing only. The `follow` of the
+compiler is no longer needed for this.
+
+**What newer skera costs.** 0.10.0 cuts the wide Korean space right, but makes the browser's baker 80 kB Brotli larger
+(355,817 to 436,205 bytes). 0.5.1 with the missing cast costs 0.3 kB. Neither can cut `GSUB` of the whole Noto Sans CJK, so a
+bake of every character still takes the source font.
+
+**Widths of spaces.** The VM reads the widths of a digit and a point while it shapes (`spaces()` in `machine.rs`), so a
+subset without them needs both widths written by a compiler that sees the original font.
+
+**Risk: medium.** A closure that is too small loses a glyph, which is worse than a lost rule, and context makes this easy
+to get wrong. Taking too many is safe and costs atlas space. Numbers may differ from skera's, so rasters of subset
+fonts would change once; whole fonts keep theirs. The check above covers it, at every step.
+
+**Advice.** For 0.3 skera stays; the owner chooses which version. Do this after the old
+port is deleted, when the compiler has one output and not two; first with the numbers skera gives, which moves
+shaping to the original font alone, then with our own.
+
+## Rules while both engines are here
+
+- The `flat` Cargo feature is the only switch, and goes with the retained engine.
+- A reference file that changes is explained by its cause, one by one.
+- Random edits against a fresh layout run on the VM, since both engines shape with it.
+
+## Scenes where flat answers alone
+
+Seven texts on one canvas: Latin, Arabic right to left, Devanagari, a stack of six fonts with mixed scripts, Japanese, rich
+spans with decorations, small caps, and marks with missing glyphs; outline and shadow in MSDF. Then five edits: text, two
+widths, size and colour, and an emptied text. Slug, MSDF and bitmap on WebGPU and WebGL2 give 36 pictures, and each one is
+byte for byte that of the retained engine in the same module. Each setting flat lacks fails with its name; `anchor` fails as
+`measure()`, which it needs.
+
+Not covered: variable fonts, which the baker refuses, and colour fonts, which the renderers do not draw.
+
+## Sizes
+
+Production build at `b5fe84faa`, in bytes. The last two are experiments: branches that only the retained engine takes were
+cut out by hand.
+
+| Module                                                                                  |       Raw |  Brotli |
+| --------------------------------------------------------------------------------------- | --------: | ------: |
+| Before: the retained engine with HarfRust                                               | 1,335,790 | 424,166 |
+| The retained engine with the VM                                                         | 1,139,411 | 377,269 |
+| Now: both engines with the VM                                                           | 1,282,497 | 426,108 |
+| Flat and the VM behind today's host path, 54 exports, those for reads answer "not here" |   770,998 | 247,963 |
+| Flat and the VM alone: fonts, codecs, one text, edits, publication; 19 exports          |   560,215 | 177,302 |
+
+The VM saves 46,897 bytes of Brotli, and flat adds 48,839, which is why the module is a little larger than before. No code of
+HarfRust or read-fonts is linked.
+
+### What the cuts have saved
+
+Measured on the whole module with both engines, one after the other.
+
+| Cut                                                                                                |       Raw |  Brotli | Saves |
+| -------------------------------------------------------------------------------------------------- | --------: | ------: | ----: |
+| Before                                                                                             | 1,275,405 | 423,946 |       |
+| The codec check left the engine, and one walk finds what a program reads                           | 1,270,625 | 422,684 | 1,262 |
+| The VM's doubled ideographs in the fonts that have them (`8e381f05e`), and what was merged with it | 1,267,652 | 420,410 | 2,274 |
+| Languages in the font                                                                              | 1,260,349 | 416,846 | 3,564 |
+
+**A part compressed by itself does not say what its removal saves.** The codec check was estimated at 3,700 that way and saved
+965: two thirds of it was the analysis of dependencies, which stays. The language table was estimated at 3,293 and saved 5,001,
+of which the matcher in the VM takes back 1,437. So the estimates below are measured by removal where that is possible.
+
+**The codec check.** No public call takes the bytes of a codec. Every codec, ours or an app's, is a descriptor that `compileCodec`
+turns into bytes, and that refuses a broken one with an error that names the fault. So our own and those of an app need not be
+told apart. 900,000 random descriptors gave the same answer in the engine and in the compiler but for numbers in fields that an
+operation does not read, which the compiler now refuses too.
+
+**Languages.** The compiler writes the rules of HarfBuzz 15.2.0 that lead to the systems a font has, and the VM reads them. The
+programs of ten test fonts change by −11 bytes to 2.5 kB: −11 for Fredoka, 250 for Inter, 312 for Source Serif, 357 for Dancing
+Script, 955 for Amiri, 2,519 for Noto Sans CJK, which has the rules for all Chinese languages. Systems whose lookups equal the
+default ones after the subset are left out. The CJK showcase font keeps 2,531: its five systems have different `locl` lookups.
+Names of languages are read in small and capital letters. Two differences from HarfBuzz are on purpose: retired names such as
+`zh-min` and `no-bok` are known with a region or script behind them too, where HarfBuzz takes `zh-min-nan-tw` for
+Minangkabau; and for a language of three letters with another behind it (`hak-yue-tw`), which does not exist, not every rule is
+kept.
+
+### Compiling for size
+
+The module is compiled for speed throughout (`opt-level` 3). Instructions per piece of work, in Node and with flat alone,
+in thousands; the host's JavaScript is counted too, so the engine's own share grows by more than it says. The last column is
+the retained engine at level 3, with the VM.
+
+|                                       |   all 3 |  VM `s` | VM 3, rest `s` | all `s` | all `z` | retained |
+| ------------------------------------- | ------: | ------: | -------------: | ------: | ------: | -------: |
+| Both engines, Brotli                  | 422,981 | 416,505 |        387,011 | 381,660 | 363,112 |          |
+| Flat behind today's host path, Brotli | 247,963 | 241,858 |                | 229,193 | 221,921 |          |
+| Flat core, by parts, Brotli           | 180,923 | 174,576 |                | 168,488 | 163,678 |          |
+| First layout, Latin                   | 113,079 |    −0 % |           +2 % |    +2 % |    +8 % |  120,594 |
+| First layout, Arabic                  | 123,925 |    +1 % |           +3 % |    +4 % |   +12 % |  136,135 |
+| First layout, CJK                     | 124,257 |    −0 % |           +3 % |    +3 % |   +10 % |  123,219 |
+| Width changed, Latin                  |   2,244 |    −0 % |           +4 % |    +4 % |   +11 % |    6,084 |
+| Width changed, Arabic                 |   5,898 |    −1 % |          +12 % |   +16 % |   +46 % |   10,412 |
+| Edit, Latin                           |   8,714 |    +4 % |          +11 % |   +16 % |   +60 % |   14,344 |
+| Edit, Arabic                          |  16,310 |   +11 % |           +6 % |   +20 % |   +63 % |   25,370 |
+| Edit, CJK                             |   5,289 |    +0 % |          +14 % |   +15 % |   +56 % |   19,527 |
+
+Instructions are not time. D-242 had measured 22 to 98 % for the old shaper at size levels, in time.
+
+- `s` for everything saves 12,400 of the flat core, and stays below the retained engine in every row but the first layout of
+  CJK. That row counts storage which flat alone still reserves for the retained engine.
+- `s` for the VM crate alone needs no work and saves half of that, 6,300. It costs nothing where width changes and up to 11 % on edits.
+- `z` is out: an Arabic edit becomes slower than today.
+- Cargo sets the level for a crate. At `s` the crates `unicode-*` grow the module by 600, so what is a crate already offers nothing else.
+  Loading fonts (17,002 by itself), reading codecs and transport run once, but would have to move into crates first. By the
+  figures for the whole VM crate, that would save about 2,000 for loading: a guess.
+
+- `rust/unicode` at `s` makes the core 816 larger, so it stays at 3.
+
+**Proposed:** nothing now. Once the missing parts are in,
+choose between `s` for the VM and `s` for all by time in Node and Chromium, if the module is over 200 kB without it.
+
+### What the core consists of
+
+Each part is compressed by itself, so the sum, 180,923, is not that of the module. Code is sorted by function name, and a
+function that was inlined counts where it went.
+
+| Part                                                           |     Raw | Brotli |
+| -------------------------------------------------------------- | ------: | -----: |
+| VM: shaping                                                    | 104,668 | 38,961 |
+| VM: loading a font                                             |  44,617 | 17,002 |
+| Flat: styles, fallback, edits, lines                           |  93,710 | 34,262 |
+| Flat: placement, publication, draws, decorations               |  48,471 | 19,160 |
+| Unicode code: direction, scripts, line breaks, graphemes       |  47,221 | 18,779 |
+| Tables                                                         | 153,420 | 28,181 |
+| Calling the VM, registering fonts, bindings, stacks and codecs |  21,513 |  7,997 |
+| Codecs: checking, decoding, running                            |  21,510 |  6,891 |
+| Transport and host calls                                       |  19,101 |  7,011 |
+| Allocator, sorting, drops, other                               |  12,231 |  2,679 |
+
+### The tables, one by one
+
+As they were before `rust/unicode`. Of these seven only the file of that crate is left, 27,103 raw, and sRGB. See below.
+
+| Table                                    |    Raw | Brotli | Who reads it                                    | Who else knows it                                           |
+| ---------------------------------------- | -----: | -----: | ----------------------------------------------- | ----------------------------------------------------------- |
+| Scripts and script extensions            | 37,370 |  4,299 | flat, to cut runs                               | nobody                                                      |
+| Line break classes                       | 31,008 |  3,795 | line breaks                                     | nobody: browsers have no line break API                     |
+| Bidi classes and brackets                | 19,296 |  1,768 | direction                                       | the VM mirrors brackets, from a table of its own            |
+| Graphemes, words, sentences, emoji       | 36,048 |  3,420 | graphemes: the VM's clusters; the rest: reads   | `Intl.Segmenter`, by the browser's Unicode version          |
+| Joint table of the four above, for speed | 11,016 |  3,278 | the fast path                                   | follows from the four, so it can be worked out at load      |
+| Language tags                            |  5,117 |  3,293 | the adapter, to choose a font's language system | the baker: a font needs only the tags of the systems it has |
+| The VM's `unicode.bin`                   | 15,879 |  6,521 | shaping: marks, digits, joining, compositions   | partly the four above; the lab works on a smaller form      |
+| sRGB to linear                           |  1,024 |    963 | colours                                         | arithmetic at load, if the result stays equal               |
+
+**Measured**, Brotli, data without the code that unpacks it. The five tables of layout and segmentation and the VM's file
+take 23,081 today.
+
+| Form                                                                                                                                            |    Raw | Brotli |
+| ----------------------------------------------------------------------------------------------------------------------------------------------- | -----: | -----: |
+| Each property as run lengths, the VM's file as it is with `b8735ada0`                                                                           | 38,339 | 12,120 |
+| One file for all: a column for scripts and their extensions, one for the ten other properties together, with 347 different rows; mirrors, pairs | 28,319 |  9,878 |
+
+**Built** as `rust/unicode`: layout, segmentation, the VM and its compiler read one table, which is unpacked when something first
+asks. The core lost 10,278 of Brotli and 109,268 raw. One generator (`scripts/generate-unicode-data.mjs`) replaces six files. Time to unpack
+is still to be measured in Node and Chromium. The bakers now carry the columns of layout too.
+
+Against the old tables every character has the same answers in layout and segmentation. The dense path decides the script of 38
+more characters by itself. In shaping two answers changed, both to those of HarfBuzz 15.2.0: U+10ED9 to U+10EEE join, and U+1F1AE,
+U+1F7DA, U+1F7DB and U+1F7F1 to U+1F7FF are no pictographs.
+The VM follows Unicode 18, as HarfBuzz 15.2.0 does, and layout
+follows 17, so they keep columns of their own. Words and sentences are about 1,500 of it.
+
+**Only the scripts of the loaded fonts.** For Latin, Greek, Cyrillic, Arabic and Hebrew alone, line breaks, bidi and
+segmentation would take 3,325 instead of 5,847 as separate files. But lines of text without a font would then break elsewhere
+than with one, and loading a font would change them. Not proposed.
+
+**The browser.** It can answer for words and sentences, not for line breaks or direction. Its answers differ: Unicode versions
+follow the browser's release, engines may cut Thai, Khmer and Chinese words with different dictionaries, and may change rules
+of UAX #29. Graphemes must stay ours in any case, since the shaped clusters are made of them, and a caret between another
+engine's graphemes could stand inside a glyph. The gain is about 1,500 of tables and, by judgement, under 2,000 of code. Text would
+no longer be the same everywhere, so this is not proposed either.
+
+### What the missing parts may cost
+
+"Today" is the code of the retained engine for the same job, compressed by itself, and its lines without tests. The estimate for
+flat is a judgement, not a measurement.
+
+| Missing part                                                    | Lines | Today, Brotli | Flat has already                                                    | Estimate for flat |
+| --------------------------------------------------------------- | ----: | ------------: | ------------------------------------------------------------------- | ----------------: |
+| A narrow reader of updates and batches, straight into flat      | 3,808 |        26,320 | styles resolved into its runs, edits as one replaced range          |       6,000–9,000 |
+| Several texts in a root, order                                  | 4,035 |    in no part | owners in every record; one publisher holds one text                |       3,000–5,000 |
+| `measure()`, `anchor`, widths that depend on the text           |   670 |        10,811 | line widths and heights; it must lay out without publishing         |       4,000–8,000 |
+| `align`, `justify`, `maxLines`, `overflow`, indents, `dropCap`  |   469 |    over 4,400 | hung spaces, line ends shaped anew, segments that move by their row |       4,000–6,000 |
+| Columns, regions, exclusions                                    | 3,112 |        22,999 | lines that stop at a width; it knows one box                        |      8,000–15,000 |
+| Caret, hit test, movement, word and sentence boundaries, ranges | 3,535 |        19,183 | clusters, levels and visual order                                   |     12,000–19,000 |
+| Glyph reads and copies                                          |   373 |    over 5,687 | the published records                                               |       4,000–8,000 |
+| **Sum**                                                         |       |               |                                                                     | **41,000–70,000** |
+
+The lines of `justify` and `align` in `line_composition.rs` are not counted, since other jobs share that file. The changes that
+TypeGPU and PixiJS 3D need for flat's records (`flat-record-contract.md`) are in JavaScript and add nothing to this module.
+
+### What goes away when flat takes text and styles itself
+
+By reading the list of functions: little, because the core was built without today's update path.
+
+| Part                  | Stays                                                                             | Goes                                                                                                        |
+| --------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Transport, 7,011      | the allocator's calls, staging a publication (905), its layout                    | creating the retained engine's state, part of 1,029, and a second set of status codes: 1,000–1,500, a guess |
+| Codecs, 6,891         | running a program for each record, 1,434; rows for the gathered fields; decoding  | the check, 3,710, if it runs where a codec is made: at build time for ours, in JavaScript for others        |
+| Calling the VM, 7,997 | windows and cached plans, 2,702; fonts, bindings and stacks, which flat reads too | choosing the language tag, with its table above                                                             |
+
+The check now runs where a codec is made, see above.
+
+### What a second module would save
+
+Reads could load as a module of their own when a text is first asked for a caret. They need flat's clusters, levels, lines and
+the grapheme table, which stay in the first module. What could move is the caret's code and the words and sentences: 12,000 to
+19,000 estimated above, plus 1,470 of tables. Exports for flat's columns, the second loader and code that both need take back a
+part, by judgement 3,000 to 4,000. **So about 10,000 would leave the startup if
+reads turn out small, and 17,000 if they turn out large.**
+
+It has a price in the API: caret and hit test answer at once today. They would have to wait for the module the first time, or the
+application would name them when it starts.
+
+### What it comes to
+
+**Measured by removal**, in the production module cut down to flat alone, every row by the same steps:
+
+| Flat core                                                                                        |  Brotli | Difference |
+| ------------------------------------------------------------------------------------------------ | ------: | ---------: |
+| Before the cuts                                                                                  | 175,411 |            |
+| Codec check, doubled ideographs and languages are out                                            | 166,602 |     −8,809 |
+| The same with VERSION 35 and equal language systems merged                                       | 166,801 |       +199 |
+| Now: one packed Unicode table                                                                    | 156,523 |    −10,278 |
+| All Unicode tables blank, their code kept: the most a new form saves                             | 145,409 |    −21,193 |
+| Their data packed in one file, without the code that unpacks it                                  | 156,652 |     −9,950 |
+| No resolver for direction (`unicode-bidi`), its table kept: the most a resolver of our own saves | 159,347 |     −7,255 |
+
+The rows with tables are corrected by 499, what the same tool adds when it changes nothing.
+
+| Still to cut                                      |           Saves | Known how                                                         |
+| ------------------------------------------------- | --------------: | ----------------------------------------------------------------- |
+| A resolver for direction of our own, last         |     3,000–4,000 | the 7,255 are measured; that ours needs 3,000 to 4,000 is a guess |
+| State of the retained engine, its calls and drops |     2,000–2,500 | a guess, from the list of functions                               |
+| **Sum**                                           | **5,000–6,500** |                                                                   |
+
+With the cuts the core is 150 to 152 kB. The missing parts are 41 to 70 kB, a guess from the retained engine's code for the same jobs, so the
+module comes to **191 to 222 kB**. Nearly all of that range is the missing parts; the first one built says more than another
+estimate. A second module would bring that to
+about 180 to 206 kB, so it does not guarantee 200 either. **Decided**: no second module now; that is decided when the first missing
+parts are built and measured. `Intl.Segmenter` is not used. The VM's support for variable fonts (4,421) and Apple's tables (4,145) is not on
+the list, since the VM was built for them.

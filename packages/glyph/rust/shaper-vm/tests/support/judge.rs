@@ -98,7 +98,7 @@ pub fn asked(r: &Request) -> hb::Request {
         item: r.item.clone(),
         direction: r.direction,
         script: r.script,
-        language: r.language.map(|l| hb::language_of(l.to_be_bytes())),
+        language: r.language.map(language_of),
         features: r.features.iter().map(feature).collect(),
         starts: Vec::new(),
         level: r.level,

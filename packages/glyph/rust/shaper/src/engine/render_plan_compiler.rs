@@ -237,11 +237,11 @@ impl RenderPlanCompiler {
             return Ok(());
         }
         let placement = self.session.view();
-        let bounds_changed = bounds_changed
-            || !placement.patches.is_empty()
-            || !placement.buffers.is_empty()
-            || !placement.retirements.is_empty();
-        if publish_bindings {
+        let placement_replaced = !placement.buffers.is_empty() || !placement.retirements.is_empty();
+        let bounds_changed = bounds_changed || !placement.patches.is_empty() || placement_replaced;
+        // Every draw binds the placement buffer. Replacing it makes the host rebuild its draws
+        // from this plan, so the plan states them even when none changed.
+        if publish_bindings || placement_replaced {
             self.ordered.require_bindings();
         }
         self.ordered.prepare_scoped(
@@ -279,8 +279,6 @@ impl RenderPlanCompiler {
                 .map_err(Into::into),
         }?;
         let session = self.session.view();
-        // Session storage is a draw binding too: replacement invalidates captured shader storage.
-        view.retained_host_topology &= session.buffers.is_empty() && session.retirements.is_empty();
         view.session_buffers = session.buffers;
         view.session_patches = session.patches;
         view.session_retirements = session.retirements;
@@ -441,6 +439,65 @@ mod tests {
         for (id, bytes) in accepted_buffers {
             assert_eq!(compiler.buffer_bytes(id), Some(bytes.as_slice()));
         }
+    }
+
+    /// Growing the placement table replaces its buffer, which every draw binds. The host then
+    /// rebuilds its draws from the plan, so a plan without them draws nothing.
+    #[test]
+    fn a_replaced_placement_buffer_restates_draws_that_did_not_change() {
+        use crate::engine::session_placement::SessionPlacementRow;
+
+        let codec = codec();
+        let glyphs = [glyph(1, ORDERED, 0)];
+        let x = [1.0];
+        let rows: alloc::vec::Vec<_> = (0..64)
+            .map(|slot| SessionPlacementRow {
+                slot,
+                inline: 0.0,
+                block: 0.0,
+            })
+            .collect();
+        let mut compiler = RenderPlanCompiler::default();
+        let mut publish = |rows: &[SessionPlacementRow], generation: u32| {
+            compiler
+                .prepare_session(
+                    SessionPlacementInput {
+                        placement_rows: rows,
+                        placement_capacity: rows.len() as u32,
+                    },
+                    &capability(),
+                    generation,
+                    generation == 1,
+                )
+                .unwrap();
+            prepare(
+                &mut compiler,
+                &codec,
+                &glyphs,
+                &x,
+                generation == 1,
+                generation,
+                generation - 1,
+            );
+            let plan = compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap();
+            let published = (
+                plan.session_buffers.len(),
+                plan.retained_host_topology,
+                plan.primitives.to_vec(),
+                plan.draws.to_vec(),
+            );
+            compiler.commit_owned(generation).unwrap();
+            published
+        };
+        let first = publish(&rows[..1], 1);
+        let same = publish(&rows[..1], 2);
+        assert_eq!((same.0, same.1, same.3.len()), (0, true, 0));
+        let grown = publish(&rows, 3);
+        assert_eq!((grown.0, grown.1), (1, false));
+        assert_eq!(grown.2, first.2);
+        assert_eq!(grown.3, first.3);
     }
 
     #[test]

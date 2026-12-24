@@ -41,8 +41,8 @@ use super::{
     semantic_wire::RecordSpan,
     session_placement::{SessionPlacementInput, SessionPlacementRow},
     shaping_state::{
-        BoundaryShape, BoundaryShapeArena, GLYPH_FLAG_UNSAFE_TO_CONCAT, ShapeArena, ShapedRun,
-        ShapingRun, ShapingRunArena,
+        BoundaryShape, BoundaryShapeArena, GLYPH_FLAG_BEYOND_PAIRS, GLYPH_FLAG_UNSAFE_TO_CONCAT,
+        ShapeArena, ShapedRun, ShapingRun, ShapingRunArena,
     },
     sort,
     staged::{Staged, StyleStage, TextStage},
@@ -107,6 +107,8 @@ pub enum EngineError {
     StyleFontStackMissing(FrameFault),
     /// A font referenced by the laid-out text has no registered metrics.
     FontMetricsMissing(FrameFault),
+    /// The flat engine does not have this yet: one of `crate::UNSUPPORTED`.
+    Unsupported(&'static str),
 }
 
 impl EngineError {
@@ -159,6 +161,11 @@ pub struct TextEngine {
     gather: CodecGatherWorkspace,
     gather_cache: Option<GatherCacheKey>,
     prepared_gather_cache: Option<GatherCacheKey>,
+    /// The next glyph id of the flat paragraphs, which share them.
+    #[cfg(feature = "flat")]
+    next_flat_id: core::cell::Cell<u32>,
+    /// Updates of new roots only take text, styles and constraints: the flat engine lays them out.
+    pub(crate) inputs_only: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -193,7 +200,7 @@ enum InlineAttempt {
     Skipped,
     Prepared,
     Unchanged,
-    /// The same captured HarfRust result has been staged as General's shape input.
+    /// The same captured shaper result has been staged as General's shape input.
     GeneralShape,
 }
 
@@ -253,10 +260,6 @@ enum VerifyWindows {
     Edit,
 }
 
-/// HarfRust buffer flags of every shaping whose glyphs the paragraph's shape retains:
-/// `PRODUCE_UNSAFE_TO_CONCAT` and the fork's `PRODUCE_UNSAFE_TO_CONCAT_BEYOND_PAIRS`.
-const SHAPE_FLAGS: u32 = 0x140;
-
 impl TextEdit {
     fn is_same_length(self) -> bool {
         self.old_end.saturating_sub(self.old_start) == self.new_end.saturating_sub(self.new_start)
@@ -277,6 +280,8 @@ struct BoundaryCandidate {
 
 #[derive(Default)]
 struct PlannerState {
+    /// `TextEngine::inputs_only` when the root was made.
+    inputs_only: bool,
     revision: RootRevision,
     preparation_revision: u32,
     published_preparation_revision: u32,
@@ -885,6 +890,8 @@ mod change_class;
 mod clusters;
 mod deferred_positioning;
 mod editing_source;
+#[cfg(feature = "flat")]
+pub mod flat;
 mod flow;
 mod gather;
 mod glyph_copy;
@@ -1202,16 +1209,9 @@ mod tests {
             x_offsets: vec![],
             y_offsets: vec![],
             glyph_flags: vec![],
-            beyond_pairs: Vec::new(),
         };
         let mut records = Vec::new();
-        collect_cluster_records(
-            &shape,
-            &[0, 1, 2, 3, 4, 5, 6],
-            &mut records,
-            &mut Vec::new(),
-        )
-        .unwrap();
+        collect_cluster_records(&shape, &mut records, &mut Vec::new()).unwrap();
         assert_eq!(
             records,
             vec![
@@ -2933,7 +2933,6 @@ mod tests {
                 x_offsets: vec![0; UNIT_COUNT],
                 y_offsets: vec![0; UNIT_COUNT],
                 glyph_flags: vec![0; UNIT_COUNT],
-                beyond_pairs: vec![false; UNIT_COUNT],
             };
             let before = crate::SPARSE_BOUNDARY_VISITS.with(core::cell::Cell::get);
             let mut windows = Vec::new();
@@ -9018,7 +9017,7 @@ mod tests {
                     .measure_paragraph_with_shaper(shaper, edit, 1)
                     .unwrap();
                 let work = super::super::work_attribution::snapshot();
-                assert_eq!(work.harfrust_calls, 1, "one HarfRust call for {next}");
+                assert_eq!(work.shape_calls, 1, "one shaping call for {next}");
                 engine.commit_measure(measured).unwrap();
             }
             let after_count = inline.borrowed_paragraph_layout(4, 1).unwrap();
@@ -9069,7 +9068,7 @@ mod tests {
         let measured = engine
             .measure_paragraph_with_shaper(&mut shaper, request, 1)
             .unwrap();
-        assert_eq!(super::super::work_attribution::snapshot().harfrust_calls, 0);
+        assert_eq!(super::super::work_attribution::snapshot().shape_calls, 0);
         engine.commit_measure(measured).unwrap();
         assert_inline_owner(&engine, false);
     }

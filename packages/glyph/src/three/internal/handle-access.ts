@@ -1,3 +1,4 @@
+import type { GlyphHandleFonts } from '../../config/glyph.js';
 import type { Font } from '../../font.js';
 import type { FontFaceSelection, FontFaceRasterOf } from '../../font-face.js';
 import type { ThreeHandle } from '../schema.js';
@@ -16,20 +17,17 @@ export function threeRootHandle(root: ThreeRoot): ThreeHandle {
   return root.handle;
 }
 
+/** The FontFace store every root of a Three handle shares. */
+export function threeHandleFonts(handle: ThreeHandle): GlyphHandleFonts {
+  return threeRootHost(threeHandleRoot(handle)).fonts;
+}
+
 /** Acquire an independent mounted Font lease from one loaded handle selection. */
 export function acquireThreeHandleFont<const Selection extends FontFaceSelection>(
   handle: ThreeHandle,
   selection: Selection,
 ): Font<FontFaceRasterOf<Selection>> {
   return threeRootHost(threeHandleRoot(handle)).acquireFont(selection);
-}
-
-/** Borrow the handle store's immutable source for a render-phase snapshot. */
-export function threeHandleFontSource<const Selection extends FontFaceSelection>(
-  handle: ThreeHandle,
-  selection: Selection,
-): Font<FontFaceRasterOf<Selection>> {
-  return threeRootHost(threeHandleRoot(handle)).fontSource(selection);
 }
 
 /** Read whether the selected handle can synchronously acquire this FontFace format. */

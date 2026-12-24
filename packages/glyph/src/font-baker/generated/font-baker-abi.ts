@@ -19,6 +19,17 @@ export const fontBakerAbi = {
       ],
       "result": "responsePointer"
     },
+    "checkProgram": {
+      "export": "pmndrs_font_baker_check_program",
+      "parameters": [
+        "programPointer",
+        "programByteLength",
+        "ascender",
+        "descender",
+        "lineGap"
+      ],
+      "result": "accepted"
+    },
     "deallocate": {
       "export": "pmndrs_font_baker_dealloc",
       "parameters": [
@@ -99,10 +110,7 @@ export const fontBakerAbi = {
     "gltfSchemaRevision": "77b44be7bef26e01fb0b140e3d5bb1716421c5e9",
     "gltfSpec": "2.0",
     "gltfValidator": "2.0.0-dev.3.10",
-    "harfbuzzReference": "13.0.0",
-    "harfbuzzReferenceCommit": "a0fc099681a69ae40665fbea74982a2e9d7a5260",
-    "harfrust": "0.12.0",
-    "harfrustCommit": "60b28ea22b5261710018d69c168a762bcb28794c",
+    "harfbuzzReference": "15.2.0",
     "unicode": "17.0.0"
   }
 } as const

@@ -28,8 +28,10 @@ async function bake(t, input, argv) {
   t.after(() => rm(root, { recursive: true, force: true }));
   const output = join(root, 'font.glb');
   const io = captureIo();
+  // The tests read the strike pages as stored KTX2.
+  const raster = ['--bitmap', '16', '--compression=none'];
   assert.equal(
-    await runCli(['bake', '--input', input, '--output', output, '--bitmap', '16', '--json', ...argv], io.io),
+    await runCli(['bake', '--input', input, '--output', output, ...raster, '--json', ...argv], io.io),
     0,
     io.stderr(),
   );

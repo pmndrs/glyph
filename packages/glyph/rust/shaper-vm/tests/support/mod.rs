@@ -98,12 +98,31 @@ pub fn harfrust(shaper: &harfrust::Shaper, r: &Request) -> Shaped {
     harfrust_with(shaper, r, None)
 }
 
+/// What the compiler knows of languages: how each rule names one, and its tags.
+pub fn language_names() -> impl Iterator<Item = (String, Vec<String>)> {
+    let rules = include_str!("../../src/compiler/languages.txt").lines();
+    rules.map(|rule| {
+        let mut words = rule.split(' ');
+        let name = words.next().unwrap().replace("-*", "");
+        (name.replace('*', "und"), words.map(String::from).collect())
+    })
+}
+
+/// A language that leads to a system: its name, which Apple's tables go by, and the tag outright.
+pub fn language_of(tag: Tag) -> String {
+    let tag = tag.to_be_bytes();
+    let text = String::from_utf8_lossy(&tag).trim_end().to_owned();
+    let name = language_names().find(|(_, tags)| tags.first() == Some(&text));
+    let name = name.map_or_else(|| text.to_ascii_lowercase(), |name| name.0);
+    format!("{name}-{}", hb::language_of(tag))
+}
+
 /// What HarfBuzz makes of a request.
 pub fn harfbuzz(font: &hb::Font, r: &Request) -> Vec<hb::Glyph> {
     let mut request = hb::Request::new("", r.direction, r.script);
     request.text = r.text.clone();
     request.item = r.item.clone();
-    request.language = r.language.map(|tag| hb::language_of(tag.to_be_bytes()));
+    request.language = r.language.map(language_of);
     let features = r.features.iter();
     request.features = features
         .map(|(tag, value, start, end)| hb::Feature::ranged(*tag, *value, *start, *end))
@@ -994,16 +1013,12 @@ pub fn program_plan(font: &vm::program::Program, r: &Request) -> Option<vm::prog
         })
         .collect();
     let direction = [LeftToRight, RightToLeft, TopToBottom, BottomToTop][r.direction as usize];
-    let languages: Vec<u32> = r
-        .language
-        .iter()
-        .map(|t| u32::from_be_bytes(t.to_be_bytes()))
-        .collect();
+    let language = r.language.map(language_of).unwrap_or_default();
     vm::program::Plan::new(
         font,
         direction,
         u32::from_be_bytes(r.script),
-        &languages,
+        language.as_bytes(),
         &features,
     )
 }

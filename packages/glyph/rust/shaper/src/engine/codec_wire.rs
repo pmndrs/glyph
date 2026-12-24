@@ -13,21 +13,19 @@ use crate::{
     STATUS_INVALID_REQUEST,
     abi_contract::{
         CODEC_BUFFER_ALIGNMENT, CODEC_BUFFER_CAPACITY_CLASS, CODEC_BUFFER_COUNT, CODEC_BUFFER_ID,
-        CODEC_BUFFER_RECORD_ALIGNMENT, CODEC_BUFFER_RECORD_SIZE, CODEC_BUFFER_RESERVED0,
-        CODEC_BUFFER_SCALAR, CODEC_BUFFER_STRIDE, CODEC_BUFFER_USAGE, CODEC_BUFFER_VECTOR_WIDTH,
-        CODEC_BUFFERS_OFFSET, CODEC_BYTE_LENGTH, CODEC_CAPABILITY_SET_COALESCE_GAP_BYTES,
-        CODEC_CAPABILITY_SET_COUNT, CODEC_CAPABILITY_SET_FLAGS,
-        CODEC_CAPABILITY_SET_FRAGMENTATION_BUDGET, CODEC_CAPABILITY_SET_ID,
-        CODEC_CAPABILITY_SET_MAX_BUFFER_BYTES, CODEC_CAPABILITY_SET_MAX_BUFFERS_PER_DRAW,
-        CODEC_CAPABILITY_SET_MAX_INDIRECT_DRAWS, CODEC_CAPABILITY_SET_MAX_RESOURCES_PER_DRAW,
-        CODEC_CAPABILITY_SET_RANGE_CALL_PENALTY_BYTES, CODEC_CAPABILITY_SET_RECORD_ALIGNMENT,
-        CODEC_CAPABILITY_SET_RECORD_SIZE, CODEC_CAPABILITY_SET_RESERVED,
+        CODEC_BUFFER_RECORD_ALIGNMENT, CODEC_BUFFER_RECORD_SIZE, CODEC_BUFFER_SCALAR,
+        CODEC_BUFFER_STRIDE, CODEC_BUFFER_USAGE, CODEC_BUFFER_VECTOR_WIDTH, CODEC_BUFFERS_OFFSET,
+        CODEC_BYTE_LENGTH, CODEC_CAPABILITY_SET_COALESCE_GAP_BYTES, CODEC_CAPABILITY_SET_COUNT,
+        CODEC_CAPABILITY_SET_FLAGS, CODEC_CAPABILITY_SET_FRAGMENTATION_BUDGET,
+        CODEC_CAPABILITY_SET_ID, CODEC_CAPABILITY_SET_MAX_BUFFER_BYTES,
+        CODEC_CAPABILITY_SET_MAX_BUFFERS_PER_DRAW, CODEC_CAPABILITY_SET_MAX_INDIRECT_DRAWS,
+        CODEC_CAPABILITY_SET_MAX_RESOURCES_PER_DRAW, CODEC_CAPABILITY_SET_RANGE_CALL_PENALTY_BYTES,
+        CODEC_CAPABILITY_SET_RECORD_ALIGNMENT, CODEC_CAPABILITY_SET_RECORD_SIZE,
         CODEC_CAPABILITY_SET_UPDATE_ALIGNMENT,
         CODEC_CAPABILITY_SET_WHOLE_BUFFER_THRESHOLD_BASIS_POINTS, CODEC_CAPABILITY_SETS_OFFSET,
         CODEC_INPUT_COUNT, CODEC_INPUT_FIELD, CODEC_INPUT_RECORD_ALIGNMENT,
-        CODEC_INPUT_RECORD_SIZE, CODEC_INPUT_RESERVED, CODEC_INPUT_SCOPE, CODEC_INPUTS_OFFSET,
-        CODEC_OPERATION_COUNT, CODEC_OPERATION_IMMEDIATE0, CODEC_OPERATION_IMMEDIATE1,
-        CODEC_OPERATION_IMMEDIATE2, CODEC_OPERATION_OPCODE, CODEC_OPERATION_OPERAND0,
+        CODEC_INPUT_RECORD_SIZE, CODEC_INPUT_SCOPE, CODEC_INPUTS_OFFSET, CODEC_OPERATION_COUNT,
+        CODEC_OPERATION_IMMEDIATE0, CODEC_OPERATION_OPCODE, CODEC_OPERATION_OPERAND0,
         CODEC_OPERATION_OPERAND1, CODEC_OPERATION_RECORD_ALIGNMENT, CODEC_OPERATION_RECORD_SIZE,
         CODEC_OPERATION_TARGET, CODEC_OPERATIONS_OFFSET, CODEC_PROGRAM_BUFFER_COUNT,
         CODEC_PROGRAM_BUFFER_START, CODEC_PROGRAM_CAPABILITY_SET_ID,
@@ -35,20 +33,18 @@ use crate::{
         CODEC_PROGRAM_F32_INPUT_COUNT, CODEC_PROGRAM_ID, CODEC_PROGRAM_INPUT_COUNT,
         CODEC_PROGRAM_INPUT_START, CODEC_PROGRAM_OPERATION_COUNT, CODEC_PROGRAM_OPERATION_START,
         CODEC_PROGRAM_PAINT_CAPABILITIES, CODEC_PROGRAM_PRIMITIVE_KIND,
-        CODEC_PROGRAM_RECORD_ALIGNMENT, CODEC_PROGRAM_RECORD_SIZE, CODEC_PROGRAM_RESERVED0,
-        CODEC_PROGRAM_RESERVED1, CODEC_PROGRAM_RESOURCE_KIND_MASK,
-        CODEC_PROGRAM_SEMANTIC_VIEW_MASK, CODEC_PROGRAM_STORAGE_KEY_MASK,
-        CODEC_PROGRAM_TECHNIQUE_ID, CODEC_PROGRAM_U32_INPUT_COUNT, CODEC_PROGRAM_VARIANT,
-        CODEC_PROGRAMS_OFFSET, CODEC_REQUEST_HEADER_SIZE,
+        CODEC_PROGRAM_RECORD_ALIGNMENT, CODEC_PROGRAM_RECORD_SIZE,
+        CODEC_PROGRAM_RESOURCE_KIND_MASK, CODEC_PROGRAM_SEMANTIC_VIEW_MASK,
+        CODEC_PROGRAM_STORAGE_KEY_MASK, CODEC_PROGRAM_TECHNIQUE_ID, CODEC_PROGRAM_U32_INPUT_COUNT,
+        CODEC_PROGRAM_VARIANT, CODEC_PROGRAMS_OFFSET, CODEC_REQUEST_HEADER_SIZE,
     },
     engine::codec::{
         BufferId, BufferSchema, CapabilitySet, CapabilitySetId, CodecDescriptor, INPUT_GLYPH,
-        INPUT_RESOURCE, INPUT_SEMANTIC, INPUT_STRIKE, InputScope, InputSource,
-        MAX_BUFFERS_PER_PROGRAM, MAX_CAPABILITY_SETS, MAX_INPUT_FIELDS_PER_PROGRAM,
-        MAX_OPERATIONS_PER_PROGRAM, MAX_PROGRAMS, OP_ADD_F32, OP_CONSTANT_F32, OP_CONSTANT_U32,
-        OP_CONVERT_U32_TO_F32, OP_LESS_THAN_F32, OP_LOAD_F32, OP_LOAD_U32, OP_MULTIPLY_F32,
-        OP_SELECT_F32, OP_STORE_F32, OP_STORE_U16, OP_STORE_U32, OP_SUBTRACT_F32, Operation,
-        ProgramCapabilities, ProgramDescriptor, ProgramId, ScalarType, TechniqueId, ValidatedCodec,
+        INPUT_RESOURCE, INPUT_SEMANTIC, INPUT_STRIKE, InputScope, InputSource, OP_ADD_F32,
+        OP_CONSTANT_F32, OP_CONSTANT_U32, OP_CONVERT_U32_TO_F32, OP_LESS_THAN_F32, OP_LOAD_F32,
+        OP_LOAD_U32, OP_MULTIPLY_F32, OP_SELECT_F32, OP_STORE_F32, OP_STORE_U16, OP_STORE_U32,
+        OP_SUBTRACT_F32, Operation, ProgramCapabilities, ProgramDescriptor, ProgramId, ScalarType,
+        TechniqueId, ValidatedCodec,
     },
     wire::{array, read_u16, read_u32},
 };
@@ -66,19 +62,6 @@ pub(crate) fn parse_codec(bytes: &[u8]) -> Result<ValidatedCodec, u32> {
     let buffer_count = read_u32(bytes, CODEC_BUFFER_COUNT)?;
     let operation_count = read_u32(bytes, CODEC_OPERATION_COUNT)?;
     let input_count = read_u32(bytes, CODEC_INPUT_COUNT)?;
-    if usize::try_from(capability_set_count).map_err(|_| STATUS_INVALID_REQUEST)?
-        > MAX_CAPABILITY_SETS
-        || usize::try_from(program_count).map_err(|_| STATUS_INVALID_REQUEST)? > MAX_PROGRAMS
-        || usize::try_from(buffer_count).map_err(|_| STATUS_INVALID_REQUEST)?
-            > MAX_PROGRAMS * MAX_BUFFERS_PER_PROGRAM
-        || usize::try_from(operation_count).map_err(|_| STATUS_INVALID_REQUEST)?
-            > MAX_PROGRAMS * MAX_OPERATIONS_PER_PROGRAM
-        || usize::try_from(input_count).map_err(|_| STATUS_INVALID_REQUEST)?
-            > MAX_PROGRAMS * MAX_INPUT_FIELDS_PER_PROGRAM
-    {
-        return Err(STATUS_INVALID_REQUEST);
-    }
-
     let capability_sets = table(
         bytes,
         read_u32(bytes, CODEC_CAPABILITY_SETS_OFFSET)?,
@@ -137,11 +120,6 @@ pub(crate) fn parse_codec(bytes: &[u8]) -> Result<ValidatedCodec, u32> {
             PRIMITIVE_DECORATION => PRIMITIVE_DECORATION,
             _ => return Err(STATUS_INVALID_REQUEST),
         };
-        if read_u16(record, CODEC_PROGRAM_RESERVED0)? != 0
-            || read_u16(record, CODEC_PROGRAM_RESERVED1)? != 0
-        {
-            return Err(STATUS_INVALID_REQUEST);
-        }
         let selected_buffers = indexed_records(
             buffers,
             read_u32(record, CODEC_PROGRAM_BUFFER_START)?,
@@ -234,9 +212,6 @@ fn decode_inputs(records: &[u8]) -> Result<Vec<InputSource>, u32> {
         .try_reserve_exact_cold(records.len() / CODEC_INPUT_RECORD_SIZE as usize)
         .map_err(|_| STATUS_INVALID_REQUEST)?;
     for record in records.chunks_exact(CODEC_INPUT_RECORD_SIZE as usize) {
-        if read_u16(record, CODEC_INPUT_RESERVED)? != 0 {
-            return Err(STATUS_INVALID_REQUEST);
-        }
         let scope = match byte(record, CODEC_INPUT_SCOPE)? {
             INPUT_SEMANTIC => InputScope::Semantic,
             INPUT_GLYPH => InputScope::Glyph,
@@ -258,12 +233,6 @@ fn decode_capability_sets(records: &[u8]) -> Result<Vec<CapabilitySet>, u32> {
         .try_reserve_exact_cold(records.len() / CODEC_CAPABILITY_SET_RECORD_SIZE as usize)
         .map_err(|_| STATUS_INVALID_REQUEST)?;
     for record in records.chunks_exact(CODEC_CAPABILITY_SET_RECORD_SIZE as usize) {
-        if read_u16(record, CODEC_CAPABILITY_SET_RESERVED)? != 0
-            || read_u16(record, CODEC_CAPABILITY_SET_RESERVED + 2)? != 0
-            || read_u16(record, CODEC_CAPABILITY_SET_RESERVED + 4)? != 0
-        {
-            return Err(STATUS_INVALID_REQUEST);
-        }
         capability_sets.push(CapabilitySet {
             id: CapabilitySetId(read_u32(record, CODEC_CAPABILITY_SET_ID)?),
             flags: read_u32(record, CODEC_CAPABILITY_SET_FLAGS)?,
@@ -316,9 +285,6 @@ fn decode_buffers(records: &[u8]) -> Result<Vec<BufferSchema>, u32> {
         .try_reserve_exact_cold(records.len() / CODEC_BUFFER_RECORD_SIZE as usize)
         .map_err(|_| STATUS_INVALID_REQUEST)?;
     for record in records.chunks_exact(CODEC_BUFFER_RECORD_SIZE as usize) {
-        if read_u16(record, CODEC_BUFFER_RESERVED0)? != 0 {
-            return Err(STATUS_INVALID_REQUEST);
-        }
         let scalar = match byte(record, CODEC_BUFFER_SCALAR)? {
             value if value == ScalarType::F32 as u8 => ScalarType::F32,
             value if value == ScalarType::U32 as u8 => ScalarType::U32,
@@ -355,97 +321,62 @@ fn decode_operation(record: &[u8]) -> Result<Operation, u32> {
     let operand0 = byte(record, CODEC_OPERATION_OPERAND0)?;
     let operand1 = byte(record, CODEC_OPERATION_OPERAND1)?;
     let immediate0 = read_u32(record, CODEC_OPERATION_IMMEDIATE0)?;
-    let immediate1 = read_u32(record, CODEC_OPERATION_IMMEDIATE1)?;
-    let immediate2 = read_u32(record, CODEC_OPERATION_IMMEDIATE2)?;
-    let no_immediates = || {
-        (immediate0 == 0 && immediate1 == 0 && immediate2 == 0)
-            .then_some(())
-            .ok_or(STATUS_INVALID_REQUEST)
-    };
     match opcode {
-        OP_LOAD_F32 | OP_LOAD_U32 => {
-            if operand1 != 0 {
-                return Err(STATUS_INVALID_REQUEST);
-            }
-            no_immediates()?;
-            Ok(if opcode == OP_LOAD_F32 {
-                Operation::LoadF32 {
-                    target,
-                    field: operand0,
-                }
-            } else {
-                Operation::LoadU32 {
-                    target,
-                    field: operand0,
-                }
-            })
-        }
-        OP_CONSTANT_F32 | OP_CONSTANT_U32 => {
-            if operand0 != 0 || operand1 != 0 || immediate1 != 0 || immediate2 != 0 {
-                return Err(STATUS_INVALID_REQUEST);
-            }
-            Ok(if opcode == OP_CONSTANT_F32 {
-                Operation::ConstantF32 {
-                    target,
-                    bits: immediate0,
-                }
-            } else {
-                Operation::ConstantU32 {
-                    target,
-                    value: immediate0,
-                }
-            })
-        }
-        OP_ADD_F32 | OP_SUBTRACT_F32 | OP_MULTIPLY_F32 | OP_LESS_THAN_F32 => {
-            no_immediates()?;
-            Ok(match opcode {
-                OP_ADD_F32 => Operation::AddF32 {
-                    target,
-                    left: operand0,
-                    right: operand1,
-                },
-                OP_SUBTRACT_F32 => Operation::SubtractF32 {
-                    target,
-                    left: operand0,
-                    right: operand1,
-                },
-                OP_MULTIPLY_F32 => Operation::MultiplyF32 {
-                    target,
-                    left: operand0,
-                    right: operand1,
-                },
-                _ => Operation::LessThanF32 {
-                    target,
-                    left: operand0,
-                    right: operand1,
-                },
-            })
-        }
-        OP_SELECT_F32 => {
-            if immediate0 > u8::MAX.into() || immediate1 != 0 || immediate2 != 0 {
-                return Err(STATUS_INVALID_REQUEST);
-            }
-            Ok(Operation::SelectF32 {
+        OP_LOAD_F32 | OP_LOAD_U32 => Ok(if opcode == OP_LOAD_F32 {
+            Operation::LoadF32 {
                 target,
-                condition: operand0,
-                when_true: operand1,
-                when_false: immediate0 as u8,
-            })
-        }
-        OP_CONVERT_U32_TO_F32 => {
-            if operand1 != 0 {
-                return Err(STATUS_INVALID_REQUEST);
+                field: operand0,
             }
-            no_immediates()?;
-            Ok(Operation::ConvertU32ToF32 {
+        } else {
+            Operation::LoadU32 {
                 target,
-                source: operand0,
-            })
-        }
+                field: operand0,
+            }
+        }),
+        OP_CONSTANT_F32 | OP_CONSTANT_U32 => Ok(if opcode == OP_CONSTANT_F32 {
+            Operation::ConstantF32 {
+                target,
+                bits: immediate0,
+            }
+        } else {
+            Operation::ConstantU32 {
+                target,
+                value: immediate0,
+            }
+        }),
+        OP_ADD_F32 | OP_SUBTRACT_F32 | OP_MULTIPLY_F32 | OP_LESS_THAN_F32 => Ok(match opcode {
+            OP_ADD_F32 => Operation::AddF32 {
+                target,
+                left: operand0,
+                right: operand1,
+            },
+            OP_SUBTRACT_F32 => Operation::SubtractF32 {
+                target,
+                left: operand0,
+                right: operand1,
+            },
+            OP_MULTIPLY_F32 => Operation::MultiplyF32 {
+                target,
+                left: operand0,
+                right: operand1,
+            },
+            _ => Operation::LessThanF32 {
+                target,
+                left: operand0,
+                right: operand1,
+            },
+        }),
+        OP_SELECT_F32 => Ok(Operation::SelectF32 {
+            target,
+            condition: operand0,
+            when_true: operand1,
+            when_false: immediate0 as u8,
+        }),
+        OP_CONVERT_U32_TO_F32 => Ok(Operation::ConvertU32ToF32 {
+            target,
+            source: operand0,
+        }),
         OP_STORE_F32 | OP_STORE_U32 | OP_STORE_U16 => {
-            if target != 0 || immediate0 > u16::MAX.into() || immediate1 != 0 || immediate2 != 0 {
-                return Err(STATUS_INVALID_REQUEST);
-            }
             let buffer = BufferId(immediate0 as u16);
             Ok(match opcode {
                 OP_STORE_F32 => Operation::StoreF32 {
@@ -512,7 +443,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_forged_lengths_overlaps_and_reserved_data() {
+    fn rejects_forged_lengths_and_overlaps() {
         let mut forged_length = valid_codec_bytes();
         put_u32(&mut forged_length, CODEC_BYTE_LENGTH, u32::MAX);
         assert_eq!(parse_codec(&forged_length), Err(STATUS_INVALID_REQUEST));
@@ -536,25 +467,13 @@ mod tests {
         let mut unknown_input = valid_codec_bytes();
         unknown_input[INPUTS_OFFSET + CODEC_INPUT_SCOPE] = u8::MAX;
         assert_eq!(parse_codec(&unknown_input), Err(STATUS_INVALID_REQUEST));
-
-        let mut reserved_program = valid_codec_bytes();
-        put_u16(
-            &mut reserved_program[PROGRAMS_OFFSET..],
-            CODEC_PROGRAM_RESERVED0,
-            1,
-        );
-        assert_eq!(parse_codec(&reserved_program), Err(STATUS_INVALID_REQUEST));
     }
 
     #[test]
-    fn rejects_unknown_and_noncanonical_operations() {
+    fn rejects_unknown_operations() {
         let mut unknown = valid_codec_bytes();
         unknown[OPERATIONS_OFFSET + CODEC_OPERATION_OPCODE] = u8::MAX;
         assert_eq!(parse_codec(&unknown), Err(STATUS_INVALID_REQUEST));
-
-        let mut noncanonical = valid_codec_bytes();
-        noncanonical[OPERATIONS_OFFSET + CODEC_OPERATION_OPERAND1] = 1;
-        assert_eq!(parse_codec(&noncanonical), Err(STATUS_INVALID_REQUEST));
     }
 
     fn valid_codec_bytes() -> Vec<u8> {

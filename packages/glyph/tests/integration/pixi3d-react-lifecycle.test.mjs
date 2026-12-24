@@ -2,7 +2,17 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test, { after } from 'node:test';
-import { Component, StrictMode, Suspense, createElement, use } from 'react';
+import {
+  Component,
+  Fragment,
+  StrictMode,
+  Suspense,
+  createElement,
+  startTransition,
+  use,
+  useLayoutEffect,
+  useState,
+} from 'react';
 
 import { Mesh3D } from '@pixi/3d';
 import { bitmap, createFontStack, glyph, msdf, span, txt } from '@pmndrs/glyph';
@@ -10,7 +20,7 @@ import { definePixi3DConfig, Pixi3DText, Pixi3DTextMaterial } from '@pmndrs/glyp
 
 import { mountPixi } from '../support/pixi-react-host.mjs';
 
-const { GlyphProvider, Text } = await import('@pmndrs/glyph/pixi3d/react');
+const { GlyphErrorBoundary, GlyphProvider, Text } = await import('@pmndrs/glyph/pixi3d/react');
 
 const bitmapFixture = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
 const msdfFixture = new URL('../../../../apps/typegpu-hello-world/assets/inter-latin.font.glb', import.meta.url);
@@ -217,6 +227,49 @@ test('an option the text refuses reaches the error boundary and ends the text', 
   }
 });
 
+test('an option refused on the first mount reaches a boundary that mounts with the text, once', async (context) => {
+  context.mock.method(console, 'error', () => undefined);
+  const font = await bitmapFace();
+  await font.load();
+  try {
+    for (const wrapper of [Fragment, StrictMode]) {
+      for (const suspended of [false, true]) {
+        const gate = suspended ? Promise.withResolvers() : undefined;
+        const caught = [];
+        const sibling = collector();
+        const host = await mountPixi(
+          createElement(
+            wrapper,
+            null,
+            createElement(
+              GlyphErrorBoundary,
+              { fallback: null, onError: (error) => caught.push(error) },
+              createElement(
+                Suspense,
+                { fallback: null },
+                createElement(Gate, { pending: gate?.promise }),
+                provided(createElement(Text, { font, style: { fontSize: -1 } }, 'Ag')),
+              ),
+            ),
+            createElement('pixiContainer3D', { ref: sibling.ref }),
+          ),
+        );
+        if (suspended) {
+          assert.equal(caught.length, 0);
+          gate.resolve();
+          await host.settle(gate.promise);
+        }
+        assert.equal(caught.length, 1);
+        assert.match(caught[0].message, /^text style fontSize must be /);
+        assert.notEqual(sibling.last().parent, null);
+        await host.unmount();
+      }
+    }
+  } finally {
+    font.dispose();
+  }
+});
+
 test('a text hidden by its Suspense boundary is kept, and shown again with the options of that render', async () => {
   const font = await bitmapFace();
   await font.load();
@@ -278,6 +331,50 @@ test('a font that is still loading suspends the text it replaces a font on, and 
     await host.unmount();
     second.dispose();
   }
+});
+
+test('a text shown in a transition waits for each of its fonts, and React has nothing to recover from', async (context) => {
+  const logged = context.mock.method(console, 'error', () => undefined);
+  const release = [];
+  const gated = async (fixture, format) => {
+    const blob = new Blob([await readFile(fixture)]);
+    const opened = new Promise((resolve) => void release.push(resolve));
+    blob.arrayBuffer = () => opened.then(() => Blob.prototype.arrayBuffer.call(blob));
+    return glyph.fontFace(blob, { format });
+  };
+  const faces = [await gated(bitmapFixture, bitmap({ strikes: [16] })), await gated(msdfFixture, msdf)];
+  const caught = [];
+  let show;
+  function Page() {
+    const [page, setPage] = useState(null);
+    useLayoutEffect(() => void (show = setPage), []);
+    return page;
+  }
+  const host = await mountPixi(provided(createElement(Boundary, { caught }, createElement(Page))));
+  let text;
+  // Outside `act`, React replays the suspended render once the font it waits for has loaded.
+  globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    const shown = new Promise((resolve) => {
+      const ref = (value) => value && resolve((text = value));
+      startTransition(() => show(createElement(Text, { font: faces[0], ref }, txt`A${span(faces[1])`g`}`)));
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    release[0]();
+    await faces[0].load();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(text, undefined, 'the second font is still loading');
+    release[1]();
+    await shown;
+  } finally {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  }
+  await host.settle();
+  assert.deepEqual(caught, []);
+  assert.ok(text.measure().glyphCount > 0);
+  assert.equal(logged.mock.callCount(), 0);
+  await host.unmount();
+  for (const face of faces) face.dispose();
 });
 
 test('a font stack or span naming faces suspends the text until every face has loaded', async () => {

@@ -2,7 +2,7 @@
 //! column after another.
 
 /// Rises with every change of what the compiler writes for any font: see `tests/version.rs`.
-pub const VERSION: u32 = 35;
+pub const VERSION: u32 = 36;
 /// How many classes of glyphs there can be that characters are mapped to. They are the first.
 pub const MAPPED_CLASSES: usize = 1 << 15;
 
@@ -82,7 +82,7 @@ pub const LAYOUTS: [&[u8]; 14] = [
 
 /// Sections in the order they are written, as tables of the same kind: a count and columns as long.
 /// With each comes the letter of a limit it sets, to how many rows it has and a number more.
-pub const SECTIONS: [(&[u8], u8, u32); 15] = [
+pub const SECTIONS: [(&[u8], u8, u32); 16] = [
     (b"N+", b'n', 0),
     (b"N(N+=)", b'l', 1),
     (b"N==z=z=z=z=l=l(N+=)", b'y', 0),
@@ -98,6 +98,7 @@ pub const SECTIONS: [(&[u8], u8, u32); 15] = [
     (b"N==s==h=", b'n', 0),
     (b"N==s=", b'n', 0),
     (b"N=====", b'n', 0),
+    (b"N(N=)(N=)(N=)", b'n', 0),
 ];
 /// Names of features.
 pub const FEATURE_NAMES: usize = 0;
@@ -141,6 +142,9 @@ pub const MOVING: usize = 13;
 /// the tag, that value, its name, how much that grows with the value, and bits of the name that
 /// choices share of which only the first counts.
 pub const CHOICES: usize = 14;
+/// Rules for languages, of which the last that fits counts: what one starts with, what it has further
+/// on, and the names of its systems, best first. Those that choices go by come first and name none.
+pub const LANGUAGES: usize = 15;
 /// Maps of a machine to glyphs, and to other numbers.
 pub const MAPS: [&[u8]; 2] = [b"N(N+~g)", b"N(N+~)"];
 /// Its lists of actions.

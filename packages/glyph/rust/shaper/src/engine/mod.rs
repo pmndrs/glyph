@@ -67,6 +67,8 @@ mod style_state;
 pub(crate) mod work_attribution;
 
 pub(crate) use positioning::SemanticGlyph;
+#[cfg(feature = "flat")]
+pub use state::flat;
 #[cfg(feature = "oracle")]
 pub use state::oracle;
 pub use state::{EngineError, FrameFault, ParagraphSource, TextEngine};

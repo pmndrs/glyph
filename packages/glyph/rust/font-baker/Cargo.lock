@@ -202,8 +202,10 @@ dependencies = [
  "core_maths",
  "flate2",
  "harfrust",
+ "pmndrs-glyph-harfbuzz-oracle",
  "pmndrs-glyph-outline",
  "pmndrs-glyph-raster-artifact",
+ "pmndrs-glyph-shaper-vm",
  "pmndrs-glyph-wasm-abi",
  "read-fonts 0.42.1",
  "serde",
@@ -213,6 +215,13 @@ dependencies = [
  "talc",
  "thiserror",
  "write-fonts",
+]
+
+[[package]]
+name = "pmndrs-glyph-harfbuzz-oracle"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -233,11 +242,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "pmndrs-glyph-shaper-vm"
+version = "0.0.0"
+dependencies = [
+ "bitflags",
+ "bytemuck",
+ "pmndrs-glyph-unicode",
+ "read-fonts 0.41.0",
+ "smallvec",
+]
+
+[[package]]
 name = "pmndrs-glyph-slug-core"
 version = "0.0.0"
 dependencies = [
  "core_maths",
 ]
+
+[[package]]
+name = "pmndrs-glyph-unicode"
+version = "0.0.0"
 
 [[package]]
 name = "pmndrs-glyph-wasm-abi"

@@ -237,7 +237,6 @@ impl PositionedGlyphArena {
             src.boundary_shape,
             src.text,
             src.clusters,
-            src.runs,
             src.styles,
             src.metrics_for,
             src.extents_for,

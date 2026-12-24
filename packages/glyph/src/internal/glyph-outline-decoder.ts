@@ -5,7 +5,7 @@ import {
   viewGlyphOutline,
   type GlyphOutlineStore,
 } from '../glyph-outline.js';
-import { compileWasmResponse } from './compile-wasm-response.js';
+import { loadPackagedWasm } from './compile-wasm-response.js';
 import { fontBakerWasmUrl } from '../font-baker/wasm-url.js';
 import { cacheSuccessfulPromise } from './successful-promise-cache.js';
 
@@ -20,20 +20,18 @@ interface OutlineDecoderExports {
   readonly glyphOutline: (sfntPointer: number, sfntLength: number, glyphId: number) => number;
   readonly glyphOutlinePointer: () => number;
   readonly glyphOutlineLength: () => number;
+  readonly checkProgram: (
+    pointer: number,
+    length: number,
+    ascender: number,
+    descender: number,
+    lineGap: number,
+  ) => number;
 }
 
 /** The font baker module, compiled once per realm; runtime raster source preparation shares it. */
-export const loadDecoderModule: () => Promise<WebAssembly.Module> = cacheSuccessfulPromise<WebAssembly.Module>(
-  async () => {
-    const url = new URL(fontBakerWasmUrl);
-    if (url.protocol === 'file:' && typeof process !== 'undefined' && typeof process.getBuiltinModule === 'function') {
-      const fileSystem = process.getBuiltinModule('node:fs') as typeof import('node:fs');
-      return WebAssembly.compile(Uint8Array.from(fileSystem.readFileSync(url)));
-    }
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`glyph outline decoder Wasm request failed with HTTP ${response.status}`);
-    return compileWasmResponse(response);
-  },
+export const loadDecoderModule: () => Promise<WebAssembly.Module> = cacheSuccessfulPromise(() =>
+  loadPackagedWasm(new URL(fontBakerWasmUrl), 'glyph outline decoder'),
 );
 
 function readDecoderExports(instance: WebAssembly.Instance): OutlineDecoderExports {
@@ -51,6 +49,7 @@ function readDecoderExports(instance: WebAssembly.Instance): OutlineDecoderExpor
     glyphOutline: exported(functions.glyphOutline.export),
     glyphOutlinePointer: exported(functions.glyphOutlinePointer.export),
     glyphOutlineLength: exported(functions.glyphOutlineLength.export),
+    checkProgram: exported(functions.checkProgram.export),
   };
 }
 
@@ -73,6 +72,26 @@ function outlineStatusError(status: number, glyphId: number): Error {
   return new Error(`glyph outline decoder could not decode glyph ${glyphId}: ${labels[status] ?? `status ${status}`}`);
 }
 
+/** A fresh instance with `bytes` in its memory. */
+async function decoderHolding(bytes: Uint8Array) {
+  const exports = readDecoderExports(await WebAssembly.instantiate(await loadDecoderModule(), {}));
+  const length = bytes.byteLength;
+  const pointer = exports.allocate(length);
+  if (pointer === 0 && length !== 0) throw new RangeError('glyph outline decoder allocation failed');
+  memoryView(exports.memory, pointer, length).set(bytes);
+  return { exports, pointer, length };
+}
+
+/** @internal Whether the runtime's shaper would accept `bytes` as a font, and one with these line metrics. */
+export async function checkShapingProgram(
+  bytes: Uint8Array,
+  { ascender, descender, lineGap }: { ascender: number; descender: number; lineGap: number },
+): Promise<'malformed' | 'valid' | 'other-metrics'> {
+  const { exports, pointer, length } = await decoderHolding(bytes);
+  const answer = exports.checkProgram(pointer, length, ascender, descender, lineGap);
+  return (['malformed', 'valid', 'other-metrics'] as const)[answer]!;
+}
+
 /**
  * Decodes glyphs `0..glyphCount` of an outline SFNT in a fresh instance, handing each result to `visit`, and returns the
  * first decode failure.
@@ -82,11 +101,7 @@ async function decodeGlyphOutlines(
   glyphCount: number,
   visit: (exports: OutlineDecoderExports, glyphId: number) => void,
 ): Promise<Error | undefined> {
-  const exports = readDecoderExports(await WebAssembly.instantiate(await loadDecoderModule(), {}));
-  const length = sfnt.byteLength;
-  const pointer = exports.allocate(length);
-  if (pointer === 0 && length !== 0) throw new RangeError('glyph outline decoder allocation failed');
-  memoryView(exports.memory, pointer, length).set(sfnt);
+  const { exports, pointer, length } = await decoderHolding(sfnt);
   for (let glyphId = 0; glyphId < glyphCount; glyphId += 1) {
     const status = exports.glyphOutline(pointer, length, glyphId);
     if (status !== fontBakerAbi.glyphOutline.ok) return outlineStatusError(status, glyphId);

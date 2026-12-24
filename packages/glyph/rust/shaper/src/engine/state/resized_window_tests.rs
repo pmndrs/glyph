@@ -1,6 +1,6 @@
 // One length-changing edit of a single run, through the engine's window between boundaries the
-// retained shape does not flag unsafe to concatenate. Two independent references: HarfRust
-// shaping the new text cold, and the same engine made to reshape the edited run whole.
+// retained shape does not flag unsafe to concatenate. Two independent references: the new
+// text shaped cold, and the same engine made to reshape the edited run whole.
 
 /// Generated 109-glyph fonts whose default Latin features reach one lookup of each kind the
 /// cases below name: `liga` single, multiple and ligature substitution, `kern` pair positioning
@@ -10,7 +10,7 @@ const PAIR1_VALUE2_SFNT: &[u8] = include_bytes!("../adversarial-fonts/value2-pai
 const PAIR2_VALUE2_SFNT: &[u8] = include_bytes!("../adversarial-fonts/value2-pair2-reject.sfnt");
 const LONG_LIGATURE_SFNT: &[u8] = include_bytes!("../adversarial-fonts/long-ligature-reject.sfnt");
 
-/// The shaping font, glyph extents and extents availability of the baked Fredoka subset.
+/// The shaping program, glyph extents and extents availability of the baked Fredoka subset.
 fn fredoka_baked_views() -> (&'static [u8], &'static [u8], &'static [u8]) {
     const GLB: &[u8] = include_bytes!(
         "../../../../../../../benches/fixtures/rendering/fredoka-issue-216-bitmap-16.font.glb"
@@ -46,14 +46,11 @@ fn fredoka_baked_views() -> (&'static [u8], &'static [u8], &'static [u8]) {
         assert_eq!(start & 3, 0);
         bin.get(start..start + len).unwrap()
     };
-    let sfnt = view(&shaping["bufferView"]);
+    let program = view(&shaping["bufferView"]);
     let extents = view(&functions["glyphExtentsBufferView"]);
     let availability = view(&functions["glyphExtentsAvailabilityBufferView"]);
-    assert_eq!(
-        (sfnt.len(), extents.len(), availability.len()),
-        (5_648, 872, 14)
-    );
-    (sfnt, extents, availability)
+    assert_eq!((extents.len(), availability.len()), (872, 14));
+    (program, extents, availability)
 }
 
 /// The typist benchmark's paragraph: printable ASCII with kerning pairs and `f` ligatures.
@@ -83,10 +80,11 @@ fn with_middle_insert(text: &str) -> String {
     alloc::format!("{}x{}", &text[..middle], &text[middle..])
 }
 
-/// HarfRust shaping the whole text as the engine's one run describes it.
+/// The whole text shaped as the engine's one run describes it.
 fn cold_shape(shaper: &mut ShaperRegistry, text: &[u16]) -> ShapeArena {
     let mut shape = ShapeArena::default();
     let end = u32::try_from(text.len()).unwrap();
+    let graphemes: Vec<u32> = (0..end).collect();
     let run = ShapeRunRef {
         text_start: 0,
         text_end: end,
@@ -94,8 +92,7 @@ fn cold_shape(shaper: &mut ShaperRegistry, text: &[u16]) -> ShapeArena {
         language: None,
         features: &[],
         direction: 0,
-        cluster_level: 0,
-        flags: SHAPE_FLAGS,
+        graphemes: &graphemes,
     };
     shaper
         .with_shaped_run(1, text, run, |glyphs| {
@@ -108,6 +105,23 @@ fn cold_shape(shaper: &mut ShaperRegistry, text: &[u16]) -> ShapeArena {
         "the font must cover the text"
     );
     shape
+}
+
+/// The edges of lines stop where only a pair reaches across, so the engine has to be told which
+/// boundaries more than a pair crosses.
+#[test]
+fn a_shape_tells_pairs_from_rules_that_see_farther() {
+    let mut shaper = ShaperRegistry::default();
+    let (extents, availability) = ([0; 109 * 8], [0; 109_usize.div_ceil(8)]);
+    let registered = shaper.register_font(1, KERNED_SFNT, &extents, &availability, 0, 0);
+    assert_eq!(registered, crate::STATUS_OK);
+    let mut second = |text: &str| {
+        let shape = cold_shape(&mut shaper, &utf16(text));
+        shape.glyph_flags[1] & !crate::engine::shaping_state::GLYPH_FLAG_UNSAFE_TO_BREAK
+    };
+    assert_eq!(second("AV"), GLYPH_FLAG_UNSAFE_TO_CONCAT, "a kerned pair");
+    assert_eq!(second("fa"), GLYPH_FLAG_UNSAFE_TO_CONCAT | GLYPH_FLAG_BEYOND_PAIRS, "the start of a ligature");
+    assert_eq!(second("ab"), 0, "letters of no rule");
 }
 
 fn assert_shapes_equal(actual: &ShapeArena, expected: &ShapeArena, label: &str) {
@@ -127,10 +141,6 @@ fn assert_shapes_equal(actual: &ShapeArena, expected: &ShapeArena, label: &str) 
     assert_eq!(
         actual.glyph_flags, expected.glyph_flags,
         "{label}: glyph flags"
-    );
-    assert_eq!(
-        actual.beyond_pairs, expected.beyond_pairs,
-        "{label}: beyond pairs"
     );
 }
 
@@ -152,19 +162,11 @@ fn window_style(text_len: usize) -> Vec<u8> {
 
 /// A committed 600-unit-wide paragraph of `text` in one font. `whole_run` makes every later
 /// edit reshape its run whole.
-fn single_font_engine(sfnt: &[u8], text: &[u16], whole_run: bool) -> (TextEngine, ShaperRegistry) {
+fn single_font_engine(font: &[u8], text: &[u16], whole_run: bool) -> (TextEngine, ShaperRegistry) {
     let (_, extents, availability) = fredoka_baked_views();
-    assert_eq!(
-        read_fonts::FontRef::new(sfnt)
-            .unwrap()
-            .maxp()
-            .unwrap()
-            .num_glyphs(),
-        109
-    );
     let mut shaper = ShaperRegistry::default();
     assert_eq!(
-        shaper.register_font(1, sfnt, extents, availability, 0, 0),
+        shaper.register_font(1, font, extents, availability, 0, 0),
         0
     );
     let mut engine = TextEngine::default();
@@ -615,4 +617,41 @@ fn assert_default_latn_lookup_map(sfnt: &[u8]) {
             .collect::<Vec<_>>(),
         vec![2, 2]
     );
+}
+
+/// With the flat engine answering, an update takes in its text and lays out nothing.
+#[test]
+fn an_update_for_the_flat_engine_only_takes_its_inputs() {
+    let (mut engine, mut shaper) = single_font_engine(KERNED_SFNT, &"before".encode_utf16().collect::<Vec<_>>(), false);
+    engine.planners.get_mut(&4).unwrap().inputs_only = true;
+    let text: Vec<u16> = "after it".encode_utf16().collect();
+    let bytes = text_mutation_bytes(&[(0, 6, &text)]);
+    let style = window_style(text.len());
+    let mut request = replace_text_request(&engine, &bytes, &style);
+    super::super::work_attribution::reset();
+    assert!(
+        engine
+            .measure_paragraph_with_shaper(&mut shaper, request, 1)
+            .is_err(),
+        "a measurement needs the layout"
+    );
+    request.semantic_view_mask = 0;
+    let prepared = engine
+        .prepare_update_with_shaper(&mut shaper, request, 2)
+        .unwrap();
+    engine.commit_update(prepared).unwrap();
+    assert_eq!(
+        super::super::work_attribution::snapshot(),
+        super::super::work_attribution::Work {
+            publication_commit_visits: 1,
+            ..Default::default()
+        }
+    );
+    assert_eq!(engine.root_text(4).unwrap(), text);
+    let refused = Some(EngineError::Unsupported("glyph and caret queries"));
+    let (codec, set) = (request.codec_handle, request.capability_set);
+    let copied = engine.copy_decorations(4, codec, set, 4);
+    assert_eq!(copied.err(), refused, "its lines are not here");
+    let copied = engine.copy_glyphs(4, 4, codec, set, &[1]);
+    assert_eq!(copied.err(), refused, "its glyphs are not here");
 }

@@ -7,17 +7,14 @@ import { controlShaperRequests } from './controlled-shaper-request.mjs';
 import { reportsOf } from './reported-failures.mjs';
 
 import { readFile } from 'node:fs/promises';
-import { gunzipSync } from 'node:zlib';
 
 const [entry, scenario] = process.argv.slice(2);
 const fontBytes = await readFile(
   new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url),
 );
 
-const msdfFont = async () =>
-  gunzipSync(
-    await readFile(new URL('../../../../benches/fixtures/rendering/dancing-script-mtsdf.font.glb.gz', import.meta.url)),
-  );
+const msdfFont = () =>
+  readFile(new URL('../../../../benches/fixtures/rendering/dancing-script-mtsdf.font.glb', import.meta.url));
 
 /** Every font request goes to this host, so a step can count and fail them. */
 const FONT_HOST = 'https://fonts.test/';
@@ -41,7 +38,7 @@ globalThis.cancelAnimationFrame ??= () => undefined;
 console.error = () => undefined;
 
 const caught = [];
-/** Compilations and instantiations that run off this thread. One a test holds back is not started, so not counted. */
+/** Compilations, instantiations and decompressions that run off this thread. One a test holds back is not started, so not counted. */
 let working = 0;
 for (const name of ['compile', 'instantiate']) {
   const work = WebAssembly[name];
@@ -54,6 +51,21 @@ for (const name of ['compile', 'instantiate']) {
     }
   };
 }
+// Decompressing a font runs off this thread too, until its output ends.
+globalThis.DecompressionStream = class extends DecompressionStream {
+  #readable;
+  constructor(format) {
+    super(format);
+    working += 1;
+    const [output, watched] = super.readable.tee();
+    this.#readable = output;
+    const done = () => void (working -= 1);
+    watched.pipeTo(new WritableStream()).then(done, done);
+  }
+  get readable() {
+    return this.#readable;
+  }
+};
 const shaper = controlShaperRequests();
 const steps = [];
 const shown = new Map();
@@ -70,7 +82,7 @@ const step = (name) =>
 globalThis.reportError = (error) => {
   if (entry === 'pixi3d/react') caught.push(`reported: ${error.message}`);
 };
-/** Lets everything in flight finish: turns of the event loop, counted from when no Wasm work is left. */
+/** Lets everything in flight finish: turns of the event loop, counted from when no off-thread work is left. */
 const turns = async () => {
   for (let idle = 0; idle < 20; idle = working === 0 ? idle + 1 : 0) {
     await new Promise((resolve) => setImmediate(resolve));
@@ -112,7 +124,11 @@ async function reactScenarios() {
   const source = (name) => `${FONT_HOST}${name}.font.glb`;
 
   let mounted;
-  const settle = () => act(turns);
+  /** The first round ends by rendering what it finished, which may start loading a font; the second finishes that. */
+  const settle = async () => {
+    await act(turns);
+    await act(turns);
+  };
   const render = async (...children) => {
     const tree = h(StrictMode, null, ...children);
     if (mounted === undefined) mounted = pixi ? await host.mountPixi(tree) : await host.create(tree);

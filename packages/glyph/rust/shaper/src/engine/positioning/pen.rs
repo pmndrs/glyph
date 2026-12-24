@@ -30,7 +30,7 @@ pub(super) fn apply_justification(
     }
 }
 
-pub(super) fn apply_opacity(rgba: u32, opacity: f32) -> u32 {
+pub(in crate::engine) fn apply_opacity(rgba: u32, opacity: f32) -> u32 {
     let alpha = ((rgba >> 24) & 0xff) as f32;
     let resolved = (alpha * opacity + 0.5) as u32;
     (rgba & 0x00ff_ffff) | (resolved << 24)

@@ -1,6 +1,5 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 #![recursion_limit = "256"]
-use crate::cold_growth::ColdGrowth as _;
 
 extern crate alloc;
 
@@ -8,10 +7,8 @@ mod abi_contract;
 pub mod bidi;
 mod cold_growth;
 pub mod engine;
-mod language_tags;
 pub mod line_break;
-#[cfg(any(test, feature = "oracle"))]
-mod reference;
+mod shaping;
 pub mod unicode;
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 mod wire;
@@ -24,6 +21,8 @@ mod wasm;
 use alloc::vec::Vec;
 use core::cell::Cell;
 
+use pmndrs_glyph_shaper_vm::program::Program;
+
 // Counts the shapings this thread performs, so tests can pin where a layout reuses glyphs.
 #[cfg(test)]
 extern crate std;
@@ -33,12 +32,6 @@ std::thread_local! {
     pub(crate) static SHAPED_UNITS: Cell<usize> = const { Cell::new(0) };
     pub(crate) static SPARSE_BOUNDARY_VISITS: Cell<usize> = const { Cell::new(0) };
 }
-use pmndrs_glyph_shaper_vm::{
-    Buffer, BufferClusterLevel, BufferFlags, Direction, Feature, Font, Glyphs, HostExtents,
-    Language, Plan, Script, Tag, shape,
-};
-use read_fonts::{FontRef, TableProvider};
-
 pub const STATUS_OK: u32 = 0;
 pub const STATUS_INVALID_HANDLE: u32 = 1;
 pub const STATUS_INVALID_FONT: u32 = 2;
@@ -69,11 +62,27 @@ pub const STATUS_REGISTRATION_IN_USE: u32 = 20;
 pub const STATUS_TEXT_OFFSET_INVALID: u32 = 21;
 /// An editing query was given a point, goal, unit, direction or affinity it cannot use.
 pub const STATUS_TEXT_QUERY_INVALID: u32 = 22;
-
-const MAX_CACHED_PLANS_PER_FONT: usize = 64;
-const DEFAULT_SHAPE_BUFFER_CAPACITY: usize = 32_768;
-const DEFAULT_SHAPE_FEATURE_CAPACITY: usize = 128;
-// HarfRust 0.12.0's buffer stores at most five pre- or post-context codepoints.
+/// The status of the first of `UNSUPPORTED`; the others follow it.
+pub const STATUS_UNSUPPORTED: u32 = 256;
+/// What the flat engine does not have yet, by its public name. Goes when the list is empty.
+pub const UNSUPPORTED: [&str; 16] = [
+    "several texts in a root",
+    "width",
+    "height",
+    "maxLines",
+    "overflow",
+    "align",
+    "firstLineIndent",
+    "spaceBefore",
+    "spaceAfter",
+    "dropCap",
+    "exclusions",
+    "columns",
+    "flow",
+    "measure()",
+    "glyph and caret queries",
+    "cluster order",
+];
 
 pub struct ShaperRegistry {
     /// Registered fonts in ascending handle order as dense parallel arrays. The
@@ -84,8 +93,9 @@ pub struct ShaperRegistry {
     font_handles: Vec<u32>,
     fonts: Vec<RegisteredFont>,
     last_font: Cell<usize>,
-    shape_buffer: Buffer,
-    shape_features: Vec<Feature>,
+    core: shaping::Core,
+    /// The glyphs of the last shaped window.
+    lanes: shaping::Lanes,
 }
 
 impl Default for ShaperRegistry {
@@ -94,22 +104,27 @@ impl Default for ShaperRegistry {
             font_handles: Vec::new(),
             fonts: Vec::new(),
             last_font: Cell::new(usize::MAX),
-            shape_buffer: Buffer::default(),
-            shape_features: Vec::new(),
+            core: shaping::Core::default(),
+            lanes: shaping::Lanes::default(),
         }
     }
 }
 
 struct RegisteredFont {
-    sfnt: Vec<u8>,
+    shaping: shaping::Font,
     extents: Vec<u8>,
     availability: Vec<u8>,
     metrics: FontMetrics,
-    /// The font compiled for the shaper VM.
-    compiled: Vec<u16>,
-    plans: Vec<CachedPlan>,
-    #[cfg(any(test, feature = "oracle"))]
-    reference: reference::Reference,
+    registered_bytes: usize,
+}
+
+impl RegisteredFont {
+    fn ink(&self) -> FontInkTable<'_> {
+        FontInkTable {
+            records: &self.extents,
+            availability: &self.availability,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,7 +144,7 @@ pub(crate) struct FontMetrics {
 }
 
 /// Packs a decoration metric pair as `(position << 16) | thickness`, both `i16` bit patterns.
-/// The host supplies values from the validated artifact metrics; the shaping SFNT does not
+/// The host supplies values from the validated artifact metrics; the font program does not
 /// retain `post`, so underline values cannot be re-derived in the engine.
 #[cfg(test)]
 pub(crate) fn pack_decoration_metrics(position: i16, value: i16) -> u32 {
@@ -148,26 +163,6 @@ pub(crate) struct FontGlyphExtents {
     pub y_max: i32,
 }
 
-struct CachedPlan {
-    key: PlanKey,
-    plan: Plan,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-struct PlanKey {
-    direction: u8,
-    script: u32,
-    language: Option<Vec<u8>>,
-    features: Vec<PlanFeatureKey>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct PlanFeatureKey {
-    tag: u32,
-    value: u32,
-    global: bool,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FeatureRecord {
     pub tag: u32,
@@ -182,7 +177,8 @@ pub(crate) struct ShapeRangeRef {
     pub item_end: u32,
     pub context_start: u32,
     pub context_end: u32,
-    pub flags: u32,
+    /// Whether it starts the text, 1, and ends it, 2.
+    pub edges: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -193,24 +189,15 @@ pub(crate) struct ShapeRunRef<'a> {
     pub language: Option<&'a [u8]>,
     pub features: &'a [FeatureRecord],
     pub direction: u8,
-    pub cluster_level: u8,
-    pub flags: u32,
+    /// Where the text's graphemes start. Each is one cluster.
+    pub graphemes: &'a [u32],
 }
 
 impl ShaperRegistry {
-    pub fn initialize(&mut self) -> Result<(), u32> {
-        if !self.shape_buffer.reserve(DEFAULT_SHAPE_BUFFER_CAPACITY) {
-            return Err(STATUS_RESULT_TOO_LARGE);
-        }
-        self.shape_features
-            .try_reserve_exact_cold(DEFAULT_SHAPE_FEATURE_CAPACITY)
-            .map_err(|_| STATUS_RESULT_TOO_LARGE)
-    }
-
     pub fn register_font(
         &mut self,
         handle: u32,
-        sfnt: &[u8],
+        program: &[u8],
         extents: &[u8],
         availability: &[u8],
         underline_packed: u32,
@@ -219,89 +206,35 @@ impl ShaperRegistry {
         if handle == 0 {
             return STATUS_INVALID_HANDLE;
         }
-        let font = match FontRef::new(sfnt) {
-            Ok(font) => font,
-            Err(_) => return STATUS_INVALID_FONT,
+        let Err(index) = self.font_handles.binary_search(&handle) else {
+            return STATUS_HANDLE_CONFLICT;
         };
-        let glyph_count = match font.maxp() {
-            Ok(maxp) => usize::from(maxp.num_glyphs()),
-            Err(_) => return STATUS_INVALID_FONT,
+        let Some(shaping) = shaping::Font::new(program) else {
+            return STATUS_INVALID_FONT;
         };
-        if !valid_extents(glyph_count, extents, availability) {
+        if !valid_extents(extents, availability) {
             return STATUS_INVALID_EXTENTS;
         }
         let (underline_position, underline_thickness) = unpack_decoration_metrics(underline_packed);
         let (strikeout_position, strikeout_size) = unpack_decoration_metrics(strikeout_packed);
-        let metrics = match (font.head(), font.hhea()) {
-            (Ok(head), Ok(hhea)) => {
-                let units_per_em = head.units_per_em();
-                let fallback_cap_height =
-                    u16::try_from((u32::from(units_per_em) * 66 + 50) / 100).unwrap_or(u16::MAX);
-                let os2 = font.os2().ok();
-                let authored_cap_height = os2
-                    .as_ref()
-                    .and_then(|table| table.s_cap_height())
-                    .and_then(|height| u16::try_from(height).ok())
-                    .filter(|height| *height != 0);
-                let authored_x_height = os2
-                    .as_ref()
-                    .and_then(|table| table.sx_height())
-                    .and_then(|height| u16::try_from(height).ok())
-                    .filter(|height| *height != 0);
-                let cap_height = authored_cap_height.unwrap_or(fallback_cap_height);
-                let x_height = authored_x_height.unwrap_or(units_per_em / 2);
-                let height_fallbacks = u8::from(authored_cap_height.is_none())
-                    | (u8::from(authored_x_height.is_none()) << 1);
-                FontMetrics {
-                    units_per_em,
-                    ascender: hhea.ascender().to_i16(),
-                    cap_height,
-                    x_height,
-                    height_fallbacks,
-                    descender: hhea.descender().to_i16(),
-                    line_gap: hhea.line_gap().to_i16(),
-                    underline_position,
-                    underline_thickness,
-                    strikeout_position,
-                    strikeout_size,
-                }
-            }
-            _ => return STATUS_INVALID_FONT,
+        let metrics = FontMetrics {
+            underline_position,
+            underline_thickness,
+            strikeout_position,
+            strikeout_size,
+            ..shaping.metrics()
         };
-        match self.font_handles.binary_search(&handle) {
-            Ok(index) => {
-                let existing = &self.fonts[index];
-                return if existing.sfnt == sfnt
-                    && existing.extents == extents
-                    && existing.availability == availability
-                {
-                    STATUS_OK
-                } else {
-                    STATUS_HANDLE_CONFLICT
-                };
-            }
-            Err(index) => {
-                let Some(compiled) = compiled_font(&font) else {
-                    return STATUS_INVALID_FONT;
-                };
-                #[cfg(any(test, feature = "oracle"))]
-                let reference = reference::Reference::new(&font);
-                self.font_handles.insert(index, handle);
-                self.fonts.insert(
-                    index,
-                    RegisteredFont {
-                        sfnt: sfnt.to_vec(),
-                        extents: extents.to_vec(),
-                        availability: availability.to_vec(),
-                        metrics,
-                        compiled,
-                        plans: Vec::new(),
-                        #[cfg(any(test, feature = "oracle"))]
-                        reference,
-                    },
-                );
-            }
-        }
+        self.font_handles.insert(index, handle);
+        self.fonts.insert(
+            index,
+            RegisteredFont {
+                shaping,
+                extents: extents.to_vec(),
+                availability: availability.to_vec(),
+                metrics,
+                registered_bytes: program.len() + extents.len() + availability.len(),
+            },
+        );
         STATUS_OK
     }
 
@@ -330,26 +263,16 @@ impl ShaperRegistry {
     }
 
     pub(crate) fn font_glyph_extents(&self, handle: u32, glyph: u32) -> Option<FontGlyphExtents> {
-        let font = &self.fonts[self.font_index(handle)?];
-        FlatExtents {
-            records: &font.extents,
-            availability: &font.availability,
-        }
-        .raw_extent_for_glyph(usize::try_from(glyph).ok()?)
+        self.fonts[self.font_index(handle)?].ink().extents(glyph)
     }
 
-    /// The shaping SFNT a font was registered with: the tables the baker kept, `GDEF` among them.
-    pub(crate) fn font_sfnt(&self, handle: u32) -> Option<&[u8]> {
-        Some(self.fonts[self.font_index(handle)?].sfnt.as_slice())
+    pub(crate) fn font_program(&self, handle: u32) -> Option<&Program> {
+        Some(self.fonts[self.font_index(handle)?].shaping.program())
     }
 
     /// The font's ink boxes as one table, for a caller that reads many glyphs of one font.
     pub(crate) fn font_ink_table(&self, handle: u32) -> Option<FontInkTable<'_>> {
-        let font = &self.fonts[self.font_index(handle)?];
-        Some(FontInkTable {
-            records: &font.extents,
-            availability: &font.availability,
-        })
+        Some(self.fonts[self.font_index(handle)?].ink())
     }
 
     pub fn dispose_font(&mut self, handle: u32) -> u32 {
@@ -368,14 +291,14 @@ impl ShaperRegistry {
         font_handle: u32,
         text: &[u16],
         run: ShapeRunRef<'_>,
-        consume: impl FnOnce(&Glyphs<'_>) -> Result<T, u32>,
+        consume: impl FnOnce(&shaping::Lanes) -> Result<T, u32>,
     ) -> Result<T, u32> {
         let range = ShapeRangeRef {
             item_start: run.text_start,
             item_end: run.text_end,
             context_start: run.text_start,
             context_end: run.text_end,
-            flags: run.flags,
+            edges: 0,
         };
         self.with_shaped_range(font_handle, text, run, range, consume)
     }
@@ -386,7 +309,7 @@ impl ShaperRegistry {
         text: &[u16],
         run: ShapeRunRef<'_>,
         range: ShapeRangeRef,
-        consume: impl FnOnce(&Glyphs<'_>) -> Result<T, u32>,
+        consume: impl FnOnce(&shaping::Lanes) -> Result<T, u32>,
     ) -> Result<T, u32> {
         #[cfg(test)]
         {
@@ -400,16 +323,30 @@ impl ShaperRegistry {
             });
         }
         let index = self.font_index(font_handle).ok_or(STATUS_FONT_MISSING)?;
-        let font = &mut self.fonts[index];
-        let shaped = shape_segment(
-            font,
-            text,
-            run,
-            range,
-            &mut self.shape_buffer,
-            &mut self.shape_features,
-        )?;
-        consume(&shaped)
+        let units = |start: u32, end: u32| {
+            text.get(start as usize..end as usize)
+                .ok_or(STATUS_INVALID_REQUEST)
+        };
+        let context = |start: u32, end: u32| units(start.min(end), end);
+        let window = shaping::Window {
+            units: units(range.item_start, range.item_end)?,
+            first_cluster: range.item_start,
+            graphemes: run.graphemes,
+            around: [
+                context(range.context_start, range.item_start)?,
+                context(range.item_end, range.context_end)?,
+            ],
+            edges: range.edges,
+        };
+        let plan = shaping::Plan {
+            direction: run.direction,
+            script: run.script,
+            language: run.language,
+            features: run.features,
+        };
+        let font = &mut self.fonts[index].shaping;
+        self.core.shape(font, plan, window, &mut self.lanes)?;
+        consume(&self.lanes)
     }
 
     pub fn font_count(&self) -> u32 {
@@ -425,10 +362,10 @@ impl ShaperRegistry {
         u32::try_from(font.extents.len() / 8).ok()
     }
 
-    pub fn retained_font_bytes(&self) -> u32 {
+    pub fn registered_font_bytes(&self) -> u32 {
         self.fonts
             .iter()
-            .map(|font| font.sfnt.len() + font.extents.len() + font.availability.len())
+            .map(|font| font.registered_bytes)
             .try_fold(0_u32, |total, bytes| {
                 total.checked_add(bytes.try_into().unwrap_or(u32::MAX))
             })
@@ -438,188 +375,9 @@ impl ShaperRegistry {
     pub fn shape_plan_count(&self) -> u32 {
         self.fonts
             .iter()
-            .map(|font| u32::try_from(font.plans.len()).unwrap_or(u32::MAX))
+            .map(|font| u32::try_from(font.shaping.plan_count()).unwrap_or(u32::MAX))
             .fold(0_u32, u32::saturating_add)
     }
-}
-
-/// The table that holds a font compiled for the shaper VM.
-const COMPILED_TABLE: read_fonts::types::Tag = read_fonts::types::Tag::new(b"GLVM");
-
-/// Reads the compiled font out of a shaping SFNT. Builds with the compiler compile an SFNT that has
-/// none; the shipped module refuses it.
-fn compiled_font(font: &FontRef<'_>) -> Option<Vec<u16>> {
-    let words: Vec<u16> = match font.table_data(COMPILED_TABLE) {
-        Some(table) => table
-            .as_bytes()
-            .chunks_exact(2)
-            .map(|word| u16::from_le_bytes([word[0], word[1]]))
-            .collect(),
-        #[cfg(any(test, feature = "compiler"))]
-        None => {
-            use pmndrs_glyph_shaper_vm::compiler::{Options, compile};
-            compile(font, Options::default()).ok()?
-        }
-        #[cfg(not(any(test, feature = "compiler")))]
-        None => return None,
-    };
-    Font::new(&words).is_some().then_some(words)
-}
-
-/// Shapes one item.
-fn shape_segment<'buffer>(
-    font: &mut RegisteredFont,
-    text: &[u16],
-    run: ShapeRunRef<'_>,
-    range: ShapeRangeRef,
-    buffer: &'buffer mut Buffer,
-    features: &mut Vec<Feature>,
-) -> Result<Glyphs<'buffer>, u32> {
-    let index = |offset: u32| usize::try_from(offset).map_err(|_| STATUS_INVALID_REQUEST);
-    let slice = |start: u32, end: u32| {
-        text.get(index(start)?..index(end)?)
-            .ok_or(STATUS_INVALID_REQUEST)
-    };
-    let direction = match run.direction {
-        0 => Direction::LeftToRight,
-        1 => Direction::RightToLeft,
-        _ => return Err(STATUS_INVALID_REQUEST),
-    };
-    let script = Script::from_iso15924_tag(Tag::from_be_bytes(run.script.to_be_bytes()))
-        .ok_or(STATUS_INVALID_REQUEST)?;
-    let language = run
-        .language
-        .map(|value| parse_language(value).ok_or(STATUS_INVALID_REQUEST))
-        .transpose()?;
-    shape_features(run, range, features)?;
-    let vm = Font::new(&font.compiled)
-        .ok_or(STATUS_INVALID_FONT)?
-        .with_extents(HostExtents {
-            records: &font.extents,
-            availability: &font.availability,
-        });
-    if let Some(index) = font
-        .plans
-        .iter()
-        .position(|cached| plan_key_matches(&cached.key, run, language.as_ref(), features))
-    {
-        // The most recently used plan is last.
-        font.plans[index..].rotate_left(1);
-    } else {
-        let language_tags = language
-            .as_ref()
-            .map(|language| language_tags::resolve(language.as_bytes()))
-            .unwrap_or_default();
-        let plan = Plan::new(
-            &vm,
-            direction,
-            Some(script),
-            language.as_ref(),
-            language_tags.as_slice(),
-            features,
-        )
-        .ok_or(STATUS_INVALID_REQUEST)?;
-        if font.plans.len() == MAX_CACHED_PLANS_PER_FONT {
-            font.plans.remove(0);
-        }
-        let key = PlanKey {
-            direction: run.direction,
-            script: run.script,
-            language: language.as_ref().map(|value| value.as_bytes().to_vec()),
-            features: features
-                .iter()
-                .map(|feature| PlanFeatureKey {
-                    tag: u32::from_be_bytes(feature.tag.to_be_bytes()),
-                    value: feature.value,
-                    global: feature.start == 0 && feature.end == u32::MAX,
-                })
-                .collect(),
-        };
-        font.plans.push(CachedPlan { key, plan });
-    }
-    let Some(cached) = font.plans.last() else {
-        return Err(STATUS_INVALID_REQUEST);
-    };
-
-    buffer.set_text(
-        slice(range.item_start, range.item_end)?,
-        &[],
-        range.item_start,
-    );
-    buffer.set_pre_context(
-        slice(range.context_start.min(range.item_start), range.item_start)?,
-        &[],
-    );
-    buffer.set_post_context(
-        slice(range.item_end, range.context_end.max(range.item_end))?,
-        &[],
-    );
-    buffer.set_cluster_level(match run.cluster_level {
-        0 => BufferClusterLevel::MonotoneGraphemes,
-        1 => BufferClusterLevel::MonotoneCharacters,
-        2 => BufferClusterLevel::Characters,
-        3 => BufferClusterLevel::Graphemes,
-        _ => return Err(STATUS_INVALID_REQUEST),
-    });
-    buffer.set_flags(BufferFlags::from_bits(range.flags).ok_or(STATUS_INVALID_REQUEST)?);
-    #[cfg(test)]
-    engine::work_attribution::record(|work| {
-        work.harfrust_calls += 1;
-        work.harfrust_utf16_units += range.item_end.saturating_sub(range.item_start) as usize;
-    });
-    let shaped = shape(&vm, &cached.plan, features, buffer).ok_or(STATUS_INVALID_REQUEST)?;
-    // Tests and the layout oracle shape every item with HarfRust as well and require the same
-    // glyphs, so each run they make proves the VM on its inputs.
-    #[cfg(any(test, feature = "oracle"))]
-    font.reference.check(
-        &font.sfnt,
-        (&font.extents, &font.availability),
-        text,
-        run,
-        range,
-        language.as_ref().map(Language::as_bytes),
-        features,
-        &shaped,
-    );
-    Ok(shaped)
-}
-
-fn plan_key_matches(
-    key: &PlanKey,
-    run: ShapeRunRef<'_>,
-    language: Option<&Language>,
-    features: &[Feature],
-) -> bool {
-    key.direction == run.direction
-        && key.script == run.script
-        && key.language.as_deref() == language.map(Language::as_bytes)
-        && key.features.len() == features.len()
-        && key.features.iter().zip(features).all(|(cached, feature)| {
-            cached.tag == u32::from_be_bytes(feature.tag.to_be_bytes())
-                && cached.value == feature.value
-                && cached.global == (feature.start == 0 && feature.end == u32::MAX)
-        })
-}
-
-fn shape_features(
-    run: ShapeRunRef<'_>,
-    range: ShapeRangeRef,
-    output: &mut Vec<Feature>,
-) -> Result<(), u32> {
-    output.clear();
-    output
-        .try_reserve_cold(run.features.len())
-        .map_err(|_| STATUS_RESULT_TOO_LARGE)?;
-    output.extend(run.features.iter().map(|feature| {
-        let global = feature.start <= range.item_start && feature.end >= range.item_end;
-        Feature {
-            tag: Tag::from_be_bytes(feature.tag.to_be_bytes()),
-            value: feature.value,
-            start: if global { 0 } else { feature.start },
-            end: if global { u32::MAX } else { feature.end },
-        }
-    }));
-    Ok(())
 }
 
 /// A registered font's glyph ink boxes: eight bytes per glyph and one availability bit.
@@ -630,6 +388,18 @@ pub(crate) struct FontInkTable<'a> {
 }
 
 impl FontInkTable<'_> {
+    /// The ink box of a glyph the font has an outline for.
+    pub(crate) fn extents(&self, glyph: u32) -> Option<FontGlyphExtents> {
+        let (box_units, available) = self.units(u16::try_from(glyph).ok()?);
+        let [x_min, y_min, x_max, y_max] = box_units.map(i32::from);
+        available.then_some(FontGlyphExtents {
+            x_min,
+            y_min,
+            x_max,
+            y_max,
+        })
+    }
+
     /// `[x_min, y_min, x_max, y_max]` in font units and whether the glyph has an outline; zeros
     /// and `false` for a glyph the font has no outline for.
     #[inline]
@@ -651,44 +421,6 @@ impl FontInkTable<'_> {
             ),
             _ => ([0; 4], false),
         }
-    }
-}
-
-struct FlatExtents<'a> {
-    records: &'a [u8],
-    availability: &'a [u8],
-}
-
-impl FlatExtents<'_> {
-    fn raw_extent_for_glyph(&self, glyph: usize) -> Option<FontGlyphExtents> {
-        if self
-            .availability
-            .get(glyph >> 3)
-            .is_none_or(|byte| byte & (1 << (glyph & 7)) == 0)
-        {
-            return None;
-        }
-        let record = self
-            .records
-            .get(glyph.checked_mul(8)?..glyph.checked_mul(8)? + 8)?;
-        let x_min = i16::from_le_bytes([record[0], record[1]]) as i32;
-        let y_min = i16::from_le_bytes([record[2], record[3]]) as i32;
-        let x_max = i16::from_le_bytes([record[4], record[5]]) as i32;
-        let y_max = i16::from_le_bytes([record[6], record[7]]) as i32;
-        Some(FontGlyphExtents {
-            x_min,
-            y_min,
-            x_max,
-            y_max,
-        })
-    }
-}
-
-fn parse_language(bytes: &[u8]) -> Option<Language> {
-    if valid_language_bytes(bytes) {
-        Language::new(bytes)
-    } else {
-        None
     }
 }
 
@@ -732,16 +464,12 @@ pub(crate) fn valid_utf16_boundary(text: &[u16], offset: u32) -> bool {
     !((0xd800..=0xdbff).contains(&text[offset - 1]) && (0xdc00..=0xdfff).contains(&text[offset]))
 }
 
-fn valid_extents(glyph_count: usize, extents: &[u8], availability: &[u8]) -> bool {
-    let Some(extents_length) = glyph_count.checked_mul(8) else {
-        return false;
-    };
-    let Some(availability_length) = glyph_count.checked_add(7).map(|value| value / 8) else {
-        return false;
-    };
+/// They say how many glyphs the font has: its rules can write more, which nothing is known of.
+fn valid_extents(extents: &[u8], availability: &[u8]) -> bool {
+    let glyph_count = extents.len() / 8;
     if glyph_count == 0
-        || extents.len() != extents_length
-        || availability.len() != availability_length
+        || !extents.len().is_multiple_of(8)
+        || availability.len() != glyph_count.div_ceil(8)
     {
         return false;
     }
@@ -803,6 +531,52 @@ mod tests {
         assert_eq!(metrics.strikeout_size, 140);
     }
 
+    /// Rules may write glyphs a font does not have, which have no extents.
+    #[test]
+    fn a_font_whose_rules_write_past_its_glyphs_registers() {
+        let mut font =
+            include_bytes!("../../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf")
+                .to_vec();
+        // Every table that counts glyphs has 1500, and the rules go on past them.
+        for (tag, at) in [(b"maxp", 4), (b"hhea", 34)] {
+            let record = font.windows(4).position(|own| own == tag).unwrap();
+            let start = u32::from_be_bytes(font[record + 8..record + 12].try_into().unwrap());
+            let at = start as usize + at;
+            font[at..at + 2].copy_from_slice(&1500u16.to_be_bytes());
+        }
+        let hmtx = font.windows(4).position(|tag| tag == b"hmtx").unwrap();
+        font[hmtx + 12..hmtx + 16].copy_from_slice(&6000u32.to_be_bytes());
+        let (extents, availability) = ([0; 1500 * 8], [0; 1500_usize.div_ceil(8)]);
+        let mut registry = ShaperRegistry::default();
+        assert_eq!(
+            registry.register_font(1, &font, &extents, &availability, 0, 0),
+            STATUS_OK
+        );
+        assert_eq!(registry.glyph_count(1), Some(1500));
+        assert!(registry.fonts[0].shaping.program().glyph_count() > 1500);
+    }
+
+    /// A font says whether its typographic metrics are the ones to use, as HarfBuzz and browsers do.
+    #[test]
+    fn line_metrics_are_those_the_font_chooses() {
+        let mut font = include_bytes!(
+            "../../../../../benches/fixtures/fonts/source-serif-4.005/SourceSerif4-Regular.ttf"
+        )
+        .to_vec();
+        let record = font.windows(4).position(|tag| tag == b"OS/2").unwrap();
+        let os2 = u32::from_be_bytes(font[record + 8..record + 12].try_into().unwrap()) as usize;
+        for (at, value) in [(68, 700i16), (70, -200), (72, 90)] {
+            font[os2 + at..os2 + at + 2].copy_from_slice(&value.to_be_bytes());
+        }
+        let mut lines = |chosen: bool| {
+            font[os2 + 63] = font[os2 + 63] & 0x7f | u8::from(chosen) << 7;
+            let metrics = shaping::Font::new(&font).unwrap().metrics();
+            [metrics.ascender, metrics.descender, metrics.line_gap]
+        };
+        assert_eq!(lines(false), [1036, -335, 0]);
+        assert_eq!(lines(true), [700, -200, 90]);
+    }
+
     #[test]
     fn dense_font_lookups_stay_exact_across_disposal_and_reuse() {
         const INTER: &[u8] =
@@ -846,6 +620,114 @@ mod tests {
     }
 
     #[test]
+    fn a_window_outside_the_text_is_refused_and_the_next_one_shapes() {
+        const INTER: &[u8] =
+            include_bytes!("../../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
+        let mut registry = ShaperRegistry::default();
+        let extents = alloc::vec![0u8; 2937 * 8];
+        let availability = alloc::vec![0u8; 2937_usize.div_ceil(8)];
+        assert_eq!(
+            registry.register_font(1, INTER, &extents, &availability, 0, 0),
+            STATUS_OK
+        );
+        let run = ShapeRunRef {
+            text_start: 0,
+            text_end: 4,
+            script: u32::from_be_bytes(*b"Latn"),
+            language: None,
+            features: &[],
+            direction: 0,
+            graphemes: &[0, 1, 2, 3],
+        };
+        let text = [0x54, 0x65, 0x78, 0x74];
+        let mut shape = |item_end, context_end| {
+            let range = ShapeRangeRef {
+                item_start: 1,
+                item_end,
+                context_start: 0,
+                context_end,
+                edges: 0,
+            };
+            registry.with_shaped_range(1, &text, run, range, |lanes| Ok(lanes.clusters.clone()))
+        };
+        assert_eq!(shape(5, 5), Err(STATUS_INVALID_REQUEST));
+        assert_eq!(shape(3, 5), Err(STATUS_INVALID_REQUEST));
+        assert_eq!(shape(3, 4), Ok(alloc::vec![1, 2]));
+    }
+
+    /// Text whose neighbours lend it no script reaches the core as `Zyyy`, which a run that goes
+    /// right to left turns grapheme by grapheme, marks after their base. The glyphs are those of
+    /// `hb-shape --direction=rtl --script=Zyyy --no-glyph-names` 15.2.0.
+    #[test]
+    fn right_to_left_text_without_a_script_shapes_as_harfbuzz_does() {
+        const INTER: &[u8] =
+            include_bytes!("../../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
+        let mut registry = ShaperRegistry::default();
+        let (extents, availability) = ([0; 2937 * 8], [0; 2937_usize.div_ceil(8)]);
+        assert_eq!(
+            registry.register_font(1, INTER, &extents, &availability, 0, 0),
+            STATUS_OK
+        );
+        // No letters at all, and brackets whose Script_Extensions exclude Hebrew on both sides.
+        type Case = (
+            &'static str,
+            core::ops::Range<u32>,
+            &'static [(u16, u32, i32)],
+        );
+        let cases: [Case; 2] = [
+            (
+                "(\u{2192}\u{301} -",
+                0..5,
+                &[
+                    (1459, 4, 942),
+                    (1777, 3, 576),
+                    (1805, 1, 1954),
+                    (1770, 1, 0),
+                    (1438, 0, 747),
+                ],
+            ),
+            (
+                "\u{5d0}\u{3008}\u{3001}\u{3009}\u{5d0}",
+                1..4,
+                &[(0, 3, 1344), (0, 2, 1344), (0, 1, 1344)],
+            ),
+        ];
+        for (text, run, expected) in cases {
+            let units: alloc::vec::Vec<u16> = text.encode_utf16().collect();
+            let mut analysis = unicode::UnicodeAnalysis::default();
+            analysis.analyze(&units).unwrap();
+            let item = unicode::ScriptItem {
+                text_start: run.start,
+                text_end: run.end,
+                script: unicode::COMMON_SCRIPT,
+            };
+            assert!(analysis.script_items().contains(&item), "{text}");
+            let run = ShapeRunRef {
+                text_start: run.start,
+                text_end: run.end,
+                script: item.script,
+                language: None,
+                features: &[],
+                direction: 1,
+                graphemes: analysis.grapheme_boundaries(),
+            };
+            let glyphs = registry.with_shaped_run(1, &units, run, |lanes| {
+                assert!(
+                    lanes
+                        .x_offsets
+                        .iter()
+                        .chain(&lanes.y_offsets)
+                        .all(|offset| *offset == 0)
+                );
+                Ok((0..lanes.len())
+                    .map(|at| (lanes.glyphs[at], lanes.clusters[at], lanes.x_advances[at]))
+                    .collect::<alloc::vec::Vec<_>>())
+            });
+            assert_eq!(glyphs.as_deref(), Ok(expected), "{text}");
+        }
+    }
+
+    #[test]
     fn registration_rejects_invalid_payloads_and_disposes_owned_state() {
         let mut registry = ShaperRegistry::default();
         assert_eq!(
@@ -858,49 +740,5 @@ mod tests {
         );
         assert_eq!(registry.font_count(), 0);
         assert_eq!(registry.dispose_font(1), STATUS_FONT_MISSING);
-    }
-
-    #[test]
-    fn languages_preserve_canonical_cjk_tags_and_reject_malformed_bytes() {
-        for language in [b"zh-hans".as_slice(), b"zh-hant", b"ja", b"ko"] {
-            let parsed = parse_language(language).expect("canonical language tag");
-            assert_eq!(parsed.as_bytes(), language);
-        }
-
-        for language in [
-            b"".as_slice(),
-            b"x",
-            b"en-",
-            b"en--us",
-            b"en_us",
-            b"en\0us",
-            b"en\nus",
-            b"123",
-            b"englishish",
-            &[0xff],
-        ] {
-            assert!(parse_language(language).is_none(), "accepted {language:?}");
-        }
-
-        let excessive = alloc::vec![b'a'; u16::MAX as usize + 1];
-        assert!(parse_language(&excessive).is_none());
-    }
-
-    #[test]
-    fn flat_extents_preserve_the_baked_coordinate_contract() {
-        let records = [
-            0, 0, 0, 0, 0, 0, 0, 0, // absent glyph 0
-            0xf6, 0xff, 0xec, 0xff, 0x1e, 0x00, 0x28, 0x00, // -10,-20,30,40
-        ];
-        let extents = FlatExtents {
-            records: &records,
-            availability: &[0b10],
-        };
-        assert!(extents.extent_for_glyph(0).is_none());
-        let present = extents.extent_for_glyph(1).unwrap();
-        assert_eq!(present.x_bearing, -10);
-        assert_eq!(present.y_bearing, 40);
-        assert_eq!(present.width, 40);
-        assert_eq!(present.height, -60);
     }
 }

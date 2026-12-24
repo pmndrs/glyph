@@ -8,7 +8,6 @@ import { readFile } from 'node:fs/promises';
 import { Mesh3D } from '@pixi/3d';
 import { bitmap, glyph, msdf, slug, span, txt } from '@pmndrs/glyph';
 import { definePixi3DConfig, Pixi3DTextMaterial } from '@pmndrs/glyph/pixi3d';
-import { gunzipSync } from 'node:zlib';
 
 const fixtures = new URL('../../../../benches/fixtures/rendering/', import.meta.url);
 /**
@@ -17,8 +16,8 @@ const fixtures = new URL('../../../../benches/fixtures/rendering/', import.meta.
  */
 const SOURCES = {
   bitmap: { raster: bitmap({ strikes: [16] }), main: 'amiri-bitmap-16.font.glb' },
-  msdf: { raster: msdf, main: 'inter-mtsdf.font.glb.gz' },
-  slug: { raster: slug, main: 'amiri-slug.font.glb.gz' },
+  msdf: { raster: msdf, main: 'inter-mtsdf.font.glb' },
+  slug: { raster: slug, main: 'amiri-slug.font.glb' },
 };
 const ARABIC = 'سلام عليكم';
 /** A recipe whose only purpose is to ask for the glyph info. */
@@ -32,7 +31,7 @@ const infoBit = {
 async function load(format, name) {
   const source = SOURCES[format];
   const bytes = await readFile(new URL(source[name], fixtures));
-  const font = glyph.fontFace(new Blob([source[name].endsWith('.gz') ? gunzipSync(bytes) : bytes]), {
+  const font = glyph.fontFace(new Blob([bytes]), {
     format: source.raster,
   });
   await font.load();

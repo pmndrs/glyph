@@ -17,8 +17,8 @@ pub struct Passes {
     chains: Vec<aat::Chain>,
     placements: Vec<aat::Placement>,
     choices: Vec<aat::Choice>,
-    /// Settings by language.
-    languages: Vec<(u32, u16)>,
+    /// Names of languages, none for text without one, and the settings that they turn on.
+    pub languages: Vec<(Option<String>, u16)>,
     pub tracking: [i32; 2],
     /// Whether the font has passes that substitute glyphs, and that place them.
     pub rewrites: bool,
@@ -431,10 +431,12 @@ impl Passes {
             );
             vec![tag, choice.least, name, choice.is_value as u32, family]
         });
+        let mut rules = LANGUAGE..;
         let languages = self.languages.iter().map(|(language, setting)| {
             // All that a language asks for counts.
             let name = key(aat::LANGUAGES, *setting);
-            vec![language | LANGUAGE, 0, name, 0, u32::MAX]
+            let rule = language.as_ref().and_then(|_| rules.next());
+            vec![rule.map_or(LANGUAGE, |rule| rule + 1), 0, name, 0, u32::MAX]
         });
         out.section(
             CHOICES,

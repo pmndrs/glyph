@@ -17,7 +17,7 @@ import { CullingProof, HEIGHT, WIDTH, countChanged, countLit, createRenderTarget
 import { r3fLifecycle } from './frustum-culling-r3f';
 import msdfManifest from '../fixtures/rendering/showcase-mtsdf-fixtures-v0.json' with { type: 'json' };
 import slugManifest from '../fixtures/rendering/showcase-slug-fixtures-v0.json' with { type: 'json' };
-import { fetchAuthenticatedGzipAsset } from './workloads/font-assets/authenticated-gzip';
+import { fetchAuthenticatedAsset } from './workloads/font-assets/authenticated-asset';
 
 declare global {
   interface Window {
@@ -27,8 +27,8 @@ declare global {
 }
 
 const bitmapFontUrl = '/fixtures/rendering/inter-bitmap-16.font.glb';
-const msdfFontUrl = '/fixtures/rendering/inter-mtsdf.font.glb.gz';
-const slugFontUrl = '/fixtures/rendering/inter-slug.font.glb.gz';
+const msdfFontUrl = '/fixtures/rendering/inter-mtsdf.font.glb';
+const slugFontUrl = '/fixtures/rendering/inter-slug.font.glb';
 
 type AnyText = Text<typeof bitmap> | Text<typeof msdf> | Text<typeof slug>;
 export type BitmapFace = ReturnType<typeof bitmapFace>;
@@ -793,14 +793,14 @@ async function fixture(
   url: string,
   artifacts: readonly {
     readonly fontFixture: string;
-    readonly compressed: { readonly bytes: number; readonly sha256: string };
-    readonly uncompressed: { readonly bytes: number; readonly sha256: string };
+    readonly bytes: number;
+    readonly sha256: string;
   }[],
   label: string,
 ): Promise<Uint8Array<ArrayBuffer>> {
   const manifest = artifacts.find((artifact) => artifact.fontFixture === 'inter');
   if (manifest === undefined) throw new Error(`${label} Inter fixture manifest is missing`);
-  return fetchAuthenticatedGzipAsset(url, manifest, `${label} font fixture`);
+  return fetchAuthenticatedAsset(url, manifest, `${label} font fixture`);
 }
 
 function drawsOf(scene: THREE.Scene): THREE.Mesh[] {

@@ -41,6 +41,8 @@ mod threads;
 use convergence::*;
 use drop_cap::*;
 pub(crate) use extents::inline_line_extents;
+#[cfg(feature = "flat")]
+pub(crate) use extents::styled_line_extents;
 use extents::*;
 pub(crate) use threads::constraint_word_space_shrink;
 use threads::*;
@@ -1525,7 +1527,7 @@ mod tests {
     /// a hard break.
     fn prose_clusters(text: &str) -> ClusterArena {
         use crate::engine::cluster_state::{
-            CLUSTER_ALLOWED_BREAK, CLUSTER_HARD_BREAK, CLUSTER_REQUIRED_BREAK, CLUSTER_SPACE,
+            CLUSTER_ALLOWED_BREAK, CLUSTER_HARD_BREAK, CLUSTER_SPACE,
         };
         let count = text.len();
         let mut clusters = quantized(ClusterArena {
@@ -1539,7 +1541,7 @@ mod tests {
                 .bytes()
                 .map(|byte| match byte {
                     b' ' => CLUSTER_SAFE_BEFORE | CLUSTER_SPACE | CLUSTER_ALLOWED_BREAK,
-                    b'\n' => CLUSTER_SAFE_BEFORE | CLUSTER_REQUIRED_BREAK | CLUSTER_HARD_BREAK,
+                    b'\n' => CLUSTER_SAFE_BEFORE | CLUSTER_HARD_BREAK,
                     _ => CLUSTER_SAFE_BEFORE,
                 })
                 .collect(),

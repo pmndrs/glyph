@@ -319,6 +319,7 @@ jobs:
             packages/glyph/rust/slug-core -> target
             packages/glyph/rust/slug-fontations -> target
             packages/glyph/rust/wasm-abi -> target
+            packages/glyph/rust/zstd-decoder -> target
           cache-bin: false
           cache-workspace-crates: false
           cache-on-failure: false
@@ -362,6 +363,7 @@ jobs:
             packages/glyph/dist/mtsdf-baker.wasm
             packages/glyph/dist/slug-baker.wasm
             packages/glyph/dist/text-shaper.wasm
+            packages/glyph/dist/zstd-decoder.wasm
           if-no-files-found: error
           retention-days: 7
 
@@ -408,6 +410,7 @@ jobs:
             packages/glyph/rust/slug-core -> target
             packages/glyph/rust/slug-fontations -> target
             packages/glyph/rust/wasm-abi -> target
+            packages/glyph/rust/zstd-decoder -> target
             vendor/harfrust-parity -> target
             vendor/unicode-segmentation -> target
           cache-directories: packages/glyph/rust/target

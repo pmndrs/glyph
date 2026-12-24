@@ -1,176 +1,15 @@
-//! The Unicode properties shaping reads, unpacked from `unicode.bin`.
-//!
-//! The file holds one column after another of LEB128 numbers, ascending values as gaps, but not the
-//! ideographs that are in Unicode twice, as fonts bring them. `tests::file_is_current` checks it.
+//! The Unicode properties shaping reads, beside what the table of all of Unicode has.
 
-use super::load::{Reader, Runs};
 use super::record::*;
-use super::wire::JOINS_THROUGH;
-use alloc::vec::Vec;
-
-static PACKED: &[u8] = include_bytes!("unicode.bin");
 
 /// From here on characters that stand for one other are ideographs.
 pub(crate) const DOUBLES: u32 = 0xF900;
-const HANGUL: u32 = 0xAC00;
-const LEAD: u32 = 0x1100;
-const VOWEL: u32 = 0x1161;
-const TAIL: u32 = 0x11A7;
 
-/// What programs know of characters. They can share it.
-#[derive(Default)]
-pub struct Unicode {
-    /// Marks with their reordering class doubled, and one more where they take no space.
-    marks: Runs,
-    digits: Runs,
-    pictographs: Runs,
-    /// How characters join that do not join as their other properties say.
-    joining: Runs,
-    /// Letters, by which a line of digits is told from one of words.
-    letters: Runs,
-    mirrors: Vec<(u32, u32)>,
-    /// Characters with their halves, the second zero when they stand for one other.
-    pairs: Vec<[u32; 3]>,
-    /// Open addressing from the two halves to a pair's index plus one.
-    composed: Vec<u16>,
-}
-
-fn slot(first: u32, second: u32) -> usize {
-    (first.wrapping_mul(0x9E37_79B1) ^ second.wrapping_mul(0x85EB_CA77)) as usize >> 7 & 4095
-}
-
-impl Unicode {
-    pub fn new() -> Self {
-        let r = &mut Reader::new(PACKED);
-        let [marks, digits, pictographs, joining, letters] = [0; 5].map(|_| r.runs());
-        let n = r.count();
-        let mirrored = r.ascending(n).into_iter();
-        let mirrors = mirrored.map(|c| (c, c.wrapping_add_signed(r.signed())));
-        let mirrors = mirrors.collect();
-        let n = r.count();
-        let (wholes, firsts, seconds) = (r.ascending(n), r.deltas(n), r.all(n));
-        let pairs = wholes.into_iter().zip(firsts).zip(seconds);
-        let pairs = pairs.map(|((whole, first), second)| [whole, first, second]);
-        let mut pairs: Vec<_> = pairs.collect();
-        let mut composed = alloc::vec![0; 4096];
-        for (i, [_, first, second]) in pairs.iter_mut().enumerate() {
-            // The low bit tells whether the halves compose again.
-            if *second & 1 != 0 {
-                let mut at = slot(*first, *second >> 1);
-                while composed[at] != 0 {
-                    at = (at + 1) & 4095;
-                }
-                composed[at] = i as u16 + 1;
-            }
-            *second >>= 1;
-        }
-        Self {
-            marks,
-            digits,
-            pictographs,
-            joining,
-            letters,
-            mirrors,
-            pairs,
-            composed,
-        }
-    }
-
-    pub fn is_pictograph(&self, c: u32) -> bool {
-        self.pictographs.find(c).is_some()
-    }
-
-    pub fn is_letter(&self, c: u32) -> bool {
-        self.letters.find(c).is_some()
-    }
-
-    pub fn mirror(&self, c: u32) -> Option<u32> {
-        let i = self.mirrors.binary_search_by_key(&c, |m| m.0).ok()?;
-        Some(self.mirrors[i].1)
-    }
-
-    /// Record properties of a character, how it joins among them.
-    pub fn props(&self, c: u32) -> u32 {
-        let props = self.other_props(c);
-        props | self.joining.find(c).unwrap_or(joining(props))
-    }
-
-    fn other_props(&self, c: u32) -> u32 {
-        let mut props = match c {
-            // Hidden from substitution contexts no more than any other letter, and never ignored:
-            // the Mongolian selectors, tags and the grapheme joiner are matched when a rule names
-            // them.
-            0x034F | 0x180B..=0x180D | 0x180F | 0xE0020..=0xE007F => IGNORABLE | HIDDEN,
-            0x200C => IGNORABLE | NON_JOINER,
-            0x200D => IGNORABLE | JOINER,
-            0x00AD | 0x061C | 0x17B4 | 0x17B5 | 0x180E | 0x200B | 0x200E | 0x200F => IGNORABLE,
-            0x202A..=0x202E | 0x2060..=0x206F | 0xFE00..=0xFE0F | 0xFEFF => IGNORABLE,
-            0xFFF0..=0xFFF8 | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF => IGNORABLE,
-            0x20 | 0xA0 | 0x1680 | 0x2000..=0x200A | 0x202F | 0x205F | 0x3000 => SPACE,
-            _ => 0,
-        };
-        if c >= 0x80 {
-            if let Some(class) = self.marks.find(c) {
-                props |= CHARACTER_MARK | CONTINUES | class >> 1 << CLASS_SHIFT;
-                props |= if class & 1 != 0 { NONSPACING } else { 0 };
-            }
-        }
-        if self.mirror(c).is_some() {
-            props |= MIRRORED;
-        }
-        if self.digits.find(c).is_some() {
-            props |= DIGIT;
-        }
-        props
-    }
-
-    /// Whether a character with a glyph still needs the whole text path: it may join a cluster,
-    /// be ignored, reorder, or change its neighbours' features.
-    pub fn steers(c: u32, props: u32) -> bool {
-        props & (CHARACTER_MARK | IGNORABLE) != 0
-            || matches!(c, 0x2044 | 0xFF9E | 0xFF9F | 0x1F1E6..=0x1F1FF | 0x1F3FB..=0x1F3FF)
-    }
-
-    pub fn split(&self, c: u32) -> Option<(u32, u32)> {
-        let index = c.wrapping_sub(HANGUL);
-        if index < 11172 {
-            return Some(match index % 28 {
-                0 => (LEAD + index / 588, VOWEL + index % 588 / 28),
-                tail => (c - tail, TAIL + tail),
-            });
-        }
-        let i = self.pairs.binary_search_by_key(&c, |p| p[0]).ok()?;
-        Some((self.pairs[i][1], self.pairs[i][2]))
-    }
-
-    pub fn join(&self, first: u32, second: u32) -> Option<u32> {
-        let (lead, vowel) = (first.wrapping_sub(LEAD), second.wrapping_sub(VOWEL));
-        if lead < 19 && vowel < 21 {
-            return Some(HANGUL + (lead * 21 + vowel) * 28);
-        }
-        let (syllable, tail) = (first.wrapping_sub(HANGUL), second.wrapping_sub(TAIL));
-        if syllable < 11172 && syllable % 28 == 0 && tail < 28 {
-            return Some(first + tail);
-        }
-        let mut at = slot(first, second);
-        while let Some(i) = self.composed.get(at)?.checked_sub(1) {
-            let [whole, halves @ ..] = self.pairs[i as usize];
-            if halves == [first, second] {
-                return Some(whole);
-            }
-            at = (at + 1) & 4095;
-        }
-        None
-    }
-}
-
-/// How most characters join, by their properties: not at all, or they are looked past.
-fn joining(props: u32) -> u32 {
-    if props & (NONSPACING | IGNORABLE) != 0 {
-        JOINS_THROUGH
-    } else {
-        0
-    }
+/// Whether a character with a glyph still needs the whole text path: it may join a cluster,
+/// be ignored, reorder, or change its neighbours' features.
+pub(super) fn steers(c: u32, props: u32) -> bool {
+    props & (CHARACTER_MARK | IGNORABLE) != 0
+        || matches!(c, 0x2044 | 0xFF9E | 0xFF9F | 0x1F1E6..=0x1F1FF | 0x1F3FB..=0x1F3FF)
 }
 
 /// How wide a space without a glyph of its own is: one over this part of the em, or a rule below.
@@ -241,7 +80,9 @@ pub(super) fn upright(c: u32) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::program::wire::JOINS_THROUGH;
     use crate::vm::unicode::{self as reference, CharExt};
+    use pmndrs_glyph_unicode::{line_break, unicode};
 
     /// Marks that HarfBuzz 15.2.0, with Unicode 18, knows or orders otherwise than the reference:
     /// first, last, class, and whether they take no space.
@@ -335,110 +176,23 @@ mod tests {
     fn joins(c: u32) -> u32 {
         let is_new = |m: &(u32, u32, u32, bool)| (m.0..=m.1).contains(&c) && m.3;
         if MARKS.iter().any(is_new) {
-            joining(NONSPACING)
+            JOINS_THROUGH
+        } else if (0x10ED9..=0x10EEE).contains(&c) {
+            // Arabic letters of Unicode 18.
+            1
         } else {
             crate::vm::joining(c)
         }
     }
 
-    fn varint(out: &mut Vec<u8>, mut v: u32) {
-        while v >= 128 {
-            out.push(v as u8 | 128);
-            v >>= 7;
-        }
-        out.push(v as u8);
-    }
-    fn zigzag(v: u32) -> u32 {
-        v << 1 ^ ((v as i32) >> 31) as u32
-    }
-
-    fn runs(out: &mut Vec<u8>, value: impl Fn(u32) -> Option<u32>) {
-        let mut runs: Vec<[u32; 3]> = Vec::new();
-        for c in 0..=0x10FFFF {
-            let Some(value) = value(c) else { continue };
-            match runs.last_mut() {
-                Some([_, last, v]) if *last + 1 == c && *v == value => *last = c,
-                _ => runs.push([c, c, value]),
-            }
-        }
-        varint(out, runs.len() as u32);
-        let mut end = 0;
-        for [first, last, _] in &runs {
-            varint(out, first - end);
-            end = *last;
-        }
-        runs.iter().for_each(|run| varint(out, run[1] - run[0]));
-        runs.iter().for_each(|run| varint(out, run[2]));
-    }
-
-    fn pack() -> Vec<u8> {
-        let mut out = Vec::new();
-        runs(&mut out, |c| {
-            mark(c).map(|(class, nonspacing)| class << 1 | nonspacing as u32)
-        });
-        let decimal = reference::GeneralCategory::DECIMAL_NUMBER;
-        runs(&mut out, |c| (c.general_category() == decimal).then_some(0));
-        runs(&mut out, |c| {
-            c.is_emoji_extended_pictographic().then_some(0)
-        });
-        let unicode = Unicode::new();
-        runs(&mut out, |c| {
-            let joins = joins(c);
-            (joins != joining(unicode.other_props(c))).then_some(joins)
-        });
-        runs(&mut out, |c| is_letter(c).then_some(0));
-        let mirrors: Vec<_> = (0..=0x10FFFFu32)
-            .filter_map(|c| Some((c, mirror(c)?)))
-            .collect();
-        varint(&mut out, mirrors.len() as u32);
-        let mut last = 0;
-        for (c, _) in &mirrors {
-            varint(&mut out, c - last);
-            last = *c;
-        }
-        mirrors
-            .iter()
-            .for_each(|(c, m)| varint(&mut out, zigzag(m.wrapping_sub(*c))));
-        let pairs: Vec<_> = (0..=0x10FFFF)
-            .filter(|c| !(0xAC00..0xD7A4).contains(c))
-            .filter_map(|c| Some((c, reference::decompose(c)?)))
-            .filter(|(c, (_, second))| *c < DOUBLES || *second != 0)
-            .collect();
-        varint(&mut out, pairs.len() as u32);
-        last = 0;
-        for (c, _) in &pairs {
-            varint(&mut out, c - last);
-            last = *c;
-        }
-        last = 0;
-        for (_, (a, _)) in &pairs {
-            varint(&mut out, zigzag(a.wrapping_sub(last)));
-            last = *a;
-        }
-        for (c, (a, b)) in &pairs {
-            let composes = *b != 0 && reference::compose(*a, *b) == Some(*c);
-            varint(&mut out, b << 1 | composes as u32);
-        }
-        out
-    }
-
-    #[test]
-    fn file_is_current() {
-        let packed = pack();
-        if std::env::var_os("GLYPH_VM_WRITE_UNICODE").is_some() {
-            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/program/unicode.bin");
-            std::fs::write(path, &packed).unwrap();
-        }
-        assert!(packed == PACKED, "run again with GLYPH_VM_WRITE_UNICODE=1");
-    }
-
     #[test]
     fn every_character_agrees_with_the_full_tables() {
         use reference::GeneralCategory as Category;
-        let unicode = Unicode::new();
+        let unicode = unicode();
         for c in 0..=0x10FFFFu32 {
             let category = c.general_category();
-            let props = unicode.props(c);
+            let row = unicode.row(c);
+            let props = row.shaping;
             let has = |bit: u32| props & bit != 0;
             let (class, nonspacing) = mark(c).unwrap_or_default();
             assert_eq!(has(CHARACTER_MARK), mark(c).is_some(), "{c:x}");
@@ -450,10 +204,13 @@ mod tests {
             assert_eq!(has(DIGIT), category == Category::DECIMAL_NUMBER);
             assert_eq!(has(SPACE), category == Category::SPACE_SEPARATOR);
             assert_eq!(space_width(c), c.space_fallback() as u32);
-            assert_eq!(unicode.is_pictograph(c), c.is_emoji_extended_pictographic());
+            let is_pictograph = row.line & line_break::PICTOGRAPH != 0;
+            // Unicode 18 has other symbols there.
+            let other = matches!(c, 0x1F1AE | 0x1F7DA | 0x1F7DB | 0x1F7F1..=0x1F7FF);
+            assert_eq!(is_pictograph || other, c.is_emoji_extended_pictographic(), "{c:x}");
             assert_eq!(unicode.mirror(c), mirror(c), "{c:x}");
             assert_eq!(props & 7, joins(c), "{c:x}");
-            assert_eq!(unicode.is_letter(c), is_letter(c), "{c:x}");
+            assert_eq!(row.line & line_break::LETTER != 0, is_letter(c), "{c:x}");
             assert_eq!(upright(c), c.vertical());
             assert_eq!(is_selector(c), c.is_variation_selector());
             let halves = reference::decompose(c).filter(|(_, b)| c < DOUBLES || *b != 0);

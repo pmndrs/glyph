@@ -23,7 +23,7 @@ mod scripts;
 mod steps;
 mod unjoined;
 
-use super::{aat, refuse, Result};
+use super::{aat, languages, refuse, Result};
 use crate::format::*;
 use crate::program::record::{CHARACTER_MARK, IGNORABLE};
 use crate::program::wire::*;
@@ -753,6 +753,20 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
     out.section(TRIGGERS, vec![Column::Tables(triggers.collect())]);
     systems.write_others(&mut out);
     passes.write(&lowered, &mut out);
+    let of = |setup: &Setup| {
+        setup
+            .tables
+            .each_ref()
+            .map(|table| table.1.clone())
+            .concat()
+    };
+    let tags = systems.setups.iter().flat_map(of).map(|system| system.0);
+    let names = passes
+        .languages
+        .iter()
+        .filter_map(|language| language.0.clone());
+    let names: Vec<_> = names.collect();
+    out.section(LANGUAGES, languages::rules(&tags.collect(), &names));
     design.write(&mut out);
     // What the reader refuses is a font that says something this does not foresee.
     if crate::program::Program::new(&out.0).is_err() {
@@ -1022,7 +1036,7 @@ fn boxed_glyphs(
     tables: &BTreeMap<u16, Lookup>,
     passes: &[(Set, Vec<u16>)],
 ) -> Option<metrics::Boxed> {
-    let unicode = crate::program::unicode::Unicode::new();
+    let unicode = pmndrs_glyph_unicode::unicode();
     let mapped = mapped(runs).chain(sequences.iter().map(|s| (s.1, s.2)));
     let mapped: Vec<_> = mapped.filter(|m| text.reaches(m.0)).collect();
     // The first stands for characters the font does not have.
@@ -1031,14 +1045,14 @@ fn boxed_glyphs(
         follow(Set::of(glyphs.chain([0])), tables, passes)
     };
     let is_mark = |c: u32| {
-        let props = unicode.props(c);
+        let props = unicode.row(c).shaping;
         props & CHARACTER_MARK != 0 && props & IGNORABLE == 0
     };
     // Even without characters, all of which are then missing.
     let is_any = text.is_all() || !mapped.is_empty();
     is_any.then(|| metrics::Boxed {
         glyphs: of(&|_| true),
-        marks: of(&|c| unicode.props(c) & CHARACTER_MARK != 0),
+        marks: of(&|c| unicode.row(c).shaping & CHARACTER_MARK != 0),
         // Substitutions can make one of the glyph for missing characters too.
         has_marks: runs.is_empty() || of(&is_mark) != Set::of([0]),
         is_whole: false,
@@ -1416,6 +1430,7 @@ impl Lists<'_> {
                 }
                 languages.push((language, index));
             }
+            languages::settle(languages, *default);
         }
         Ok(Some(Setup {
             style: styles.add(style),

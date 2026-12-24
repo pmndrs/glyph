@@ -1,5 +1,6 @@
 //! Which operations a script, language, direction and set of features run, and under which masks.
 
+use super::language;
 use super::load::{Op, Program};
 use super::passes::Chosen;
 use super::record::{JOINER, NON_JOINER};
@@ -246,14 +247,14 @@ impl Plan {
     }
 
     /// `None` when the program does not cover the script (an ISO 15924 tag), or lacks vertical
-    /// metrics for a vertical direction. `languages` are OpenType tags, best first.
+    /// metrics for a vertical direction. `language` is BCP 47 in small letters, or empty.
     /// Whoever splits text by script gives characters of none, such as spaces and brackets, that of
     /// what is beside them.
     pub fn new(
         program: &Program,
         direction: Direction,
         script: u32,
-        languages: &[u32],
+        language: &[u8],
         features: &[Feature],
     ) -> Option<Self> {
         let horizontal = matches!(direction, Direction::LeftToRight | Direction::RightToLeft);
@@ -264,6 +265,7 @@ impl Plan {
         if scripts.len() == 0 {
             return None;
         }
+        let languages = language::tags(program, language);
         // The first stands for those that are not listed.
         let runs = way(script);
         let script = scripts.column(0).iter().position(|name| *name == script);
@@ -530,8 +532,15 @@ impl Plan {
         let mut ranges = 0..;
         let choices = program.table(CHOICES);
         let mut chosen = Vec::new();
-        let language = languages.first().unwrap_or(&0) | LANGUAGE;
-        for row in (0..choices.len()).filter(|row| choices.at(*row, 0) == language) {
+        let is_for = |row: &usize| match choices.at(*row, 0).checked_sub(LANGUAGE) {
+            None => false,
+            Some(0) => language.is_empty(),
+            Some(rule) => {
+                let name = program.table_at(program.table(LANGUAGES).at(rule as usize - 1, 0));
+                language::begins(name.column(0), language, |c| *c != b'-')
+            }
+        };
+        for row in (0..choices.len()).filter(is_for) {
             chosen.push(Chosen::new(choices, row, 0, None));
         }
         for f in features {
