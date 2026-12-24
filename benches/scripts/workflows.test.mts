@@ -484,7 +484,7 @@ test('orders slower first, draws intervals, and never calls inconclusive benches
   const unresolved = summarize([neutral, labsRow('inconclusive', 'noisy', 0.02, [-0.2, 0.3])]);
   assert.ok(unresolved.includes('No bench is faster or slower, but 1 of 2 are inconclusive.'));
   assert.ok(!unresolved.includes('compared benches are neutral'));
-  assert.ok(summarize([]).includes('No bench could be compared.'));
+  assert.ok(summarize([]).includes('no bench could be compared.'));
 });
 
 test('shortens long names in the middle and caps the axis', () => {
@@ -525,7 +525,7 @@ test('appends to the Actions job summary only when it is configured', async () =
 });
 
 // Labs otherwise picks batched or unbatched timing per run, and a slowdown that flips the choice would leave the two
-// arms uncomparable, so the release gate could not fail on it.
+// arms uncomparable, so no slowdown was reported for it.
 test('pins the batching mode of every bench case', () => {
   const project = new Project({ useInMemoryFileSystem: false, skipAddingFilesFromTsConfig: true });
   const files = project.addSourceFilesAtPaths(fileURLToPath(new URL('../labs/**/*.ts', import.meta.url)));

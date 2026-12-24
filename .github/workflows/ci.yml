@@ -790,19 +790,24 @@ jobs:
       baseline: ${{ needs.performance-plan.outputs.baseline }}
       blocks: ${{ needs.performance-plan.outputs.blocks }}
       advisory: true
+      warn-slower-percent: '10'
 
   performance-comment:
     name: Package performance comment
     needs: [performance-plan, performance]
-    if: always() && github.event_name == 'pull_request' && needs.performance-plan.result == 'success'
+    # Not `always()`: a run cancelled by a newer push must not overwrite the comment.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.performance-plan.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 
     steps:
-      - name: Download the selection and shard reports
+      - name: Download the selection and run reports
+        continue-on-error: true
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          pattern: glyph-package-*
+          # Flat, so a lone artifact lands where two would, and without the size report's artifacts.
+          pattern: glyph-package-{selection,report}
+          merge-multiple: true
           path: reports
 
       - name: Publish performance report comment
@@ -813,12 +818,18 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ github.event.pull_request.number }}
+          SHARDS: ${{ needs.performance-plan.outputs.shards }}
         run: |
           body="$RUNNER_TEMP/labs-report.md"
           {
             echo '<!-- glyph-labs-report -->'
-            cat reports/glyph-package-selection/selection.md
-            find reports -path '*/glyph-package-performance-*/summary.md' | sort | xargs -r cat
+            cat reports/selection.md ||
+              printf '## Package performance\n\n**Not measured:** the selection job did not finish.\n'
+            echo
+            if [[ -n "$SHARDS" && "$SHARDS" != '[]' ]]; then
+              cat reports/report.md ||
+                printf '**Not measured:** no report was collected from the shards.\n'
+            fi
           } > "$body"
           # GitHub rejects comments past 65536 characters.
           if [ "$(wc -c < "$body")" -gt 65000 ]; then

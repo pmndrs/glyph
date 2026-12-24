@@ -1,16 +1,24 @@
 /* @workflow { "name": "benchmark:release-comparison-check", "summary": "Verify exact-release Labs selection, comparable latency distributions and unsafe-input rejection.", "requirements": "Workspace Node toolchain.", "writes": "stdout" } */
 import assert from 'node:assert/strict';
 import { cpus } from 'node:os';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { packageLabsBaseline } from './support/package-labs-suite.mts';
 import { packageLabsHarnessDigest, validateSavedPackageLabs } from './support/saved-package-labs.mts';
 import { acceptLabsResult, assertFullLabsCoverage } from './support/labs-result.mts';
-import { labsGateFailures, type LabsComparison, type LabsRow, renderLabsSummary } from './support/labs-summary.mts';
+import {
+  type LabsComparison,
+  labsVerdict,
+  type LabsRow,
+  renderLabsSummary,
+  renderShardReports,
+  workflowCommand,
+} from './support/labs-summary.mts';
 
 test('pins manual and release comparisons while pull requests follow canary', () => {
   assert.equal(
@@ -235,31 +243,136 @@ test('reports absolute changes and workload medians without hiding large neutral
   assert.ok(summary.indexOf('| large |') < summary.indexOf('| medium |'));
 });
 
-test('fails a release gate on slowdowns beyond the limit, never on unresolved or baseline-only cases', () => {
-  const row = (name: string, verdict: LabsRow['verdict'], change: number): LabsRow => ({
-    name,
-    verdict,
-    change,
-    ci: [change, change],
-    p: 0.001,
-    minDetectableChange: 0.01,
-    baselineP50Ns: 1000,
-    candidateP50Ns: 1000 * (1 + change),
-  });
-  const gate = (benches: LabsComparison['benches']) =>
-    labsGateFailures({ outcome: 'failed', failures: [], warnings: [], benches }, 10);
+const gateRow = (name: string, verdict: LabsRow['verdict'], change: number): LabsRow => ({
+  name,
+  verdict,
+  change,
+  ci: [change, change],
+  p: 0.001,
+  minDetectableChange: 0.01,
+  baselineP50Ns: 1000,
+  candidateP50Ns: 1000 * (1 + change),
+});
+const gateComparison = (benches: LabsComparison['benches'], failures: string[] = []): LabsComparison => ({
+  outcome: 'slower',
+  failures,
+  warnings: [],
+  benches,
+});
 
-  assert.deepEqual(
-    gate([
-      row('slow', 'slower', 0.54),
-      row('slightly slow', 'slower', 0.08),
-      row('noisy', 'inconclusive', 0.4),
-      row('quick', 'faster', -0.3),
-      { name: 'batched differently', verdict: 'skipped', reason: 'sampling changed from batched to unbatched' },
-      { name: 'predates', verdict: 'failed', reason: 'baseline ✦ unsupported' },
-      { name: 'broken', verdict: 'failed', reason: 'candidate ✦ threw' },
-    ]),
-    ['slow is 54.0% slower (limit 10%)', 'broken failed: candidate ✦ threw'],
+test('warns about slowdowns beyond the limit and exits zero', () => {
+  const comparison = gateComparison([
+    gateRow('slow', 'slower', 0.54),
+    gateRow('slightly slow', 'slower', 0.08),
+    gateRow('noisy', 'inconclusive', 0.4),
+    gateRow('quick', 'faster', -0.3),
+    { name: 'predates', verdict: 'failed', reason: 'baseline ✦ unsupported' },
+  ]);
+
+  assert.deepEqual(labsVerdict(comparison, 10), {
+    commands:
+      '::warning::slow is 54.0%25 slower (limit 10%25)\n' +
+      '::warning::predates was not measured: failed: baseline ✦ unsupported\n',
+    exitCode: 0,
+  });
+  assert.doesNotMatch(labsVerdict(comparison).commands, /slower/u);
+  const summary = renderLabsSummary({
+    suite: 'full',
+    baseline: 'a',
+    candidate: 'b',
+    comparison,
+    warnSlowerPercent: 10,
+  });
+  assert.match(summary, /^> ⚠ slow is 54\.0% slower \(limit 10%\)$/mu);
+});
+
+test('fails a run that left something unmeasured, and says so', () => {
+  const broken = gateComparison([
+    gateRow('fine', 'neutral', 0),
+    { name: 'broken', verdict: 'failed', reason: 'candidate ✦ threw' },
+  ]);
+  assert.deepEqual(labsVerdict(broken, 10), {
+    commands: '::error::broken was not measured: failed: candidate ✦ threw\n',
+    exitCode: 1,
+  });
+  const empty = gateComparison([], ['lost']);
+  assert.equal(labsVerdict(empty, 10).exitCode, 1);
+  assert.match(labsVerdict(empty, 10).commands, /::error::Not measured: nothing was compared: lost\n/u);
+  const summary = renderLabsSummary({ suite: 'full', baseline: 'a', candidate: 'b', comparison: empty });
+  assert.match(summary, /\*\*Not measured:\*\* no bench could be compared/u);
+  assert.doesNotMatch(summary, /neutral\.$/mu);
+});
+
+test('escapes what a workflow command cannot carry', () => {
+  assert.equal(workflowCommand('warning', '100%\r\nnext %0A'), '::warning::100%25%0D%0Anext %250A\n');
+});
+
+test('names a planned shard that has no comparison ahead of the other reports', async (context) => {
+  const directory = mkdtempSync(join(tmpdir(), 'glyph-labs-shards-'));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  mkdirSync(join(directory, 'full-1'));
+  mkdirSync(join(directory, 'full-3'));
+  writeFileSync(
+    join(directory, 'full-1', 'comparison.json'),
+    JSON.stringify(gateComparison([gateRow('slow', 'slower', 0.54)])),
   );
-  assert.equal(gate([]).length, 1);
+  writeFileSync(join(directory, 'full-1', 'summary.md'), 'first shard report');
+  writeFileSync(join(directory, 'full-3', 'summary.md'), 'stopped early');
+  mkdirSync(join(directory, 'full-4'));
+  writeFileSync(
+    join(directory, 'full-4', 'comparison.json'),
+    JSON.stringify(
+      gateComparison([
+        gateRow('fine', 'neutral', 0),
+        { name: 'broken', verdict: 'failed', reason: 'candidate ✦ threw' },
+      ]),
+    ),
+  );
+
+  const report = await renderShardReports({
+    shards: [
+      { name: 'full-1', files: 'a.bench.ts' },
+      { name: 'full-2', files: 'b.bench.ts c.bench.ts' },
+      { name: 'full-3', files: '' },
+      { name: 'full-4', files: 'd.bench.ts' },
+    ],
+    directory,
+    warnSlowerPercent: 10,
+  });
+
+  assert.equal(
+    report.markdown,
+    [
+      '> ⚠ **Not measured:** shard full-2 has no comparison: b.bench.ts, c.bench.ts',
+      '> ⚠ **Not measured:** shard full-3 has no comparison',
+      '> ⚠ **Not measured:** shard full-4: broken was not measured: failed: candidate ✦ threw',
+      '> ⚠ slow is 54.0% slower (limit 10%)',
+      '',
+      'first shard report',
+      'stopped early',
+    ].join('\n'),
+  );
+  assert.equal(
+    report.commands,
+    '::error::Not measured: shard full-2 has no comparison: b.bench.ts, c.bench.ts\n' +
+      '::error::Not measured: shard full-3 has no comparison\n',
+  );
+});
+
+test('reports a run that stopped early as not measured', (context) => {
+  const directory = mkdtempSync(join(tmpdir(), 'glyph-labs-stopped-'));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  const script = fileURLToPath(new URL('run-package-labs.mts', import.meta.url));
+  const run = spawnSync(
+    process.execPath,
+    [script, '--candidate', join(directory, 'absent.tgz'), '--output', directory],
+    {
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_STEP_SUMMARY: '' },
+    },
+  );
+
+  assert.notEqual(run.status, 0);
+  assert.match(run.stdout, /^::error::Not measured: smoke suite: ENOENT/mu);
+  assert.match(readFileSync(join(directory, 'summary.md'), 'utf8'), /\*\*Not measured\.\*\*/u);
 });

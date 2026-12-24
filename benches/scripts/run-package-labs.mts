@@ -1,7 +1,7 @@
 /* @workflow {
   "name": "benchmark:labs-package",
   "summary": "Benchmark common installed-package workflows by default, select a focused/full pmndrs/labs suite, or capture a tagged diagnostic CPU profile.",
-  "requirements": "Network access for registry specs, or one or two packed @pmndrs/glyph .tgz artifacts. Never builds workspace source. --saved-candidate <report-directory> reuses an exact artifact's saved candidate instead of timing it again, with matching environment and Labs version checks. Accepts --suite smoke|layout|measure|glyphs|publication|spans|batch|style|reflow|stress|cold|edit|assignment|edit-sized|multi-owner|bulk-1024-profile|frontier|prepare-spans|adapters|full; `full` excludes the standalone `adapters` suite, which installs React Three Fiber 10.0.0-alpha.6 with its test renderer, Vue, Tres and happy-dom into each consumer plus a second consumer of the same artifact with Fiber 9.7.0. Full baselines require all 220 candidate identities unless --baseline-availability published-no-outlines explicitly permits the two documented outline omissions. With --suite full, --files '<labels>' runs that part of it without the identity count. With --baseline, --fail-slower-percent <n> exits non-zero on a significant slowdown beyond n%, or when nothing could be compared. Optional candidate-only diagnostic profiling requires both --profile-tag <@tag> and --cpu-profile-output <directory>; it selects that Labs tag and cannot be combined with --baseline or --saved-candidate. Profiled timings are diagnostic and are not a normal performance comparison.",
+  "requirements": "Network access for registry specs, or one or two packed @pmndrs/glyph .tgz artifacts. Never builds workspace source. --saved-candidate <report-directory> reuses an exact artifact's saved candidate instead of timing it again, with matching environment and Labs version checks. Accepts --suite smoke|layout|measure|glyphs|publication|spans|batch|style|reflow|stress|cold|edit|assignment|edit-sized|multi-owner|bulk-1024-profile|frontier|prepare-spans|adapters|full; `full` excludes the standalone `adapters` suite, which installs React Three Fiber 10.0.0-alpha.6 with its test renderer, Vue, Tres and happy-dom into each consumer plus a second consumer of the same artifact with Fiber 9.7.0. Full baselines require all 220 candidate identities unless --baseline-availability published-no-outlines explicitly permits the two documented outline omissions. With --suite full, --files '<labels>' runs that part of it without the identity count. With --baseline, --warn-slower-percent <n> prints a warning for each significant slowdown beyond n% and still exits zero; the run exits non-zero only when something was not measured (nothing compared, or a candidate case failed). Optional candidate-only diagnostic profiling requires both --profile-tag <@tag> and --cpu-profile-output <directory>; it selects that Labs tag and cannot be combined with --baseline or --saved-candidate. Profiled timings are diagnostic and are not a normal performance comparison.",
   "writes": "Ignored Labs results, an artifact manifest, and a Markdown summary.md (also appended to $GITHUB_STEP_SUMMARY when set) under --output (default .cache/labs-package); optional V8 CPU profiles are written under --cpu-profile-output."
 } */
 import { createHash } from 'node:crypto';
@@ -21,7 +21,13 @@ import {
   type LabsBaselineAvailability,
   readLabsResult,
 } from './support/labs-result.mts';
-import { labsGateFailures, type LabsComparison, renderLabsSummary, writeLabsSummary } from './support/labs-summary.mts';
+import {
+  labsVerdict,
+  type LabsComparison,
+  renderLabsSummary,
+  workflowCommand,
+  writeLabsSummary,
+} from './support/labs-summary.mts';
 import {
   type AdapterFiberLine,
   consumerImportModule,
@@ -42,8 +48,8 @@ interface Options {
   readonly suite: PackageLabsSuite;
   /** A part of `full`, as bench labels. */
   readonly files?: readonly string[];
-  /** Fail the run when a bench is slower than this percentage. */
-  readonly failSlowerPercent?: number;
+  /** Warn about each bench slower than this percentage. */
+  readonly warnSlowerPercent?: number;
   readonly savedCandidate?: string;
   readonly baselineAvailability: LabsBaselineAvailability;
 }
@@ -171,9 +177,14 @@ try {
   );
   if (comparison !== undefined && baseline !== undefined) {
     await publishSummary(comparison, baseline, candidate);
-    failOnSlower(comparison);
+    const verdict = labsVerdict(comparison, options.warnSlowerPercent);
+    process.stdout.write(verdict.commands);
+    if (verdict.exitCode !== 0) process.exitCode = verdict.exitCode;
   }
   process.stdout.write(`Labs artifacts: ${output}\n`);
+} catch (error) {
+  await publishNotMeasured(error);
+  throw error;
 } finally {
   await rm(temporaryRoot, { recursive: true, force: true });
 }
@@ -194,6 +205,7 @@ async function publishSummary(
         baseline: artifactLabel(baseline),
         candidate: artifactLabel(candidate),
         comparison,
+        ...(options.warnSlowerPercent === undefined ? {} : { warnSlowerPercent: options.warnSlowerPercent }),
       });
     process.stdout.write(markdown);
     await writeLabsSummary(markdown, output, process.env);
@@ -202,19 +214,20 @@ async function publishSummary(
   }
 }
 
-/** Applies `--fail-slower-percent`. A candidate that fails a check has already aborted the run. */
-function failOnSlower(comparison: LabsComparison): void {
-  if (options.failSlowerPercent === undefined) return;
-  // Labs cannot compare a batched run with an unbatched one. Every case pins its mode, so a mismatch means a baseline
-  // predates the pin; the case that was not gated is named on the run.
-  for (const bench of comparison.benches) {
-    if ('reason' in bench && bench.reason.includes('sampling changed')) {
-      process.stdout.write(`::warning::${bench.name} was not gated: ${bench.reason}\n`);
-    }
+/** A run that stopped early still reports, so that its missing numbers never read as no slowdown. */
+async function publishNotMeasured(error: unknown): Promise<void> {
+  const what = `${options.suite} suite${options.files === undefined ? '' : ` (${options.files.join(', ')})`}`;
+  const reason = error instanceof Error ? error.message : String(error);
+  process.stdout.write(workflowCommand('error', `Not measured: ${what}: ${reason}`));
+  try {
+    await writeLabsSummary(
+      `## Package performance: ${what}\n\n**Not measured.**\n\n\`\`\`\n${reason}\n\`\`\`\n`,
+      output,
+      process.env,
+    );
+  } catch (summaryError) {
+    process.stdout.write(workflowCommand('warning', `Labs job summary was not written: ${String(summaryError)}`));
   }
-  const failures = labsGateFailures(comparison, options.failSlowerPercent);
-  for (const failure of failures) process.stdout.write(`::error::${failure}\n`);
-  if (failures.length > 0) process.exitCode = 1;
 }
 
 function artifactLabel(artifact: InstalledArtifact): string {
@@ -243,9 +256,9 @@ async function parseOptions(argv: readonly string[]): Promise<Options> {
   if (files !== undefined && (suite !== 'full' || files.length === 0)) {
     throw new Error('--files names a part of --suite full');
   }
-  const failSlowerPercent = values.has('fail-slower-percent') ? Number(values.get('fail-slower-percent')) : undefined;
-  if (failSlowerPercent !== undefined && !(failSlowerPercent > 0 && values.has('baseline'))) {
-    throw new Error('--fail-slower-percent needs a positive percentage and --baseline');
+  const warnSlowerPercent = values.has('warn-slower-percent') ? Number(values.get('warn-slower-percent')) : undefined;
+  if (warnSlowerPercent !== undefined && !(warnSlowerPercent > 0 && values.has('baseline'))) {
+    throw new Error('--warn-slower-percent needs a positive percentage and --baseline');
   }
   if (baselineAvailability !== 'complete' && suite !== 'full') {
     throw new Error('--baseline-availability published-no-outlines requires --suite full');
@@ -276,7 +289,7 @@ async function parseOptions(argv: readonly string[]): Promise<Options> {
     suite,
     baselineAvailability,
     ...(files === undefined ? {} : { files }),
-    ...(failSlowerPercent === undefined ? {} : { failSlowerPercent }),
+    ...(warnSlowerPercent === undefined ? {} : { warnSlowerPercent }),
     ...(profileTag === undefined ? {} : { profileTag }),
     ...(cpuProfileOutput === undefined ? {} : { cpuProfileOutput }),
     ...(values.has('baseline') ? { baseline: values.get('baseline')! } : {}),

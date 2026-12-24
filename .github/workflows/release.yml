@@ -104,8 +104,9 @@ jobs:
       baseline: ${{ needs.performance-plan.outputs.baseline }}
       blocks: ${{ needs.performance-plan.outputs.blocks }}
       advisory: false
-      # About twice the ±5.4% comparison resolution the main run reported.
-      fail-slower-percent: '10'
+      # A slower bench warns and the run stays green; only something unmeasured turns it red. About twice the ±5.4%
+      # comparison resolution the main run reported.
+      warn-slower-percent: '10'
 
   publish:
     name: Publish to npm

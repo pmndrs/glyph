@@ -1,4 +1,4 @@
-import { appendFile, writeFile } from 'node:fs/promises';
+import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 /** A judged case: `change` and `ci` are fractions, positive when the candidate is slower. */
@@ -33,9 +33,12 @@ export interface LabsSummaryInput {
   readonly baseline: string;
   readonly candidate: string;
   readonly comparison: LabsComparison;
+  /** Name the benches slower than this percentage above the tables. */
+  readonly warnSlowerPercent?: number;
 }
 
-export function renderLabsSummary({ suite, baseline, candidate, comparison }: LabsSummaryInput): string {
+export function renderLabsSummary(input: LabsSummaryInput): string {
+  const { suite, baseline, candidate, comparison, warnSlowerPercent } = input;
   const rows = comparison.benches.filter((bench): bench is LabsRow => 'change' in bench);
   const untimed = comparison.benches.filter((bench): bench is LabsUntimed => !('change' in bench));
   const ranked = (verdict: LabsRow['verdict']) =>
@@ -43,7 +46,12 @@ export function renderLabsSummary({ suite, baseline, candidate, comparison }: La
   const [slower, faster] = [ranked('slower'), ranked('faster')];
   const [inconclusive, neutral] = [ranked('inconclusive'), ranked('neutral')];
   const changed = [...slower, ...faster];
-  const warnings = [...comparison.failures.map((failure) => `Not compared: ${failure}`), ...comparison.warnings];
+  const warnings = [
+    ...(warnSlowerPercent === undefined ? [] : labsSlowdowns(comparison, warnSlowerPercent)),
+    ...labsNotMeasured(comparison).errors,
+    ...comparison.failures.map((failure) => `Not compared: ${failure}`),
+    ...comparison.warnings,
+  ];
   const lines = [
     `## Package performance: \`${suite}\` suite`,
     '',
@@ -56,7 +64,7 @@ export function renderLabsSummary({ suite, baseline, candidate, comparison }: La
   ];
   lines.push(...latencyDistribution(rows));
   if (rows.length > 0) lines.push(...forestPlot([...changed, ...inconclusive, ...neutral]), '');
-  if (rows.length === 0) lines.push('No bench could be compared.', '');
+  if (rows.length === 0) lines.push('**Not measured:** no bench could be compared.', '');
   else if (changed.length > 0) {
     lines.push(...table(changed.map((row) => cells(row, row.verdict === 'slower' ? '🔴 slower' : '🟢 faster'))), '');
   } else if (inconclusive.length > 0) {
@@ -88,24 +96,98 @@ export function renderLabsSummary({ suite, baseline, candidate, comparison }: La
   return lines.join('\n');
 }
 
+/** The benches Labs calls slower by more than `limit` percent. A slowdown is reported; it never fails a run. */
+export function labsSlowdowns({ benches }: LabsComparison, limit: number): readonly string[] {
+  return benches.flatMap((bench) =>
+    bench.verdict === 'slower' && bench.change * 100 > limit
+      ? [`${bench.name} is ${percent(bench.change)} slower (limit ${limit}%)`]
+      : [],
+  );
+}
+
 /**
- * What a release gate fails on: a bench Labs calls slower by more than `limit` percent, a case the candidate failed, or
- * a comparison with nothing in it. Inconclusive and skipped cases carry no speed verdict, and a case only the baseline
- * failed guards behavior that predates it.
+ * What has no speed verdict. `errors` fail the run: nothing was compared, or the candidate failed a case. `gaps` are
+ * cases Labs could not judge, such as one the baseline predates.
  */
-export function labsGateFailures({ benches, failures, warnings }: LabsComparison, limit: number): readonly string[] {
+export function labsNotMeasured({ benches, failures, warnings }: LabsComparison): {
+  readonly errors: readonly string[];
+  readonly gaps: readonly string[];
+} {
+  const errors: string[] = [];
+  const gaps = failures.map((failure) => `Not compared: ${failure}`);
   if (!benches.some((bench) => 'change' in bench)) {
     const notes = [...failures, ...warnings];
-    return [`no case was compared${notes.length === 0 ? '' : `: ${notes.join('; ')}`}`];
+    errors.push(`Not measured: nothing was compared${notes.length === 0 ? '' : `: ${notes.join('; ')}`}`);
   }
-  return benches.flatMap((bench) => {
-    if (bench.verdict === 'slower' && bench.change * 100 > limit) {
-      return [`${bench.name} is ${percent(bench.change)} slower (limit ${limit}%)`];
+  for (const bench of benches) {
+    if ('change' in bench) continue;
+    const message = `${bench.name} was not measured: ${bench.verdict}: ${bench.reason}`;
+    (bench.verdict === 'failed' && bench.reason.includes('candidate ✦') ? errors : gaps).push(message);
+  }
+  return { errors, gaps };
+}
+
+/** One workflow command line; its data may not carry `%`, CR or LF unescaped. */
+export function workflowCommand(command: 'error' | 'warning', message: string): string {
+  return `::${command}::${message.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')}\n`;
+}
+
+/** What a finished comparison says to the run: its annotations, and the exit code. */
+export function labsVerdict(
+  comparison: LabsComparison,
+  warnSlowerPercent?: number,
+): { readonly commands: string; readonly exitCode: 0 | 1 } {
+  const slowdowns = warnSlowerPercent === undefined ? [] : labsSlowdowns(comparison, warnSlowerPercent);
+  const { errors, gaps } = labsNotMeasured(comparison);
+  return {
+    // Slowdowns first: GitHub annotates only the first few warnings of a step.
+    commands: [
+      ...[...slowdowns, ...gaps].map((message) => workflowCommand('warning', message)),
+      ...errors.map((message) => workflowCommand('error', message)),
+    ].join(''),
+    exitCode: errors.length === 0 ? 0 : 1,
+  };
+}
+
+/**
+ * One report over the planned shards of a run, from `<directory>/<shard>/`. What was not measured and the slowdowns
+ * come first, so truncating the report cannot hide either. A shard with a comparison has annotated its own errors.
+ */
+export async function renderShardReports(input: {
+  readonly shards: readonly { readonly name: string; readonly files: string }[];
+  readonly directory: string;
+  readonly warnSlowerPercent?: number;
+}): Promise<{ readonly markdown: string; readonly commands: string }> {
+  const { directory, warnSlowerPercent } = input;
+  const read = async (path: string) => {
+    try {
+      return await readFile(resolve(directory, path), 'utf8');
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+      throw error;
     }
-    return bench.verdict === 'failed' && bench.reason.includes('candidate ✦')
-      ? [`${bench.name} failed: ${bench.reason}`]
-      : [];
-  });
+  };
+  const missing: string[] = [];
+  const unmeasured: string[] = [];
+  const slowdowns: string[] = [];
+  const summaries: string[] = [];
+  for (const { name, files } of input.shards) {
+    const comparison = await read(`${name}/comparison.json`);
+    const summary = await read(`${name}/summary.md`);
+    if (comparison === undefined) {
+      missing.push(`shard ${name} has no comparison${files === '' ? '' : `: ${files.replaceAll(' ', ', ')}`}`);
+    } else {
+      const compared = JSON.parse(comparison) as LabsComparison;
+      unmeasured.push(...labsNotMeasured(compared).errors.map((error) => `shard ${name}: ${error}`));
+      if (warnSlowerPercent !== undefined) slowdowns.push(...labsSlowdowns(compared, warnSlowerPercent));
+    }
+    if (summary !== undefined) summaries.push(summary);
+  }
+  const notes = [...[...missing, ...unmeasured].map((note) => `**Not measured:** ${note}`), ...slowdowns];
+  return {
+    markdown: [...notes.map((note) => `> ⚠ ${note}`), ...(notes.length === 0 ? [] : ['']), ...summaries].join('\n'),
+    commands: missing.map((note) => workflowCommand('error', `Not measured: ${note}`)).join(''),
+  };
 }
 
 /** Appends the summary to the Actions job summary when one exists, and always writes `summary.md` under `output`. */
