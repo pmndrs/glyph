@@ -2265,9 +2265,9 @@ impl FlatParagraph {
             end += 1;
         }
         let fresh = end;
-        let mut slack = 0;
+        let mut moved = 0;
         while let Some(next) = self.segments.get(end) {
-            if next.record_start != UNWRITTEN && next.record_start >= low + total + slack {
+            if next.record_start != UNWRITTEN && next.record_start >= low + total + moved / 16 {
                 let mut record = low;
                 for segment in &mut self.segments[at..fresh] {
                     segment.record_start = record;
@@ -2281,14 +2281,15 @@ impl FlatParagraph {
                 return end;
             }
             total += next.record_count;
-            slack = 8 + total / 16;
+            moved += next.record_count;
             self.lift(end);
             end += 1;
         }
-        // Nothing follows, so the pages start over with their slack.
+        // Nothing follows, so the pages start over with their slack. A short text has none: longer
+        // than its rows, it would be drawn apart from the texts beside it.
         let mut record = low;
         for (index, segment) in self.segments[at..end].iter_mut().enumerate() {
-            if index != 0 && at + index == fresh {
+            if index != 0 && at + index == fresh && total > RECORD_FILL {
                 record += RECORD_PAGE - RECORD_FILL;
             }
             let used = record % RECORD_PAGE;

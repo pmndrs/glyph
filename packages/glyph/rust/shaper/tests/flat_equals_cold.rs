@@ -2089,6 +2089,35 @@ fn an_edit_at_a_bracket_shapes_no_more_than_its_rules_reach() {
     }
 }
 
+/// Records move over by what an edit adds, not by a share of the text.
+#[test]
+fn a_word_moves_few_records() {
+    const WORDS: [&str; 7] = ["of", "lines", "the", "paragraph", "is", "written", "again"];
+    let mut seed = 7_u32;
+    let mut body = String::new();
+    while body.len() < 8000 {
+        seed = seed.wrapping_mul(0x41c6_4e6d).wrapping_add(12345);
+        body += WORDS[(seed >> 16) as usize % WORDS.len()];
+        body.push(' ');
+    }
+    let text = utf16(&body);
+    let library = library(&["inter"]);
+    let mut own = Session::with_pages(&library, &[&["inter"]], 1).expect("session");
+    let context = &mut own.flat_context().unwrap();
+    let mut paragraph = FlatParagraph::new(context, plain_config(600.0)).unwrap();
+    paragraph.set_text(context, &text).unwrap();
+    let word = utf16("word ");
+    let (mut written, mut edits) = (0, 0);
+    for at in (0..text.len()).step_by(197) {
+        for (removed, inserted) in [(0, &word[..]), (word.len(), &[])] {
+            paragraph.replace(context, at, removed, inserted).unwrap();
+            written += paragraph.work().gathered_records;
+            edits += 1;
+        }
+    }
+    assert!(written < 100 * edits, "{} records an edit", written / edits);
+}
+
 #[test]
 fn a_letter_keeps_its_id_when_it_gains_a_mark() {
     for (font, letter, mark) in [("amiri", "\u{628}", "\u{64e}"), ("inter", "x", "\u{301}")] {
