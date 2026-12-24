@@ -670,7 +670,29 @@ keeps, so nothing is laid out for it. Sizes, lines, baselines and glyph counts e
 stands, so a line that begins or ends with one gets a larger box than its ink.
 
 A text at its own measured width used to wrap, since intrinsic widths summed unrounded advances and lines rounded ones. Both use the
-rounded advances now (43f7dcea0, from the same fix for 0.2.0). Widths that are `at-most` or left out still belong to the retained engine.
+rounded advances now. That fix is the work of the author of pull request 418, taken over word for word in 43f7dcea0. When 418 is on
+main, main's version wins in the merge. Widths that are `at-most` or left out still belong to the retained engine.
+
+The smallest and largest width are kept per wrap mode until the clusters change. A caller that reads only sizes is not made to wait for
+glyph counts and ink: the next publication brings them for the texts that still owe them.
+
+Million instructions at 200,000 letters, Inter, 600 px wide, before the frame and in it:
+
+| Change               | 0.2.0         | Flat        |
+| -------------------- | ------------- | ----------- |
+| Width                | 1.5 + 826.2   | 0.3 + 124.9 |
+| Width, then measured | 21.3 + 803.3  | 79.6 + 52.7 |
+| Letter in            | 2.3 + 1,144.1 | 0.4 + 6.0   |
+| Letter in, measured  | 371.7 + 884.2 | 12.5 + 8.9  |
+
+**Open: trying many widths without a frame.** There 0.2.0 needs a quarter of what flat does, because it fits the lines and leaves the
+glyphs for the frame. Flat also places and writes the records of every width tried.
+
+### Which text paints first
+
+A layer's draws are ordered by where each font first draws, and those of one font by their texts, as in 0.2.0. Buffers hold texts that
+begin with the same font side by side, so one draw can serve many labels. It is cut where a text of several draws has its place
+between two of them: at most one cut for each such text and font.
 
 ### Fonts are checked when they are baked
 

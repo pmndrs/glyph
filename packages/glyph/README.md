@@ -103,6 +103,10 @@ Node 23; loading works wherever Glyph does.
 
 ## Serve fonts
 
+Load only font files you baked yourself. If others upload fonts to your app, take the TTF or OTF and bake it. Never load a
+ready-baked file from a stranger: the runtime trusts what the baker checked, so a damaged file may throw, hang the page or draw
+wrong letters.
+
 A baked font needs no CDN setup. If your host can also compress `.glb` files, downloads get a little smaller. Inter, in
 MB, baked with `deflate` / `zstd`:
 
