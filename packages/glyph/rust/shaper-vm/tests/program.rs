@@ -2076,6 +2076,34 @@ fn a_missing_rule_ends_the_search() {
     }
 }
 
+/// What is picked by chance depends on how often that happened before in the text, so no part of
+/// one may be put beside a part of another, not even where all of it is one cluster.
+#[test]
+fn what_is_picked_by_chance_joins_nothing() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let charmap = font.cmap().unwrap();
+    let [a, b, x] = ['a', 'b', 'x'].map(|c| charmap.map_codepoint(c).unwrap().to_u32() as u16);
+    let alternates = vec![3, 0, 1, 8, 1, 14, 1, 8, 2, b, x, 1, 1, a];
+    let gsub = with_lookups(b"rand", 1, &[alternates]);
+    let changed = with_tables(&font, &[(*b"GSUB", &gsub), (*b"GPOS", &[])]);
+    let program = load_program(&FontRef::new(&changed).unwrap()).unwrap();
+    let shaped = |text: &str| {
+        let mut r = Request::new(text, 0, b"Latn");
+        r.flags = 0x140;
+        let mut run = program::Run::default();
+        let plan = program_plan(&program, &r).unwrap();
+        program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+        let glyphs = run.glyphs().iter();
+        glyphs.map(|g| (g.glyph(), g.flags())).collect::<Vec<_>>()
+    };
+    let ids = |text| shaped(text).iter().map(|g| g.0).collect::<Vec<_>>();
+    assert_ne!(ids("aa"), [ids("a"), ids("a")].concat());
+    for text in ["a", "aa", "ca", "acc", "cca"] {
+        assert!(shaped(text).iter().all(|g| g.1 & 6 == 6), "{text}");
+    }
+}
+
 /// What a neighbour alone keeps from happening does not reach past it, or one letter typed would
 /// have a whole paragraph shaped again.
 #[test]

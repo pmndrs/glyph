@@ -162,6 +162,13 @@ With 15.2.0 and only that pull request changed, all of 66,440 random texts of th
 same, but for the emoji modifier above. Against 15.2.0 itself, 23 of them have a joiner in turned text, 4 differ in what
 is around it and are proved by the whole, and 10 have no safe cut to prove it by. With the pull request they are all the same.
 
+## Text picked by chance
+
+HarfBuzz marks a text in which `rand` picks an alternate as unsafe to break from its first to its last glyph. That
+marks nothing inside one cluster, so `a` beside `a` carries no flag, though the second would have been picked by the
+next number. The program marks every glyph of such a text as unsafe to join as well. Here it has more flags than
+HarfBuzz on purpose: `what_is_picked_by_chance_joins_nothing`.
+
 ## Held for the next version of programs
 
 Each of these changes what the compiler writes, so fonts are baked again once for all of them.

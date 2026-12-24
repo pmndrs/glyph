@@ -591,8 +591,11 @@ impl<'a> Machine<'a> {
                 let list = list();
                 let mut choice = (glyph.mask & self.mask) >> self.mask.trailing_zeros();
                 if self.is_random && choice == BY_CHANCE && !list.is_empty() {
-                    // Every later choice depends on how many there were before.
+                    // Every later choice depends on how many there were before, in this text or in one
+                    // put before it.
                     self.run.unsafe_to_break(0, self.run.glyphs.len());
+                    let alone = CONCAT | self.run.beyond();
+                    self.run.glyphs.iter_mut().for_each(|g| g.mask |= alone);
                     let next = self.run.chance.wrapping_mul(48271) % i32::MAX as u32;
                     self.run.chance = next;
                     choice = next % list.len() as u32 + 1;
