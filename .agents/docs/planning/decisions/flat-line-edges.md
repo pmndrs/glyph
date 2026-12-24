@@ -21,8 +21,9 @@ These clusters are a second source of glyphs. They have the same lanes as the pa
 in the direction of their run. What another paragraph line holds has no say in it.
 
 An edge reaches as far as the change does: until a boundary that is safe in the paragraph is also safe in the new shaping,
-whatever text follows, or until `ISLAND_CAP` clusters. When the two edges of a line meet, the whole line is shaped again, and
-the fit uses that width.
+whatever text follows. The clusters past that boundary are shaped with it, so that the flag is known, but not drawn. If none is
+found within `ISLAND_CAP` clusters, the edge goes on to the end of its run or line. When the two edges of a line meet, or touch
+in one run, the whole line is shaped again. The fit uses the width that is drawn.
 
 ## Why
 

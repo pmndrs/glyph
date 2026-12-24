@@ -2156,6 +2156,8 @@ fn a_line_is_drawn_as_its_text_alone() {
         "\u{915}",
         " ",
     ];
+    // Rules look so far ahead here that no edge settles.
+    const LOOKING_AHEAD: &[&str] = &["\u{627}\u{644}\u{644}\u{647} ", "\u{643}\u{62a}"];
     let mut corrected = 0;
     for (font, pieces, direction) in [
         ("fredoka", KERNED, 1),
@@ -2164,6 +2166,7 @@ fn a_line_is_drawn_as_its_text_alone() {
         ("inter", KERNED, 1),
         ("amiri", JOINED, 2),
         ("amiri", JOINED, 1),
+        ("amiri", LOOKING_AHEAD, 2),
         ("devanagari", CONJUNCTS, 1),
     ] {
         let fetched = font_spec(font).unwrap().root != FontRoot::Repository;
@@ -2215,7 +2218,7 @@ fn a_line_is_drawn_as_its_text_alone() {
                 let drawn = lines.next().unwrap();
                 // At the start of a text such a space has the paragraph's level. After a word
                 // too long for its line it has the level of the words around it.
-                if (direction == 2) != (pieces == JOINED) && own[0] == 0x20 {
+                if (direction == 2) != (font == "amiri") && own[0] == 0x20 {
                     continue;
                 }
                 let same = drawn.len() == alone.len()
