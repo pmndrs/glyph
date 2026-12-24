@@ -64,8 +64,9 @@ hlig sups subs case ...`) unless asked for, and every committed bake fixture and
   original source for later rasters and rebuilds the prepared bytes from it (`*` plus `-tag` for each dropped tag) the
   first time a runtime raster needs them.
 - The up-to-date check compares the prepared bytes' fingerprint and the recorded dropped list.
-- Skera 0.5.1 cannot serialize the GSUB of some very large faces (Noto Sans CJK's whole BMP). A bake that named
-  neither `--unicodes` nor `--layout-features` then keeps the source as it is, every feature and glyph, records nothing
+- The subsetter refuses some layout tables. (Until 2026-12-23 that included the GSUB of Noto Sans CJK's whole BMP, a
+  Wasm-only fault that the vendored skera corrects; see `vendor/skera/GLYPH-FORK.md`.) A bake that named neither
+  `--unicodes` nor `--layout-features` then keeps the source as it is, every feature and glyph, records nothing
   dropped and reports the `LAYOUT_FEATURES_KEPT` warning; a bake that asked for either fails with `SUBSETTING_FAILED`.
 - Supersedes this file's earlier proposal (`subset-keeps-layout-features`: keep every feature; a list adds to the
   common set).

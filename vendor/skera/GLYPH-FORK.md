@@ -1,6 +1,6 @@
 # skera carried by pmndrs/glyph
 
-This directory is the published `skera` 0.5.1 crate with one line fixed. It is wired into `packages/glyph/rust/font-baker`
+This directory is the published `skera` 0.5.1 crate with two expressions fixed. It is wired into `packages/glyph/rust/font-baker`
 with `[patch.crates-io]`, so the baker manifest still asks for `skera = "=0.5.1"`.
 
 ## Base
@@ -8,7 +8,7 @@ with `[patch.crates-io]`, so the baker manifest still asks for `skera = "=0.5.1"
 - crate: `skera` 0.5.1 from crates.io, checksum `3a07f3ab79d1b30fdfc72a4637ec055f1013040f8791e4a521d6f3e364ee6eb4`
 - upstream commit: `734d3e01b1b5ad2e8e5a6fc3226ba8dbe4861830`, path `skera/` in
   <https://github.com/googlefonts/fontations>
-- kept verbatim: both licenses, `README.md`, and every file under `src/` except the line below
+- kept verbatim: both licenses, `README.md`, and every file under `src/` except the two below
 - left out: `Cargo.toml.orig`, `.cargo_vcs_info.json`, `Cargo.lock`, `benches/`, `tests/` (their fonts are not in the
   published crate) and, from the normalized `Cargo.toml`, their targets and the dev-dependencies
 
@@ -22,8 +22,15 @@ the space between Korean words this way (glyph 2429 to 63108), so a subset lost 
 `a_prepared_font_keeps_a_substitution_whose_glyph_delta_wraps` in `packages/glyph/rust/font-baker/src/source_font.rs`
 covers the change.
 
+`src/graph.rs`, in `Graph::update_distances`: the weight of a link is computed in `u64`, as in
+<https://github.com/googlefonts/fontations/pull/2467>. The release computes `1 << (link_width * 8)` in `usize`, which on
+wasm32 turns the weight of a 32-bit offset into 1. The packer then found no order for Noto Sans CJK's `GSUB`, and a bake
+of the whole font kept its source; native builds are not affected.
+`a default bake prepares a face whose GSUB needs 32-bit offsets` in
+`packages/glyph/tests/integration/layout-features.test.mjs` runs the baker's Wasm and covers the change.
+
 ## Dropping the fork
 
-skera 0.10.0 has the same `& 0xffff`. It also brings a CFF subsetter that cannot be left out, which adds 199,780 raw
-/ 80,388 Brotli bytes to `font-baker.wasm` (measured 2026-12-23). Delete this directory and its `[patch.crates-io]` line
-when the baker moves to 0.10.0 or later.
+skera 0.10.0 has the same `& 0xffff` but not the `u64` weight, which is merged upstream and unreleased. It also brings a
+CFF subsetter that cannot be left out, which adds 199,780 raw / 80,388 Brotli bytes to `font-baker.wasm` (measured
+2026-12-23). Delete this directory and its `[patch.crates-io]` line when the baker moves to a release with both.

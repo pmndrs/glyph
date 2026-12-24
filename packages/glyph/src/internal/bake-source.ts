@@ -10,10 +10,10 @@ export interface BakeSource {
 }
 
 /**
- * Prepares a bake's source. Skera 0.5.1 cannot serialize the layout tables of some very large faces (Noto Sans CJK's
- * whole BMP overflows its GSUB). A bake that named neither Unicode ranges nor layout features then keeps the source as
- * it is, every feature and glyph with it, and says so; a bake that asked for either fails, since it cannot have what
- * it asked for. Freshness checks call this too, so they mirror the bake exactly.
+ * Prepares a bake's source. The subsetter refuses some layout tables, such as a `GPOS` adjustment that covers more glyphs
+ * than it has values. A bake that named neither Unicode ranges nor layout features then keeps the source as it is, every
+ * feature and glyph with it, and says so; a bake that asked for either fails, since it cannot have what it asked for.
+ * Freshness checks call this too, so they mirror the bake exactly.
  */
 export function prepareBakeSource(
   baker: Pick<FontBakeCore, 'prepare'>,

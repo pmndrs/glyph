@@ -205,7 +205,7 @@ test('missing and invalid probes fall back once with deduplicated diagnostics', 
   assert.equal(calls.filter((url) => url === 'https://assets.test/fonts/Missing.font.glb').length, 1);
   const retained = getRegisteredFontData(missingA);
   assert.deepEqual(Buffer.from(retained.sourceBytes), Buffer.from(sourceBytes));
-  assert.equal(retained.sourceFingerprint, '2ae3730bf917e3a629a20ff3745f824e');
+  assert.equal(retained.sourceFingerprint, '6648e683415d171b27c3c781246d4917');
 });
 
 test('baked-only failures never fetch a source or invoke fallback', async () => {
