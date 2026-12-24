@@ -29,13 +29,15 @@ the region. Today's answer is constant: `0..width`, below the last line.
 | ----------------------------------- | -------------------------------------------------------- |
 | exact, at-most, unconstrained width | the end of the slot; none is an unlimited one            |
 | height, regions, columns            | the next region, or no slot at all                       |
-| `firstLineIndent`                   | the start side of the first slot                         |
-| `spaceBefore`, `spaceAfter`         | the block position after a hard break                    |
+| `firstLineIndent`                   | the start side of the text's first slot                  |
+| `spaceBefore`                       | the block position of the text's first line              |
 | drop cap, exclusions                | a smaller slot, or several beside each other in one band |
 
-An edit stops fitting when a line starts at the same cluster as an old one **and the slot state is the same**. With a
-constant slot, the block position is not part of that state, so today's edits cost what they cost now. Where slots
-depend on it, a line that grows can move every line after it, as it must.
+`spaceAfter` changes no slot; `measure()` adds it. The indent and both spaces belong to the text, not to each paragraph in it:
+0.2.0 applies them at cluster 0 and after the last line only.
+
+An edit stops fitting when a line starts at the same cluster as an old one **and has the same width**. Columns are all equally
+wide, so the row and the column are not part of that comparison. Only exclusions and drop caps make a width depend on the row.
 
 ## 2. Line measure: how large it is
 
@@ -55,14 +57,127 @@ segment boxes that publication already keeps. The minimum and maximum content wi
 
 ## 4. Cuts: where the text stops
 
-A cut is a line count and, for an ellipsis, the cluster the last line ends at and the marker after it. `maxLines` gives the
-count; height gives it through "no slot"; clip and ellipsis differ only in the marker. The marker is an island, like the
-corrected edge of a line, so it has a segment, records and a style and needs no table of its own.
+`lines` holds the first lines of the whole text's breaks, as far as they were asked for. The **cut** says how many of them are
+drawn and, for an ellipsis, at which cluster the last one ends and which marker follows. It is kept beside the lines and never
+written into them: the next line starts where the uncut line ended, so a shortened line would lose the place to go on from.
 
-- Lines past the cut are not fitted, unless `measure()` asks for the full content.
-- Whether a line follows the cut is part of the cut. An edit past it can turn the marker on or off, and otherwise draws nothing.
+- `maxLines` counts lines over all columns. A height, or the foot of the last column, ends the lines through "no slot".
+  A line may start above the foot only; `visible` lets the last one reach past it, `clip` and `ellipsis` do not.
+- Text follows the cut if the last drawn line ends before the last cluster, or ends in a hard break, which leaves an empty line.
+- The marker stands if text follows, or if the last line is wider than its room (`wrap: 'none'`).
+- **Lines are fitted in batches and stacked after each batch,** the 128 lines of today's `LINE_BATCH`. When the stack is
+  full, fitting stops. Fitting and stacking stay two functions, and a long text in a small box fits at most 127 lines too many.
+- **After an edit the lines may end too early:** the text got shorter, or the box larger. Fitting then goes on from the end of
+  the last line. The first layout is the same step with no lines yet.
+- `measure()` of a cut text states the size of all of it, so it asks for all lines. They then stay, and later edits keep them
+  current for the usual `r` lines each. Lines behind the cut have no segments.
+- The end before the marker is the left side of an ordinary line edge, shaped for that place by `Pricing`. The marker itself is
+  shaped once per style, without the style's features, in the first font of the stack that has it. The search walks back
+  by the clusters' advances and prices an edge only where the sum fits. 0.2.0 shapes text and marker again at every step.
 - Tests edit at random on both sides of the cut from the first commit, and compare the records, the drawn glyph count and
   the draws with a fresh text, and with what a renderer holds after applying every publication.
+
+## 5. What each setting repeats
+
+Four steps: **fit** (breaks), **stack** (tops, columns, the cut), **place** (positions and segments), **records**. `r` are the lines
+an edit fits, `L` all lines. A measurement needs fit and stack only; place and records wait for the frame.
+
+| Setting                | Changing it repeats                                                                | What it adds to an edit                                                         |
+| ---------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| exact width            | fit, stack, place; records of changed segments                                     | nothing, this is today's flat                                                   |
+| at-most, unconstrained | the same                                                                           | the widest line, a fold over `L`; all lines placed again if it changed (below)  |
+| height, `maxLines`     | stack; fit only for lines that were missing; place of lines that appear or go      | the test for the foot, once per stacked line                                    |
+| `overflow`             | the last drawn line                                                                | with a marker: the last drawn line, if it or what follows it changed            |
+| `align`                | place                                                                              | nothing                                                                         |
+| `justify`              | place; fit as well if `minWordSpaceRatio` changes                                  | the spaces of the `r` lines counted; also the line that becomes or was the last |
+| `letterSpaceExpansion` | place and the records of all lines                                                 | the records of the `r` lines                                                    |
+| `firstLineIndent`      | fit from the first line until the breaks are the old ones; place of the first line | nothing                                                                         |
+| `spaceBefore`          | stack; the positions of all lines, no records                                      | nothing                                                                         |
+| `spaceAfter`           | nothing                                                                            | nothing                                                                         |
+| columns                | as a new width                                                                     | the lines that change column, placed again                                      |
+
+**Positions must have the bits of a new text.** They are the rounded sum of the line's start and the advances before the word.
+Adding a difference to an old position rounds differently. So a line whose start changed along the line is placed again by the
+same walk, which writes no record; a line that only changed its row keeps `move_lines`.
+
+That makes two cases dearer. How often they occur, simulated with Inter's advances and greedy breaks, 200 edits per row:
+
+| Text                         | Edit        | The widest line changes | Lines that change column, per border |
+| ---------------------------- | ----------- | ----------------------- | ------------------------------------ |
+| 1,000 characters, 25 lines   | a letter in | 8.5%                    | 0                                    |
+| 1,000 characters, 25 lines   | a word in   | 37.5%                   | 0, most 1                            |
+| 1,000 characters, 25 lines   | 500 in      | 54%                     | 12, most 14                          |
+| 22,000 characters, 540 lines | a letter in | 1%                      | 0, most 1                            |
+| 22,000 characters, 540 lines | a word in   | 0%                      | 0, most 1                            |
+| 22,000 characters, 540 lines | 500 in      | 13%                     | 12, most 14                          |
+
+The widest line matters only for centred, end-aligned and right-to-left text in a box without an exact width, and a justified
+one. In a one-line label it changes with every letter, and then there is one line to place.
+
+### What this should cost
+
+From counts taken on the engine as it is, in million instructions in Node:
+
+- A new width costs everything after shaping: 8.8 (Inter), 21.4 (Amiri) and 16.1 (Japanese) for about 2,500 words; 0.2.0 needs
+  22.8, 66.5 and 19.1. Changing `align`, `justify`, `maxLines` or a height must stay below this, since it fits nothing or little.
+- Measuring a new width at 200,000 characters costs 79.6 against 21.3 in 0.2.0, because flat also places and writes. With the
+  frame it is 132 against 825. **How the 79.6 divide into the four steps is not counted.** It must be before measuring is
+  promised to be cheaper; the gate is ten widths measured and then one frame.
+- A letter in a text of 200,000 characters costs 7.65 today. The fold for the widest line reads one number for each of about 4,400
+  lines and is far below 1% of that. It is done only for boxes without an exact width.
+- Justifying an edit counts the spaces of 2 lines in the median and 7 at 95% (English, 45 characters a line). 0.2.0 needs 124 for
+  a letter in three justified columns at 22,000 characters.
+
+### Facts of 0.2.0 to keep
+
+- A line without a space is not stretched, `letterSpaceExpansion` or not. Justified Japanese without spaces therefore stays
+  ragged. That is 0.2.0's behaviour and a question of its own, not to be changed in this step.
+- The last **drawn** line counts as the last line for `lastLine`, also when text follows the cut. When a cut moves, the old and the
+  new last line are both placed again.
+- A line wider than its room begins at its start edge under every alignment.
+- The remainder of a stretched line goes to its first spaces, one unit each, in the order in which the pen passes them. Segments end
+  after spaces. In a left-to-right run the share is added before the next segment; in a right-to-left run a segment's spaces are
+  drawn first, so its share moves the segment itself. Records stay in both. Underlines and carets need the share too.
+
+## Line facts for the caret
+
+`LayoutSource` asks for lines, fragments and glyphs. Everything is read from `FlatLine`, the cut and the segments. Nothing is kept
+for the caret alone.
+
+| Fact                        | From                                                                                                 |
+| --------------------------- | ---------------------------------------------------------------------------------------------------- |
+| line of an offset           | binary search over `cluster_start`                                                                   |
+| line at a point             | the column first, then a binary search over `top`: tops rise within a column, not over the text      |
+| `text_start`                | `bounds[cluster_start]`                                                                              |
+| `text_end`                  | `bounds` at the line's end, before its hard break; at the cut's cluster on a cut line                |
+| `clipped`                   | the offset is at or behind the cut                                                                   |
+| top, baseline, height       | `top`, `top + above`, `height`                                                                       |
+| column                      | one byte on the line, new; it fits the padding of `FlatLine`                                         |
+| room                        | the column's width less the indent; the widest line in a box without an exact width                  |
+| `origin`, an empty line's x | `line_start(line)`, the function that `place` starts its pen with, without stretch or hung spaces    |
+| `paragraph_level`           | `levels.base(text_start)`                                                                            |
+| glyphs with pen and level   | the line's segments in drawing order: the placement plus the advances inside the segment             |
+| share of a space            | counted again from the line when it is read; it is a function of the line, its room and the settings |
+| marker                      | the glyphs of the cut's segment, with the role `Ellipsis`                                            |
+
+Two rules for whoever reads them:
+
+- **A line may be measured but not placed.** After `measure()` the tops and breaks are current and the segments are not. A caret,
+  hit test or glyph query first places what is owed.
+- **A band may later hold several fragments** (exclusions). A reader should ask for `fragment_start` and `fragment_count` from the
+  beginning, also while the answer is always one.
+
+## Order of building
+
+Each is a commit with its count before and after. Every test compares an edited text with a new one, and the lines with 0.2.0.
+
+1. Divide a new width into fit, stack, place and records by count. Nothing changes.
+2. Placing and writing wait for the frame. Gate: ten widths, then a frame, at 1,000, 22,000 and 200,000 characters.
+3. `line_start` with alignment, at-most and unconstrained widths, `firstLineIndent`, `spaceBefore`, `spaceAfter`.
+4. The cut without a marker: `maxLines`, height, `visible` and `clip`; edits that make the text shorter than the box.
+5. Justify. 6. Columns. 7. The marker, with `minWordSpaceRatio` and in lines of mixed direction.
+
+A setting that is not used may cost an existing row at most 0.5%.
 
 ## Queries
 
@@ -100,6 +215,26 @@ measured on the VM build when a step is committed, against the commit before it.
 | 7. Queries                                                   | queries     | not measured |
 | 8. Indents, spacing, columns, drop caps, regions, exclusions | 1           | not measured |
 | 9. The box after a letter that no font has                   | decorations | not measured |
+
+### State at version 37 of the shaper VM
+
+Million instructions in Node 26.5, flat with the VM / 0.2.0, about 2,500 words.
+
+| Text         | First layout  | New width   | Edit          |
+| ------------ | ------------- | ----------- | ------------- |
+| Inter        | 63.2 / 202.1  | 8.8 / 22.8  | 68.0 / 101.4  |
+| Source Serif | 56.3 / 194.7  | 10.4 / 36.7 | 1.5 / 102.5   |
+| Fredoka      | 61.8 / 190.8  | 14.3 / 40.4 | 1.7 / 110.7   |
+| Amiri        | 149.5 / 389.7 | 21.4 / 66.5 | 141.0 / 368.0 |
+| Devanagari   | 223.7 / 247.9 | 4.8 / 6.1   | 229.1 / 225.2 |
+| Urdu         | 366.5 / 633.2 | 26.6 / 88.5 | 356.9 / 602.4 |
+| Japanese     | 124.2 / 211.1 | 16.1 / 19.1 | 32.1 / 183.2  |
+
+- The edits of Inter, Amiri, Devanagari and Urdu shape a whole run again. The VM's later flags end that.
+- The first layout of 0.2.0 includes a new root, about 8 million. Flat was driven by its raw entry points, so the bytes of a
+  request are missing on its side. Devanagari's first layout spreads widely.
+- An older row for the first layout was wrong and must not be quoted: its harness moved the text by one letter, so 0.2.0 used
+  its earlier work again.
 
 A step that needs a condition on a setting outside the part named here is a sign that the part is wrong. Change the part.
 

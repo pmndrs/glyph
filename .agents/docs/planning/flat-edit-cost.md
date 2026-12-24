@@ -117,7 +117,8 @@ avoids this, a rope neither: the lines really are other lines. What bounds it is
 2. **No blocks.** The copies are 24% at 200,000 and far less at 22,000. Fewer and narrower lanes come first.
 3. **Fitting** compares `(first cluster, width)`. Where rows matter it compares the row as well, down to the lower edge of the
    last box, and from there on without.
-4. **Justify** keeps, per line, the share of a space and the remainder. Word positions are counted from the line's start.
+4. **Justify** keeps nothing: the share of a space follows from the line, its room and the settings. Word positions are counted
+   from the line's start.
 5. **Stacking** adds line heights and cuts them into columns. It never touches a cluster.
 6. **Placement** writes the row of each word that moved. With 22,000 characters that is on average 1,500 words of 8 bytes when
    the line count changes, 12 kB. A table of lines for the shader would save that and cost every vertex another read in every
