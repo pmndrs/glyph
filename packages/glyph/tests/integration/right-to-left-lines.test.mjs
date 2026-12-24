@@ -52,3 +52,35 @@ test('a word that runs against its line is not reversed beside a box', async (t)
     }
   }
 });
+
+/** How far each line starts from the right edge of its column. */
+const starts = (node, size) =>
+  [...node.glyphs().lineTextStarts].map((offset) => node.caret({ offset, affinity: 'downstream' }).rect.x - size);
+
+test('a right-to-left line wider than its column starts at the right edge', async (t) => {
+  const lay = await layout(t);
+  for (const align of ['start', 'center', 'end', 'justify']) {
+    const node = lay('السلام عليكم ورحمة الله', {
+      layout: { wrap: 'none', align },
+      constraints: { width: { mode: 'exact', size: 60 } },
+    });
+    assert.ok(node.glyphs().contentWidth > 60);
+    assert.ok(Math.abs(starts(node, 60)[0]) < 0.01, `${align}: ${starts(node, 60)}`);
+  }
+});
+
+test('a justified right-to-left line that is not stretched to its column starts at the right edge', async (t) => {
+  const lay = await layout(t);
+  for (const justify of [undefined, { maxWordSpaceRatio: 1.1 }]) {
+    const node = lay('السلام عليكم ورحمة الله وبركاته', {
+      layout: { align: 'justify', justify },
+      constraints: { width: { mode: 'exact', size: 75 } },
+    });
+    const from = starts(node, 75);
+    assert.ok(from.length > 1);
+    assert.ok(
+      from.every((start) => Math.abs(start) < 0.01),
+      `${JSON.stringify(justify)}: ${from}`,
+    );
+  }
+});
