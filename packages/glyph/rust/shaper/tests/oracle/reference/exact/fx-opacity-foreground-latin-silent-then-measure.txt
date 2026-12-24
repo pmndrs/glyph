@@ -9,10 +9,10 @@ stage bidi value 8 c12d7b90e0cb00d6
 stage style value 26 4678f9455ed0b994
 stage shaping_run value 5 c04b2c99301561f8
 stage shape value 14 da305f304ef2f60f
-stage cluster value 29 25f6888a6365ae75
+stage cluster value 29 d98dedae2e0358dc
 stage cluster identity 4 7709950db8e94e35
 stage cluster repr 11 2109efcaa09696a2
-stage cluster cache 5 22e64c248bd4bcf2
+stage cluster cache 4 fb8d2e9a39e6fb5d
 stage run_local repr 16 400061383a76cd67
 stage flow value 35 63c3af90ba3d6a98
 stage boundary value 28 d3dcb213712895b8
@@ -32,20 +32,20 @@ stage gpu value 3 371bf5d8fb1e8fa6
 stage plan value 23 6e085fdd90adc5b0
 stage plan identity 7 b65a14036160df65
 step 01 half opaque
-class value 280 de2745c070d0d1c1
+class value 280 468d246c3d2eac3d
 class identity 29 215f4392d35a5ab2
 class repr 63 73714a579c9345a0
-class cache 5 22e64c248bd4bcf2
+class cache 4 fb8d2e9a39e6fb5d
 class wire 1 94644a64afc43f2a
 step 02 foreground
-class value 280 bc26ddd42e1f12ce
+class value 280 fd22d653090652c9
 class identity 29 786fb451858cdeb2
 class repr 63 73714a579c9345a0
-class cache 5 22e64c248bd4bcf2
+class cache 4 fb8d2e9a39e6fb5d
 class wire 1 6889dcc9c8c868ab
 step 03 foreground and width
-class value 280 a794d6e2cf64fe7e
+class value 280 b7cb7b5c428f3bae
 class identity 29 b6ac69c79bc59224
 class repr 63 ff364e80197e655b
-class cache 5 097ecfbe7e6ad066
+class cache 4 f8116fe0b8196d74
 class wire 1 da0f1584917146c5

@@ -33,17 +33,17 @@ class identity 23 978725ad316f8dd8
 class repr 20 aee38574ebf5b79a
 class wire 1 6889dcc9c8c868ab
 step 03 underline on
-class value 225 ed3612c2f482d8c4
-class identity 25 7d677a3e230706ca
+class value 225 86e7a274f3c8d541
+class identity 25 a551645dd856c262
 class repr 40 57ff61d7f928762f
 class wire 1 d1584aacf6bcb96c
 step 04 material swapped under decoration
-class value 225 4db21cb12a8e1e2c
-class identity 25 9297c25bd1fd2b21
+class value 225 fbc7d4558ed4a57f
+class identity 25 ef91ca66dc04cebc
 class repr 40 57ff61d7f928762f
 class wire 1 52d8fd3e7cbf69ca
 step 05 underline off
-class value 213 006b741b581b8fdb
-class identity 25 9297c25bd1fd2b21
+class value 213 1662dc459930fed9
+class identity 25 ef91ca66dc04cebc
 class repr 40 57ff61d7f928762f
 class wire 1 1485eb364e4cb1c5

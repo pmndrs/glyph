@@ -57,7 +57,7 @@ class identity 22 656757d44e90f7cf
 class repr 40 53afe9672e311ddc
 class wire 1 b99e8d60c8b7541d
 step 07 insert Word (79 units) at 429 + replace 4 at 2189
-class value 230 3c39793459a5ceae
+class value 230 7557796812a250ab
 class identity 22 8b410cbee26b1ab6
 class repr 40 3359a8a77180260c
 class wire 1 e9b19507a1e53699

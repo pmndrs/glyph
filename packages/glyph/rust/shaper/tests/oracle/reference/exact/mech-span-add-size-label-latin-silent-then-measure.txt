@@ -21,12 +21,12 @@ stage gather value 36 b2c211b3621cca23
 stage gpu identity 2 cb22b7176c06fbea
 stage gpu value 3 727941098af27b9b
 step 01 change the span
-class value 210 eedbb82c60f66777
+class value 210 b4a873e7ab8ed6fe
 class identity 20 0d2abcc52c363044
 class repr 40 a635c48dc475d532
 class wire 1 3b46805db80b23ea
 step 02 restore
-class value 210 c438788d6340fa16
+class value 210 b9faf5107c4affe7
 class identity 20 a168ddfa48f683af
 class repr 40 54152fbbfb7ba761
 class wire 1 140521dc5921051d

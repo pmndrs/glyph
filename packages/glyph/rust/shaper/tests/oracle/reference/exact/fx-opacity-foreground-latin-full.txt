@@ -9,10 +9,10 @@ stage bidi value 8 c12d7b90e0cb00d6
 stage style value 26 4678f9455ed0b994
 stage shaping_run value 5 c04b2c99301561f8
 stage shape value 14 da305f304ef2f60f
-stage cluster value 29 25f6888a6365ae75
+stage cluster value 29 d98dedae2e0358dc
 stage cluster identity 4 7709950db8e94e35
 stage cluster repr 11 2109efcaa09696a2
-stage cluster cache 5 22e64c248bd4bcf2
+stage cluster cache 4 fb8d2e9a39e6fb5d
 stage run_local repr 16 400061383a76cd67
 stage flow value 35 63c3af90ba3d6a98
 stage boundary value 28 d3dcb213712895b8
@@ -32,38 +32,38 @@ stage gpu value 3 371bf5d8fb1e8fa6
 stage plan value 23 6e085fdd90adc5b0
 stage plan identity 7 b65a14036160df65
 step 01 half opaque
-class value 300 3a59c2f775c8a849
+class value 300 62db14fea1e15af5
 class identity 31 e90c868d6dbe96dc
 class repr 63 73714a579c9345a0
-class cache 5 22e64c248bd4bcf2
+class cache 4 fb8d2e9a39e6fb5d
 class wire 1 097ebb19dd7d5416
 step 02 foreground
-class value 300 9d0eae5e603ebf65
+class value 300 31a4e5f02285422d
 class identity 31 9c2991457cdf3bce
 class repr 63 73714a579c9345a0
-class cache 5 22e64c248bd4bcf2
+class cache 4 fb8d2e9a39e6fb5d
 class wire 1 f6e41235843d827e
 step 03 foreground and width
-class value 300 639fdd379046fb0c
+class value 300 0ded56ccb318a423
 class identity 31 21b17042bc7b2606
 class repr 63 ff364e80197e655b
-class cache 5 097ecfbe7e6ad066
+class cache 4 f8116fe0b8196d74
 class wire 1 83fb730bca736c4a
 step 04 add span 134..135
-class value 300 884f31d52db73e00
+class value 300 688129275a153250
 class identity 31 412d9043dfaf3251
 class repr 63 ff364e80197e655b
-class cache 5 097ecfbe7e6ad066
+class cache 4 f8116fe0b8196d74
 class wire 1 5b8775fb13bf077f
 step 05 material of span 2 + replace 3 at 0 + opacity of span 2
-class value 300 cee4c6b00f3fbe62
+class value 300 26856d68ceb30b20
 class identity 31 117e962d36991b9a
 class repr 63 17f12665817bd5c1
-class cache 5 eb128119ece2ad08
+class cache 4 7c7b9a743f02c26d
 class wire 1 74e3a35daa92c807
 step 06 replace 5 at 52 + insert Bidi (1 units) at 102
-class value 300 e311ec06a204d1cc
+class value 300 2660bea18cc33b76
 class identity 31 2e2239eb38a1f1e7
 class repr 63 d5c897cf585e837c
-class cache 5 fc987b3355523c6c
+class cache 4 5350126cf31e5087
 class wire 1 513df50a1d134175

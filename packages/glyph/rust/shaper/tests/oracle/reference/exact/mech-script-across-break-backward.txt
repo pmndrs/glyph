@@ -37,17 +37,17 @@ class identity 22 91be6e0d4845e97a
 class repr 40 7e48859e5c273971
 class wire 1 60eb19ab555807b2
 step 03 replace 2 at 5
-class value 230 84fb54223ea529cc
+class value 230 971b92dc5a28c429
 class identity 22 0c7e0f8678aa9d30
 class repr 40 ab0323327ae4222f
 class wire 1 4a9d61df28821410
 step 04 replace 2 at 0
-class value 230 ace3e5a7486b1405
+class value 230 eb0f7b4d0ad0d2c1
 class identity 22 9cbd3360eec9c933
 class repr 40 52aaa5ebe70ca4a0
 class wire 1 f010aea2176d3c1c
 step 05 insert Foreign (6 units) at 7
-class value 230 e113e55ac0ac553e
+class value 230 0dec539aea3def79
 class identity 22 df20bec3c1d5a1ee
 class repr 40 5623d04a482877f8
 class wire 1 ab0b6363eb2091fa

@@ -9,10 +9,10 @@ stage bidi value 8 af0e549dc355ed1f
 stage style value 26 97310a081f23d310
 stage shaping_run value 5 2a2ab56d69b0ec95
 stage shape value 14 ccc84c9d892ecf3f
-stage cluster value 29 25880d4848c0f476
+stage cluster value 29 880a594561d5161d
 stage cluster identity 4 09178f29e74ac809
 stage cluster repr 11 1c783fa393fde75a
-stage cluster cache 3 d6afe9aee46bd2c8
+stage cluster cache 2 a2efd2641a3c29b1
 stage run_local repr 16 01f1c13c9fd9e69e
 stage flow value 35 db48240b652d4310
 stage positioned identity 3 2017cf0236081e50
@@ -28,44 +28,44 @@ stage gather value 36 e8ee8d7712eda08e
 stage gpu identity 2 ed7eecec6bdcd3ec
 stage gpu value 3 8ecfb4f5b84ab1e0
 step 01 width 417
-class value 230 43f45e69e9ffcfb2
+class value 230 90629218dc189f62
 class identity 22 40d2ed066f9de97d
 class repr 43 422164a504367b4b
-class cache 3 d6afe9aee46bd2c8
+class cache 2 a2efd2641a3c29b1
 class wire 1 4d8b0f72887857cf
 step 02 width 418
-class value 265 9ab362bc5f172611
+class value 265 0ec7f493ad96bf45
 class identity 24 c0e95f6bf98c3c69
 class repr 63 e8f14f97f3417202
-class cache 5 81de865cb94477cf
+class cache 4 c1e7c4bf387c9a99
 class wire 1 8f5a73061d86c36d
 step 03 width 233.5
-class value 265 0dffc11fe09563ff
+class value 265 a42de39cf6e17b54
 class identity 24 aedc440980cf3045
 class repr 63 aab613fbbd43ac97
-class cache 5 81de865cb94477cf
+class cache 4 c1e7c4bf387c9a99
 class wire 1 8feb8d969158c5f9
 step 04 width 600
-class value 230 6a4fa60a5e2a4105
+class value 230 614b4692c5649544
 class identity 22 d5bf386fb9faf2c8
 class repr 43 25eddae61ea31af2
-class cache 5 81de865cb94477cf
+class cache 4 c1e7c4bf387c9a99
 class wire 1 0fb855fdb124116e
 step 05 insert Space (1 units) at 825
-class value 230 e16488c78b165cbb
+class value 230 320f2fa954943ab4
 class identity 22 33d31d80af986bd8
 class repr 43 ac6d46f7e1b1f55e
-class cache 3 77319a946607b517
+class cache 2 4ae1ef0f9ea49969
 class wire 1 73c37f4c69df009a
 step 06 replace 3 at 56 + delete 8 at 785
-class value 230 979a19bc0842feb1
+class value 230 cdbcfeece9cc166a
 class identity 22 94489906037ca96a
 class repr 43 eea3e359583bc035
-class cache 3 408402ef4b9abc43
+class cache 2 b821638179d0acbf
 class wire 1 c4f5e32b9b1dfd6e
 step 07 delete 5 at 360 + max lines 3 + direction 2
-class value 266 0d95d61f194b2f2a
+class value 266 b4f7adb878bf4185
 class identity 24 7971967b12763fdf
 class repr 63 e2afd3ae47090f3a
-class cache 3 e6b01c7ee0883a6c
+class cache 2 bc3e62088159071b
 class wire 1 9828998f3332805f

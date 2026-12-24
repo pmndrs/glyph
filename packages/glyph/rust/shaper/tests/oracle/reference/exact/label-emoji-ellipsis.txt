@@ -37,11 +37,11 @@ step 02 replace 5 at 22 + insert Bidi (1 units) at 48 + add span 8..9
 class value 266 1db7ac4e64948b93
 class identity 24 e2e769e638da3397
 class repr 60 2db84a1db04815b6
-class cache 3 49549f27aede8451
+class cache 2 2f76101efb31f334
 class wire 1 3b0996bfa3471be3
 step 03 width 127
 class value 266 679ad3bef42644d0
 class identity 24 e2e769e638da3397
 class repr 60 2db84a1db04815b6
-class cache 3 49549f27aede8451
+class cache 2 2f76101efb31f334
 class wire 1 918b67384d8bdd74

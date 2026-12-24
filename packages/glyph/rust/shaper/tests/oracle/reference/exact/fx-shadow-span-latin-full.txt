@@ -9,10 +9,10 @@ stage bidi value 8 c12d7b90e0cb00d6
 stage style value 26 d8e961640812f7a0
 stage shaping_run value 5 c04b2c99301561f8
 stage shape value 14 da305f304ef2f60f
-stage cluster value 29 25f6888a6365ae75
+stage cluster value 29 d98dedae2e0358dc
 stage cluster identity 4 7709950db8e94e35
 stage cluster repr 11 2109efcaa09696a2
-stage cluster cache 5 22e64c248bd4bcf2
+stage cluster cache 4 fb8d2e9a39e6fb5d
 stage run_local repr 16 400061383a76cd67
 stage flow value 35 63c3af90ba3d6a98
 stage boundary value 28 d3dcb213712895b8
@@ -32,50 +32,50 @@ stage gpu value 3 371bf5d8fb1e8fa6
 stage plan value 23 6e085fdd90adc5b0
 stage plan identity 7 b65a14036160df65
 step 01 shadow on
-class value 288 c3dae870cfa373df
+class value 288 fe3c072f970f355f
 class identity 31 fb46ada5a644d93c
 class repr 63 73714a579c9345a0
-class cache 5 22e64c248bd4bcf2
+class cache 4 fb8d2e9a39e6fb5d
 class wire 1 097ebb19dd7d5416
 step 02 moved
-class value 288 b1b2773af12835b4
+class value 288 5fc60c36341a1a33
 class identity 31 48c1e879529b4478
 class repr 63 73714a579c9345a0
-class cache 5 22e64c248bd4bcf2
+class cache 4 fb8d2e9a39e6fb5d
 class wire 1 f6e41235843d827e
 step 03 recolour and same-length edit
-class value 288 6196f027a3243f22
+class value 288 38b9675a8df4698f
 class identity 31 fba078b660ca9eb6
 class repr 63 c165798e926691e4
-class cache 5 22e64c248bd4bcf2
+class cache 4 fb8d2e9a39e6fb5d
 class wire 1 a667c451b7b47222
 step 04 shadow off and edit
-class value 288 4f18aa4751d9a345
+class value 288 7b067aca8ee212ee
 class identity 31 6148ae5332ec2a71
 class repr 63 1aadf1157a6281a5
-class cache 5 2da00d49c97c409a
+class cache 4 2448b3ac0aaed9d1
 class wire 1 82da0792cf143e8d
 step 05 shadow and outline on
-class value 288 16a6e7967c8cea6e
+class value 288 5854ade7a6676980
 class identity 31 6aa90bd9ccd58fa8
 class repr 63 1aadf1157a6281a5
-class cache 5 2da00d49c97c409a
+class cache 4 2448b3ac0aaed9d1
 class wire 1 d57d0de822d6b2ed
 step 06 decoration of the root
-class value 268 73f714ec8778c2f6
+class value 268 17961a2e5b2e41fe
 class identity 29 12d173a36db2a0ad
 class repr 63 1aadf1157a6281a5
-class cache 5 2da00d49c97c409a
+class cache 4 2448b3ac0aaed9d1
 class wire 1 a3170255e002b93e
 step 07 insert Space (1 units) at 204
-class value 288 df1e48c5a7720e28
+class value 288 327698f29021f915
 class identity 31 4ee739df2d12f396
 class repr 63 3bac18e886071fa4
-class cache 5 4265c5bb489e10d4
+class cache 4 77d7ebaa456157f1
 class wire 1 f73b3100ba5c7ec2
 step 08 width 487.75
-class value 288 0353fdcc8d4de90e
+class value 288 222253dcd31673e7
 class identity 31 1c2f504027ae8043
 class repr 63 ebe22303d576ed4d
-class cache 5 fc244bcf0eb78ff2
+class cache 4 3a151d00d1f47ddf
 class wire 1 447ef58aec7b47ba

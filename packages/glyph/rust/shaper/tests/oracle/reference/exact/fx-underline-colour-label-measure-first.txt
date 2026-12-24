@@ -9,7 +9,7 @@ stage bidi value 8 a7e9f1055db59fb7
 stage style value 26 ca6079df275c3fa3
 stage shaping_run value 5 31477ea3d3df3570
 stage shape value 14 f0eb794aad841f69
-stage cluster value 29 f82e869d830f19f5
+stage cluster value 29 7a77597666d734fa
 stage cluster identity 4 f59f266359f8fdd5
 stage cluster repr 8 e7b54e0d26a23871
 stage run_local repr 16 49dfa0de8634ec3b
@@ -29,37 +29,37 @@ stage gpu value 3 078907d31cb5d992
 stage plan value 23 84d23bc5caf17d6e
 stage plan identity 7 b65a14036160df65
 step 01 recolour
-class value 245 58fbf3941ad6c90c
+class value 245 52762139312be82c
 class identity 27 0097376b72da7c6a
 class repr 40 57ff61d7f928762f
 class wire 1 94644a64afc43f2a
 step 02 recolour and width
-class value 245 7b41bb5635ba5b6a
+class value 245 3491896cda1dc010
 class identity 27 caf6d5625319c3ef
 class repr 40 57ff61d7f928762f
 class wire 1 6889dcc9c8c868ab
 step 03 thicker
-class value 245 1f628f7bd22e1ac5
+class value 245 f6c30ee5ccd84719
 class identity 27 e2d2d800f78c025d
 class repr 40 57ff61d7f928762f
 class wire 1 d1584aacf6bcb96c
 step 04 double
-class value 245 f9d4d0a160399f5d
+class value 245 3b81d7b3cb2eeb67
 class identity 27 d0ad016dbcbe095b
 class repr 40 57ff61d7f928762f
 class wire 1 52d8fd3e7cbf69ca
 step 05 add strikethrough
-class value 245 e8425c38c81b152f
+class value 245 7c8b9d52347bd6a7
 class identity 27 7628c79e4e4e0bfd
 class repr 40 57ff61d7f928762f
 class wire 1 1485eb364e4cb1c5
 step 06 decoration off
-class value 233 fa75311fd54a4c98
+class value 233 036c1b632f4f3e1e
 class identity 27 7628c79e4e4e0bfd
 class repr 40 57ff61d7f928762f
 class wire 1 092cd7f4e719d47e
 step 07 decoration on with an edit
-class value 245 c02809f827a01a84
+class value 245 30b0b6c6b1203c93
 class identity 27 9683d75c989d5d70
 class repr 40 688c9e99944c4cdb
 class wire 1 3e3dbf6322cd3e9f

@@ -9,10 +9,10 @@ stage bidi value 8 f50cd6c7221f06e6
 stage style value 26 f99ccc1b3cac3109
 stage shaping_run value 5 a117e4e0dac9ad65
 stage shape value 14 c9965a4b2ab94e3c
-stage cluster value 29 b4ac847578e0d954
+stage cluster value 29 6ae2a8d0f92f5707
 stage cluster identity 4 2cfc8c160d7fd2a9
 stage cluster repr 11 212f0b4d97d2c588
-stage cluster cache 5 a3231f1a656a16c1
+stage cluster cache 4 b82b1f49ba8de904
 stage run_local repr 16 18f81cad19d9b965
 stage flow value 71 f519aa4e4eaa5e38
 stage boundary value 28 8a0ab1b71e8d3336
@@ -32,62 +32,62 @@ stage gpu value 3 5686758c6120b794
 stage plan value 23 9f3d992f8702030a
 stage plan identity 7 b65a14036160df65
 step 01 insert in the first region
-class value 324 45be36ce0022c284
+class value 324 bfe62746d74228ea
 class identity 31 e4632082aa4187c0
 class repr 63 7b2fde175b7466e3
-class cache 5 8d33797aef67c365
+class cache 4 d6a74df145ce715b
 class wire 1 c1a0fb1f6e9e52af
 step 02 delete in a later region
-class value 324 d1807979101b28f1
+class value 324 7a9f526771887ef7
 class identity 31 69b734d3bc6f2ac5
 class repr 63 0b402e54b3155057
-class cache 5 52fb5526c03a6409
+class cache 4 53012efb18f5f128
 class wire 1 f89a9f707b96edc0
 step 03 narrower measure
-class value 324 0a5ec3ed6aa1fbbd
+class value 324 11859da25990fc1f
 class identity 31 fc56e839b713a40e
 class repr 63 28f0e458b1807ff7
-class cache 5 c1f998f6fd918807
+class cache 4 f802f99b130b3bc7
 class wire 1 b11dac536a5e5854
 step 04 shorter regions
-class value 324 12e45e83ee026e9c
+class value 324 2fd95291e9d0790b
 class identity 31 ad21c80768ae6177
 class repr 63 a06de50ea5b9d8ff
-class cache 5 7d21c7e159bf0dc8
+class cache 4 062506328473cda7
 class wire 1 b807db6de5b97e5c
 step 05 three columns, wider gap
-class value 324 47fb269f35b4c3fc
+class value 324 a01a78b82c830d7c
 class identity 31 62eac6168e02844d
 class repr 63 1cbf434acc9c3069
-class cache 5 be126578a4190315
+class cache 4 ee2c0d9873011e28
 class wire 1 3a5429ffa3ffc105
 step 06 one region
-class value 324 979f89f3abcf9802
+class value 324 6fdd614bf2805ba7
 class identity 31 820718a53c31983a
 class repr 63 eba90f72807fc3c8
-class cache 5 549ec4b43e92cc96
+class cache 4 661f301ffa8e2e1c
 class wire 1 7408419f5163e7ac
 step 07 the starting regions
-class value 324 d1807979101b28f1
+class value 324 7a9f526771887ef7
 class identity 31 1e0d71a64dfbd184
 class repr 63 0b402e54b3155057
-class cache 5 549ec4b43e92cc96
+class cache 4 661f301ffa8e2e1c
 class wire 1 5e88bacd67057d56
 step 08 width 600.0156
-class value 324 c3ed6435f00908fc
+class value 324 70826a993206eecc
 class identity 31 8cb343bc5db11cba
 class repr 63 32f18d76217926d3
-class cache 5 549ec4b43e92cc96
+class cache 4 661f301ffa8e2e1c
 class wire 1 49de44aa30853184
 step 09 delete 2 at 201 + direction 1 + max lines 12
-class value 325 536d8ae9a274eff6
+class value 325 4a2cba69923bd0f7
 class identity 31 885b40c4e829dbcc
 class repr 63 0c142f40a4d45abd
-class cache 5 8989da42caf8e2fd
+class cache 4 69eda8677779ec0c
 class wire 1 9922939a424b3ecf
 step 10 add span 457..475 + delete 403 at 203 + width 600.03125 + direction 2
-class value 324 6dfe3aa7ce36e134
+class value 324 11db86b67287e165
 class identity 31 a986b50f1d6cea8f
 class repr 63 9e3493c252e5ceda
-class cache 5 512638d7dba0a505
+class cache 4 c726d9bc62f3c30b
 class wire 1 fe805c1efd0209b9

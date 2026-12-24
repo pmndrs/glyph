@@ -9,10 +9,10 @@ stage bidi value 8 ea9e54675e47b037
 stage style value 26 db78bdeba099e2dd
 stage shaping_run value 5 34520715c6ae4f6b
 stage shape value 14 de0041dc58e264e0
-stage cluster value 29 14c64c0e3c0043fd
+stage cluster value 29 a2bfdb5e5367021d
 stage cluster identity 4 94ae5c76759329be
 stage cluster repr 11 73d2d3e06c499505
-stage cluster cache 5 f16bb411813e8235
+stage cluster cache 4 48d7f7eb1c114ad0
 stage run_local repr 16 73e3364507c03565
 stage flow value 35 c876726d813e43da
 stage boundary value 28 582eb485513bd5da
@@ -32,44 +32,44 @@ stage gpu value 3 01d11886d227d325
 stage plan value 23 5dfe49da12fb4d7f
 stage plan identity 7 b65a14036160df65
 step 01 insert in the first region
-class value 268 556a8636ca53fd4d
+class value 268 0cf6f9289d82a9de
 class identity 29 b523a1f0adf9556f
 class repr 63 403006604568a51f
-class cache 5 505f53bf4770d2e0
+class cache 4 af3adcd6235c0ecd
 class wire 1 629e6028ee8aaa86
 step 02 delete in a later region
-class value 268 c1059c8b16dc2cb4
+class value 268 3e934696e58a3ef2
 class identity 29 366e9ac87106fdbc
 class repr 63 cf57750f73f34f77
-class cache 5 9d4ce41e8573ce18
+class cache 4 0634441bd25d9df3
 class wire 1 26184b1f01958586
 step 03 narrower measure
-class value 268 1ef21a1759af69e2
+class value 268 6ec1431c7d82a03a
 class identity 29 47da7e62b190061e
 class repr 63 743fdd6bc6332be9
-class cache 5 3e50e8eab891f756
+class cache 4 da15bfef64eedf6e
 class wire 1 b6816fd3c9c3fed8
 step 04 shorter regions
-class value 268 80cb7e2f64de917c
+class value 268 b9a0770cf8ee2f1b
 class identity 29 0fd292540ccefb06
 class repr 63 1343c84769744a94
-class cache 5 3e50e8eab891f756
+class cache 4 da15bfef64eedf6e
 class wire 1 642c70458f6ec624
 step 05 three columns, wider gap
-class value 268 fa7690a47a9f5dad
+class value 268 3684ebf4a215b3d9
 class identity 29 c56be3498490b36f
 class repr 63 b531579482d20e17
-class cache 5 952ebfd5c17e3257
+class cache 4 75662d47c843243a
 class wire 1 a818148da62b3258
 step 06 one region
-class value 268 66f6d55d7e2e6035
+class value 268 27995001879c3bb7
 class identity 29 31f914808a0bf8ac
 class repr 63 d7154fd61cae6077
-class cache 5 515ebdf94dae63bf
+class cache 4 6870e3ac8bf78a55
 class wire 1 e662957c4b782b19
 step 07 the starting regions
-class value 268 c1059c8b16dc2cb4
+class value 268 3e934696e58a3ef2
 class identity 29 ed8caf4ab727f982
 class repr 63 cf57750f73f34f77
-class cache 5 515ebdf94dae63bf
+class cache 4 6870e3ac8bf78a55
 class wire 1 744c61d679e9cfb3

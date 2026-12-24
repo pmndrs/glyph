@@ -9,7 +9,7 @@ stage bidi value 8 c2c2545b438ceaef
 stage style value 26 101280b3c21673bb
 stage shaping_run value 5 b880963c32c52ca8
 stage shape value 14 44b15acadb94ffba
-stage cluster value 29 5b5b27e1c5a2c366
+stage cluster value 29 970cfb7348674160
 stage cluster identity 4 e28bb7fbbb69b31f
 stage cluster repr 8 e8ff16cd04976a9b
 stage run_local repr 16 a37e3d6880f3ca25
@@ -27,29 +27,29 @@ stage gather value 36 3b78ac61bf6aa509
 stage gpu identity 2 c4d90d243990a720
 stage gpu value 3 7068fceda19b20bb
 step 01 prepend a Hebrew letter
-class value 230 5d47a73745c1bb23
+class value 230 75a21f998e496a00
 class identity 22 30a4e5cf8e9936f1
 class repr 40 f123f23812c9dc13
 class wire 1 df7c118b7482a3da
 step 02 restore
-class value 230 49950839dffa4296
+class value 230 bd135fc3d8ee63b9
 class identity 22 35d5f26044fb005a
 class repr 40 2b2b76576455c1ec
 class wire 1 1f8437e5c84056a1
 step 03 delete 2 at 8
-class value 230 5a3ed12e957a6ace
+class value 230 fb9c1eb23d7403f9
 class identity 22 0b811831542b11e5
 class repr 40 f24e17fa1b951d0d
 class wire 1 76e03c65efc574a2
 step 04 width 119.75 + width 86.75 + insert Bidi (1 units) at 0 + insert Word (211 units) at 9
-class value 265 224ca30456bad7be
-class identity 24 bace5d712cb4fd65
-class repr 63 9ec4ce81c40164cf
-class cache 5 e2af9ec8acc07e1a
-class wire 1 17f9c4ccfe87fead
+class value 265 ede5503a14f9bbca
+class identity 24 d852e133397c84dc
+class repr 63 c5a0bdf43a9830ca
+class cache 4 4a327c2e5a14e884
+class wire 1 f8038da203c97dfa
 step 05 flip case at 188
-class value 265 e87a9ca7f7ef5bad
-class identity 24 64b55674bb1d52d8
-class repr 63 277c9b92db586e73
-class cache 5 e2af9ec8acc07e1a
-class wire 1 12f3e51e2dae1e8a
+class value 265 dbcce5c9e4efd6fb
+class identity 24 6907d5a62e42f343
+class repr 63 072bf0ba7e8c8f81
+class cache 4 cb99f7863e668f90
+class wire 1 8419499f9ab279cf

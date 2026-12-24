@@ -9,10 +9,10 @@ stage bidi value 8 6d66764331d055cc
 stage style value 26 a1eaac7ce81d7435
 stage shaping_run value 5 8c007cc45ce9ee2f
 stage shape value 14 e01a224a2f52a3a8
-stage cluster value 29 ef02563e12dedaea
+stage cluster value 29 45cd89a2440e88a4
 stage cluster identity 4 d2a5616eb254969a
 stage cluster repr 11 a66e5cfab3346158
-stage cluster cache 5 ebcbf69aee724e00
+stage cluster cache 4 a3aad26b5dd177ac
 stage run_local repr 16 ff0b2d293fe5806c
 stage flow value 35 5580276aca752f56
 stage boundary value 28 61838584776f0cc7
@@ -30,20 +30,20 @@ stage gather value 36 448c157ff3312fe0
 stage gpu identity 2 c3c081d6b97ee2e6
 stage gpu value 3 6f52529a0db62a46
 step 01 insert Word (6 units) at 2016 + flip case at 2344 + metrics size 16 spacing -0.25 line 1.2 word 0
-class value 230 7a8c7dcead1b34ad
+class value 230 a94dbf21c68cfc91
 class identity 22 a4823e13dd99b305
 class repr 43 a6ca8097c82483f4
-class cache 5 7f3fa592bc67d8dd
+class cache 4 620a754ad74d843d
 class wire 1 647ff7e3368e2bd9
 step 02 insert Bidi (1 units) at 1405
-class value 230 3fb6952aa5187eb0
+class value 230 452312fe2a8a0b5c
 class identity 22 c6cf88707a786f9a
 class repr 43 275bd866eec8854a
-class cache 5 084eb661758e0cf5
+class cache 4 465039fc05aefac3
 class wire 1 6aef8bba0e6e4ae0
 step 03 width 607
-class value 230 fd360325498d886d
+class value 230 726c613d0cb67e41
 class identity 22 e553ea7a8d70648c
 class repr 43 b9887ebd0fb31cf8
-class cache 5 a79fc05b75ed2fea
+class cache 4 1764f4d1c5d0f746
 class wire 1 9180dd5ec2248897
