@@ -848,7 +848,7 @@ fn register_font(
 ) -> Result<(), String> {
     let handle = FIRST_FONT_HANDLE + index;
     let registered =
-        registry.register_font(handle, &font.sfnt, &font.extents, &font.availability, 0, 0);
+        registry.register_font(handle, &font.bytes, &font.extents, &font.availability, 0, 0);
     if registered != 0 {
         return Err(status(registered));
     }

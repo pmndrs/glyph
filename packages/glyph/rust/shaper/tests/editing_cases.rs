@@ -827,7 +827,7 @@ fn the_fonts_carry_the_ligature_carets_the_review_counted() {
     let count = |key: &str| -> Option<usize> {
         let library = try_library(&[key]).ok()?;
         let font = library.get(key)?;
-        let source = FontRef::new(&font.sfnt).ok()?;
+        let source = FontRef::new(&font.bytes).ok()?;
         let program = Program::new(&compile(&source, Options::default()).ok()?).ok()?;
         let mut carets = [0; MAX_LIGATURE_CARETS];
         Some(

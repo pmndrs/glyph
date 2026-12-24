@@ -64,6 +64,11 @@ async function runGlyphRustStaticCheck(): Promise<void> {
   for (const manifest of rustManifests) {
     await runNativeCargo(['fmt', '--manifest-path', manifest, '--', '--check']);
   }
+  // The layout oracle's Wasm probe, which no other check builds.
+  await runNativeCargo([
+    ...['check', '--manifest-path', 'rust/shaper/Cargo.toml', '--locked', '--lib'],
+    ...['--target', 'wasm32-unknown-unknown', '--no-default-features', '--features', 'simd128,oracle'],
+  ]);
   // Clippy shares the tests' target directory, so each dependency is checked once for all crates.
   for (const manifest of rustManifests) {
     await runNativeCargo(['clippy', '--manifest-path', manifest, '--locked', '--all-targets', '--', '-D', 'warnings']);

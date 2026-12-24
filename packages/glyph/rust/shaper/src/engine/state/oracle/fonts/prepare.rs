@@ -29,7 +29,7 @@ impl PreparedFont {
             availability[glyph as usize >> 3] |= 1 << (glyph & 7);
         }
         Ok(Self {
-            sfnt,
+            bytes: sfnt,
             extents,
             availability,
             glyph_count,
@@ -39,7 +39,7 @@ impl PreparedFont {
     /// What `new` reads in a build without the compiler.
     pub fn packed(&self) -> Result<Vec<u8>, String> {
         let program =
-            crate::shaping::compile_font(&self.sfnt).ok_or("the font does not compile")?;
+            crate::shaping::compile_font(&self.bytes).ok_or("the font does not compile")?;
         let count = self.glyph_count.to_le_bytes();
         Ok([&count[..], &self.extents, &self.availability, &program].concat())
     }

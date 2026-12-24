@@ -137,7 +137,7 @@ pub fn font_spec(key: &str) -> Option<FontSpec> {
 /// warm and cold engine the oracle builds.
 pub struct PreparedFont {
     /// The font file, or the program made of it.
-    pub sfnt: Vec<u8>,
+    pub bytes: Vec<u8>,
     pub extents: Vec<u8>,
     pub availability: Vec<u8>,
     pub glyph_count: u32,
@@ -161,7 +161,7 @@ impl PreparedFont {
             glyph_count,
             extents: part(&mut rest, glyph_count as usize * 8)?,
             availability: part(&mut rest, (glyph_count as usize).div_ceil(8))?,
-            sfnt: rest.to_vec(),
+            bytes: rest.to_vec(),
         })
     }
 }
@@ -174,9 +174,9 @@ pub struct FontLibrary {
 }
 
 impl FontLibrary {
-    pub fn insert(&mut self, key: &str, sfnt: Vec<u8>) -> Result<(), String> {
+    pub fn insert(&mut self, key: &str, bytes: Vec<u8>) -> Result<(), String> {
         let font =
-            PreparedFont::new(sfnt).map_err(|error| alloc::format!("font {key}: {error}"))?;
+            PreparedFont::new(bytes).map_err(|error| alloc::format!("font {key}: {error}"))?;
         self.fonts.insert(key.to_string(), Rc::new(font));
         Ok(())
     }

@@ -3,7 +3,7 @@
 //   node scripts/layout-oracle.mjs native <layout-oracle arguments>     e.g. native check --tier quick
 //   node scripts/layout-oracle.mjs wasm [--tier quick|full] [--case NAME]... [--set exact] [--seeds N] [--steps N]
 import { spawn } from 'node:child_process';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -128,6 +128,7 @@ async function instantiateProbe() {
 
 /** Hands the probe every font the native tool found and compiled; the probe skips and reports the cases of the rest. */
 async function loadFonts(probe) {
+  await rm(packedFonts, { recursive: true, force: true });
   await runNative(['fonts', '--out', packedFonts]);
   for (const key of await readdir(packedFonts)) probe.font(key, await readFile(join(packedFonts, key)));
 }
