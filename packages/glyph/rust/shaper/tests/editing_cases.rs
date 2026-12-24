@@ -19,7 +19,7 @@ use pmndrs_glyph_shaper::{
             OffsetError, OffsetReason, Rect, TextDirection, TextPosition, TextRange, TextUnit,
             ligature_carets,
         },
-        oracle::{fonts::FontLibrary, matrix},
+        oracle::{fonts::FontLibrary, matrix, model::Exclusion},
     },
 };
 
@@ -1421,25 +1421,42 @@ fn a_line_wider_than_the_measure_is_not_aligned_out_of_it() {
     }
 }
 
-/// The first line indent takes its room from the side the paragraph starts on.
+/// The first line indent takes its room from the side the paragraph starts on, whichever slots an
+/// exclusion leaves there: a slot the indent fills is passed over, and the rest of the indent
+/// comes out of the next one.
 #[test]
 fn a_first_line_indent_is_at_the_start_side() {
-    let (width, indent) = (400.0_f32, 24.0_f32);
-    for (text, direction) in [("one two", 0), ("ابج دهو", DIRECTION_RTL)] {
-        let mut indented = model(text);
-        indented.root.direction = direction;
-        indented.layout.width = width;
-        indented.layout.first_line_indent = indent;
-        let session = lay_out(&["inter", "amiri"], &indented);
-        let start = x(&editing(&session), down(0));
-        let expected = if direction == DIRECTION_RTL {
-            width - indent
-        } else {
-            indent
-        };
-        assert!(
-            (start - f64::from(expected)).abs() < 0.02,
-            "{text:?} starts at {start}"
-        );
+    let width = 400.0_f32;
+    // A float 40 wide, 60 in from the start side.
+    for (text, direction, float) in [
+        ("one two three", 0, (60.0, 100.0)),
+        ("ابج دهو زحط", DIRECTION_RTL, (300.0, 340.0)),
+    ] {
+        for exclusion in [None, Some(float)] {
+            for indent in [24.0_f32, 100.0, 120.0] {
+                let mut indented = model(text);
+                indented.root.direction = direction;
+                indented.layout.width = width;
+                indented.layout.first_line_indent = indent;
+                indented.layout.exclusion = exclusion.map(|(inline_start, inline_end)| Exclusion {
+                    inline_start,
+                    inline_end,
+                    block_start: 0.0,
+                    block_end: 40.0,
+                    polygon: false,
+                });
+                let session = lay_out(&["inter", "amiri"], &indented);
+                let start = x(&editing(&session), down(0));
+                let from_start = if direction == DIRECTION_RTL {
+                    f64::from(width) - start
+                } else {
+                    start
+                };
+                assert!(
+                    (from_start - f64::from(indent)).abs() < 0.02,
+                    "{text:?} indent {indent} exclusion {exclusion:?} starts {from_start} in"
+                );
+            }
+        }
     }
 }
