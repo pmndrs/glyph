@@ -37,7 +37,7 @@ pub(crate) struct FlatRoot {
     /// Whether there are other texts than at the last publication, or another order.
     has_others: bool,
     publisher: FlatPublisher,
-    /// What the last preparation answers with: the sizes that its host asked for.
+    /// The sizes that its host asked for, which a preparation answers with and a publication carries.
     pub measured: Vec<SemanticRecord>,
 }
 
@@ -49,6 +49,8 @@ struct Text {
     is_gone: bool,
     /// Whether its host spoke of it since the last publication.
     is_changed: bool,
+    /// Whether its host was told its size without the glyph info.
+    owes_info: bool,
     order: u32,
     /// What it trades places with the others of, unless it is 0, and its rank among those.
     scope: u32,
@@ -329,7 +331,8 @@ impl FlatRoot {
                     lay_out(paragraph, &mut context, request, spans)?;
                 }
                 if views & SEMANTIC_VIEW_MEASUREMENT != 0 && target.reads(id) {
-                    paragraph.measure(measured, views & SEMANTIC_VIEW_GLYPH_INFO != 0)?;
+                    text.owes_info = views & SEMANTIC_VIEW_GLYPH_INFO == 0;
+                    paragraph.measure(measured, !text.owes_info)?;
                 }
                 Ok(())
             })();
@@ -542,7 +545,8 @@ impl FlatRoot {
         if self.revision.engine == u32::MAX {
             return Err(EngineError::RevisionExhausted.into());
         }
-        if request.semantic_view_mask & SEMANTIC_VIEW_MASK != 0 {
+        let views = request.semantic_view_mask & SEMANTIC_VIEW_MASK;
+        if views & !SEMANTIC_VIEW_GLYPH_INFO != 0 {
             return Err(EngineError::Unsupported("semanticViews").into());
         }
         self.is_lost = true;
@@ -557,6 +561,13 @@ impl FlatRoot {
         let context = engine
             .flat_context(shaper, request.codec_handle, request.capability_set)
             .ok_or(EngineError::CodecMissing)?;
+        if views != 0 {
+            let texts = self.texts.iter_mut().map(|(_, text)| text);
+            for text in texts.filter(|text| text.owes_info && text.paragraph.valid) {
+                text.paragraph.measure(&mut self.measured, true)?;
+                text.owes_info = false;
+            }
+        }
         let checkpoint = self.revision.root == 0 || request.consumed_revision != self.revision.root;
         let bindings = request.publish_bindings;
         if self.has_others {

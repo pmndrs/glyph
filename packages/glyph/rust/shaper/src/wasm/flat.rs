@@ -36,7 +36,7 @@ pub(super) fn send(
         Err(refusal) => Err((engine_status(refusal.error), refusal.fault)),
         Ok(()) => (|| {
             let plan = root.plan();
-            let layout = publication_layout(plan, &[])?;
+            let layout = publication_layout(plan, &root.measured)?;
             bytes = layout.byte_length;
             if bytes > most_bytes {
                 return Err(STATUS_RESULT_TOO_LARGE);
@@ -46,7 +46,7 @@ pub(super) fn send(
             } else {
                 transport.ensure_publish_capacity(bytes)?;
             }
-            transport.stage_publication(plan, &[], layout)
+            transport.stage_publication(plan, &root.measured, layout)
         })()
         .map_err(|status| (status, root.too_large().fault)),
     };
@@ -69,7 +69,6 @@ pub(super) fn answer(
     revision: RootRevision,
     made: Result<(), Refusal>,
     most_bytes: u32,
-    grow_output: bool,
 ) -> u32 {
     let (Some(root), Some(transport)) = (
         state.flat.roots.get_mut(&root_id),
@@ -80,7 +79,7 @@ pub(super) fn answer(
     let (status, fault, bytes, flags) = match made {
         Ok(()) => {
             let views = &root.measured;
-            match stage_views(transport, root_id, revision, views, most_bytes, grow_output) {
+            match stage_views(transport, root_id, revision, views, most_bytes) {
                 Ok(pointer) => return u32::try_from(pointer).unwrap_or(0),
                 Err((status, bytes)) => {
                     // What it says was taken in, which its host does not learn.

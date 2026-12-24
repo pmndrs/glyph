@@ -719,11 +719,27 @@ fn a_flat_root_follows_the_wire() {
         assert_eq!(sent.map(|(whole, draws)| (whole, draws > 0)), Ok((false, says)));
     }
 
-    // A measurement is refused and changes nothing.
+    // A size told without the glyph info owes it to the next publication, which pays once.
+    use super::super::frame::{SEMANTIC_VIEW_GLYPH_INFO, SEMANTIC_VIEW_MEASUREMENT};
+    use super::super::layout_query::MEASUREMENT_FLAG_GLYPHS_DEFERRED;
     let mut request = update(0, 0, 0);
     window_limits(&mut request);
-    request.semantic_view_mask = super::super::frame::SEMANTIC_VIEW_MEASUREMENT;
-    let refusal = host.root.prepare(&engine, &mut shaper, request).unwrap_err();
+    request.semantic_view_mask = SEMANTIC_VIEW_MEASUREMENT;
+    host.root.prepare(&engine, &mut shaper, request, PreparationTarget::One(1)).unwrap();
+    assert!(host.root.measured[0].flags & MEASUREMENT_FLAG_GLYPHS_DEFERRED != 0);
+    for owes in [true, false] {
+        let info = |own: &mut UpdateRequest<'_>| own.semantic_view_mask = SEMANTIC_VIEW_GLYPH_INFO;
+        host.send((&engine, &mut shaper), &[], 0, info).unwrap();
+        let told = host.root.measured.first().map(|own| own.flags & MEASUREMENT_FLAG_GLYPHS_DEFERRED);
+        assert_eq!(told, owes.then_some(0));
+    }
+
+    // An inspection is refused and changes nothing.
+    let every = PreparationTarget::Dirty(MeasuredParagraphs::All, MeasuredParagraphs::Only(&[]));
+    let mut request = update(0, 0, 0);
+    window_limits(&mut request);
+    request.semantic_view_mask = super::super::frame::SEMANTIC_VIEW_LAYOUT_INSPECTION;
+    let refusal = host.root.prepare(&engine, &mut shaper, request, every).unwrap_err();
     assert_eq!((refusal.fault.paragraph_id, refusal.is_confined), (0, false));
 
     // Whoever speaks of a text that is not there, or of texts out of order, is at fault, and the first
@@ -749,14 +765,14 @@ fn a_flat_root_follows_the_wire() {
         let bytes = paragraph_text_mutation_bytes(&edits);
         request.text_mutations =
             parse_text_mutations(&bytes, start(edits.len()), edits.len() as u32).unwrap();
-        let refusal = host.root.prepare(&engine, &mut shaper, request).unwrap_err();
+        let refusal = host.root.prepare(&engine, &mut shaper, request, every).unwrap_err();
         assert_eq!((refusal.error, refusal.fault.paragraph_id), (EngineError::InvalidRequest, fault));
         assert!(!refusal.is_confined);
         same(&host, &mut shaper, &text);
         assert_eq!(host.root.too_large().fault.paragraph_id, 1);
         // A root without a text gets no name and no codec from it either.
         let mut fresh = FlatHost::default();
-        assert!(fresh.root.prepare(&engine, &mut shaper, request).is_err());
+        assert!(fresh.root.prepare(&engine, &mut shaper, request, every).is_err());
         assert_eq!(fresh.root.too_large().fault.paragraph_id, 0);
         assert!(!fresh.root.uses_codec(request.codec_handle));
     }
@@ -768,7 +784,7 @@ fn a_flat_root_follows_the_wire() {
     let bytes = text_mutation_bytes(&[(90, 1, &[])]);
     request.text_mutations =
         parse_text_mutations(&bytes, ENGINE_UPDATE_REQUEST_HEADER_SIZE, 1).unwrap();
-    let refusal = host.root.prepare(&engine, &mut shaper, request).unwrap_err();
+    let refusal = host.root.prepare(&engine, &mut shaper, request, every).unwrap_err();
     assert_eq!(refusal.error, EngineError::InvalidRequest);
     assert_eq!((refusal.fault.paragraph_id, refusal.is_confined), (1, true));
     let sent = host.send((&engine, &mut shaper), &[], 0, |_| ()).unwrap();
@@ -791,7 +807,7 @@ fn a_flat_root_follows_the_wire() {
     three.text_mutations = parse_text_mutations(&edited, start(3), 3).unwrap();
     let style = root_style_bytes_for_text(7, text.len() as u32 + 1);
     three.style_mutations = parse_style_mutations(&style, start(1), 1).unwrap();
-    let refusal = host.root.prepare(&engine, &mut shaper, three).unwrap_err();
+    let refusal = host.root.prepare(&engine, &mut shaper, three, every).unwrap_err();
     assert_eq!((refusal.fault.paragraph_id, refusal.is_confined), (2, true));
     text.insert(0, x[0]);
     let texts = [1, 2, 3].map(|id| host.root.paragraph(id).unwrap().text());

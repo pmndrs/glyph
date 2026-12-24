@@ -960,13 +960,11 @@ fn prepare(
             }
         }
     };
-    // A batch sizes its own result arena; a read reports the capacity it needs instead.
-    let grow_output = queried_paragraph.is_none();
     let most_bytes = request.limits.max_output_bytes;
     #[cfg(feature = "flat")]
     if let Some(root) = state.flat.roots.get_mut(&root_id) {
         let made = root.prepare(&state.engine, &mut state.registry, request, target);
-        return flat::answer(state, root_id, revision, made, most_bytes, grow_output);
+        return flat::answer(state, root_id, revision, made, most_bytes);
     }
     let prepared =
         match state
@@ -1004,9 +1002,7 @@ fn prepare(
             .frames
             .get_mut(&root_id)
             .ok_or((STATUS_ROOT_MISSING, 0))
-            .and_then(|transport| {
-                stage_views(transport, root_id, revision, views, most_bytes, grow_output)
-            })
+            .and_then(|transport| stage_views(transport, root_id, revision, views, most_bytes))
             .map_err(|(status, bytes)| (status, FrameFault::default(), bytes)),
         Err(error) => Err((engine_status(error), error.fault(), 0)),
     };
@@ -1034,14 +1030,13 @@ fn prepare(
 }
 
 /// Writes the views of a preparation where its host reads them, or says why not and how many bytes
-/// they need.
+/// they need. The buffer grows for them: every answer ends what a host could read of the last.
 fn stage_views(
     transport: &mut FrameTransport,
     root_id: u32,
     revision: RootRevision,
     views: &[crate::engine::semantic_view::SemanticRecord],
     most_bytes: u32,
-    grow_output: bool,
 ) -> Result<usize, (u32, u32)> {
     let bytes = query_layout(views)
         .map_err(|status| (status, 0))?
@@ -1049,12 +1044,9 @@ fn stage_views(
     if bytes > most_bytes {
         return Err((STATUS_RESULT_TOO_LARGE, bytes));
     }
-    let room = if grow_output {
-        transport.reserve_publish_capacity(bytes)
-    } else {
-        transport.ensure_publish_capacity(bytes)
-    };
-    room.and_then(|()| transport.stage_query(root_id, revision, views))
+    transport
+        .reserve_publish_capacity(bytes)
+        .and_then(|()| transport.stage_query(root_id, revision, views))
         .map_err(|status| (status, bytes))
 }
 
