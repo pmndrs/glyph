@@ -824,8 +824,9 @@ function wholeSelections(all: Lines): string | null {
       if (high !== undefined)
         return `${what} is marked at ${high.y.toFixed(2)}..${(high.y + high.height).toFixed(2)}, the line is at ${line.top.toFixed(2)}..${line.bottom.toFixed(2)}`;
       const ends = [boxes[0]!.x, boxes.at(-1)!.x + boxes.at(-1)!.width] as const;
-      if (widensAtEdge(all, clusters)) continue;
-      if (Math.abs(ends[0] - left) > near || Math.abs(ends[1] - right) > near)
+      // A space at the right edge says its own width, not the one justification gave it. Such a line fills its column.
+      const filled = widensAtEdge(all, clusters) && Math.abs(ends[1] - columns[line.column]!.bounds[2]) <= near;
+      if (Math.abs(ends[0] - left) > near || (Math.abs(ends[1] - right) > near && !filled))
         return `${what} is marked from ${ends.map((end) => end.toFixed(2)).join(' to ')}, it is at ${left.toFixed(2)} to ${right.toFixed(2)}`;
       for (const [index, box] of boxes.slice(1).entries()) {
         const gap = box.x - boxes[index]!.x - boxes[index]!.width;
