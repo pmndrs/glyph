@@ -301,12 +301,12 @@ export const textShaperAbi = {
     "registerFont": "pmndrs_glyph_shaper_register_font",
     "registerFontBinding": "pmndrs_glyph_engine_register_font_binding",
     "registerFontStack": "pmndrs_glyph_engine_register_font_stack",
+    "registeredFontBytes": "pmndrs_glyph_shaper_registered_font_bytes",
     "requestCapacity": "pmndrs_glyph_engine_request_capacity",
     "requestPointer": "pmndrs_glyph_engine_request_ptr",
     "reserveRoot": "pmndrs_glyph_engine_reserve_root",
     "reserveUpdateBatch": "pmndrs_glyph_engine_reserve_update_batch",
     "resetRoot": "pmndrs_glyph_engine_reset_root",
-    "retainedFontBytes": "pmndrs_glyph_shaper_retained_font_bytes",
     "rootCount": "pmndrs_glyph_engine_root_count",
     "shapePlanCount": "pmndrs_glyph_shaper_shape_plan_count",
     "textBoundary": "pmndrs_glyph_engine_text_boundary",
@@ -601,15 +601,14 @@ export const textShaperAbi = {
       "blockStart": 52,
       "bufferId": 28,
       "clipId": 40,
-      "flags": 6,
       "id": 0,
       "inlineExtent": 56,
       "inlineStart": 48,
       "kind": 4,
       "logicalOrder": 36,
       "programId": 20,
-      "programVariant": 24,
-      "recordCount": 26,
+      "programVariant": 6,
+      "recordCount": 24,
       "recordIndex": 32,
       "resourceGeneration": 16,
       "resourceId": 12,
@@ -942,7 +941,8 @@ export const textShaperAbi = {
     "styleRootInvalid": 18,
     "styleSplitsCluster": 16,
     "textOffsetInvalid": 21,
-    "textQueryInvalid": 22
+    "textQueryInvalid": 22,
+    "unsupported": 256
   },
   "textQuery": {
     "affinity": {
@@ -981,11 +981,27 @@ export const textShaperAbi = {
       "word": 1
     }
   },
+  "unsupported": [
+    "width",
+    "height",
+    "maxLines",
+    "overflow",
+    "align",
+    "firstLineIndent",
+    "spaceBefore",
+    "spaceAfter",
+    "dropCap",
+    "exclusions",
+    "columns",
+    "flow",
+    "inlineObjects",
+    "semanticViews",
+    "glyph and caret queries"
+  ],
   "version": 2,
   "versions": {
     "fontFormat": 0,
-    "harfrust": "0.12.0",
-    "harfrustCommit": "60b28ea22b5261710018d69c168a762bcb28794c",
+    "program": 37,
     "shaper": "0.0.0",
     "unicode": "17.0.0"
   }

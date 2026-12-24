@@ -19,7 +19,6 @@ use crate::{
         },
         semantic_wire::{StyleMutation, StyleMutationBatch, StyleValue},
     },
-    valid_utf16_boundary,
 };
 
 use super::{
@@ -699,13 +698,13 @@ impl StyleArena {
     /// Rechecks caller-dependent text and font validity without rediscovering unchanged nesting.
     pub(crate) fn validate_text(
         &self,
-        text: &[u16],
+        text_length: u32,
+        mut is_utf16_boundary: impl FnMut(u32) -> bool,
         mut font_stack_exists: impl FnMut(u32) -> bool,
     ) -> Result<(), EngineError> {
         if self.records.is_empty() {
             return Ok(());
         }
-        let text_length = u32::try_from(text.len()).map_err(|_| EngineError::InvalidRequest)?;
         let mut root_count = 0;
         for style in &self.records {
             if style.root {
@@ -715,7 +714,7 @@ impl StyleArena {
                 *style,
                 self.features(*style),
                 text_length,
-                &mut |offset| valid_utf16_boundary(text, offset),
+                &mut is_utf16_boundary,
                 &mut font_stack_exists,
             )?;
         }
@@ -725,16 +724,13 @@ impl StyleArena {
         Ok(())
     }
 
-    pub(crate) fn validate(
+    pub(crate) fn validate_nesting(
         &self,
-        text: &[u16],
-        font_stack_exists: impl FnMut(u32) -> bool,
         order_scratch: &mut Vec<usize>,
         nesting_scratch: &mut Vec<u32>,
         sort_pairs: &mut Vec<(u64, u32)>,
         sort_pairs_pass: &mut Vec<(u64, u32)>,
     ) -> Result<(), EngineError> {
-        self.validate_text(text, font_stack_exists)?;
         if self.records.is_empty() {
             return Ok(());
         }
@@ -1646,14 +1642,10 @@ mod tests {
         let mut order = Vec::new();
         let mut nesting = Vec::new();
         arena
-            .validate(
-                &[0x61; 8],
-                |handle| handle == 7,
-                &mut order,
-                &mut nesting,
-                &mut Vec::new(),
-                &mut Vec::new(),
-            )
+            .validate_text(8, |_| true, |handle| handle == 7)
+            .unwrap();
+        arena
+            .validate_nesting(&mut order, &mut nesting, &mut Vec::new(), &mut Vec::new())
             .unwrap();
         let mut resolved = ResolvedStyleArena::default();
         let mut scopes = Vec::new();
@@ -1826,15 +1818,14 @@ mod tests {
     fn each_caller_actionable_style_fault_reports_its_own_cause_and_names_its_style() {
         let root = style(10, 0, 0, 8, ROOT_REQUIRED_FIELDS, true);
         let validate = |records: alloc::vec::Vec<RetainedStyle>| {
-            StyleArena {
+            let arena = StyleArena {
                 records,
                 languages: alloc::vec::Vec::new(),
                 features: alloc::vec::Vec::new(),
                 ..StyleArena::default()
-            }
-            .validate(
-                &[0x61; 8],
-                |handle| handle == 7,
+            };
+            arena.validate_text(8, |_| true, |handle| handle == 7)?;
+            arena.validate_nesting(
                 &mut Vec::new(),
                 &mut Vec::new(),
                 &mut Vec::new(),

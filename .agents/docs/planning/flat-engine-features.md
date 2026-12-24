@@ -50,7 +50,7 @@ Read from `text-properties.ts`, `formatted-text.ts`, `text-editing.ts`, `layout.
 the flat engine's own:
 
 - **done**: a test holds it equal to the retained engine.
-- **refused**: flat lacks it, and the stand-in answers `FlatError::Unsupported(Setting(name))`, which fails the update.
+- **refused**: flat lacks it, and `flat/root.rs` answers `EngineError::Unsupported(name)`, which fails the update.
 - **missing**: flat lacks it and is not asked for it. The retained engine still answers.
 - **ignored**: flat lacks it and draws as if it were not set. None is left. Until this list was made the stand-in
   ignored every setting that is now refused; it read only the width, the wrap mode and the flow thread.
@@ -125,7 +125,7 @@ Open:
 
 `benchmark:flat-draw` (`benches/scripts/run-flat-draw.mts`) draws the same scenes and edits with both engines
 through the unmodified plan reader, and compares the frames: Latin, Arabic, Devanagari and CJK, in Bitmap, MSDF
-and Slug, on WebGPU and WebGL2, painted plainly and by each glyph's index and origin. `flat/stand_in.rs` answers
+and Slug, on WebGPU and WebGL2, painted plainly and by each glyph's index and origin. `flat/root.rs` answers
 updates with the flat engine's publications for it. HarfRust shapes for both engines.
 
 - 348 frames: 328 are equal, and 20 are equal but for rounding (MSDF, Devanagari and CJK): at most 33 pixels
@@ -135,7 +135,7 @@ updates with the flat engine's publications for it. HarfRust shapes for both eng
 - Without the placement row's base, 27 of 58 frames differ for each raster on each backend.
 - With the VM (core 3cefcd825) shaping for the flat engine, the counts are the same against the retained engine with
   the VM and against it with HarfRust. The VM module holds no HarfRust, and a font it refuses is an error.
-- One text, one region and one constraint for each root; the stand-in throws for more.
+- One text, one region and one constraint for each root; more is an error.
 
 ## How fallback works
 

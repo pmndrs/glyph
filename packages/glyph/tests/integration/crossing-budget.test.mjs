@@ -31,6 +31,10 @@ const BUDGET = {
   'restore the published value: two setters and one frame': {},
   'paint-only change: one setter and one frame': { engine_prepare_batch: 1, engine_update_batch: 1 },
   'multi-pass frame: three traversals after N setters': { engine_prepare_batch: 1, engine_update_batch: 1 },
+  // Typing checks its range against the text alone. Nothing measures for it, then or in the frames after.
+  'typing: replace on a published label nobody measured': { engine_text_check_range: 1 },
+  'typing: the frame after': { engine_prepare_batch: 1, engine_update_batch: 1 },
+  'typing: first measure after the frame': { engine_measure_paragraph: 1 },
   // Anchoring a published text places it at once from its prepared layout: one summary is serialized, nothing is laid out.
   'anchored text: first anchor on a published label': { engine_measure_paragraph: 1 },
   'anchored text: text setter on an anchored label': {},
@@ -103,6 +107,9 @@ test('crossing budget', { timeout }, async (t) => {
     frame();
     frame();
   });
+  spend('typing: replace on a published label nobody measured', () => nodes[7].replace(0, 0, 'x'));
+  spend('typing: the frame after', frame);
+  spend('typing: first measure after the frame', () => nodes[7].measure());
   spend('anchored text: first anchor on a published label', () => {
     nodes[1].constraints = { anchor: { x: 'center', y: 'middle' } };
   });

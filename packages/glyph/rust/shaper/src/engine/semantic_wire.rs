@@ -410,7 +410,9 @@ impl<'a> ParagraphMutationBatch<'a> {
             abi::ENGINE_PARAGRAPH_MUTATION_RECORD_SIZE,
             index,
         )?;
-        let paragraph_id = read_u32(record, abi::ENGINE_PARAGRAPH_MUTATION_PARAGRAPH_ID).ok()?;
+        let paragraph_id = read_u32(record, abi::ENGINE_PARAGRAPH_MUTATION_PARAGRAPH_ID)
+            .ok()
+            .filter(|id| *id != 0)?;
         match record[abi::ENGINE_PARAGRAPH_MUTATION_OPCODE] {
             PARAGRAPH_MUTATION_UPSERT => Some(ParagraphMutation::Upsert {
                 paragraph_id,

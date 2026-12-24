@@ -72,12 +72,14 @@ export async function createRawEngineSession({
       return createWarmCase(name);
     },
     createEditSession,
-    createFlatSession,
   };
 
   // One paragraph under a cumulative edit script, for stage profiles and A/B runs. Every step returns the engine
-  // time of its own request; building the request bytes and the undo of a paste are not timed.
-  function createEditSession() {
+  // time of its own request; building the request bytes and the undo of a paste are not timed. With `flat` the flat
+  // engine answers, for a wasm built with that feature.
+  function createEditSession({ flat = false } = {}) {
+    const geometry = { ...baseGeometry, height: undefined, maxLines: 0 };
+    if (flat) instance.exports.pmndrs_glyph_flat_stand_in(1);
     let units = utf16.slice();
     let width = baseGeometry.width;
     let revision = 1;
@@ -91,7 +93,7 @@ export async function createRawEngineSession({
       updateBytes({
         textMutation: { start: 0, deleteCount: 0, insert: units },
         style: baseStyle,
-        geometry: baseGeometry,
+        geometry,
       }),
       true,
     );
@@ -102,13 +104,13 @@ export async function createRawEngineSession({
         return apply({
           textMutation: { start, deleteCount, insert },
           style: { ...baseStyle, textEnd: units.length },
-          geometry: { ...baseGeometry, width, revision },
+          geometry: { ...geometry, width, revision },
         });
       },
       resize(next) {
         width = next;
         revision += 1;
-        return apply({ geometry: { ...baseGeometry, width, revision } });
+        return apply({ geometry: { ...geometry, width, revision } });
       },
       dispose() {
         requireStatus(fn.disposeRoot(rootId), 'dispose edit planner');
@@ -125,64 +127,6 @@ export async function createRawEngineSession({
       const started = performance.now();
       state = execute(bytes, true);
       return { ms: performance.now() - started, writeBytes: state.writeBytes, glyphs: state.glyphCount };
-    }
-  }
-
-  // The same edit script through the flat paragraph, for a wasm built with the `flat` feature. The time covers copying
-  // the inserted text in and the call, as the retained engine's covers its request bytes.
-  function createFlatSession() {
-    const flat = (name, ...values) => instance.exports[`pmndrs_glyph_flat_${name}`](...values);
-    let units = utf16.slice();
-    const capacity = utf16.length * 2;
-    const pointer = fn.allocate(capacity);
-    const put = (inserted) => new Uint16Array(memory.buffer, pointer, inserted.length).set(inserted);
-    const report = () => new Uint32Array(memory.buffer, flat('report'), 12).slice();
-    requireStatus(
-      flat(
-        'create',
-        fontStackHandle,
-        codecHandle,
-        1,
-        baseStyle.fontSize,
-        baseStyle.lineHeight,
-        baseGeometry.width,
-        abi.engine.wrapModes.word,
-      ),
-      'create flat paragraph',
-    );
-    const coldStarted = performance.now();
-    put(units);
-    requireStatus(flat('set_text', pointer, units.length), 'set flat text');
-    const coldMs = performance.now() - coldStarted;
-    return {
-      coldMs,
-      text: () => units,
-      replace(start, deleteCount, insert) {
-        units.splice(start, deleteCount, ...insert);
-        return timed(() => {
-          put(insert);
-          return flat('replace', start, deleteCount, insert.length === 0 ? 0 : pointer, insert.length);
-        });
-      },
-      resize: (next) => timed(() => flat('resize', next)),
-      dispose() {
-        fn.deallocate(pointer, capacity);
-      },
-    };
-
-    function timed(call) {
-      const started = performance.now();
-      const status = call();
-      const ms = performance.now() - started;
-      requireStatus(status, 'flat update');
-      const [dirty, spans, placements, placementSpans, records, lines, shaped, fitted, placed, gathered, , stride] =
-        report();
-      return {
-        ms,
-        writeBytes: dirty * stride + placements * 8,
-        glyphs: records,
-        work: { shaped, fitted, placed, gathered, lines, spans: spans + placementSpans },
-      };
     }
   }
 
@@ -378,7 +322,7 @@ export async function createRawEngineSession({
         primitiveLayout.size,
       );
       if (primitive.getUint8(primitiveLayout.kind) === abi.engine.primitiveKinds.glyph) {
-        glyphCount += primitive.getUint16(primitiveLayout.recordCount, true);
+        glyphCount += primitive.getUint32(primitiveLayout.recordCount, true);
       }
     }
     return {
@@ -396,7 +340,7 @@ export async function createRawEngineSession({
   }
 
   function registerFont() {
-    const allocations = [validated.shapingSfnt, validated.glyphExtents, validated.glyphExtentsAvailability].map(
+    const allocations = [validated.shapingProgram, validated.glyphExtents, validated.glyphExtentsAvailability].map(
       (bytes) => ({ pointer: copyIntoAllocation(memory, fn.allocate, bytes), length: bytes.byteLength }),
     );
     requireStatus(

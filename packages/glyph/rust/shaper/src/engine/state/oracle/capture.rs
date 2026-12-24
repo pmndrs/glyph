@@ -16,7 +16,7 @@ use crate::engine::{
     render_plan::SESSION_PLACEMENT_BUFFER_ID,
     run_local::{NumericBlock, RunLocalArena, RunLocalGlyph},
     semantic_view::SemanticRecord,
-    shaping_state::{BoundaryShapeArena, ShapeArena},
+    shaping_state::{BoundaryShapeArena, ShapeArena, published},
 };
 
 use super::{
@@ -220,12 +220,9 @@ fn shape(capture: &mut Capture, prefix: &str, shape: &ShapeArena) {
     ] {
         capture.u32s(&name(lane), Value, column);
     }
-    for (lane, column) in [
-        ("glyph.id", &shape.glyph_ids),
-        ("glyph.flags", &shape.glyph_flags),
-    ] {
-        capture.u16s(&name(lane), Value, column.iter().copied());
-    }
+    capture.u16s(&name("glyph.id"), Value, shape.glyph_ids.iter().copied());
+    let flags = shape.glyph_flags.iter().map(|flags| published(*flags));
+    capture.u16s(&name("glyph.flags"), Value, flags);
     for (lane, column) in [
         ("glyph.x_advance", &shape.x_advances),
         ("glyph.y_advance", &shape.y_advances),
@@ -367,7 +364,7 @@ fn island_digest(shape: &ShapeArena, glyphs: core::ops::Range<usize>) -> u64 {
     let mut bytes = Vec::new();
     for glyph in glyphs {
         bytes.extend_from_slice(&shape.glyph_ids[glyph].to_le_bytes());
-        bytes.extend_from_slice(&shape.glyph_flags[glyph].to_le_bytes());
+        bytes.extend_from_slice(&published(shape.glyph_flags[glyph]).to_le_bytes());
         for lane in [&shape.x_advances, &shape.x_offsets, &shape.y_offsets] {
             bytes.extend_from_slice(&lane[glyph].to_le_bytes());
         }
@@ -872,8 +869,10 @@ fn placement(capture: &mut Capture, prefix: &str, segments: &[PlacementSegment])
 /// The short-label owner: one run, one line, compact rows.
 fn inline_leaf(capture: &mut Capture, leaf: &InlineLeaf) {
     let glyphs = leaf.shape.glyphs();
+    columns!(capture, "inline.shape.glyph", Value, glyphs, { u16s: [glyph_id] });
+    let flags = glyphs.iter().map(|glyph| published(glyph.flags));
+    capture.u16s("inline.shape.glyph.flags", Value, flags);
     columns!(capture, "inline.shape.glyph", Value, glyphs, {
-        u16s: [glyph_id, flags];
         u32s: [cluster];
         i32s: [x_advance, y_advance, x_offset, y_offset];
     });
@@ -1188,7 +1187,8 @@ fn plan_records(capture: &mut Capture, session: &Session) {
     let primitives = session.host_buffers.primitives();
     for (lane, class, column) in [
         ("kind", Value, column(primitives, |p| u32::from(p.kind))),
-        ("flags", Value, column(primitives, |p| u32::from(p.flags))),
+        // No field any more, but the recorded references hold it.
+        ("flags", Value, column(primitives, |_| 0)),
         (
             "technique_id",
             Value,
@@ -1209,7 +1209,7 @@ fn plan_records(capture: &mut Capture, session: &Session) {
         (
             "record_count",
             Value,
-            column(primitives, |p| u32::from(p.record_count)),
+            column(primitives, |p| p.record_count),
         ),
         ("clip_id", Value, column(primitives, |p| p.clip_id)),
         ("id", Identity, column(primitives, |p| p.id)),

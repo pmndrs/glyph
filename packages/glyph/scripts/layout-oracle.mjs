@@ -3,7 +3,7 @@
 //   node scripts/layout-oracle.mjs native <layout-oracle arguments>     e.g. native check --tier quick
 //   node scripts/layout-oracle.mjs wasm [--tier quick|full] [--case NAME]... [--set exact] [--seeds N] [--steps N]
 import { spawn } from 'node:child_process';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -15,11 +15,7 @@ const workspaceRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const shaperRoot = join(packageRoot, 'rust/shaper');
 const probeTarget = rustTargetDirectory('shaper', 'oracle-wasm');
 const optimizedProbe = join(probeTarget, 'layout-oracle.wasm');
-const fontRoots = {
-  repository: join(workspaceRoot, 'benches/fixtures/fonts'),
-  synthetic: join(shaperRoot, 'src/engine/adversarial-fonts'),
-  adversarial: process.env.GLYPH_ADVERSARIAL_FONTS,
-};
+const packedFonts = join(probeTarget, 'fonts');
 // Seeds and requests per run, matching the native tool's tiers.
 const tiers = { quick: { seeds: 1, steps: 24 }, full: { seeds: 4, steps: 60 } };
 
@@ -43,19 +39,7 @@ const optionSetters = {
 
 const [mode, ...rest] = process.argv.slice(2);
 if (mode === 'native') {
-  await run('cargo', [
-    'run',
-    '--manifest-path',
-    'rust/shaper/Cargo.toml',
-    '--release',
-    '--locked',
-    '--features',
-    'oracle',
-    '--bin',
-    'layout-oracle',
-    '--',
-    ...rest,
-  ]).catch(() => {
+  await runNative(rest).catch(() => {
     // The tool has already printed what differed.
     process.exitCode = 1;
   });
@@ -63,6 +47,11 @@ if (mode === 'native') {
   process.exitCode = (await runProbe(options(rest))) ? 0 : 1;
 } else {
   throw new Error('usage: layout-oracle.mjs native <arguments> | wasm [--tier quick|full] [--case NAME]...');
+}
+
+function runNative(arguments_) {
+  const build = ['run', '--manifest-path', 'rust/shaper/Cargo.toml', '--release', '--locked', '--features', 'oracle'];
+  return run('cargo', [...build, '--bin', 'layout-oracle', '--', ...arguments_]);
 }
 
 function options(arguments_) {
@@ -137,14 +126,11 @@ async function instantiateProbe() {
   };
 }
 
-/** Hands the probe every font it lists that exists on disk; the probe skips and reports the cases of the rest. */
+/** Hands the probe every font the native tool found and compiled; the probe skips and reports the cases of the rest. */
 async function loadFonts(probe) {
-  for (const line of probe.command('fonts').body.split('\n').filter(Boolean)) {
-    const [key, root, path] = line.split(' ');
-    const directory = fontRoots[root];
-    const bytes = directory === undefined ? undefined : await readFile(join(directory, path)).catch(() => undefined);
-    if (bytes !== undefined) probe.font(key, bytes);
-  }
+  await rm(packedFonts, { recursive: true, force: true });
+  await runNative(['fonts', '--out', packedFonts]);
+  for (const key of await readdir(packedFonts)) probe.font(key, await readFile(join(packedFonts, key)));
 }
 
 async function loadReferenceSet(probe, set) {

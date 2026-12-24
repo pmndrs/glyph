@@ -258,11 +258,6 @@ fn prepare_root_update(
     if let Some(shaper) = shaper.as_deref() {
         planner.settle_owed_positioning(shaper)?;
     }
-    if reorder_only(planner, pass)
-        && try_prepare_reorder_only(planner, target, pass, *next_glyph_id)?
-    {
-        return Ok(false);
-    }
     planner.prepare_semantic_work_order()?;
     for order_index in 0..planner.order_sort_scratch.len() {
         let paragraph_id = planner.order_sort_scratch[order_index].1;
@@ -275,6 +270,12 @@ fn prepare_root_update(
             preflight_text_candidates,
             preflight_edit_scratch,
         )?;
+    }
+    planner.pending_next_glyph_id = *next_glyph_id;
+    planner.pending_next_content_revision = pass.next_content_revision;
+    planner.pending_compositing_independent = request.compositing_independent;
+    if reorder_only(planner, pass) && try_prepare_reorder_only(planner, target, pass)? {
+        return Ok(false);
     }
     let positioned_changed = prepare_update_placement(planner, pass)?;
     let gather_output_matches_next = if !pass.checkpoint
@@ -292,9 +293,6 @@ fn prepare_root_update(
     };
     append_update_measurements(planner, shaper, pass)?;
     planner.semantic_input_spans.clear();
-    planner.pending_next_glyph_id = *next_glyph_id;
-    planner.pending_next_content_revision = pass.next_content_revision;
-    planner.pending_compositing_independent = request.compositing_independent;
     Ok(gather_output_matches_next)
 }
 
@@ -317,7 +315,6 @@ fn try_prepare_reorder_only(
     planner: &mut PlannerState,
     target: &mut GatherTarget<'_>,
     pass: UpdatePass<'_>,
-    next_glyph_id: u32,
 ) -> Result<bool, EngineError> {
     let mut stable_ids = core::mem::take(&mut planner.reorder_stable_ids);
     stable_ids.clear();
@@ -338,15 +335,7 @@ fn try_prepare_reorder_only(
     if !reorder_prepared.map_err(plan_error)? {
         return Ok(false);
     }
-    planner
-        .placement_slots
-        .prepare_reuse(pass.publication_generation)
-        .map_err(placement_slot_error)?;
-    planner.pending_placement_slot_count = planner.placement_slot_count;
-    planner.session_placement_rows.clear();
-    planner.pending_next_glyph_id = next_glyph_id;
-    planner.pending_next_content_revision = pass.next_content_revision;
-    planner.pending_compositing_independent = pass.request.compositing_independent;
+    reuse_placement(planner, pass)?;
     *target.cache = None;
     *target.prepared_cache = None;
     Ok(true)
@@ -540,14 +529,19 @@ fn prepare_update_placement(
             pass.checkpoint,
         )?;
     } else {
-        planner
-            .placement_slots
-            .prepare_reuse(pass.publication_generation)
-            .map_err(placement_slot_error)?;
-        planner.pending_placement_slot_count = planner.placement_slot_count;
-        planner.session_placement_rows.clear();
+        reuse_placement(planner, pass)?;
     }
     Ok(positioned_changed)
+}
+
+fn reuse_placement(planner: &mut PlannerState, pass: UpdatePass<'_>) -> Result<(), EngineError> {
+    planner
+        .placement_slots
+        .prepare_reuse(pass.publication_generation)
+        .map_err(placement_slot_error)?;
+    planner.pending_placement_slot_count = planner.placement_slot_count;
+    planner.session_placement_rows.clear();
+    Ok(())
 }
 
 /// Gathers the root's records (retained where the previous gather allows) and prepares the

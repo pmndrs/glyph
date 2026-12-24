@@ -80,14 +80,13 @@ pub(super) fn prepare_boundary_candidate(
                     features: styles.resolved_features(run.style),
                     direction: run.direction,
                     graphemes: &clusters.starts,
-                    flags: 0x40,
                 },
                 ShapeRangeRef {
                     item_start,
                     item_end: text_end,
                     context_start: line_text_start.max(run.text_start).min(item_start),
                     context_end: text_end,
-                    flags: 0x40 | 0x02 | u32::from(item_start == line_text_start),
+                    edges: 0x02 | u32::from(item_start == line_text_start),
                 },
                 |shaped| {
                     source_shape.append(
@@ -142,7 +141,6 @@ pub(super) fn prepare_boundary_candidate(
                     features: &[],
                     direction: run.direction,
                     graphemes: &[0],
-                    flags: 0x40,
                 },
                 |shaped| {
                     let missing = shaped.glyphs.contains(&0);

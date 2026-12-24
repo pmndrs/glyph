@@ -1,0 +1,19 @@
+# Patah or qamats, then sheva or hiriq, then meteg: the meteg belongs before the sheva.
+step hebrew_marks {
+    end = 0
+    loop {
+        start = first(end, count, order != 0)
+        if start >= count { return }
+        end = first(start, count, order == 0)
+        if end - start <= MOST_MARKS {
+            for i in start + 2..end {
+                if g[i - 2].order in {20, 21} && g[i - 1].order in {22, 23}
+                    && (g[i].order == 25 || g[i].order == 220) {
+                    merge(i - 1, i + 1)
+                    rotate(i - 1, i + 1, 1)
+                    break
+                }
+            }
+        }
+    }
+}

@@ -77,8 +77,6 @@ use crate::engine::{
 
 pub const ABI_VERSION: u32 = 2;
 pub const SHAPER_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const HARFRUST_VERSION: &str = "0.12.0";
-pub const HARFRUST_COMMIT: &str = "60b28ea22b5261710018d69c168a762bcb28794c";
 pub const UNICODE_VERSION: &str = "17.0.0";
 
 #[repr(C)]
@@ -1989,7 +1987,6 @@ field_offset!(PATCH_SOURCE_OFFSET, PatchRecord, source_offset);
 field_offset!(PATCH_FILL_VALUE, PatchRecord, fill_value);
 field_offset!(PRIMITIVE_ID, PrimitiveRecord, id);
 field_offset!(PRIMITIVE_KIND, PrimitiveRecord, kind);
-field_offset!(PRIMITIVE_FLAGS, PrimitiveRecord, flags);
 field_offset!(PRIMITIVE_TECHNIQUE_ID, PrimitiveRecord, technique_id);
 field_offset!(PRIMITIVE_RESOURCE_ID, PrimitiveRecord, resource_id);
 field_offset!(
@@ -2060,8 +2057,7 @@ pub fn json() -> String {
         "memory": "memory",
         "versions": {
             "shaper": SHAPER_VERSION,
-            "harfrust": HARFRUST_VERSION,
-            "harfrustCommit": HARFRUST_COMMIT,
+            "program": pmndrs_glyph_shaper_vm::program::VERSION,
             "unicode": UNICODE_VERSION,
             "fontFormat": 0
         },
@@ -2073,7 +2069,7 @@ pub fn json() -> String {
             "registerFont": "pmndrs_glyph_shaper_register_font",
             "disposeFont": "pmndrs_glyph_shaper_dispose_font",
             "fontCount": "pmndrs_glyph_shaper_font_count",
-            "retainedFontBytes": "pmndrs_glyph_shaper_retained_font_bytes",
+            "registeredFontBytes": "pmndrs_glyph_shaper_registered_font_bytes",
             "shapePlanCount": "pmndrs_glyph_shaper_shape_plan_count",
             "registerFontStack": "pmndrs_glyph_engine_register_font_stack",
             "disposeFontStack": "pmndrs_glyph_engine_dispose_font_stack",
@@ -2639,7 +2635,6 @@ pub fn json() -> String {
                 "alignment": PRIMITIVE_RECORD_ALIGNMENT,
                 "id": PRIMITIVE_ID,
                 "kind": PRIMITIVE_KIND,
-                "flags": PRIMITIVE_FLAGS,
                 "techniqueId": PRIMITIVE_TECHNIQUE_ID,
                 "resourceId": PRIMITIVE_RESOURCE_ID,
                 "resourceGeneration": PRIMITIVE_RESOURCE_GENERATION,
@@ -3041,8 +3036,10 @@ pub fn json() -> String {
             "fontMetricsMissing": 19,
             "registrationInUse": 20,
             "textOffsetInvalid": 21,
-            "textQueryInvalid": 22
-        }
+            "textQueryInvalid": 22,
+            "unsupported": crate::STATUS_UNSUPPORTED
+        },
+        "unsupported": crate::UNSUPPORTED
     })
     .to_string()
 }

@@ -52,10 +52,11 @@ mod rebase;
 mod tests;
 pub mod wire;
 
+pub use crate::unicode::resync::is_hard_break_unit;
 pub use boundary::Location;
 pub use lig_caret::{MAX_LIGATURE_CARETS, ligature_carets};
-pub use line::{is_hard_break_unit, is_invisible};
-pub use offset::{OffsetArgument, OffsetError, OffsetReason};
+pub use line::is_invisible;
+pub use offset::{OffsetArgument, OffsetError, OffsetReason, Offsets};
 pub use rebase::rebase_span;
 
 /// Which grapheme a caret at an offset attaches to.

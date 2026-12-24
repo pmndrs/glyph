@@ -72,7 +72,7 @@ fn all_fonts() -> FontLibrary {
             && let Some(prepared) = one.get(font.key)
         {
             library
-                .insert(font.key, prepared.sfnt.clone())
+                .insert(font.key, prepared.bytes.clone())
                 .expect("a font that prepared once");
         }
     }

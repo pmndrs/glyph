@@ -9,7 +9,7 @@ export interface SerialWorkerProtocol<Request, Message, Response, Result, Progre
   prepare(request: Request, id: number): PreparedWorkerMessage<Message>;
   isResponse(value: unknown): value is Response;
   responseId(response: Response): number;
-  resolve(response: Response): Result;
+  resolve(response: Response, request: Request): Result;
   readonly progress?: {
     isProgress(value: unknown): value is Progress;
     progressId(progress: Progress): number;
@@ -115,7 +115,7 @@ export class SerialWorkerHost<Request, Message, Response, Result, Progress = nev
     this.#active = undefined;
     active.removeAbortListener();
     try {
-      active.resolve(this.#protocol.resolve(value));
+      active.resolve(this.#protocol.resolve(value, active.request));
     } catch (error) {
       active.reject(error);
     }

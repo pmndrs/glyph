@@ -156,10 +156,12 @@ fn the_glyphs_of_a_turned_run_stand_where_harfbuzz_draws_them() {
             "\u{202d}\u{64a}\t\u{64e}\u{651}\u{628}",
             "1@764,0 56@1056,0 90@0,0 97@764,0 1439@964,51",
         ),
+        // The joiner joins the letter behind it in the text, as in HarfBuzz since its pull request
+        // 7022. 15.2.0 joins the one before the tab.
         (
             "amiri",
             "\u{202d}\u{628}\t\u{200d}\u{64e}\u{644}",
-            "1@883,0 1@883,0 84@1175,0 94@883,0 1589@0,0",
+            "1@926,0 1@926,0 56@0,0 94@926,0 1843@1218,0",
         ),
     ] {
         let layout = lay_out(font, text, None);

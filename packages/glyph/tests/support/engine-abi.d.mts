@@ -13,7 +13,6 @@ export interface EngineUpdateFields {
 }
 
 export function renderCodecBytes(abi: object): Uint8Array;
-export function kernelCodecBytes(abi: object): Uint8Array;
 export function engineUpdateBytes(abi: object, fields: EngineUpdateFields): Uint8Array;
 export interface EngineFrameUpdateFields {
   readonly rootId: number;

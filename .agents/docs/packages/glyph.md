@@ -451,6 +451,7 @@ Three configs select a private typed shader set carried by each handle's rendere
 Every TypeScript subpath also publishes a custom `source` condition. Workspace Vite applications opt into that condition
 for direct TS/TSX hot reload, while ordinary Node and package consumers continue to resolve built declarations and ESM.
 Wasm and `package.json` exports remain distribution artifacts because they have no TypeScript source equivalent.
+`./text-shaper.wasm` is the bare engine: it does not check the bytes of a codec, which `compileCodec` does for every public call.
 
 The font-baker Rust source, direct-memory wrapper, schemas, tests, build pipeline, optimized Wasm, and generated ABI are
 owned by this package. There is no separately published font-baker package. The root entry has no static edge to the
@@ -606,10 +607,10 @@ direction and complex-script features) cannot be removed. The preparation report
 tags and the family name in the optional `PMNDRS_font.layoutFeatures`. The render planner refuses, with
 `GlyphInputError`, a paragraph or span style that enables a dropped tag of any font it can resolve to
 (`internal/baked-layout-features.ts`), at text creation and every update. The up-to-date check compares the prepared
-bytes' fingerprint and the recorded dropped list. Skera 0.5.1 cannot serialize the GSUB of Noto Sans CJK's whole BMP; a
-bake that named neither option then keeps such a face as it is and reports `LAYOUT_FEATURES_KEPT`
-(`internal/bake-source.ts`), and a bake that named one fails. A runtime raster for a full runtime bake rebuilds the
-prepared bytes from the retained original source (`*` and `-tag` per dropped tag,
+bytes' fingerprint and the recorded dropped list. The subsetter refuses some layout tables, such as a GPOS adjustment
+that covers more glyphs than it has values; a bake that named neither option then keeps such a face as it is and reports
+`LAYOUT_FEATURES_KEPT` (`internal/bake-source.ts`), and a bake that named one fails. A runtime raster for a full runtime
+bake rebuilds the prepared bytes from the retained original source (`*` and `-tag` per dropped tag,
 `internal/raster-source-preparation.ts`). The Rust tests compare feature sets and glyph counts with constants recorded
 from HarfBuzz 14.4.0's `hb-subset`; no HarfBuzz binary runs. The CLI calls the same `bakeFont` host as programmatic
 consumers rather than maintaining an example-only composition path.
@@ -943,10 +944,11 @@ composes and validates one canonical GLB before transferring it. Its `asset.gene
 `@pmndrs/glyph`, independent of whether the producer was the CLI, Node API, or runtime Worker.
 
 The Worker caches only that final validated GLB in `CacheStorage`; partial preparation and raster outputs never become
-cache entries. Identity covers source bytes, face, normalized ranges, ordered raster descriptors and keys, and all
-relevant format/baker versions. Persistence is inherited from the source response: `no-store`, `no-cache`, missing
-freshness metadata, and already-expired responses remain memory-only, while `max-age` or `Expires` supplies the exact
-derived-artifact expiration. Browser quota eviction owns storage pressure. Cache absence, quota rejection, privacy
+cache entries. Identity covers source bytes, face, normalized ranges, ordered raster descriptors and keys, and a digest
+of every compiled script and Wasm module that `scripts/build.mjs` writes into the package, so a font from another build
+is not used and is pruned when it expires. Persistence is inherited from the source response: `no-store`, `no-cache`,
+missing freshness metadata, and already-expired responses remain memory-only, while `max-age` or `Expires` supplies the
+exact derived-artifact expiration. Browser quota eviction owns storage pressure. Cache absence, quota rejection, privacy
 restrictions, and storage corruption are transparent misses followed by the same canonical bake.
 
 ## Retained frame transaction
@@ -1086,9 +1088,9 @@ by the versions of the attributes it reads, so a static draw does one version co
 and the publication path does no bounds work. Those record buffers are root-wide, so a publication bumps their
 versions for every draw; a draw measures its records again only when its run moved or resized, when the publication
 wrote inside the bytes of its run, or when a placement entry its records name changed value. Each retained buffer
-keeps the byte ranges of its last four committed uploads with the attribute version each found (`BufferWrites`:
-the upload ranges the commit already has, so recording them adds no pass); a draw walks them back to the upload
-that found the version it last saw, and one that missed more publications than the log holds measures again. Uploads
+keeps the byte ranges of its last four committed uploads (`WriteLog`: the upload ranges the commit already has, so
+recording them adds no pass); a draw reads the ones after the upload it last saw, and one that missed more
+publications than the log holds measures again. Uploads
 are the only writes to a retained buffer, which is what makes those ranges everything the draw missed. A same-count
 edit therefore re-measures one draw. An edit that changes a glyph count still re-measures every draw after it: the
 engine publishes the moved tail as rewritten bytes, with nothing that says the records at the new offset are the
@@ -2760,11 +2762,13 @@ bytes; measured sort bodies fell from 115.5 KiB in 64 functions to 79.5 KiB in 4
 and unreachable without a fork. The 22k-glyph benchmark lanes are unchanged within noise (cold 16.41 vs 16.51 ms,
 suffix-edit 14.01 vs 13.93 ms medians).
 
-The shaper resolves BCP 47 languages to OpenType language-system tags itself (`rust/shaper/src/language_tags.rs`, over
-generated tables in `generated/language_tag_data.rs`) and builds the HarfRust fork without its `language-tags`
-feature, passing the tags through `ShapePlan::new_with_language_tags`: HarfRust's resolution is about 150 subtag tests
-compiled as comparison code plus a 1,433-row table, and the data form reproduces it exactly, quirks included, as a
-differential test against `harfrust::opentype_language_tags` proves.
+A baked font has the rules by which its language systems are chosen: the compiler takes them from HarfBuzz's own table
+(`rust/shaper-vm/src/compiler/languages.txt`), and `rust/shaper-vm/src/program/language.rs` reads them against the BCP 47 name.
+`tests/language.rs` there compares every name of two and three letters and every rule with HarfBuzz 15.2.0.
+
+What layout, segmentation and shaping know of characters is one packed file in `rust/unicode`, unpacked when something first
+asks. `scripts/generate-unicode-data.mjs` writes it. Layout and segmentation follow Unicode 17, shaping the Unicode of HarfBuzz
+15.2.0, and the generator reads the latter only when it is given HarfBuzz's source.
 
 Each cached shape plan also derives, once, a `SimpleTextPlan` from the vendored HarfRust fork: the characters the plan
 shapes to their nominal glyphs whatever surrounds them, or none when the plan runs a stage that view does not model.

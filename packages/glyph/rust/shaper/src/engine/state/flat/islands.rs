@@ -233,16 +233,13 @@ impl Islands {
                     features: lanes.styles.arena.resolved_features(run.style),
                     direction: run.direction,
                     graphemes: lanes.bounds,
-                    flags: SHAPE_FLAGS,
                 },
                 ShapeRangeRef {
                     item_start,
                     item_end,
                     context_start: if lead { item_start } else { before },
                     context_end: if trail { item_end } else { after },
-                    flags: SHAPE_FLAGS
-                        | u32::from(lead || start == 0)
-                        | (u32::from(trail || end == count) << 1),
+                    edges: u32::from(lead || start == 0) | u32::from(trail || end == count) << 1,
                 },
                 |shaped| shape.append(0, font, 0, item_start, item_end, shaped),
             )
@@ -276,7 +273,7 @@ impl Islands {
             {
                 glyph += 1;
             }
-            let is_unkerned = |flags: &u16| flags & GLYPH_FLAG_UNSAFE_TO_BREAK == 0;
+            let is_unkerned = |flags: &u8| flags & GLYPH_FLAG_UNSAFE_TO_BREAK == 0;
             let at = first - glyph_start;
             let place = lanes.glyph_starts[cluster] as usize;
             // The text before a boundary and the text after it can come from two shapes if the

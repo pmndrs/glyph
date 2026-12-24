@@ -12,24 +12,26 @@
 //! Glyphs lie in text order whichever way they were shaped, and a segment of right-to-left ones
 //! is drawn from its last to its first.
 //!
-//! Scope: one horizontal column, start aligned. Anything
-//! else is refused as `FlatError::Unsupported`. A refusal can arrive after the lanes moved, so the
-//! paragraph is then invalid until `set_text`: the text is the source and the rest is derived.
+//! Scope: one horizontal column, start aligned; `root.rs` refuses the rest by name. An error can
+//! arrive after the lanes moved, so the paragraph is then invalid until `set_text`: the text is
+//! the source and the rest is derived.
 
 use alloc::vec::Vec;
 use core::ops::Range;
 
 use super::*;
+use crate::engine::shaping_state::GLYPH_FLAG_UNSAFE_TO_BREAK;
 use crate::{
     engine::{
         cluster_state::{
-            CLUSTER_BREAK_OFFERED, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, ISLAND_CAP, text_flags,
+            CLUSTER_BREAK_OFFERED, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, ISLAND_CAP,
+            IntrinsicWidths, text_flags,
         },
         codec::{
             InputScope, InputSource, PhysicalBufferMut, ProgramDescriptor, SemanticInputBatch,
         },
         codec_gather::SRGB8_TO_LINEAR_BITS,
-        flow_composition::{inline_line_extents, styled_line_extents},
+        flow_composition::{LineExtents, inline_line_extents, styled_line_extents},
         font_binding::{FontResource, MISSING_RESOURCE_INDEX},
         frame::*,
         layout_units::{layout_units_from_scaled, scaled_from_layout_units},
@@ -37,10 +39,10 @@ use crate::{
             ClusterLineFacts, LineCursor, hanging_run, layout_next_line_integer_facts,
         },
         positioning::apply_opacity,
-        shaping_state::{GLYPH_FLAG_UNSAFE_TO_BREAK, forced_level},
+        shaping_state::forced_level,
         style_state::ResolvedStyle,
     },
-    unicode::ScriptItem,
+    unicode::{ScriptItem, resync::is_hard_break_unit},
 };
 
 /// The paragraph lanes an island reads, borrowed beside the ones it does not.
@@ -61,25 +63,28 @@ macro_rules! lanes {
     };
 }
 
+mod blocks;
 mod decorations;
 mod draws;
 mod fonts;
 mod islands;
 mod levels;
+mod measure;
 mod names;
 mod publisher;
-mod stand_in;
+mod root;
 mod styles;
-pub use decorations::DecorationRow;
+pub use crate::engine::semantic_view::SemanticRecord;
 use decorations::Decorations;
+pub use decorations::{DecorationLayer, DecorationRow};
 pub use draws::FlatDraw;
 use fonts::{Fonts, Run, font_at, stretch_end, stretch_of, stretch_start};
 use islands::{Islands, Lanes, Part, Pricing};
 use levels::{Levels, VisualRun};
 use names::{Kept, Names};
-pub use publisher::FlatPublisher;
-#[cfg_attr(not(target_arch = "wasm32"), expect(unused_imports))]
-pub(crate) use stand_in::StandIn;
+pub use publisher::{FlatPublisher, FlatTexts};
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) use root::{FlatRoot, Refusal};
 pub use styles::{FlatStyle, FlatStyles};
 use styles::{Restyle, Styles, join};
 
@@ -89,25 +94,7 @@ const LINE_BATCH: usize = 128;
 /// Records gathered per codec execution.
 const RECORD_BATCH: usize = 256;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Unsupported {
-    /// A layout setting this engine does not have yet, by its public name.
-    Setting(&'static str),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FlatError {
-    Unsupported(Unsupported),
-    Engine(EngineError),
-}
-
-impl From<EngineError> for FlatError {
-    fn from(error: EngineError) -> Self {
-        Self::Engine(error)
-    }
-}
-
-type Flat<T> = Result<T, FlatError>;
+type Flat<T> = Result<T, EngineError>;
 
 /// `removed` UTF-16 units at `start` give way to `inserted`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -285,12 +272,12 @@ impl Segment {
     }
 }
 
-/// Rows a call wrote, as bits over pages of 16.
+/// Rows a call wrote, as bits over pages of 8.
 #[derive(Clone, Debug, Default)]
 pub struct Dirty(Vec<u64>);
 
 impl Dirty {
-    const PAGE: u32 = 16;
+    const PAGE: u32 = 8;
 
     fn mark(&mut self, rows: Range<u32>) {
         if rows.is_empty() {
@@ -339,8 +326,6 @@ pub struct FlatDirty {
     pub records: Dirty,
     /// Rows of the placement lane.
     pub placements: Dirty,
-    /// Rows of the decoration table.
-    pub decorations: Dirty,
 }
 
 /// What the host says of a paragraph beyond its text and styles, the same for all of its glyphs.
@@ -353,6 +338,8 @@ pub struct FlatOwner {
     pub region_id: u32,
     pub flow_thread_id: u32,
     pub clip_id: u32,
+    /// Where the paragraph's placement slots start among those of all texts drawn with it.
+    pub slot_base: u32,
 }
 
 /// Sizes of the work the last call did, for the measurement.
@@ -395,6 +382,8 @@ pub struct FlatParagraph {
     flags: Vec<u8>,
     advances: Vec<f64>,
     advance_units: Vec<i64>,
+    /// Its smallest and largest width in a wrap mode, if asked for since the clusters changed.
+    intrinsics: Option<(u8, IntrinsicWidths)>,
     glyph_starts: Vec<u32>,
     glyph_counts: Vec<u32>,
     names: Names,
@@ -439,13 +428,15 @@ pub struct FlatParagraph {
     visual: Vec<VisualRun>,
     drawn_up: Vec<(Segment, [f32; 2])>,
     fresh_draws: Vec<FlatDraw>,
+    /// What the last publication was told.
+    seen: publisher::Seen,
     columns_f32: Vec<Vec<f32>>,
     columns_u32: Vec<Vec<u32>>,
 }
 
 fn grow<T>(lane: &mut Vec<T>, additional: usize) -> Flat<()> {
     lane.try_reserve_cold(additional)
-        .map_err(|_| FlatError::Engine(EngineError::ResultTooLarge))
+        .map_err(|_| EngineError::ResultTooLarge)
 }
 
 /// Replaces `old` values at `at` by `new` values left for the caller to write.
@@ -478,35 +469,15 @@ fn shift(lane: &mut [u32], by: u32) {
 
 /// Puts the glyphs of a run, from `from` on, from drawing order into text order.
 fn order_by_text(shape: &mut ShapeArena, from: usize, direction: u8) {
-    macro_rules! each_lane {
-        ($change:ident($($at:expr),*)) => {
-            shape.glyph_ids[from..].$change($($at),*);
-            shape.clusters[from..].$change($($at),*);
-            shape.x_advances[from..].$change($($at),*);
-            shape.y_advances[from..].$change($($at),*);
-            shape.x_offsets[from..].$change($($at),*);
-            shape.y_offsets[from..].$change($($at),*);
-            shape.glyph_flags[from..].$change($($at),*);
-            shape.beyond_pairs[from..].$change($($at),*);
-        };
-    }
     if direction != 0 {
-        each_lane!(reverse());
+        shape.glyph_ids[from..].reverse();
+        shape.clusters[from..].reverse();
+        shape.x_advances[from..].reverse();
+        shape.y_advances[from..].reverse();
+        shape.x_offsets[from..].reverse();
+        shape.y_offsets[from..].reverse();
+        shape.glyph_flags[from..].reverse();
     }
-    // Text laid out against its script's direction is turned around by the shaper's own graphemes.
-    // Those can hold several of the text's, a tab and a mark for one, which then stand reversed.
-    for glyph in 1..shape.clusters.len() - from {
-        for at in (1..=glyph).rev() {
-            if shape.clusters[from + at - 1] <= shape.clusters[from + at] {
-                break;
-            }
-            each_lane!(swap(at - 1, at));
-        }
-    }
-}
-
-fn is_hard_unit(unit: u16) -> bool {
-    matches!(unit, 0x0a..=0x0d | 0x85 | 0x2028 | 0x2029)
 }
 
 impl FlatParagraph {
@@ -523,7 +494,7 @@ impl FlatParagraph {
     pub fn clear_dirty(&mut self) {
         self.dirty.records.0.clear();
         self.dirty.placements.0.clear();
-        self.dirty.decorations.0.clear();
+        self.decorations.clear_dirty();
     }
     pub fn work(&self) -> FlatWork {
         self.work
@@ -610,13 +581,13 @@ impl FlatParagraph {
         let end = start.checked_add(text.removed);
         let end = end.filter(|end| *end <= self.text.len() && !splits(*end) && !splits(start));
         let (Some(end), true) = (end, self.valid || styles.is_some()) else {
-            return Err(EngineError::InvalidRequest.into());
+            return Err(EngineError::InvalidRequest);
         };
         if char::decode_utf16(inserted.iter().copied()).any(|unit| unit.is_err())
             || !(settings.width.is_finite() && settings.width >= 0.0)
             || !(WRAP_NONE..=WRAP_CHARACTER).contains(&settings.wrap)
         {
-            return Err(EngineError::InvalidRequest.into());
+            return Err(EngineError::InvalidRequest);
         }
         let old = core::mem::replace(&mut self.settings, settings);
         self.work = FlatWork::default();
@@ -663,11 +634,15 @@ impl FlatParagraph {
         self.edit(context, text, styles, self.settings)
     }
 
+    pub fn owner(&self) -> FlatOwner {
+        self.owner
+    }
+
     /// Says who draws the paragraph, which every record can hold.
     pub fn set_owner(&mut self, context: &FlatContext<'_>, owner: FlatOwner) -> Flat<()> {
         if !self.valid {
             self.owner = owner;
-            return Err(EngineError::InvalidRequest.into());
+            return Err(EngineError::InvalidRequest);
         }
         if core::mem::replace(&mut self.owner, owner) == owner {
             return Ok(());
@@ -686,13 +661,18 @@ impl FlatParagraph {
 
     /// A failed update leaves nothing drawn: the paragraph stays empty until its text is set.
     fn settle(&mut self, result: Flat<()>) -> Flat<()> {
-        self.valid = result.is_ok();
-        if !self.valid {
-            self.clear();
-            self.decorations.forget();
-            self.names = Names::default();
+        self.valid = true;
+        if result.is_err() {
+            self.empty();
         }
         result
+    }
+
+    fn empty(&mut self) {
+        self.valid = false;
+        self.clear();
+        self.decorations.forget();
+        self.names = Names::default();
     }
 
     /// Fits every line again, after other settings.
@@ -855,12 +835,13 @@ impl FlatParagraph {
         )?;
         for at in from..self.lines.len() {
             if at < fitted {
-                let (above, height) = if self.styles.is_uniform() {
-                    (first.above, first.height())
+                let extents = if self.styles.is_uniform() {
+                    first
                 } else {
                     self.line_extents(&self.lines[at])?
                 };
-                (self.lines[at].above, self.lines[at].height) = (above, height);
+                self.lines[at].above = extents.above;
+                self.lines[at].height = extents.height();
             } else if self.lines[at].top.to_bits() == top.to_bits() {
                 return Ok(at);
             }
@@ -871,12 +852,12 @@ impl FlatParagraph {
     }
 
     /// The baseline and the extent of a line: the most any style on it asks for.
-    fn line_extents(&self, line: &FlatLine) -> Flat<(f64, f64)> {
+    fn line_extents(&self, line: &FlatLine) -> Flat<LineExtents> {
         let last = self.flags.len().saturating_sub(1);
         let first = self.bounds[(line.cluster_start as usize).min(last)];
         let end = self.bounds[line.cluster_end as usize];
         let run = self.runs.partition_point(|run| run.text_end <= first);
-        let extents = styled_line_extents(
+        styled_line_extents(
             self.styles.at(first).style,
             self.runs[run..]
                 .iter()
@@ -884,8 +865,7 @@ impl FlatParagraph {
                 .map(|run| run.style),
             |font| self.fonts.metrics(font),
             |stack| self.fonts.first(stack),
-        )?;
-        Ok((extents.above, extents.height()))
+        )
     }
 
     /// Takes the styles of the text over, after an edit of it. Returns what differs.
@@ -900,7 +880,7 @@ impl FlatParagraph {
         for stack in next.font_stacks() {
             self.fonts.learn(context, stack)?;
         }
-        let restyle = self.styles.adopt(next)?;
+        let restyle = self.styles.adopt(next, &self.bounds)?;
         // The runs hold their styles. One whose layout changed is no longer like any new run.
         let (start, end) = (start as u32, (start + removed) as u32);
         let by = (inserted as u32).wrapping_sub(removed as u32);
@@ -973,10 +953,11 @@ impl FlatParagraph {
         styles: Option<FlatStyles>,
         restyled: Range<u32>,
     ) -> Flat<(ClusterChange, Range<u32>)> {
-        let hard_lines = inserted.iter().any(|unit| is_hard_unit(*unit))
+        self.intrinsics = None;
+        let hard_lines = inserted.iter().any(|unit| is_hard_break_unit(*unit))
             || self.text[start..start + removed]
                 .iter()
-                .any(|unit| is_hard_unit(*unit));
+                .any(|unit| is_hard_break_unit(*unit));
         let directions = self
             .levels
             .before_edit(&self.text, start, removed, inserted);
@@ -1045,7 +1026,6 @@ impl FlatParagraph {
                 && bound(end)
                 && self.shaped_level(run.text_start) == run.bidi_level
                 && self.shaped_level(end - 1) == run.bidi_level
-                && self.runs_natively(run.text_start, end, run.direction)
         };
         let whole = match run {
             Some(run)
@@ -1084,14 +1064,12 @@ impl FlatParagraph {
             y_advances,
             x_offsets,
             y_offsets,
-            glyph_flags,
-            beyond_pairs
+            glyph_flags
         );
         let glyph_end = glyph_start + new_glyph_count;
         shift(&mut shape.clusters[glyph_end..], text_shift);
 
         // Rebuild every cluster the text window or the shaped window covers.
-        // A shaped window can start inside a grapheme, whose earlier glyphs it leaves alone.
         let start = first.min(
             self.bounds
                 .partition_point(|bound| *bound <= new_text.start)
@@ -1195,22 +1173,6 @@ impl FlatParagraph {
             old_glyph_end: glyph_end.wrapping_sub(glyph_shift),
         };
         Ok((change, painted))
-    }
-
-    /// Whether a run has the direction its letters have by nature. HarfRust turns any other run
-    /// around, and then reads the text before a window at its end and the text after it at its
-    /// start, so letters join otherwise than in the whole run.
-    fn runs_natively(&self, start: u32, end: u32, direction: u8) -> bool {
-        let text = &self.text[..end as usize];
-        let mut at = start as usize;
-        while at < text.len() {
-            let (reach, length) = crate::bidi::reach(text, at);
-            if let crate::bidi::Reach::Strong(natural) = reach {
-                return natural == direction;
-            }
-            at += length;
-        }
-        true
     }
 
     /// The level a unit is shaped at.
@@ -1421,14 +1383,13 @@ impl FlatParagraph {
                     features: self.styles.arena.resolved_features(run.style),
                     direction: run.direction,
                     graphemes: &self.bounds,
-                    flags: SHAPE_FLAGS,
                 },
                 ShapeRangeRef {
                     item_start: item.start,
                     item_end: item.end,
                     context_start: run.text_start,
                     context_end: run.text_end,
-                    flags: SHAPE_FLAGS,
+                    edges: 0,
                 },
                 |shaped| {
                     flagged = shaped.kern_table;
@@ -1629,7 +1590,7 @@ impl FlatParagraph {
                 let end = self.bounds[bound] as usize;
                 let mut start = cursor;
                 for offset in cursor..end {
-                    if is_hard_unit(self.text[offset]) {
+                    if is_hard_break_unit(self.text[offset]) {
                         push(runs, (start, offset), item.script, level, style.style)?;
                         start = offset + 1;
                     }
@@ -2203,9 +2164,7 @@ impl FlatParagraph {
             return;
         }
         for table in &mut self.tables {
-            for (buffer, stride) in table.buffers.iter_mut().zip(&table.strides) {
-                buffer[records.start as usize * stride..records.end as usize * stride].fill(0);
-            }
+            table.erase(records.clone());
         }
         self.dirty.records.mark(records);
     }
@@ -2402,7 +2361,7 @@ impl FlatParagraph {
                         name,
                         self.names.of_cluster(owner),
                         index as u32,
-                        segment.slot,
+                        self.owner.slot_base + segment.slot,
                     ];
                     ink[0] = ink[0].min(row[0]);
                     ink[1] = ink[1].min(row[1]);
@@ -2514,7 +2473,7 @@ fn least_rows(context: &FlatContext<'_>) -> Flat<u32> {
     Ok(capability
         .update_alignment
         .next_power_of_two()
-        .max(Dirty::PAGE))
+        .max(2 * Dirty::PAGE))
 }
 
 impl FlatTable {
@@ -2527,6 +2486,13 @@ impl FlatTable {
             strides: schemas.map(|schema| schema.stride()).collect(),
             buffers: alloc::vec![Vec::new(); program.buffers.len()],
         })
+    }
+
+    /// Zeros `rows`.
+    fn erase(&mut self, rows: Range<u32>) {
+        for (buffer, stride) in self.buffers.iter_mut().zip(&self.strides) {
+            buffer[rows.start as usize * stride..rows.end as usize * stride].fill(0);
+        }
     }
 
     /// The rows its buffers hold.
@@ -2563,15 +2529,7 @@ impl FlatTable {
                 start,
                 &mut outputs,
             )
-            .map_err(|_| EngineError::InvalidRequest.into())
-    }
-
-    fn program<'a>(&self, context: &'a FlatContext<'_>) -> Flat<&'a ProgramDescriptor> {
-        let technique = crate::engine::codec::TechniqueId(self.technique);
-        context
-            .codec
-            .program(context.capability_set, technique, self.program_variant)
-            .ok_or(EngineError::InvalidRequest.into())
+            .map_err(|_| EngineError::InvalidRequest)
     }
 
     /// Makes room for records up to `end`, twice as many as before or more, so that a renderer
@@ -2854,7 +2812,7 @@ impl Rows {
             SEMANTIC_F32_SHADOW_OFFSET_Y_EM => {
                 out.fill(style.shadow_offset_y * (1.0 / style.font_size));
             }
-            _ => return Err(EngineError::InvalidRequest.into()),
+            _ => return Err(EngineError::InvalidRequest),
         }
         Ok(())
     }
@@ -2903,7 +2861,7 @@ impl Rows {
             SEMANTIC_U32_TRANSFORM_INDEX => out.fill(owner.transform_index),
             SEMANTIC_U32_REGION_ID => out.fill(owner.region_id),
             SEMANTIC_U32_FLOW_THREAD_ID => out.fill(owner.flow_thread_id),
-            _ => return Err(EngineError::InvalidRequest.into()),
+            _ => return Err(EngineError::InvalidRequest),
         }
         Ok(())
     }

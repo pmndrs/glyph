@@ -128,7 +128,6 @@ impl ParagraphState {
                         features: styles.resolved_features(run.style),
                         direction: run.direction,
                         graphemes: self.unicode.active().grapheme_boundaries(),
-                        flags: 0x40,
                     },
                     |shaped| {
                         if leaf.shape.capture_into(

@@ -1,4 +1,4 @@
-import type { BakeProgressListener, BakeWarning } from '../bake.js';
+import type { BakeProgressListener } from '../bake.js';
 import type { FontBakeCore, PreparedFontReport } from '../font-baker/index.js';
 
 import { composeFontBake, type ComposedFontBakeResult } from './compose-bake.js';
@@ -30,10 +30,10 @@ export interface FontBakePipelineTimings {
 }
 
 export interface FontBakePipelineResult {
+  /** Its warnings start with the one about a source that could not be prepared. */
   readonly composed: ComposedFontBakeResult;
-  /** Absent when the source could not be prepared and was baked as it is (see `warning`). */
+  /** Absent when the source could not be prepared and was baked as it is. */
   readonly preparation?: PreparedFontReport;
-  readonly warning?: BakeWarning;
   readonly timings: FontBakePipelineTimings;
 }
 
@@ -112,9 +112,9 @@ export async function bakeFontPipeline(options: FontBakePipelineOptions): Promis
   }
 
   return {
-    composed,
+    composed:
+      prepared.warning === undefined ? composed : { ...composed, warnings: [prepared.warning, ...composed.warnings] },
     ...(preparation === undefined ? {} : { preparation }),
-    ...(prepared.warning === undefined ? {} : { warning: prepared.warning }),
     timings,
   };
 }

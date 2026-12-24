@@ -5,7 +5,7 @@
 //! described by a `Joint`. A local edit recomputes a lane from the last restart at or before the
 //! edit to the first restart at or after it (`resync_window`) and keeps everything outside.
 //!
-//! The predicates read generated properties only (`scripts/generate-unicode-kernel-data.mjs`):
+//! The predicates read properties of the shared table only:
 //!
 //! - **Resync point**, shared by line breaks, graphemes, words and sentences: letter, U+0020,
 //!   letter, where a letter has line-break class AL or HL, an explicit single script, a letter
@@ -67,12 +67,16 @@ pub fn is_resync_point(text: &[u16], position: usize) -> bool {
             .is_none_or(|unit| kernel::unit_class(*unit) != 0)
 }
 
-/// The unit before `position` forces a line: BK, LF, NL, or a CR that no LF follows.
+/// U+000A..U+000D, U+0085, U+2028 and U+2029 end a line where they stand.
+#[inline]
+pub const fn is_hard_break_unit(unit: u16) -> bool {
+    (unit.wrapping_sub(0x0a) < 4) | (unit == 0x85) | (unit.wrapping_sub(0x2028) < 2)
+}
+
+/// The unit before `position` forces a line.
 fn after_required_break(text: &[u16], position: usize) -> bool {
-    match text[position - 1] {
-        0x0d => text.get(position) != Some(&0x0a),
-        unit => kernel::unit_class(unit) & kernel::KERNEL_CLASS_MASK == kernel::K_HARD,
-    }
+    is_hard_break_unit(text[position - 1])
+        && (text[position - 1] != 0x0d || text.get(position) != Some(&0x0a))
 }
 
 /// The unit before `position` is a Sentence_Break paragraph separator (SB4).
@@ -82,14 +86,6 @@ fn after_paragraph_separator(text: &[u16], position: usize) -> bool {
         0x0d => text.get(position) != Some(&0x0a),
         _ => false,
     }
-}
-
-/// The unit before `position` has Bidi_Class B (UAX #9 P1).
-fn after_bidi_separator(text: &[u16], position: usize) -> bool {
-    matches!(
-        text[position - 1],
-        0x0a | 0x0d | 0x1c..=0x1e | 0x85 | 0x2029
-    )
 }
 
 /// The joint at `position` if `lane` restarts there. The two ends of the text are not asked.
@@ -106,7 +102,7 @@ pub fn restart(lane: Lane, text: &[u16], position: usize) -> Option<Joint> {
         }
         Lane::Sentence if after_paragraph_separator(text, position) => Some(Joint::Boundary),
         Lane::Sentence if resync => Some(Joint::Continuation),
-        Lane::Bidi if after_bidi_separator(text, position) => Some(Joint::Boundary),
+        Lane::Bidi if crate::bidi::separates(text, position) => Some(Joint::Boundary),
         _ => None,
     }
 }
@@ -387,6 +383,11 @@ pub(crate) mod tests {
 
     #[test]
     fn required_breaks_restart_only_the_lanes_they_end() {
+        for unit in 0..=u16::MAX {
+            let class = kernel::unit_class(unit) & kernel::KERNEL_CLASS_MASK;
+            let is_hard = class == kernel::K_HARD || unit == 0x0d;
+            assert_eq!(is_hard_break_unit(unit), is_hard, "{unit:x}");
+        }
         let units = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
         // U+000B forces a line but is Sentence_Break Sp, Bidi_Class S.
         let text = units("Mr.\u{b}smith a b");

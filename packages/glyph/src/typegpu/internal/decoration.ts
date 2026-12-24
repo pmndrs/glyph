@@ -161,8 +161,6 @@ export function decorationResource(options: PipelineOptions): TypeGpuResource<Te
       let plainDrawn: TgpuRenderPipeline | undefined;
       let snappedDrawn: TgpuRenderPipeline | undefined;
       return {
-        watchedLanes: [],
-        variant: () => 0,
         draw(pass, bindGroups, _variant, first, count, pixelSnapping) {
           const selected = pixelSnapping
             ? (snappedDrawn ??= withLanes((snappedPipeline ??= program(true))).with(

@@ -4,9 +4,6 @@ import type { PortableLeafResource } from '../../index.js';
 import { SLUG_GLYPH_TABLE_STRIDE } from '../../raster/slug.js';
 import { SLUG_RESIDENT_BAND_CURVE_WIDTH, SlugBandResidency } from '../../raster/internal/slug-residency.js';
 
-/** The glyph lane holds `[glyph table row, placement slot]` per instance. */
-const GLYPH_LANE_WIDTH = 2;
-
 /**
  * One Slug page's band curves on the GPU, holding only the glyphs that have been drawn; the rule of Three's Slug page.
  *
@@ -51,10 +48,9 @@ export class ResidentSlugBands {
   get generation(): number {
     return this.#generation;
   }
-  /** Makes every glyph that records `[start, start + count)` of the glyph lane draw resident. */
-  use(glyphLane: Uint8Array, start: number, count: number): void {
-    const lane = new Uint32Array(glyphLane.buffer, glyphLane.byteOffset, glyphLane.byteLength >>> 2);
-    const admission = this.#residency.use(lane, start, start + count, GLYPH_LANE_WIDTH);
+  /** Makes every glyph that records `[start, end)` of the glyph lane, `[glyph table row, placement slot]`, draw resident. */
+  use(lane: Uint32Array, start: number, end: number, stride: number): void {
+    const admission = this.#residency.use(lane, start, end, stride);
     if (admission === undefined) return;
     const queue = this.#root.device.queue;
     if (admission.grew) {

@@ -6,24 +6,22 @@
 //! advance: by the font's ligature carets when it has them, evenly otherwise.
 
 use crate::cold_growth::ColdGrowth as _;
-use harfrust::is_default_ignorable;
 
 use alloc::{rc::Rc, vec::Vec};
+
+use pmndrs_glyph_unicode::unicode;
+
+use crate::unicode::resync::is_hard_break_unit;
 
 use super::{
     Editing, EditingError, FragmentFacts, GlyphInfo, GlyphRole, LayoutSource, MAX_LIGATURE_CARETS,
 };
 
-/// Whether a UTF-16 unit starts a hard line break: U+000A..U+000D, U+0085, U+2028 and U+2029.
-pub const fn is_hard_break_unit(unit: u16) -> bool {
-    (unit.wrapping_sub(0x0a) < 4) | (unit == 0x85) | (unit.wrapping_sub(0x2028) < 2)
-}
-
 /// Whether the text holds only characters that draw nothing, as the shaper hides them.
 pub fn is_invisible(units: &[u16]) -> bool {
     units.first().is_some_and(|unit| *unit >= 0xad)
         && char::decode_utf16(units.iter().copied())
-            .all(|character| character.is_ok_and(is_default_ignorable))
+            .all(|character| character.is_ok_and(|c| unicode().is_ignorable(c as u32)))
 }
 
 /// One drawn grapheme.
@@ -150,13 +148,7 @@ struct Owner {
 
 impl<S: LayoutSource> Editing<S> {
     pub(super) fn boundaries(&self) -> &[u32] {
-        const EMPTY: &[u32] = &[0];
-        let boundaries = self.source.grapheme_boundaries();
-        if boundaries.is_empty() {
-            EMPTY
-        } else {
-            boundaries
-        }
+        self.offsets().0
     }
 
     /// Index of the grapheme that contains unit `offset`; the grapheme count at the text end.
@@ -555,19 +547,4 @@ fn fill_stops(
         *stop = distance;
     }
     true
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hard_break_units() {
-        for unit in [0x0a, 0x0b, 0x0c, 0x0d, 0x85, 0x2028, 0x2029] {
-            assert!(is_hard_break_unit(unit));
-        }
-        for unit in [0x09, 0x20, 0x0e, 0x84, 0x2027, 0x202a] {
-            assert!(!is_hard_break_unit(unit));
-        }
-    }
 }

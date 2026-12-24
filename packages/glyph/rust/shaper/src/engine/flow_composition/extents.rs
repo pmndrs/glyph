@@ -161,16 +161,21 @@ pub(crate) fn styled_line_extents(
 ) -> Result<LineExtents, EngineError> {
     let natural = line_metrics_for_style(first, metrics_for, first_font_for_stack)?.extents;
     let estimate = positive_extents_for_style(natural, first)?;
-    // compose_band seeds its measurement from the positive estimate, then includes the
-    // actual range extents. A single-style leaf has this same range on both attempts.
-    let mut measured = estimate;
+    // As compose_band does: the estimate seeds the box, and the typography is that of the range alone.
+    let mut measured = LineExtents {
+        typography: LineTypography::default(),
+        ..estimate
+    };
     for style in styles {
         measured.include(line_metrics_for_style(style, metrics_for, first_font_for_stack)?.extents);
     }
-    Ok(if measured.height() > estimate.height() {
-        measured
-    } else {
-        estimate
+    if !measured.typography.present {
+        measured.typography = estimate.typography;
+    }
+    let is_taller = measured.height() > estimate.height();
+    Ok(LineExtents {
+        typography: measured.typography,
+        ..if is_taller { measured } else { estimate }
     })
 }
 

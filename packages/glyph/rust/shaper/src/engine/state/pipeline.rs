@@ -399,9 +399,7 @@ impl ParagraphState {
                     deferred_positioning::PositioningDemand::Now => {
                         self.prepare_positioned(shaper)?;
                     }
-                    deferred_positioning::PositioningDemand::Deferrable => {
-                        self.skip_positioning();
-                    }
+                    _ => self.skip_positioning(),
                 }
             }
         }

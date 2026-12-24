@@ -1017,10 +1017,10 @@ class ConfiguredTextController<
   }
 
   readonly editing: TextEditingQueries = createTextEditingQueries({
-    run: (query) => {
+    run: (query, summary) => {
       this.#assertActive();
       this.#services.assertTextCall();
-      return this.#text.textQuery(query);
+      return this.#text.textQuery(query, summary);
     },
     anchorOffset: () => this.measure().anchorOffset,
     stateReplacement: (replacement) => this.#text.stateReplacement(replacement),

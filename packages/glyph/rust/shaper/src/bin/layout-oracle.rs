@@ -7,6 +7,7 @@
 //! layout-oracle dump --out DIR [--tier …] [--case NAME]…
 //! layout-oracle diff DIR_A DIR_B
 //! layout-oracle list [--tier quick|full]
+//! layout-oracle fonts --out DIR
 //! layout-oracle bless --replace-frozen-reference [--tier …] [--case NAME]… [--overwrite]
 //! ```
 //!
@@ -108,6 +109,7 @@ fn run_tool(arguments: &[String]) -> Result<bool, String> {
         "fuzz" => fuzz(&options),
         "dump" => dump(&options),
         "diff" => diff(&options),
+        "fonts" => pack_fonts(&options),
         other => Err(format!("unknown command {other}")),
     }
 }
@@ -139,6 +141,20 @@ fn library(cases: &[Case]) -> Result<FontLibrary, String> {
         }
     }
     Ok(library)
+}
+
+/// Writes the fonts there are, by key, as the wasm probe reads them.
+fn pack_fonts(options: &Options) -> Result<bool, String> {
+    let out = options.out.as_ref().ok_or("fonts needs --out DIR")?;
+    fs::create_dir_all(out).map_err(|error| error.to_string())?;
+    let library = library(&tier::selected(Tier::Full, &[])?)?;
+    for (key, font) in FONTS
+        .iter()
+        .filter_map(|f| Some((f.key, library.get(f.key)?)))
+    {
+        fs::write(out.join(key), font.packed()?).map_err(|error| format!("font {key}: {error}"))?;
+    }
+    Ok(true)
 }
 
 fn selected(options: &Options) -> Result<Vec<Case>, String> {

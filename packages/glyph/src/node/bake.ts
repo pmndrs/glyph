@@ -12,6 +12,7 @@ import {
   type PreparedFontReport,
   type UnicodeRange,
 } from '../font-baker/index.js';
+import { FONT_PROGRAM_VERSION } from '../font-baker/contract.js';
 import { fontBakerWasmUrl } from '../font-baker/wasm-url.js';
 import { validateFontArtifact } from '../font-baker/validator.js';
 
@@ -223,7 +224,6 @@ async function bakeFontWithResolvedPlans<const Rasters extends readonly object[]
   timings.compose = pipeline.timings.compose;
   timings.validate = pipeline.timings.validate;
   const { composed, preparation } = pipeline;
-  const warnings = [...(pipeline.warning === undefined ? [] : [pipeline.warning]), ...composed.warnings];
   phase = performance.now();
   const report = finalizeTransport(composed.report, composed.artifacts);
   timings.transport = performance.now() - phase;
@@ -239,7 +239,7 @@ async function bakeFontWithResolvedPlans<const Rasters extends readonly object[]
   return {
     ...report,
     ...(preparation === undefined ? {} : { preparation }),
-    ...(warnings.length === 0 ? {} : { warnings }),
+    ...(composed.warnings.length === 0 ? {} : { warnings: composed.warnings }),
     execution: {
       timingsMs: { ...timings, total: performance.now() - started },
       memory: {
@@ -538,7 +538,7 @@ export async function fontIsUpToDate(request: {
   if (font.provenance?.sourceFingerprint !== sourceFingerprint) {
     return { fresh: false, reason: 'the source font, face, unicode ranges, or layout features changed' };
   }
-  if (font.provenance?.bakerVersion !== FONT_BAKER_VERSION) {
+  if (font.provenance?.bakerVersion !== FONT_BAKER_VERSION || font.provenance.programVersion !== FONT_PROGRAM_VERSION) {
     return { fresh: false, reason: 'a different core baker produced this font' };
   }
   const recorded = (font.layoutFeatures as { readonly dropped?: unknown } | undefined)?.dropped ?? [];

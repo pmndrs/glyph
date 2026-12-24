@@ -7,7 +7,8 @@
 
 use super::*;
 use crate::engine::{
-    codec::BATCH_MATERIAL, codec_gather::DECORATION_STABLE_ID_BASE,
+    codec::BATCH_MATERIAL,
+    codec_gather::{DECORATION_STABLE_ID_BASE, PAINT_LAYER_OVER_DECORATION},
     positioning::same_decoration_group,
 };
 
@@ -73,10 +74,34 @@ pub(super) struct Decorations {
     open: Option<Stretch>,
     /// Glyphs laid out so far on the line being placed.
     glyphs: u32,
-    rows: Vec<DecorationRow>,
+    /// Under the glyphs and over them.
+    layers: [DecorationLayer; 2],
+}
+
+/// The rectangles that are drawn before the glyphs or after them.
+#[derive(Default)]
+pub struct DecorationLayer {
+    pub rows: Vec<DecorationRow>,
+    /// Holds `rows` from its first one on, and zeros after them.
     pub table: Option<FlatTable>,
-    /// Before the glyphs and after them. Their records are rows.
-    draws: [Vec<FlatDraw>; 2],
+    /// Their records are rows.
+    pub draws: Vec<FlatDraw>,
+    /// Rows of the table written since `clear_dirty`.
+    pub dirty: Dirty,
+}
+
+impl DecorationLayer {
+    /// Leaves the first `count` rows.
+    fn truncate(&mut self, count: usize) {
+        if let Some(table) = &mut self.table
+            && count < self.rows.len()
+        {
+            let dead = count as u32..self.rows.len() as u32;
+            table.erase(dead.clone());
+            self.dirty.mark(dead);
+        }
+        self.rows.truncate(count);
+    }
 }
 
 fn finite(value: f64) -> Flat<f32> {
@@ -84,7 +109,7 @@ fn finite(value: f64) -> Flat<f32> {
     value
         .is_finite()
         .then_some(value)
-        .ok_or(EngineError::InvalidRequest.into())
+        .ok_or(EngineError::InvalidRequest)
 }
 
 impl Decorations {
@@ -93,15 +118,23 @@ impl Decorations {
         self.kept.clear();
     }
 
-    /// Leaves nothing drawn, and nothing known of what the table holds.
+    /// Leaves nothing drawn.
     pub fn forget(&mut self) {
         self.kept.clear();
-        self.rows.clear();
-        self.draws = Default::default();
+        for layer in &mut self.layers {
+            layer.truncate(0);
+            layer.draws.clear();
+        }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.kept.is_empty() && self.rows.is_empty()
+        self.kept.is_empty() && self.layers.iter().all(|layer| layer.rows.is_empty())
+    }
+
+    pub fn clear_dirty(&mut self) {
+        for layer in &mut self.layers {
+            layer.dirty.0.clear();
+        }
     }
 
     /// Starts to place lines.
@@ -220,16 +253,13 @@ impl Decorations {
 }
 
 impl FlatParagraph {
-    /// The rows of the decoration table that are drawn. The first ones go under the glyphs.
-    pub fn decoration_rows(&self) -> &[DecorationRow] {
-        &self.decorations.rows
+    /// The decorations under the glyphs and over them.
+    pub fn decoration_layers(&self) -> &[DecorationLayer; 2] {
+        &self.decorations.layers
     }
-    pub fn decoration_table(&self) -> Option<&FlatTable> {
-        self.decorations.table.as_ref()
-    }
-    /// The draws under the glyphs and over them.
-    pub fn decoration_draws(&self) -> &[Vec<FlatDraw>; 2] {
-        &self.decorations.draws
+
+    pub(super) fn decoration_layer(&self, layer: u32) -> &DecorationLayer {
+        &self.decorations.layers[usize::from(layer == PAINT_LAYER_OVER_DECORATION)]
     }
 
     /// Whether there are decorations, or were before this edit.
@@ -246,10 +276,12 @@ impl FlatParagraph {
             return Ok(());
         }
         let indexed = usize::from(program.f32_input_count) > ROW_F32S - 2;
-        let mut row = 0;
-        let mut changed: Option<Range<usize>> = None;
-        let mut under = 0;
+        let by_material = program.draw_key_mask & BATCH_MATERIAL != 0;
+        let mut before = 0;
         for over in [false, true] {
+            let mut row = 0;
+            let mut changed: Option<Range<usize>> = None;
+            let layer = &mut self.decorations.layers[usize::from(over)];
             let (mut at, mut glyphs) = (0, 0);
             for line in &self.lines {
                 let count = line.decorations as usize;
@@ -278,13 +310,13 @@ impl FlatParagraph {
                         .map(f32::to_bits),
                         u32s: [
                             self.owner.transform_index,
-                            DECORATION_STABLE_ID_BASE | row as u32,
+                            DECORATION_STABLE_ID_BASE | (before + row) as u32,
                             own.color,
                             own.kind | u32::from(own.style) << 8,
                         ],
                         material: own.material,
                     };
-                    let rows = &mut self.decorations.rows;
+                    let rows = &mut layer.rows;
                     if rows.get(row) != Some(&next) {
                         if row == rows.len() {
                             grow(rows, 1)?;
@@ -301,54 +333,46 @@ impl FlatParagraph {
                     glyphs += segments.iter().map(|own| own.glyph_count).sum::<u32>();
                 }
             }
-            if !over {
-                under = row;
+            layer.truncate(row);
+            if let Some(changed) = changed {
+                layer.encode(context, program, changed)?;
             }
-        }
-        self.decorations.rows.truncate(row);
-        if let Some(changed) = changed {
-            self.encode_decorations(context, program, changed)?;
-        }
-        let by_material = program.draw_key_mask & BATCH_MATERIAL != 0;
-        for (pass, rows) in [0..under, under..row].into_iter().enumerate() {
             let mut fresh = Vec::new();
-            for at in rows {
+            for (at, own) in layer.rows.iter().enumerate() {
                 let next = FlatDraw {
                     id: 0,
                     technique: program.technique.0,
                     program_variant: program.variant,
                     resource: NOTHING_READ,
-                    material: if by_material {
-                        self.decorations.rows[at].material
-                    } else {
-                        0
-                    },
+                    material: if by_material { own.material } else { 0 },
                     record_start: at as u32,
                     record_count: 1,
                 };
                 draws::push(&mut fresh, next)?;
             }
-            draws::name(context, &self.decorations.draws[pass], &mut fresh)?;
-            self.decorations.draws[pass] = fresh;
+            draws::name(context, &layer.draws, &mut fresh)?;
+            layer.draws = fresh;
+            before += row;
         }
         Ok(())
     }
+}
 
-    fn encode_decorations(
+impl DecorationLayer {
+    /// Writes the rows `changed` into the table.
+    fn encode(
         &mut self,
         context: &FlatContext<'_>,
         program: &ProgramDescriptor,
         changed: Range<usize>,
     ) -> Flat<()> {
-        let table = match &mut self.decorations.table {
+        let table = match &mut self.table {
             Some(table) => table,
             none => none.insert(FlatTable::new(context, program)?),
         };
         table.reach(changed.end)?;
-        self.dirty
-            .decorations
-            .mark(changed.start as u32..changed.end as u32);
-        let rows = &self.decorations.rows[changed.clone()];
+        self.dirty.mark(changed.start as u32..changed.end as u32);
+        let rows = &self.rows[changed.clone()];
         // A lane past the ones a rectangle has is zero.
         let f32s: Vec<Vec<f32>> = (0..usize::from(program.f32_input_count))
             .map(|lane| {

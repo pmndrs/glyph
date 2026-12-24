@@ -7,7 +7,7 @@ use super::codec::TechniqueId;
 pub const MAX_BINDING_FIELDS: u8 = 32;
 pub const MISSING_RESOURCE_INDEX: u32 = u32::MAX;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FontResource {
     pub id: u32,
     pub generation: u32,

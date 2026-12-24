@@ -50,6 +50,7 @@ serde = { version = "1.0.229", default-features = false, features = ["alloc", "d
 serde_json = { version = "1.0.145", default-features = false, features = ["alloc"] }
 pmndrs-glyph-raster-artifact = { path = "../raster-artifact", default-features = false }
 pmndrs-glyph-outline = { path = "../glyph-outline" }
+pmndrs-glyph-shaper-vm = { path = "../shaper-vm", features = ["compiler"] }
 skera = { version = "=0.5.1", default-features = false, optional = true }
 skrifa = { version = "0.45.1", default-features = false, features = ["libm"] }
 thiserror = { version = "2.0.19", default-features = false }
@@ -57,6 +58,9 @@ write-fonts = { version = "0.51.0", default-features = false, features = ["read"
 
 [build-dependencies]
 serde_json = "1.0.145"
+
+[dev-dependencies]
+pmndrs-glyph-harfbuzz-oracle = { path = "../shaper-vm/oracle" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 pmndrs-glyph-wasm-abi = { path = "../wasm-abi" }
@@ -73,6 +77,8 @@ strip = true
 # `aat` and `rand` cargo features; the dependency above leaves both off.
 [patch.crates-io]
 harfrust = { path = "../../../../vendor/harfrust" }
+# skera is vendored (vendor/skera, see GLYPH-FORK.md there) with three expressions fixed.
+skera = { path = "../../../../vendor/skera" }
 
 # Outline decoding runs over every glyph when an outline font loads; at `z` it decoded a
 # 65,535-glyph CFF font about 2x slower than at 3.

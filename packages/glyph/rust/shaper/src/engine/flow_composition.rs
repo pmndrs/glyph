@@ -49,7 +49,7 @@ use threads::*;
 /// far a `visible` thread's straddling last line may reach. Finite, so a walk always ends.
 pub(crate) const UNBOUNDED_BLOCK_END: f32 = 16_777_216.0;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct FlowLine {
     pub flow_thread_id: u32,
     pub region_id: u32,
@@ -1192,7 +1192,7 @@ mod tests {
                     &runs,
                     &styles,
                     &mut InlineSlotArena::default(),
-                    &[0..1],
+                    core::slice::from_ref(&(0..1)),
                     (&BidiAnalysis::default(), &BidiAnalysis::default()),
                     8,
                     4,
@@ -1311,7 +1311,7 @@ mod tests {
                     &[],
                     &styles,
                     &mut InlineSlotArena::default(),
-                    &[3..7],
+                    core::slice::from_ref(&(3..7)),
                     (&BidiAnalysis::default(), &BidiAnalysis::default()),
                     8,
                     1,
@@ -1373,7 +1373,7 @@ mod tests {
                     &[],
                     &styles,
                     &mut InlineSlotArena::default(),
-                    &[edited..edited + 1],
+                    core::slice::from_ref(&(edited..edited + 1)),
                     (&BidiAnalysis::default(), &BidiAnalysis::default()),
                     99,
                     1,

@@ -81,7 +81,7 @@ before(async () => {
     readFile(new URL('../../../../benches/fixtures/rendering/amiri-bitmap-16.font.glb', import.meta.url)),
   ]);
   externalRasterId = externalRasterId.split('/').at(-1);
-  incompatibleBytes = replaceAscii(embeddedBytes, '"bakerVersion":"0.0.0"', '"bakerVersion":"9.9.9"');
+  incompatibleBytes = replaceAscii(embeddedBytes, '"programVersion":', '"programversion":');
 });
 
 after(() => rm(root, { recursive: true, force: true }));
@@ -205,7 +205,7 @@ test('missing and invalid probes fall back once with deduplicated diagnostics', 
   assert.equal(calls.filter((url) => url === 'https://assets.test/fonts/Missing.font.glb').length, 1);
   const retained = getRegisteredFontData(missingA);
   assert.deepEqual(Buffer.from(retained.sourceBytes), Buffer.from(sourceBytes));
-  assert.equal(retained.sourceFingerprint, '2ae3730bf917e3a629a20ff3745f824e');
+  assert.equal(retained.sourceFingerprint, '6648e683415d171b27c3c781246d4917');
 });
 
 test('baked-only failures never fetch a source or invoke fallback', async () => {
@@ -239,6 +239,22 @@ test('shaping deduplication rejects equal stamps with contradictory payload shap
     registry.registerAsset(contradictory),
     (error) => error instanceof GlyphFontError && error.reason === 'INVALID_FONT_ASSET',
   );
+});
+
+test('a second file of a font with another program is damaged', async () => {
+  const registry = new FontRegistry();
+  const first = await registry.registerAsset(embeddedBytes);
+  const { shapingProgram, glyphExtents } = getRegisteredFontData(first);
+  const length = shapingProgram.byteLength;
+  const shorter = replaceAscii(embeddedBytes, `"byteLength":${length}`, `"byteLength":${length - 4}`);
+  const changed = [shapingProgram, glyphExtents].map((view) => {
+    const bytes = Uint8Array.from(embeddedBytes);
+    bytes[Buffer.from(bytes.buffer).indexOf(view) + view.byteLength - 1] ^= 1;
+    return bytes;
+  });
+  for (const other of [shorter, ...changed]) {
+    await assert.rejects(registry.registerAsset(other), /names two different shaping programs/);
+  }
 });
 
 test('registration merges embedded and external delivery without changing raster identity', async () => {
@@ -473,7 +489,7 @@ test('registries isolate generations, own their bytes, enforce limits, and inval
   assert.notEqual(first.key, second.key);
   assert.notEqual(first.handle, second.handle);
   assert.equal(first.shapingFingerprint, second.shapingFingerprint);
-  assert.equal(getRegisteredFontData(first).shapingSfnt[0], 0);
+  assert.notEqual(getRegisteredFontData(first).shapingProgram[0], 0);
 
   first.dispose();
   assert.equal(firstRegistry.get(first.key), undefined);

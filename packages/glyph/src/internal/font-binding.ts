@@ -109,10 +109,6 @@ interface BindingTablePlan {
   readonly names?: readonly string[];
 }
 
-interface BindingTableSnapshot extends Omit<BindingTablePlan, 'readers' | 'names'> {
-  readonly values: Float32Array | Uint32Array;
-}
-
 /** Compile one font binding only after the complete candidate has validated. */
 export function compileFontBinding(descriptor: FontBindingDescriptor): Uint8Array {
   if (!isRecord(descriptor)) throw new TypeError('font binding descriptor must be an object');
@@ -145,7 +141,8 @@ export function compileFontBinding(descriptor: FontBindingDescriptor): Uint8Arra
   checkedProduct(strikeRows, 4, 'font resource index bytes');
   const selectedResources = new Uint32Array(strikeRows);
   for (let row = 0; row < strikeRows; row += 1) {
-    const index = uint32(resourceIndex(row), `font binding resourceIndex(${row})`);
+    const index = resourceIndex(row);
+    if (!isU32(index)) throw new RangeError(`font binding resourceIndex(${row}) must be a u32`);
     if (index !== MISSING_RESOURCE && index >= resourceSnapshots.length) {
       throw new RangeError(
         `font binding resourceIndex(${row}) selected resource ${index} outside the ${resourceSnapshots.length} declared resources`,
@@ -153,7 +150,6 @@ export function compileFontBinding(descriptor: FontBindingDescriptor): Uint8Arra
     }
     selectedResources[row] = index;
   }
-  const snapshots = plans.map((plan, index) => snapshotTable(tables[index]![0], plan));
 
   const request = textShaperAbi.layouts.fontBindingRequest;
   const strike = textShaperAbi.layouts.fontBindingStrike;
@@ -168,8 +164,8 @@ export function compileFontBinding(descriptor: FontBindingDescriptor): Uint8Arra
   const strikesOffset = allocate(strikePpems.length, strike.size, strike.alignment);
   const resourcesOffset = allocate(resourceSnapshots.length, resource.size, resource.alignment);
   const resourceIndicesOffset = allocate(selectedResources.length, 4, 4);
-  const tableOffsets = snapshots.map((snapshot) =>
-    allocate(checkedProduct(snapshot.rows, snapshot.fieldCount, 'font binding fields'), 4, 4),
+  const tableOffsets = plans.map(({ rows, fieldCount }) =>
+    allocate(checkedProduct(rows, fieldCount, 'font binding fields'), 4, 4),
   );
 
   const bytes = new Uint8Array(length);
@@ -198,18 +194,11 @@ export function compileFontBinding(descriptor: FontBindingDescriptor): Uint8Arra
   for (let row = 0; row < selectedResources.length; row += 1) {
     view.setUint32(resourceIndicesOffset + row * 4, selectedResources[row]!, true);
   }
-  for (const [tableIndex, snapshot] of snapshots.entries()) {
-    const name = tables[tableIndex]![0];
-    view.setUint8(request[`${name}FieldCount`], snapshot.fieldCount);
-    view.setUint32(request[`${name}Offset`], tableOffsets[tableIndex]!, true);
-    for (let fieldIndex = 0; fieldIndex < snapshot.fieldCount; fieldIndex += 1) {
-      const fieldOffset = tableOffsets[tableIndex]! + fieldIndex * snapshot.rows * 4;
-      for (let row = 0; row < snapshot.rows; row += 1) {
-        const value = snapshot.values[fieldIndex * snapshot.rows + row]!;
-        if (snapshot.float) view.setFloat32(fieldOffset + row * 4, value, true);
-        else view.setUint32(fieldOffset + row * 4, value, true);
-      }
-    }
+  for (const [index, plan] of plans.entries()) {
+    const name = tables[index]![0];
+    view.setUint8(request[`${name}FieldCount`], plan.fieldCount);
+    view.setUint32(request[`${name}Offset`], tableOffsets[index]!, true);
+    writeTable(name, plan, view, tableOffsets[index]!);
   }
   return bytes;
 }
@@ -295,29 +284,21 @@ function planTable(name: string, table: FontBindingFieldTable, expectedRows: num
   };
 }
 
-function snapshotTable(name: string, plan: BindingTablePlan): BindingTableSnapshot {
-  const values = plan.float
-    ? new Float32Array(plan.rows * plan.fieldCount)
-    : new Uint32Array(plan.rows * plan.fieldCount);
-  for (let fieldIndex = 0; fieldIndex < plan.readers.length; fieldIndex += 1) {
-    const read = plan.readers[fieldIndex]!;
-    const base = fieldIndex * plan.rows;
-    for (let row = 0; row < plan.rows; row += 1) {
+function writeTable(name: string, { rows, float, names, readers }: BindingTablePlan, view: DataView, start: number) {
+  let offset = start;
+  for (const [fieldIndex, read] of readers.entries()) {
+    for (let row = 0; row < rows; row += 1, offset += 4) {
       const value = read(row);
-      const where = `${fieldName(name, plan.names, fieldIndex)} row ${row}`;
-      if (plan.float) {
-        if (!Number.isFinite(value)) throw new TypeError(`font binding ${where} produced a nonfinite value`);
-        const narrowed = Math.fround(value);
-        if (!Number.isFinite(narrowed)) {
-          throw new TypeError(`font binding ${where} produced ${value}, which is not a finite f32`);
-        }
-        values[base + row] = narrowed;
-      } else {
-        values[base + row] = uint32(value, `font binding ${where}`);
+      if (float ? !Number.isFinite(value) || !Number.isFinite(Math.fround(value)) : !isU32(value)) {
+        const where = `font binding ${fieldName(name, names, fieldIndex)} row ${row}`;
+        if (!float) throw new RangeError(`${where} must be a u32`);
+        if (!Number.isFinite(value)) throw new TypeError(`${where} produced a nonfinite value`);
+        throw new TypeError(`${where} produced ${value}, which is not a finite f32`);
       }
+      if (float) view.setFloat32(offset, value, true);
+      else view.setUint32(offset, value, true);
     }
   }
-  return { rows: plan.rows, fieldCount: plan.fieldCount, float: plan.float, values };
 }
 
 function fieldName(name: string, names: readonly string[] | undefined, fieldIndex: number): string {
@@ -345,10 +326,12 @@ function checkedProduct(left: number, right: number, label: string): number {
   return value;
 }
 
+function isU32(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= MAX_U32;
+}
+
 function uint32(value: unknown, label: string): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > MAX_U32) {
-    throw new RangeError(`${label} must be a u32`);
-  }
+  if (!isU32(value)) throw new RangeError(`${label} must be a u32`);
   return value;
 }
 

@@ -1,7 +1,6 @@
 //! Dense stage one of the Unicode analysis: per-class bitmaps and UAX #14 as boolean algebra.
 //!
-//! Every UTF-16 unit maps to a kernel class generated from the UCD as a property closure
-//! (`scripts/generate-unicode-kernel-data.mjs`). Class 0 is the residue: anything whose rules the
+//! Every UTF-16 unit maps to a kernel class, by its properties alone (`kernel` of the `unicode` crate). Class 0 is the residue: anything whose rules the
 //! kernel does not implement (combining marks, joiners, surrogates, Brahmic and Thai-like scripts,
 //! conjoining jamo, emoji modifiers, CR, ZW, WJ). The classes become one `u64` per 64 units per
 //! class, and the line-break rules of `line_break.rs` are evaluated on those words with shifts for
@@ -24,19 +23,8 @@ use crate::cold_growth::ColdGrowth as _;
 
 use alloc::vec::Vec;
 
-#[allow(clippy::unreadable_literal, dead_code)]
-mod generated {
-    include!("generated/kernel_data.rs");
-}
-
-#[cfg(test)]
-pub(crate) use generated::KERNEL_TEST_REPRESENTATIVES;
-pub(crate) use generated::{
-    K_AL, K_B2, K_BA, K_BB, K_CL, K_CP, K_EX, K_GL, K_H23, K_HARD, K_HH, K_HL, K_HY, K_ID, K_IN,
-    K_IS, K_NS, K_NU, K_OP, K_PF, K_PI, K_PO, K_PR, K_QU, K_SP, K_SY, KERNEL_SCRIPT_COMPLEX,
-    KERNEL_SCRIPT_SET_BASE, KERNEL_SCRIPT_TAGS,
-};
-pub(crate) use generated::{KERNEL_CLASS_MASK, KERNEL_RESYNC_LETTER};
+pub(crate) use pmndrs_glyph_unicode::kernel::*;
+use pmndrs_glyph_unicode::unicode;
 
 const BLOCK: usize = 64;
 const MASKS: usize = 32;
@@ -48,13 +36,7 @@ const RESIDUE: usize = 0;
 /// `class | script << 8` for one UTF-16 unit.
 #[inline]
 pub(crate) fn unit_value(unit: u16) -> u16 {
-    let unit = usize::from(unit);
-    if unit < 0x80 {
-        return generated::KERNEL_ASCII[unit];
-    }
-    let middle = usize::from(generated::KERNEL_ROOT[unit >> 8]);
-    let leaf = usize::from(generated::KERNEL_MIDDLE[(middle << 4) | ((unit >> 4) & 15)]);
-    generated::KERNEL_VALUES[usize::from(generated::KERNEL_LEAVES[(leaf << 4) | (unit & 15)])]
+    unicode().row(u32::from(unit)).kernel
 }
 
 /// The kernel class byte of a unit: class id in the low five bits, East Asian width in bit 5,
@@ -64,20 +46,11 @@ pub(crate) fn unit_class(unit: u16) -> u8 {
     (unit_value(unit) & 0xff) as u8
 }
 
-/// The script byte of a unit: 0 neutral, an index into `KERNEL_SCRIPT_TAGS`, a candidate-set id,
+/// The script byte of a unit: 0 neutral, an index into `Unicode::scripts`, a candidate-set id,
 /// or the complex mark.
 #[inline]
 pub(crate) fn unit_script(unit: u16) -> u8 {
     (unit_value(unit) >> 8) as u8
-}
-
-/// The candidate scripts of a neutral unit whose script byte is a set id.
-#[inline]
-pub(crate) fn script_set(id: u8) -> &'static [u32] {
-    let index = usize::from(id - KERNEL_SCRIPT_SET_BASE);
-    let start = usize::from(generated::KERNEL_SCRIPT_SET_OFFSETS[index]);
-    let end = usize::from(generated::KERNEL_SCRIPT_SET_OFFSETS[index + 1]);
-    &generated::KERNEL_SCRIPT_SET_TAGS[start..end]
 }
 
 /// How much of a text the kernel decided and how much went to the scalar residue.
@@ -147,18 +120,17 @@ impl Kernel {
         self.classes.resize(blocks * BLOCK, 0);
         self.scripts.clear();
         self.scripts.resize(text.len(), 0);
-        let tables = lanes::AsciiTables::new();
+        let unicode = unicode();
         let mut start = 0;
         while start < text.len() {
             let end = (start + lanes::LANE).min(text.len());
             let units = &text[start..end];
             let classes = &mut self.classes[start..end];
             let scripts = &mut self.scripts[start..end];
-            if !lanes::classify_ascii(units, &tables, classes, scripts) {
+            if !lanes::classify_ascii(units, &unicode.ascii, classes, scripts) {
                 for ((unit, class), script) in units.iter().zip(classes).zip(scripts) {
-                    let value = unit_value(*unit);
-                    *class = (value & 0xff) as u8;
-                    *script = (value >> 8) as u8;
+                    let value = unicode.row(u32::from(*unit)).kernel;
+                    [*class, *script] = value.to_le_bytes();
                 }
             }
             start = end;
@@ -357,34 +329,16 @@ fn decode(classes: &[u8]) -> [u64; MASKS] {
 /// bytes; elsewhere both are the scalar forms, which the oracle's `kernels` command checks the
 /// simd128 forms against on random and adversarial input.
 pub(crate) mod lanes {
+    use pmndrs_glyph_unicode::Ascii;
+
     /// Units per lane.
     pub(crate) const LANE: usize = 16;
-
-    /// The class and script bytes of every ASCII unit, split from the generated table.
-    pub(crate) struct AsciiTables {
-        pub(crate) classes: [u8; 128],
-        pub(crate) scripts: [u8; 128],
-    }
-
-    impl AsciiTables {
-        pub(crate) fn new() -> Self {
-            let mut tables = Self {
-                classes: [0; 128],
-                scripts: [0; 128],
-            };
-            for (unit, value) in super::generated::KERNEL_ASCII.iter().enumerate() {
-                tables.classes[unit] = (*value & 0xff) as u8;
-                tables.scripts[unit] = (*value >> 8) as u8;
-            }
-            tables
-        }
-    }
 
     /// Writes the class and script bytes of a lane of up to `LANE` units when every unit is
     /// ASCII, and returns whether it did; otherwise writes nothing.
     pub(crate) fn classify_ascii(
         units: &[u16],
-        tables: &AsciiTables,
+        tables: &Ascii,
         classes: &mut [u8],
         scripts: &mut [u8],
     ) -> bool {
@@ -397,7 +351,7 @@ pub(crate) mod lanes {
 
     pub(crate) fn classify_ascii_scalar(
         units: &[u16],
-        tables: &AsciiTables,
+        tables: &Ascii,
         classes: &mut [u8],
         scripts: &mut [u8],
     ) -> bool {
@@ -414,7 +368,7 @@ pub(crate) mod lanes {
     #[cfg(all(target_arch = "wasm32", feature = "simd128"))]
     pub(crate) fn classify_ascii_simd(
         units: &[u16],
-        tables: &AsciiTables,
+        tables: &Ascii,
         classes: &mut [u8],
         scripts: &mut [u8],
     ) -> bool {
@@ -667,17 +621,17 @@ fn reserve<T>(values: &mut Vec<T>, capacity: usize) -> Result<(), ()> {
 /// simd128 the forms are the twins themselves and the check is trivially equal.
 #[cfg(feature = "oracle")]
 pub(crate) fn twin_report(rounds: usize) -> Result<alloc::string::String, alloc::string::String> {
-    use lanes::{AsciiTables, LANE, classify_ascii, classify_ascii_scalar, planes, planes_scalar};
-    let tables = AsciiTables::new();
+    use lanes::{LANE, classify_ascii, classify_ascii_scalar, planes, planes_scalar};
+    let tables = &unicode().ascii;
     let checked = core::cell::Cell::new(0usize);
     let check_lane = |units: &[u16]| -> Result<(), alloc::string::String> {
         let (mut classes, mut scripts) = ([0xaa_u8; LANE], [0xaa_u8; LANE]);
         let (mut twin_classes, mut twin_scripts) = ([0xaa_u8; LANE], [0xaa_u8; LANE]);
         let n = units.len();
-        let fast = classify_ascii(units, &tables, &mut classes[..n], &mut scripts[..n]);
+        let fast = classify_ascii(units, tables, &mut classes[..n], &mut scripts[..n]);
         let slow = classify_ascii_scalar(
             units,
-            &tables,
+            tables,
             &mut twin_classes[..n],
             &mut twin_scripts[..n],
         );

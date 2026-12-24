@@ -687,7 +687,6 @@ fn write_patch(bytes: &mut [u8], at: usize, value: PatchRecord, payload_offset: 
 fn write_primitive(bytes: &mut [u8], at: usize, value: PrimitiveRecord) {
     u32_at(bytes, at, PRIMITIVE_ID, value.id);
     u16_at(bytes, at, PRIMITIVE_KIND, value.kind);
-    u16_at(bytes, at, PRIMITIVE_FLAGS, value.flags);
     u32_at(bytes, at, PRIMITIVE_TECHNIQUE_ID, value.technique_id);
     u32_at(bytes, at, PRIMITIVE_RESOURCE_ID, value.resource_id);
     u32_at(
@@ -698,7 +697,7 @@ fn write_primitive(bytes: &mut [u8], at: usize, value: PrimitiveRecord) {
     );
     u32_at(bytes, at, PRIMITIVE_PROGRAM_ID, value.program_id);
     u16_at(bytes, at, PRIMITIVE_PROGRAM_VARIANT, value.program_variant);
-    u16_at(bytes, at, PRIMITIVE_RECORD_COUNT, value.record_count);
+    u32_at(bytes, at, PRIMITIVE_RECORD_COUNT, value.record_count);
     u32_at(bytes, at, PRIMITIVE_BUFFER_ID, value.buffer_id);
     u32_at(bytes, at, PRIMITIVE_RECORD_INDEX, value.record_index);
     u32_at(bytes, at, PRIMITIVE_LOGICAL_ORDER, value.logical_order);

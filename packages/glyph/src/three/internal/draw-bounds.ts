@@ -2,16 +2,12 @@ import * as THREE from 'three/webgpu';
 
 import { bitmap, bitmapSchema } from '../../raster/bitmap.js';
 import { msdf, msdfSchema } from '../../raster/msdf.js';
+import { UnreadRecords, type ScalarArray } from '../../raster/internal/written-records.js';
 import { slug, slugSchema } from '../../raster/slug.js';
 import { decorationSchema, threeSystemBuffers } from '../codec.js';
 import type { ThreeResolvedMaterialBinding } from '../schema.js';
 import type { DrawGeometry } from './geometry.js';
-import {
-  SHADOW_FLAGS_COMPONENT,
-  unwrittenSince,
-  type RetainedBuffer,
-  type ThreeBufferBindingId,
-} from './host-buffer.js';
+import { SHADOW_FLAGS_COMPONENT, type RetainedBuffer, type ThreeBufferBindingId } from './host-buffer.js';
 import type { ThreeHostResource, TransformRealization } from './render-state.js';
 import { cullingGeneration, cullingOptOutObserved, optsOutOfCulling } from './culling-scope.js';
 
@@ -201,7 +197,7 @@ export class GlyphDraw extends THREE.Mesh {
  *
  * The record buffers are shared by every draw of a root, so a publication bumps their versions for all of them. A
  * draw whose run kept its start and count measures again only when a publication wrote inside the bytes of that run,
- * which each retained buffer logs ({@link unwrittenSince}), or changed a placement entry its records name, which it
+ * which each retained buffer logs ({@link UnreadRecords}), or changed a placement entry its records name, which it
  * compares by value. A run that moved or resized always measures again: a length-changing edit rewrites every later
  * record, and nothing a publication carries says the records now at the new offset are the ones measured at the old.
  */
@@ -233,8 +229,8 @@ class DrawBounds {
   /** `slot, x, y` for each placement entry the measured records name, as the measurement read it. */
   readonly #placements: number[] = [];
   #placementsLength = 0;
-  /** The retained buffers read per record, in the order their attributes lead {@link #attributes}. */
-  readonly #recordBuffers: readonly RetainedBuffer[];
+  /** What is unread of the buffers read per record, in the order their attributes lead {@link #attributes}. */
+  readonly #records: readonly UnreadRecords<ScalarArray>[];
   readonly #corner = new THREE.Vector3();
   /** The transform table and opt-out generation the member opt-out was read under. */
   #memberTransforms: ReadonlyMap<number, THREE.Object3D> | undefined;
@@ -250,8 +246,9 @@ class DrawBounds {
     const buffers = [source.origin.buffer, source.size.buffer];
     if (source.placement !== undefined) buffers.push(source.placement.slot.buffer);
     if (source.indexed !== undefined) buffers.push(source.indexed.indices);
-    this.#recordBuffers = [...new Set(buffers)];
-    const attributes: THREE.BufferAttribute[] = this.#recordBuffers.map((buffer) => buffer.attribute);
+    const recordBuffers = [...new Set(buffers)];
+    this.#records = recordBuffers.map((buffer) => new UnreadRecords(buffer));
+    const attributes: THREE.BufferAttribute[] = recordBuffers.map((buffer) => buffer.attribute);
     if (source.placement !== undefined) attributes.push(source.placement.table.attribute);
     if (source.glyphTransforms !== undefined) attributes.push(source.glyphTransforms);
     this.#attributes = attributes;
@@ -294,17 +291,11 @@ class DrawBounds {
   #observeRecords(start: number, count: number, changed: boolean): void {
     const attributes = this.#attributes;
     const versions = this.#versions;
-    const buffers = this.#recordBuffers;
     let index = 0;
-    for (; index < buffers.length; index += 1) {
-      const version = attributes[index]!.version;
-      const seen = versions[index]!;
-      if (seen === version) continue;
-      versions[index] = version;
-      if (changed) continue;
-      const buffer = buffers[index]!;
-      const recordBytes = buffer.vectorWidth * buffer.array.BYTES_PER_ELEMENT;
-      changed = !unwrittenSince(buffer, seen, start * recordBytes, (start + count) * recordBytes);
+    for (const records of this.#records) {
+      versions[index] = attributes[index]!.version;
+      if (records.read(start, start + count)) changed = true;
+      index += 1;
     }
     const { placement } = this.#source;
     if (placement !== undefined) {

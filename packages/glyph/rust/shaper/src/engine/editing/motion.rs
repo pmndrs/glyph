@@ -13,9 +13,9 @@ impl<S: LayoutSource> Editing<S> {
     ///
     /// - `Forward` and `Backward` are logical. By grapheme they step to the next caret stop.
     ///   By word, forward stops at the end of the next word and backward at the start of the
-    ///   previous one, where a word is a segment of the word lane that holds a letter, a digit
-    ///   or an emoji. By sentence they stop at the next sentence boundary. By line they go to
-    ///   the end and the start of the position's line.
+    ///   previous one, where a word is a segment of the word lane that holds a letter or a digit.
+    ///   By sentence they stop at the next sentence boundary. By line they go to the end and the
+    ///   start of the position's line.
     /// - `Left` and `Right` are visual. By grapheme they step to the neighbouring stop on the
     ///   line, across bidi runs, and from a line's edge to the next line in that direction; the
     ///   position stays attached to the grapheme it just crossed. By any other unit they are
@@ -174,14 +174,12 @@ impl<S: LayoutSource> Editing<S> {
     }
 
     /// Whether a segment of the word lane is a word rather than the space or punctuation
-    /// between words: it holds a letter, a digit or an emoji.
+    /// between words: it holds a letter or a digit, which is the rule of macOS's own text fields.
     fn is_word(&self, start: u32, end: u32) -> bool {
         let units = &self.source.text()[start as usize..end as usize];
         char::decode_utf16(units.iter().copied())
             .filter_map(Result::ok)
-            .any(|character| {
-                crate::line_break::is_alphanumeric(character) || is_pictograph(character as u32)
-            })
+            .any(crate::line_break::is_alphanumeric)
     }
 
     /// One visual step from `place`.
@@ -345,13 +343,4 @@ fn outer_position(line_box: &LineBox, edge: usize) -> TextPosition {
     right
         .or(left)
         .unwrap_or(TextPosition::new(line_box.text_start, Affinity::Downstream))
-}
-
-/// Emoji and pictographs: the blocks whose characters are words to a reader though they are
-/// neither letters nor digits.
-fn is_pictograph(code_point: u32) -> bool {
-    matches!(
-        code_point,
-        0x2600..=0x27bf | 0x1f000..=0x1faff
-    )
 }

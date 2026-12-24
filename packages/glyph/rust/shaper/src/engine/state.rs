@@ -42,8 +42,8 @@ use super::{
     semantic_wire::RecordSpan,
     session_placement::{SessionPlacementInput, SessionPlacementRow},
     shaping_state::{
-        BoundaryShape, BoundaryShapeArena, GLYPH_FLAG_UNSAFE_TO_CONCAT, ShapeArena, ShapedRun,
-        ShapingRun, ShapingRunArena,
+        BoundaryShape, BoundaryShapeArena, GLYPH_FLAG_BEYOND_PAIRS, GLYPH_FLAG_UNSAFE_TO_CONCAT,
+        ShapeArena, ShapedRun, ShapingRun, ShapingRunArena,
     },
     sort,
     staged::{Staged, StyleStage, TextStage},
@@ -108,6 +108,8 @@ pub enum EngineError {
     StyleFontStackMissing(FrameFault),
     /// A font referenced by the laid-out text has no registered metrics.
     FontMetricsMissing(FrameFault),
+    /// The flat engine does not have this yet: one of `crate::UNSUPPORTED`.
+    Unsupported(&'static str),
 }
 
 impl EngineError {
@@ -197,7 +199,7 @@ enum InlineAttempt {
     Skipped,
     Prepared,
     Unchanged,
-    /// The same captured HarfRust result has been staged as General's shape input.
+    /// The same captured shaper result has been staged as General's shape input.
     GeneralShape,
 }
 
@@ -253,10 +255,6 @@ enum VerifyWindows {
     /// One edit's window.
     Edit,
 }
-
-/// HarfRust buffer flags of every shaping whose glyphs the paragraph's shape retains:
-/// `PRODUCE_UNSAFE_TO_CONCAT` and the fork's `PRODUCE_UNSAFE_TO_CONCAT_BEYOND_PAIRS`.
-const SHAPE_FLAGS: u32 = 0x140;
 
 impl TextEdit {
     fn is_same_length(self) -> bool {
@@ -1203,7 +1201,6 @@ mod tests {
             x_offsets: vec![],
             y_offsets: vec![],
             glyph_flags: vec![],
-            beyond_pairs: Vec::new(),
         };
         let mut records = Vec::new();
         collect_cluster_records(&shape, &mut records, &mut Vec::new()).unwrap();
@@ -2928,7 +2925,6 @@ mod tests {
                 x_offsets: vec![0; UNIT_COUNT],
                 y_offsets: vec![0; UNIT_COUNT],
                 glyph_flags: vec![0; UNIT_COUNT],
-                beyond_pairs: vec![false; UNIT_COUNT],
             };
             let before = crate::SPARSE_BOUNDARY_VISITS.with(core::cell::Cell::get);
             let mut windows = Vec::new();
@@ -3135,7 +3131,7 @@ mod tests {
                 .unwrap();
             let plan = engine.prepared_plan(prepared).unwrap();
             let primitive_count = plan.primitives.len();
-            let changed_draw_glyphs = usize::from(plan.primitives.first().unwrap().record_count);
+            let changed_draw_glyphs = plan.primitives.first().unwrap().record_count as usize;
             let draw_count = plan.draws.len();
             let retained_host_topology = plan.retained_host_topology;
             let warm_host: Vec<_> = plan
@@ -3286,7 +3282,7 @@ mod tests {
                 cold_plan
                     .primitives
                     .iter()
-                    .map(|primitive| u32::from(primitive.record_count))
+                    .map(|primitive| primitive.record_count)
                     .sum::<u32>(),
                 after.len() as u32
             );
@@ -9014,7 +9010,7 @@ mod tests {
                     .measure_paragraph_with_shaper(shaper, edit, 1)
                     .unwrap();
                 let work = super::super::work_attribution::snapshot();
-                assert_eq!(work.harfrust_calls, 1, "one HarfRust call for {next}");
+                assert_eq!(work.shape_calls, 1, "one shaping call for {next}");
                 engine.commit_measure(measured).unwrap();
             }
             let after_count = inline.borrowed_paragraph_layout(4, 1).unwrap();
@@ -9065,7 +9061,7 @@ mod tests {
         let measured = engine
             .measure_paragraph_with_shaper(&mut shaper, request, 1)
             .unwrap();
-        assert_eq!(super::super::work_attribution::snapshot().harfrust_calls, 0);
+        assert_eq!(super::super::work_attribution::snapshot().shape_calls, 0);
         engine.commit_measure(measured).unwrap();
         assert_inline_owner(&engine, false);
     }

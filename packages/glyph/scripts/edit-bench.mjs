@@ -1,7 +1,7 @@
 /* @workflow {
   "name": "glyph:edit-bench",
   "summary": "Time cumulative edits and a width sweep of one paragraph through the raw engine, interleaving shaper builds.",
-  "requirements": "Built @pmndrs/glyph. Accepts --glyphs, --rounds, --steps, --corpus, --flow for a text without line breaks, and repeated --wasm label=path; a label starting with flat drives the flat paragraph.",
+  "requirements": "Built @pmndrs/glyph. Accepts --glyphs, --rounds, --steps, --corpus, --flow for a text without line breaks, and repeated --wasm label=path; under a label starting with flat the flat engine answers.",
   "writes": "Nothing."
 } */
 import { fileURLToPath } from 'node:url';
@@ -56,7 +56,7 @@ for (let round = 0; round < Number(values.rounds); round += 1) {
         glyphs: Number(values.glyphs),
         wasmPath: path,
       });
-      const session = label.startsWith('flat') ? engine.createFlatSession() : engine.createEditSession();
+      const session = engine.createEditSession({ flat: label.startsWith('flat') });
       for (let i = 0; i < 12; i += 1) step(session, i);
       const rows = Array.from({ length: steps }, (_, i) => step(session, i + 12));
       session.dispose();
@@ -67,7 +67,6 @@ for (let round = 0; round < Number(values.rounds); round += 1) {
         p95: [],
         write: rows.map((r) => r.writeBytes).sort((a, b) => a - b)[steps >> 1],
         glyphs: rows.at(-1).glyphs,
-        work: rows.at(-1).work,
       };
       entry.p50.push(times[steps >> 1]);
       entry.p95.push(times[Math.floor(steps * 0.95)]);
@@ -79,6 +78,6 @@ const median = (v) => [...v].sort((a, b) => a - b)[v.length >> 1];
 for (const [key, e] of samples) {
   const [name, label] = key.split('|');
   console.log(
-    `${name.padEnd(14)} ${label.padEnd(10)} p50 ${median(e.p50).toFixed(3)} [${Math.min(...e.p50).toFixed(3)}-${Math.max(...e.p50).toFixed(3)}] p95 ${median(e.p95).toFixed(3)} write ${(e.write / 1024).toFixed(0)} KB glyphs ${e.glyphs}${e.work === undefined ? '' : ` ${JSON.stringify(e.work)}`}`,
+    `${name.padEnd(14)} ${label.padEnd(10)} p50 ${median(e.p50).toFixed(3)} [${Math.min(...e.p50).toFixed(3)}-${Math.max(...e.p50).toFixed(3)}] p95 ${median(e.p95).toFixed(3)} write ${(e.write / 1024).toFixed(0)} KB glyphs ${e.glyphs}`,
   );
 }

@@ -84,17 +84,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "harfrust"
-version = "0.12.0"
-dependencies = [
- "bitflags",
- "bytemuck",
- "core_maths",
- "read-fonts",
- "smallvec",
-]
-
-[[package]]
 name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -142,13 +131,29 @@ name = "pmndrs-glyph-shaper"
 version = "0.0.0"
 dependencies = [
  "flate2",
- "harfrust",
+ "pmndrs-glyph-shaper-vm",
+ "pmndrs-glyph-unicode",
  "read-fonts",
  "serde_json",
  "talc",
  "unicode-bidi",
  "unicode-segmentation",
 ]
+
+[[package]]
+name = "pmndrs-glyph-shaper-vm"
+version = "0.0.0"
+dependencies = [
+ "bitflags",
+ "bytemuck",
+ "pmndrs-glyph-unicode",
+ "read-fonts",
+ "smallvec",
+]
+
+[[package]]
+name = "pmndrs-glyph-unicode"
+version = "0.0.0"
 
 [[package]]
 name = "proc-macro2"
@@ -287,6 +292,9 @@ checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
 [[package]]
 name = "unicode-segmentation"
 version = "1.13.3"
+dependencies = [
+ "pmndrs-glyph-unicode",
+]
 
 [[package]]
 name = "zmij"

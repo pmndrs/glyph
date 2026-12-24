@@ -22,6 +22,11 @@ use pmndrs_glyph_shaper::{
         oracle::{fonts::FontLibrary, matrix},
     },
 };
+use pmndrs_glyph_shaper_vm::{
+    compiler::{Options, program::compile},
+    program::Program,
+};
+use read_fonts::FontRef;
 
 const ALIGN_CENTER: u8 = 2;
 const ALIGN_END: u8 = 3;
@@ -805,10 +810,12 @@ fn the_fonts_carry_the_ligature_carets_the_review_counted() {
     let count = |key: &str| -> Option<usize> {
         let library = try_library(&[key]).ok()?;
         let font = library.get(key)?;
+        let source = FontRef::new(&font.bytes).ok()?;
+        let program = Program::new(&compile(&source, Options::default()).ok()?).ok()?;
         let mut carets = [0; MAX_LIGATURE_CARETS];
         Some(
             (0..font.glyph_count.min(u32::from(u16::MAX)))
-                .filter(|glyph| ligature_carets(&font.sfnt, *glyph as u16, &mut carets).is_some())
+                .filter(|glyph| ligature_carets(&program, *glyph as u16, &mut carets).is_some())
                 .count(),
         )
     };
@@ -1002,6 +1009,53 @@ fn word_and_sentence_movement_stop_at_words_and_sentences() {
         step(&queries, down(9), TextDirection::Right, TextUnit::Word),
         down(12)
     );
+}
+
+/// The stops of Option and an arrow in macOS's own text view, forward from the start and back from
+/// the end. Safari agrees. Chrome stops at every sign too, and Firefox at some.
+#[test]
+fn word_movement_stops_where_the_text_fields_of_macos_do() {
+    for (text, ends, starts) in [
+        ("Wow\u{203c} yes", &[3, 8][..], &[5, 0][..]),
+        ("a \u{a9} b", &[1, 5], &[4, 0]),
+        ("a \u{1f600} b", &[1, 6], &[5, 0]),
+        ("a \u{1f600}\u{1f600} b", &[1, 8], &[7, 0]),
+        ("\u{1f600}b", &[3], &[2, 0]),
+        ("a \u{2764}\u{fe0f} b", &[1, 6], &[5, 0]),
+        ("a \u{2764} b", &[1, 5], &[4, 0]),
+        (
+            "a \u{1f1e9}\u{1f1ea}\u{1f1eb}\u{1f1f7} b",
+            &[1, 12],
+            &[11, 0],
+        ),
+        ("1\u{fe0f}\u{20e3} x", &[3, 5], &[4, 0]),
+        ("\u{2192} x", &[3], &[2, 0]),
+        // Marks belong to their letter, and a danda is no letter. Thai and Chinese characters need a
+        // dictionary, which we have not: every one of them is a word here.
+        ("हिन्दी क्षेत्र", &[6, 14], &[7, 0]),
+        ("की। ॐ", &[2, 5], &[4, 0]),
+        ("か゛ ー", &[1, 4], &[3, 0]),
+        // Signs that stand alone, where we differ: macOS passes over the first three, which Unicode
+        // calls numbers and a letter, and stops at the last. Chrome and Firefox stop at all four.
+        ("a \u{bd} b", &[1, 3, 5], &[4, 2, 0]),
+        ("x \u{b2} y", &[1, 3, 5], &[4, 2, 0]),
+        ("a \u{3005} b", &[1, 3, 5], &[4, 2, 0]),
+        ("a \u{309b} b", &[1, 5], &[4, 0]),
+    ] {
+        let session = lay_out(&["inter"], &model(text));
+        let queries = editing(&session);
+        let length = text.encode_utf16().count() as u32;
+        for (from, direction, stops) in [
+            (0, TextDirection::Forward, ends),
+            (length, TextDirection::Backward, starts),
+        ] {
+            let mut at = down(from);
+            for stop in stops {
+                at = step(&queries, at, direction, TextUnit::Word);
+                assert_eq!(at.offset, *stop, "{text:?} {direction:?}");
+            }
+        }
+    }
 }
 
 #[test]

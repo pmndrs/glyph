@@ -11,8 +11,8 @@ export interface ShaperExports {
   readonly deallocate: (pointer: number, length: number) => void;
   readonly registerFont: (
     handle: number,
-    sfntPointer: number,
-    sfntLength: number,
+    programPointer: number,
+    programLength: number,
     extentsPointer: number,
     extentsLength: number,
     availabilityPointer: number,
@@ -22,7 +22,7 @@ export interface ShaperExports {
   ) => number;
   readonly disposeFont: (handle: number) => number;
   readonly fontCount: () => number;
-  readonly retainedFontBytes: () => number;
+  readonly registeredFontBytes: () => number;
   readonly shapePlanCount: () => number;
   readonly registerFontBinding: (
     bindingHandle: number,
@@ -166,7 +166,7 @@ function readExports(instance: WebAssembly.Instance): ShaperExports {
     registerFont: exportedFunction(instance, functions.registerFont),
     disposeFont: exportedFunction(instance, functions.disposeFont),
     fontCount: exportedFunction(instance, functions.fontCount),
-    retainedFontBytes: exportedFunction(instance, functions.retainedFontBytes),
+    registeredFontBytes: exportedFunction(instance, functions.registeredFontBytes),
     shapePlanCount: exportedFunction(instance, functions.shapePlanCount),
     registerFontBinding: exportedFunction(instance, functions.registerFontBinding),
     disposeFontBinding: exportedFunction(instance, functions.disposeFontBinding),
@@ -392,7 +392,7 @@ function uint32(value: number, label: string): number {
 export function shaperStatusError(status: number, action: string): Error {
   const labels: Record<number, string> = {
     1: 'invalid font handle',
-    2: 'invalid shaping SFNT',
+    2: 'invalid shaping program',
     3: 'invalid glyph extents',
     4: 'font handle conflict',
     5: 'font handle is not registered',

@@ -63,7 +63,7 @@ pub use sentence::{USentenceBoundIndices, USentenceBounds, UnicodeSentences};
 pub use tables::UNICODE_VERSION;
 pub use word::{UWordBoundIndices, UWordBounds, UnicodeWordIndices, UnicodeWords};
 
-mod category_trie;
+mod categories;
 mod grapheme;
 mod sentence;
 #[rustfmt::skip]

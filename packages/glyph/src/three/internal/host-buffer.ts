@@ -1,57 +1,21 @@
 import * as THREE from 'three/webgpu';
 
 import type { CodecBufferId, CodecScalarType } from '../../config/codec.js';
+import type { RecordBuffer, ScalarArray } from '../../raster/internal/written-records.js';
 import type { ThreeBufferBinding } from '../schema.js';
-
-export type ScalarArray = Float32Array | Uint32Array | Uint16Array;
 
 declare const threeCodecAttributeNameBrand: unique symbol;
 export type ThreeCodecAttributeName = string & { readonly [threeCodecAttributeNameBrand]: true };
 export type ThreeBufferBindingId = CodecBufferId | 'placement';
 
-export interface RetainedBuffer {
+export interface RetainedBuffer extends RecordBuffer {
   readonly binding: ThreeBufferBinding;
   readonly storageKey: string;
   readonly codecBufferId: ThreeBufferBindingId;
   readonly threeAttributeName: ThreeCodecAttributeName;
   readonly scalarType: CodecScalarType;
-  readonly vectorWidth: number;
   readonly capacityRecords: number;
-  readonly array: ScalarArray;
   readonly attribute: THREE.StorageInstancedBufferAttribute;
-  /** The bytes the last few committed uploads wrote: see {@link BufferWrites}. */
-  readonly writes: BufferWrites;
-}
-
-/**
- * The last few uploads committed to one retained buffer, newest at `head`. Each span is one publication: the
- * attribute versions it took the buffer between and the bytes it wrote. Uploads are the only writes to a retained
- * buffer, so a reader that last read it at some version has missed the ranges of every span back to the one that
- * starts there and nothing else: what it derived from bytes outside them still holds. A reader older than the log
- * finds no such span and starts over.
- */
-export interface BufferWrites {
-  readonly spans: readonly WriteSpan[];
-  head: number;
-}
-
-interface WriteSpan {
-  /** The attribute version the upload found: what a reader current before it last saw. */
-  from: number;
-  /** Flat `[start, end)` byte pairs covering every written byte; `length` of them are current. */
-  readonly ranges: number[];
-  length: number;
-}
-
-/** A draw tested every frame needs one span; a few more cover draws that skipped a frame's test. */
-const LOGGED_UPLOADS = 4;
-
-/** A log that matches no reader until the buffer's first committed upload. */
-export function bufferWrites(): BufferWrites {
-  return {
-    spans: Array.from({ length: LOGGED_UPLOADS }, () => ({ from: -1, ranges: [], length: 0 })),
-    head: 0,
-  };
 }
 
 export type StagedBufferOperation =
@@ -96,13 +60,6 @@ const MAX_UPDATE_RANGES = 32;
 const UPLOAD_COALESCE_GAP_BYTES = 128;
 /** The engine emits at most eight ranges per buffer; more than that means overlapping patches. */
 const MAX_UPLOAD_RANGES = 8;
-
-export function scalarArray(scalarType: CodecScalarType, byteLength: number): ScalarArray {
-  if (scalarType === 'f32' || scalarType === 'u32') {
-    return scalarType === 'f32' ? new Float32Array(byteLength / 4) : new Uint32Array(byteLength / 4);
-  }
-  return new Uint16Array(byteLength / 2);
-}
 
 export function threeCodecAttributeName(id: ThreeBufferBindingId): ThreeCodecAttributeName {
   return `_pmndrsGlyph_${id}` as ThreeCodecAttributeName;
@@ -261,35 +218,15 @@ function commitBufferOperation(operation: StagedBufferOperation): void {
 }
 
 function commitBufferUpload(upload: StagedBufferUpload): void {
-  const { attribute, writes } = upload.buffer;
-  writes.head = (writes.head + 1) % LOGGED_UPLOADS;
-  const span = writes.spans[writes.head]!;
-  span.from = attribute.version;
-  let length = 0;
-  for (const range of upload.ranges ?? [upload]) {
-    commitBufferRange(upload.buffer, range.start, range.end);
-    span.ranges[length] = range.start;
-    span.ranges[length + 1] = range.end;
-    length += 2;
-  }
-  span.length = length;
+  const ranges = upload.ranges ?? [upload];
+  for (const range of ranges) commitBufferRange(upload.buffer, range.start, range.end);
+  upload.buffer.writes.add(ranges);
 }
 
-/**
- * Whether a reader that last read `buffer` at attribute version `seen` can keep what it derived from the bytes in
- * `[start, end)`: every write since is logged and none overlaps them.
- */
-export function unwrittenSince(buffer: RetainedBuffer, seen: number, start: number, end: number): boolean {
-  const { spans, head } = buffer.writes;
-  for (let back = 0; back < LOGGED_UPLOADS; back += 1) {
-    const span = spans[(head - back + LOGGED_UPLOADS) % LOGGED_UPLOADS]!;
-    const { ranges } = span;
-    for (let index = 0; index < span.length; index += 2) {
-      if (ranges[index]! < end && ranges[index + 1]! > start) return false;
-    }
-    if (span.from === seen) return true;
-  }
-  return false;
+/** The run of records `[start, end)` a glyph draw's mesh instances. */
+export function drawnRecords(mesh: THREE.Mesh): [start: number, end: number] {
+  const start = (mesh.userData.pmndrsGlyphRunStart as number | undefined) ?? 0;
+  return [start, start + (mesh.geometry as THREE.InstancedBufferGeometry).instanceCount];
 }
 
 function commitBufferRange(buffer: RetainedBuffer, start: number, end: number): void {

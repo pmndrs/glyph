@@ -12,8 +12,8 @@ use crate::{
 };
 
 use super::{
-    Affinity, Editing, EditingError, LayoutSource, OffsetArgument, OffsetError, OffsetReason, Rect,
-    TextDirection, TextPosition, TextUnit,
+    Affinity, Editing, EditingError, LayoutSource, OffsetArgument, OffsetError, OffsetReason,
+    Offsets, Rect, TextDirection, TextPosition, TextUnit,
 };
 
 /// The caret has a second half: `secondary_*` are set.
@@ -79,6 +79,19 @@ pub struct TextQueryResult {
 const _: () = assert!(core::mem::size_of::<TextQueryResult>() == 112);
 
 impl TextQueryResult {
+    /// Checks the range a replacement names against the boundaries of the text's graphemes and
+    /// fills `offset` and `end` with it.
+    pub fn check_range(&mut self, text: Offsets<'_>, start: f64, end: f64) -> u32 {
+        match text.validate_range(start, end) {
+            Ok(range) => {
+                self.offset = range.start;
+                self.end = range.end;
+                STATUS_OK
+            }
+            Err(error) => self.refuse(EditingError::Offset(error)),
+        }
+    }
+
     fn refuse(&mut self, error: EditingError) -> u32 {
         match error {
             EditingError::Offset(error) => {
@@ -267,6 +280,7 @@ impl<S: LayoutSource> Editing<S> {
         *result = TextQueryResult::default();
         rects.clear();
         match self
+            .offsets()
             .validate_range(start, end)
             .map_err(EditingError::from)
             .and_then(|range| self.range_rects(range.start, range.end))
@@ -277,20 +291,6 @@ impl<S: LayoutSource> Editing<S> {
                 STATUS_OK
             }
             Err(error) => result.refuse(error),
-        }
-    }
-
-    /// Checks the range a replacement names against the prepared text and fills `offset` and
-    /// `end` with it.
-    pub fn check_range_record(&self, start: f64, end: f64, result: &mut TextQueryResult) -> u32 {
-        *result = TextQueryResult::default();
-        match self.validate_range(start, end) {
-            Ok(range) => {
-                result.offset = range.start;
-                result.end = range.end;
-                STATUS_OK
-            }
-            Err(error) => result.refuse(EditingError::Offset(error)),
         }
     }
 }

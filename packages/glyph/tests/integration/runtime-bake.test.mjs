@@ -14,6 +14,7 @@ import slugBaker from '../../dist/bakers/slug.js';
 import { resolveRasterBakePlan } from '../../dist/internal/raster-bake-plan.js';
 import { cloneImmutableFont, immutableFontResources, immutableFontVariantIdentity } from '../../dist/loaded-font.js';
 import { fingerprint128, fingerprintDomain } from '../../dist/internal/content-digest.js';
+import { unpreparableFont } from '../support/unpreparable-font.mjs';
 
 const fixtureDirectory = new URL('../../../../benches/fixtures/fonts/inter-v4.1/', import.meta.url);
 const fixturePromise = Promise.all([
@@ -91,7 +92,7 @@ test('the runtime host transfers source and accepts one authoritative font artif
                 : []),
             ],
             report: {},
-            warnings: [],
+            warnings: [{ code: 'LAYOUT_FEATURES_KEPT', message: 'every feature is kept' }],
           },
         });
       });
@@ -143,9 +144,11 @@ test('the runtime host transfers source and accepts one authoritative font artif
   assert.equal(terminations, 3);
 
   const requests = [];
+  const warnings = [];
   const font = await new FontLoader({
     baseUrl: 'https://assets.test/',
     development: false,
+    onWarning: (warning) => warnings.push(warning),
     fetch: async (input) => {
       requests.push(String(input));
       if (String(input).endsWith('.font.glb')) return new Response(null, { status: 404 });
@@ -156,6 +159,13 @@ test('the runtime host transfers source and accepts one authoritative font artif
   assert.equal(font.glyphCount, 2937);
   assert.equal(terminations, 4);
   assert.deepEqual(requests, ['https://assets.test/Inter-Regular.font.glb', 'https://assets.test/Inter-Regular.ttf']);
+  assert.deepEqual(warnings, [
+    {
+      code: 'LAYOUT_FEATURES_KEPT',
+      message: 'every feature is kept',
+      url: 'https://assets.test/Inter-Regular.ttf',
+    },
+  ]);
   const controller = new AbortController();
   const cancelled = bakeFontInWorker({
     source: sourceCopy,
@@ -384,6 +394,45 @@ test('the Worker prepares once and matches the Node canonical GLB for every buil
   assert.equal(value.artifacts.length, 1);
   assert.deepEqual(Buffer.from(value.artifacts[0].bytes), expected);
   assert.deepEqual(transfer, [value.artifacts[0].bytes]);
+});
+
+test('the Worker entry says when it kept a face it could not prepare', async (t) => {
+  const { source } = await fixturePromise;
+  const originals = {
+    addEventListener: globalThis.addEventListener,
+    fetch: globalThis.fetch,
+    postMessage: globalThis.postMessage,
+  };
+  let receive;
+  const result = Promise.withResolvers();
+  globalThis.addEventListener = (type, listener) => {
+    if (type === 'message') receive = listener;
+  };
+  globalThis.fetch = async (input) => new Response(await readFile(new URL(String(input))));
+  globalThis.postMessage = (value) => {
+    if (value.type === 'bake-font-result-v0') result.resolve(value);
+  };
+  t.after(() => {
+    restoreGlobal('addEventListener', originals.addEventListener);
+    restoreGlobal('fetch', originals.fetch);
+    restoreGlobal('postMessage', originals.postMessage);
+  });
+
+  await import(`../../dist/runtime-bake-worker.js?test=kept-${Date.now()}`);
+  receive({
+    data: {
+      type: 'bake-font-v0',
+      id: 29,
+      source: unpreparableFont(source).buffer,
+      font: { formatVersion: 0, fontFaceIndex: 0 },
+    },
+  });
+  const value = await result.promise;
+  assert.equal(value.ok, true);
+  assert.deepEqual(
+    value.warnings.map(({ code }) => code),
+    ['LAYOUT_FEATURES_KEPT'],
+  );
 });
 
 test('one portable source load sends its normalized ranges and complete raster tuple once', async (t) => {

@@ -211,7 +211,6 @@ impl Session {
         u32_fields: u8,
     ) -> Result<Self, String> {
         let mut registry = ShaperRegistry::default();
-        registry.initialize().map_err(status)?;
         let mut engine = TextEngine::default();
         engine.initialize().map_err(debug)?;
         engine
@@ -701,7 +700,7 @@ impl HostBuffers {
                     .buffers
                     .get(&(binding.id, binding.generation))
                     .and_then(|bytes| {
-                        bytes.get(from..from + usize::from(primitive.record_count) * stride)
+                        bytes.get(from..from + primitive.record_count as usize * stride)
                     })
                     .ok_or("primitive reads outside its buffer")?;
                 drawn.extend_from_slice(records);
@@ -710,13 +709,14 @@ impl HostBuffers {
         Ok(drawn)
     }
 
-    /// Applies what a flat paragraph publishes, after a trip through its encoding's checks.
+    /// Applies what a flat root publishes, after a trip through its encoding's checks, and says how
+    /// many bytes that takes.
     #[cfg(feature = "flat")]
     pub fn receive(
         &mut self,
         publisher: &crate::engine::flat::FlatPublisher,
-    ) -> Result<(), String> {
-        let plan = publisher.plan(FLAT_CODEC_HANDLE);
+    ) -> Result<u32, String> {
+        let plan = publisher.plan();
         let layout = publication_layout(plan, &[]).map_err(status)?;
         let mut encoded = vec![0; layout.byte_length as usize];
         crate::engine::render_plan_wire::encode_publication(plan, &[], layout, &mut encoded)
@@ -735,7 +735,7 @@ impl HostBuffers {
         if plan.retained_host_topology != same {
             return Err(format!("draw objects stay: {same}, published otherwise"));
         }
-        Ok(())
+        Ok(layout.byte_length)
     }
 
     /// All that the objects a renderer draws with are made of.
@@ -859,7 +859,7 @@ fn register_font(
 ) -> Result<(), String> {
     let handle = FIRST_FONT_HANDLE + index;
     let registered =
-        registry.register_font(handle, &font.sfnt, &font.extents, &font.availability, 0, 0);
+        registry.register_font(handle, &font.bytes, &font.extents, &font.availability, 0, 0);
     if registered != 0 {
         return Err(status(registered));
     }

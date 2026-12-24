@@ -235,8 +235,7 @@ export function compileCodec(descriptor: CodecDescriptor): Uint8Array {
   const inputLayout = textShaperAbi.layouts.codecInput;
   const programs = descriptor.programs;
 
-  // Call-boundary preflight mirroring the shaper's validate_codec: every serialized
-  // value and engine semantic rule is proven before the output allocation exists.
+  // The one check of a codec: the engine takes these bytes as they are.
   if (descriptor.capabilitySets.length === 0) {
     throw new RangeError('codec declares no capability sets');
   }
@@ -601,7 +600,7 @@ function preflightCapabilitySet(set: CodecCapabilitySet, label: string): void {
   }
 }
 
-/** Program-level contract mirrored from validate_codec's per-program checks. */
+/** What a program must keep to, its operations apart. */
 function preflightProgramSemantics(
   program: CodecProgram,
   capabilitySets: readonly CodecCapabilitySet[],
@@ -726,7 +725,7 @@ function capabilitySetKey(set: CodecCapabilitySet): string {
   ].join(':');
 }
 
-/** Buffer schemas, exact input counts, and the straight-line operation graph from validate_program. */
+/** Buffer schemas, exact input counts, and the straight-line operation graph. */
 function preflightProgramBody(program: CodecProgram): void {
   const label = `codec program ${program.programId}`;
   if (program.f32InputCount > MAX_CODEC_REGISTERS || program.u32InputCount > MAX_CODEC_REGISTERS) {
@@ -792,6 +791,9 @@ function preflightOperation(
 ): void {
   const label = `codec program ${program.programId} operation ${index}`;
   const { opcodes } = textShaperAbi.codec;
+  for (const field of unusedOperands(operation.opcode)) {
+    if ((operation[field] ?? 0) !== 0) throw new TypeError(`${label} sets ${field}, which its opcode does not use`);
+  }
   switch (operation.opcode) {
     case opcodes.loadF32:
       if ((operation.operand0 ?? 0) >= program.f32InputCount) {
@@ -848,6 +850,27 @@ function preflightOperation(
     }
     default:
       throw new RangeError(`${label} opcode ${operation.opcode} is not a known codec opcode`);
+  }
+}
+
+function unusedOperands(opcode: number): readonly (keyof CodecOperation)[] {
+  const { opcodes } = textShaperAbi.codec;
+  switch (opcode) {
+    case opcodes.loadF32:
+    case opcodes.loadU32:
+    case opcodes.convertU32ToF32:
+      return ['operand1', 'immediate0', 'immediate1', 'immediate2'];
+    case opcodes.constantF32:
+    case opcodes.constantU32:
+      return ['operand0', 'operand1', 'immediate1', 'immediate2'];
+    case opcodes.selectF32:
+      return ['immediate1', 'immediate2'];
+    case opcodes.storeF32:
+    case opcodes.storeU32:
+    case opcodes.storeU16:
+      return ['target', 'immediate1', 'immediate2'];
+    default:
+      return ['immediate0', 'immediate1', 'immediate2'];
   }
 }
 

@@ -1,0 +1,161 @@
+# The Universal Shaping Engine.
+
+const U_BROKEN = 8
+const U_AFTER_BASE = {U_FAbv, U_FBlw, U_FPst, U_FMAbv, U_FMBlw, U_FMPst, U_MAbv, U_MBlw, U_MPst,
+    U_MPre, U_VAbv, U_VBlw, U_VPst, U_VPre, U_VMAbv, U_VMBlw, U_VMPst, U_VMPre}
+const U_HALANTS = {U_H, U_HVM, U_IS}
+
+step universal_letters {
+    if traits & JOINS {
+        join_letters()
+        if traits & IS_MONGOLIAN {
+            # Variation selectors go with their letter.
+            for i in 1..count {
+                if g[i].char - 0x180B in {0, 1, 2, 4} { g[i].position = g[i - 1].position }
+            }
+        }
+        give_forms()
+    }
+    classify(UNIVERSAL_LETTERS)
+}
+
+step universal_syllables {
+    # Grapheme joiners are looked past, and so are non-joiners before a mark.
+    mark_follows = 0
+    for i in 0..count down {
+        c = g[i].category
+        if c != U_CGJ {
+            if c == U_ZWNJ && mark_follows { g[i].category = U_CGJ }
+            mark_follows = g[i].props & MARK
+        }
+    }
+    scan(UNIVERSAL_SYLLABLES, -1, -1)
+    cut_long()
+    unsafe_to_break(0, first(0, count, syllable != 0))
+    if mask(rphf) {
+        start = 0
+        while start < count {
+            end = first(start, min(count, start + LONGEST), syllable != g[start].syllable)
+            stop = min(end, start + 3)
+            if g[start].category == U_R { stop = start + 1 }
+            for i in start..stop { g[i].mask |= mask(rphf) }
+            start = end
+        }
+    }
+    if (traits & JOINS) == 0 { join_syllables() }
+}
+
+# A form that is on for the whole text counts as none, but only when it is all that the text has.
+fn unless_whole(form) {
+    if form == WHOLE && (flags & SETS_MORE) == 0 { form = 0 }
+}
+
+# Syllables of scripts whose letters do not join take the forms instead.
+fn join_syllables() {
+    isolated = mask(isol)
+    unless_whole(isolated)
+    initial = mask(init)
+    unless_whole(initial)
+    medial = mask(medi)
+    unless_whole(medial)
+    final = mask(fina)
+    unless_whole(final)
+    all = isolated | initial | medial | final
+    if all == 0 { return }
+    # Whether the last syllable can join, and whether it is joined itself.
+    can_join = 0
+    joined = 0
+    before = 0
+    start = 0
+    while start < count {
+        end = first(start, min(count, start + LONGEST), syllable != g[start].syllable)
+        # Circles and the like take marks without being letters.
+        base = start
+        if g[base].category in {U_R, U_CS} { base += 1 }
+        if g[start].type in {6, 7, 9} || base < end && g[base].category == U_GB {
+            if can_join { unsafe_to_concat(before, end) }
+            can_join = 0
+        } else {
+            form = isolated
+            unsafe_to_concat(before, end)
+            if can_join {
+                unsafe_to_break(before, end)
+                form = initial
+                if joined { form = medial }
+                for i in before..start { g[i].mask = without(g[i].mask, all) | form }
+                form = final
+            }
+            joined = can_join
+            can_join = 1
+            # One before a mark counts too, though the syllable was read without it.
+            i = first(start, end, props & NON_JOINER)
+            if i < end { can_join = 0 }
+            for i in start..end { g[i].mask = without(g[i].mask, all) | form }
+        }
+        before = start
+        start = end
+    }
+}
+
+step forget_changes {
+    for i in 0..count { g[i].props = without(g[i].props, SUBSTITUTED) }
+}
+
+# A syllable-initial ra that took its form is a repha.
+step universal_repha {
+    if mask(rphf) == 0 { return }
+    start = 0
+    while start < count {
+        end = first(start, min(count, start + LONGEST), syllable != g[start].syllable)
+        i = start
+        while i < end && g[i].mask & mask(rphf) {
+            if g[i].props & SUBSTITUTED {
+                g[i].category = U_R
+                break
+            }
+            i += 1
+        }
+        start = end
+    }
+}
+
+# What took a pre-base form behaves as a vowel sign on the left.
+step universal_prebase {
+    start = 0
+    while start < count {
+        end = first(start, min(count, start + LONGEST), syllable != g[start].syllable)
+        i = first(start, end, props & SUBSTITUTED)
+        if i < end { g[i].category = U_VPre }
+        start = end
+    }
+}
+
+step universal_arrange {
+    insert_circles(U_BROKEN, U_R, U_B, 0, 0)
+    start = 0
+    while start < count {
+        end = first(start, min(count, start + LONGEST), syllable != g[start].syllable)
+        if g[start].type in {1, 2, 3, 6, U_BROKEN} { arrange_universal(start, end) }
+        start = end
+    }
+}
+
+fn arrange_universal(start, end) {
+    if g[start].category == U_R && end - start > 1 {
+        # A repha goes to the end, or before the first sign after the base.
+        to = min(first(start + 1, end, category in U_AFTER_BASE),
+            first(start + 1, end, still in U_HALANTS)) - 1
+        merge(start, to + 1)
+        rotate(start, to + 1, 1)
+    }
+    # Signs on the left go to the start, or after the last halant.
+    to = start
+    for i in start..end {
+        if g[i].still in U_HALANTS {
+            to = i + 1
+        } else if g[i].category in {U_VPre, U_VMPre} && g[i].part == 0 && to < i {
+            merge(to, i + 1)
+            rotate(to, i + 1, i - to)
+        }
+    }
+}

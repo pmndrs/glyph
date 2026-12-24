@@ -841,7 +841,7 @@ class InstanceSpanView implements TypedInstanceSpan {
   }
 
   get recordCount(): number {
-    return this.#view.u16(this.#offset + primitiveLayout.recordCount);
+    return this.#view.u32(this.#offset + primitiveLayout.recordCount);
   }
 
   get logicalOrder(): number {

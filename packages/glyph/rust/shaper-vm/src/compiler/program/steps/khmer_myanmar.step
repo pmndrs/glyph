@@ -1,0 +1,109 @@
+step khmer_syllables {
+    scan(KHMER_SYLLABLES, -1, -1)
+    cut_long()
+}
+
+# Signs on the left and ra under a coeng go before the base.
+step khmer_arrange {
+    insert_circles(1, Repha, DOTTEDCIRCLE, 0, 0)
+    forms = mask(blwf) | mask(abvf) | mask(pstf)
+    start = 0
+    while start < count {
+        end = first(start, min(count, start + LONGEST), syllable != g[start].syllable)
+        if g[start].type in {0, 1} {
+            for i in start + 1..end { g[i].mask |= forms }
+            coengs = 0
+            for i in start + 1..end {
+                c = g[i].category
+                if c == H && coengs < 2 && i + 1 < end {
+                    coengs += 1
+                    if g[i + 1].category == Ra {
+                        g[i].mask |= mask(pref)
+                        g[i + 1].mask |= mask(pref)
+                        merge(start, i + 2)
+                        rotate(start, i + 2, i - start)
+                        for j in i + 2..end { g[j].mask |= mask(cfar) }
+                        coengs = 2
+                    }
+                } else if c == VPre {
+                    merge(start, i + 1)
+                    rotate(start, i + 1, i - start)
+                }
+            }
+        }
+        start = end
+    }
+}
+
+const LETTERS_OF_MYANMAR = {C, CS, Ra, V, PLACEHOLDER, DOTTEDCIRCLE}
+const NO_REPHA = 255
+
+step myanmar_syllables {
+    scan(MYANMAR_SYLLABLES, -1, -1)
+    cut_long()
+}
+
+step myanmar_arrange {
+    insert_circles(2, NO_REPHA, DOTTEDCIRCLE, 0, 0)
+    start = 0
+    while start < count {
+        end = first(start, min(count, start + LONGEST), syllable != g[start].syllable)
+        if g[start].type in {0, 2} { arrange_myanmar(start, end) }
+        start = end
+    }
+}
+
+fn arrange_myanmar(start, end) {
+    kinzi = start
+    if start + 3 <= end && g[start].category == Ra && g[start + 1].category == As
+        && g[start + 2].category == H {
+        kinzi = start + 3
+    }
+    base = first(kinzi, end, still in LETTERS_OF_MYANMAR)
+    if base == end { base = start }
+    for i in start..kinzi { g[i].position = AFTER_MAIN }
+    for i in kinzi..base { g[i].position = BEFORE_BASE }
+    i = max(kinzi, base)
+    if i < end { g[i].position = BASE }
+    place = AFTER_MAIN
+    for i in i + 1..end {
+        c = g[i].category
+        if c == MR {
+            g[i].position = BEFORE_BASE
+        } else if c == VPre {
+            g[i].position = LEFT_MATRA
+        } else if c == VS {
+            g[i].position = g[i - 1].position
+        } else if place == BELOW && c == A {
+            g[i].position = BEFORE_SUB
+        } else {
+            if c == VBlw {
+                if place == AFTER_MAIN { place = BELOW }
+            } else if place == BELOW {
+                place = AFTER_SUB
+            }
+            g[i].position = place
+        }
+    }
+    for i in start + 1..end {
+        p = g[i].position
+        j = i
+        while j > start && g[j - 1].position > p { j -= 1 }
+        if j < i {
+            merge(j, i + 1)
+            rotate(j, i + 1, i - j)
+        }
+    }
+    left = first(start, end, position == LEFT_MATRA)
+    right = last(start, end, position == LEFT_MATRA)
+    if left < right {
+        reverse(left, right + 1)
+        i = left
+        for j in left..right + 1 {
+            if g[j].category == VPre {
+                reverse(i, j + 1)
+                i = j + 1
+            }
+        }
+    }
+}

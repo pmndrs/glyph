@@ -3,7 +3,8 @@ import * as THREE from 'three/webgpu';
 import type { PortableResourceGroupPayload } from '../../config/resources.js';
 import { slugSchema } from '../../raster/slug.js';
 import { SLUG_RESIDENT_BAND_CURVE_WIDTH, SlugBandResidency } from '../../raster/internal/slug-residency.js';
-import type { RetainedBuffer } from './host-buffer.js';
+import { UnreadRecords } from '../../raster/internal/written-records.js';
+import { drawnRecords, type RetainedBuffer } from './host-buffer.js';
 import { bufferMember, dataTexture, ownedUint32, textureMember } from './portable-resource.js';
 import type { RetainedSlugPage } from './renderer-resources.js';
 import { slugGlyphTable } from './slug-glyph-table.js';
@@ -75,14 +76,7 @@ export function registerSlugPageUse(material: THREE.NodeMaterial, page: Retained
   pageByMaterial.set(material, page);
 }
 
-/** What the publication pass reads for one Slug draw; the lane belongs to the draw, which is rebuilt with its buffers. */
-interface SlugDrawState {
-  readonly page: RetainedSlugPage;
-  /** `[glyph table row, placement slot]` per instance. */
-  readonly glyphs: RetainedBuffer;
-}
-
-/** Remembers a new Slug draw's page and glyph lane. */
+/** Has a new Slug draw's page read its `[glyph table row, placement slot]` lane; both live as long as the draw. */
 export function attachSlugDrawState(
   mesh: THREE.Mesh,
   material: THREE.Material,
@@ -91,37 +85,15 @@ export function attachSlugDrawState(
   const page = pageByMaterial.get(material);
   const glyphs = lanes.get(slugSchema.buffers.glyph.id);
   if (page === undefined || glyphs === undefined) return;
-  const state: SlugDrawState = { page, glyphs };
-  mesh.userData.pmndrsGlyphSlug = state;
+  mesh.userData.pmndrsGlyphSlug = new UnreadRecords(glyphs, page);
 }
-
-type Publication = Readonly<{
-  draws: { readonly changed: boolean };
-  bufferMutations: { readonly uploads: readonly { readonly buffer: RetainedBuffer }[] };
-}>;
 
 /**
- * Makes resident the glyphs of every Slug draw whose glyph lane a publication wrote (or of every draw, when it
- * replaced them), before the frame that first shows them.
+ * Makes resident the glyphs a publication wrote into every Slug draw, before the frame that first shows them. A draw
+ * reads only the records it has not read yet.
  */
-export function syncSlugDraws(draws: readonly THREE.Mesh[], publication: Publication): void {
-  const written = writtenLanes(publication);
-  if (written === null) return;
+export function syncSlugDraws(draws: readonly THREE.Mesh[]): void {
   for (const mesh of draws) {
-    const state = mesh.userData.pmndrsGlyphSlug as SlugDrawState | undefined;
-    if (state !== undefined && (written === undefined || written.has(state.glyphs))) admitDraw(mesh, state);
+    (mesh.userData.pmndrsGlyphSlug as UnreadRecords<Uint32Array> | undefined)?.read(...drawnRecords(mesh));
   }
-}
-
-/** The lanes a publication wrote; undefined when it replaced every draw, null when it changed nothing. */
-function writtenLanes(publication: Publication): ReadonlySet<RetainedBuffer> | undefined | null {
-  if (publication.draws.changed) return undefined;
-  const uploads = publication.bufferMutations.uploads;
-  return uploads.length === 0 ? null : new Set(uploads.map(({ buffer }) => buffer));
-}
-
-function admitDraw(mesh: THREE.Mesh, state: SlugDrawState): void {
-  const start = (mesh.userData.pmndrsGlyphRunStart as number | undefined) ?? 0;
-  const end = start + (mesh.geometry as THREE.InstancedBufferGeometry).instanceCount;
-  state.page.use(state.glyphs.array as Uint32Array, start, end, state.glyphs.vectorWidth);
 }

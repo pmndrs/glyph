@@ -11,6 +11,7 @@ import {
   shaperOptimizationArguments,
   zstdDecoderCargoArguments,
 } from './support/shaper-build.mjs';
+import { buildDigest } from './support/build-digest.mjs';
 import { captureCommand } from './support/capture-command.mjs';
 import { rewritePublishedSourceMaps } from './support/published-source-maps.mjs';
 import { writeGeneratedTypescriptAbi } from './support/generated-typescript-abi.mjs';
@@ -267,12 +268,6 @@ await run(tsc, [
   '--tsBuildInfoFile',
   join(fileURLToPath(stagingDirectory), '.tsbuildinfo'),
 ]);
-// Keep the complete unbundled emit for package-internal tests and maintenance tools, then
-// replace every supported application entry with a tree-shaken tsdown bundle. This keeps
-// private test seams out of the public module graph while the published subpaths share
-// package-owned chunks and TypeGPU metadata compiled at publish time.
-await run(tsdown, ['--out-dir', fileURLToPath(stagingDirectory), '--no-clean']);
-await rewritePublishedSourceMaps(stagingPath, fileURLToPath(distributionDirectory), join(packageRoot, 'src'));
 await run(wasmOpt, [
   '--enable-bulk-memory',
   '--enable-nontrapping-float-to-int',
@@ -327,6 +322,16 @@ await run(wasmOpt, [
   '-o',
   fileURLToPath(staged('zstd-decoder.wasm')),
 ]);
+// Keep the complete unbundled emit for package-internal tests and maintenance tools, then
+// replace every supported application entry with a tree-shaken tsdown bundle. This keeps
+// private test seams out of the public module graph while the published subpaths share
+// package-owned chunks and TypeGPU metadata compiled at publish time.
+// Cached runtime bakes are keyed on the build that made them: tsc's scripts and the finished Wasm, which all lie here.
+await run(tsdown, ['--out-dir', fileURLToPath(stagingDirectory), '--no-clean'], {
+  ...process.env,
+  PMNDRS_GLYPH_BAKER_BUILD: await buildDigest(stagingPath),
+});
+await rewritePublishedSourceMaps(stagingPath, fileURLToPath(distributionDirectory), join(packageRoot, 'src'));
 await Promise.all([
   assertMtsdfArtifactBakerExports(distributedMtsdfWasm, mtsdfAbiJson),
   assertSlugArtifactBakerExports(distributedSlugWasm, slugAbiJson),

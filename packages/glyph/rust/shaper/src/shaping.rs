@@ -1,32 +1,23 @@
-//! The one way into the shaping core: a window of UTF-16, a plan and output lanes go in, glyphs
-//! and their flags come out. The core behind it is HarfRust today, and none of its types pass
-//! this file, so another core replaces this file alone.
+//! The one way into the shaping core, the bytecode machine of `pmndrs-glyph-shaper-vm`: a window of
+//! UTF-16, a plan and output lanes go in, glyphs and their flags come out. A font is the program
+//! the baker compiled it to; nothing here reads a font file.
 //!
-//! `Window` and `Lanes` mean what the bytecode shaper's `program::{Text, Lanes}` mean, except that
-//! a grapheme goes in as one cluster: clusters are UTF-16 offsets, flags have the same bits, and
-//! right-to-left glyphs come out in visual order. All text is horizontal, so no lane holds a
-//! vertical advance.
+//! Clusters are graphemes, named by their UTF-16 offsets, and right-to-left glyphs come out in visual order. All text is
+//! horizontal, so no lane holds a vertical advance.
 
 use alloc::vec::Vec;
+use core::ops::Range;
 
-use harfrust::{
-    BufferClusterLevel, BufferFlags, Direction, Feature, FontRef, GlyphExtents, Language,
-    ShapeOptions, ShapePlan, ShaperData, SimpleTextPlan, Tag, UnicodeBuffer,
-    font::{BuiltinFontFuncs, FontFuncs},
-};
-use read_fonts::TableProvider;
+use pmndrs_glyph_shaper_vm::program::{self, Direction, Feature, Program, Run, Text};
 
 use crate::cold_growth::ColdGrowth;
-use crate::{
-    FeatureRecord, FontInkTable, FontMetrics, STATUS_INVALID_FONT, STATUS_INVALID_REQUEST,
-    STATUS_RESULT_TOO_LARGE, language_tags,
-};
+use crate::{FeatureRecord, FontMetrics, STATUS_INVALID_REQUEST, STATUS_RESULT_TOO_LARGE};
 
 const MAX_CACHED_PLANS_PER_FONT: usize = 64;
-const DEFAULT_BUFFER_CAPACITY: usize = 32_768;
-const DEFAULT_FEATURE_CAPACITY: usize = 128;
-/// Characters of surrounding text the core looks at on each side.
-const CONTEXT_LIMIT: usize = 5;
+/// Whether a glyph is unsafe to concatenate, and whether for more than a pair.
+const REPORTED_FLAGS: u32 = 0x40 | 0x100;
+/// The core joins no graphemes of its own: `Window::graphemes` are the clusters.
+const MONOTONE_CHARACTERS: u8 = 1;
 
 /// How to shape: what a cached plan is chosen by.
 #[derive(Clone, Copy)]
@@ -35,7 +26,7 @@ pub(crate) struct Plan<'a> {
     pub direction: u8,
     /// ISO 15924 tag.
     pub script: u32,
-    /// BCP 47, ASCII lowercase.
+    /// BCP 47, in small or capital letters.
     pub language: Option<&'a [u8]>,
     /// Their ranges are clusters.
     pub features: &'a [FeatureRecord],
@@ -46,14 +37,14 @@ pub(crate) struct Plan<'a> {
 pub(crate) struct Window<'a> {
     /// An unpaired surrogate is read as U+FFFD.
     pub units: &'a [u16],
-    /// Where the units start in the text.
-    pub start: u32,
+    /// The cluster of the first unit; the others count from it.
+    pub first_cluster: u32,
     /// Where the text's graphemes start: each is one cluster.
     pub graphemes: &'a [u32],
     /// The text before and after, which letters can join; the core reads five characters of it.
     pub around: [&'a [u16]; 2],
-    /// Starts text 1, ends text 2, report unsafe to concatenate 0x40, and beyond pairs 0x100.
-    pub flags: u32,
+    /// Whether it starts the text, 1, and ends it, 2.
+    pub edges: u32,
 }
 
 /// One entry per glyph in each lane, in font units.
@@ -79,25 +70,21 @@ impl Lanes {
         self.glyphs.len()
     }
 
-    fn fill(&mut self, shaped: &harfrust::GlyphBuffer) -> Result<(), u32> {
+    fn fill(&mut self, run: &Run) -> Result<(), u32> {
         self.glyphs.clear();
         self.clusters.clear();
         self.flags.clear();
         self.x_advances.clear();
         self.x_offsets.clear();
         self.y_offsets.clear();
-        self.kern_table = shaped.kern_table_flagged();
-        self.turned = shaped
-            .turned_direction()
-            .map(|direction| direction == harfrust::Direction::RightToLeft);
-        let count = shaped.len();
-        self.reserve(count).ok_or(STATUS_RESULT_TOO_LARGE)?;
-        for (info, position) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+        self.kern_table = run.kern_table();
+        self.reserve(run.glyphs().len())
+            .ok_or(STATUS_RESULT_TOO_LARGE)?;
+        for (glyph, position) in run.glyphs().iter().zip(run.positions()) {
             debug_assert_eq!(position.y_advance, 0);
-            self.glyphs
-                .push(u16::try_from(info.glyph_id).map_err(|_| STATUS_RESULT_TOO_LARGE)?);
-            self.clusters.push(info.cluster);
-            self.flags.push(info.flags().to_bits() as u8);
+            self.glyphs.push(glyph.glyph());
+            self.clusters.push(glyph.cluster);
+            self.flags.push(glyph.flags());
             self.x_advances.push(position.x_advance);
             self.x_offsets.push(position.x_offset);
             self.y_offsets.push(position.y_offset);
@@ -115,58 +102,48 @@ impl Lanes {
     }
 }
 
-/// The glyph count and vertical metrics of a font's bytes; decoration metrics are zero, the host
-/// supplies them.
-pub(crate) fn read_font(bytes: &[u8]) -> Option<(usize, FontMetrics)> {
-    let font = FontRef::new(bytes).ok()?;
-    let glyphs = usize::from(font.maxp().ok()?.num_glyphs());
-    let (head, hhea, os2) = (font.head().ok()?, font.hhea().ok()?, font.os2().ok());
-    let units_per_em = head.units_per_em();
-    let authored = |height: Option<i16>| {
-        height
-            .and_then(|height| u16::try_from(height).ok())
-            .filter(|height| *height != 0)
-    };
-    let cap_height = authored(os2.as_ref().and_then(|table| table.s_cap_height()));
-    let x_height = authored(os2.as_ref().and_then(|table| table.sx_height()));
-    let fallback_cap_height =
-        u16::try_from((u32::from(units_per_em) * 66 + 50) / 100).unwrap_or(u16::MAX);
-    let metrics = FontMetrics {
-        units_per_em,
-        ascender: hhea.ascender().to_i16(),
-        cap_height: cap_height.unwrap_or(fallback_cap_height),
-        x_height: x_height.unwrap_or(units_per_em / 2),
-        height_fallbacks: u8::from(cap_height.is_none()) | (u8::from(x_height.is_none()) << 1),
-        descender: hhea.descender().to_i16(),
-        line_gap: hhea.line_gap().to_i16(),
-        underline_position: 0,
-        underline_thickness: 0,
-        strikeout_position: 0,
-        strikeout_size: 0,
-    };
-    Some((glyphs, metrics))
-}
-
 /// A font as the core holds it, with the plans made for it.
 pub(crate) struct Font {
-    bytes: Vec<u8>,
-    data: ShaperData,
+    program: Program,
     plans: Vec<CachedPlan>,
+}
+
+struct CachedPlan {
+    direction: u8,
+    script: u32,
+    language: Option<Vec<u8>>,
+    features: Vec<Feature>,
+    plan: program::Plan,
 }
 
 impl Font {
     pub(crate) fn new(bytes: &[u8]) -> Option<Self> {
-        let data = ShaperData::new(&FontRef::new(bytes).ok()?);
         Some(Self {
-            bytes: bytes.to_vec(),
-            data,
+            program: load(bytes)?,
             plans: Vec::new(),
         })
     }
 
-    /// What it was made from.
-    pub(crate) fn bytes(&self) -> &[u8] {
-        &self.bytes
+    pub(crate) fn program(&self) -> &Program {
+        &self.program
+    }
+
+    /// Decoration metrics are zero; the host supplies them.
+    pub(crate) fn metrics(&self) -> FontMetrics {
+        let facts = self.program.facts();
+        FontMetrics {
+            units_per_em: facts.units_per_em,
+            ascender: facts.ascender,
+            cap_height: facts.cap_height,
+            x_height: facts.x_height,
+            height_fallbacks: facts.height_fallbacks,
+            descender: facts.descender,
+            line_gap: facts.line_gap,
+            underline_position: 0,
+            underline_thickness: 0,
+            strikeout_position: 0,
+            strikeout_size: 0,
+        }
     }
 
     pub(crate) fn plan_count(&self) -> usize {
@@ -174,508 +151,182 @@ impl Font {
     }
 }
 
-/// The core's reusable buffers.
-pub(crate) struct Core {
-    buffer: Option<UnicodeBuffer>,
-    context: Vec<u32>,
-    features: Vec<Feature>,
+fn load(bytes: &[u8]) -> Option<Program> {
+    #[cfg(feature = "compiler")]
+    if read_fonts::FontRef::new(bytes).is_ok() {
+        return compiled(bytes);
+    }
+    unpacked(bytes)
 }
 
-impl Default for Core {
-    fn default() -> Self {
-        Self {
-            buffer: Some(UnicodeBuffer::new()),
-            context: Vec::new(),
-            features: Vec::new(),
-        }
+/// A program that shows a tab as a space: fonts have no glyph for it, or one that is not a gap.
+fn unpacked(bytes: &[u8]) -> Option<Program> {
+    Some(Program::new(bytes).ok()?.showing(b'\t', b' '))
+}
+
+/// Makes the program of a font file, as the baker does.
+#[cfg(feature = "compiler")]
+pub(crate) fn compile_font(bytes: &[u8]) -> Option<Vec<u8>> {
+    use pmndrs_glyph_shaper_vm::compiler::{Options, program::compile};
+    compile(&read_fonts::FontRef::new(bytes).ok()?, Options::default()).ok()
+}
+
+/// Native tools and tests register font files. Each is compiled once a process.
+#[cfg(feature = "compiler")]
+fn compiled(bytes: &[u8]) -> Option<Program> {
+    use std::{collections::HashMap, sync::Mutex};
+    static PROGRAMS: Mutex<Option<HashMap<Vec<u8>, Program>>> = Mutex::new(None);
+    let mut programs = PROGRAMS.lock().ok()?;
+    let programs = programs.get_or_insert_default();
+    if let Some(program) = programs.get(bytes) {
+        return Some(program.clone());
     }
+    let program = unpacked(&compile_font(bytes)?)?;
+    programs.insert(bytes.to_vec(), program.clone());
+    Some(program)
+}
+
+/// The core's reusable buffers.
+#[derive(Default)]
+pub(crate) struct Core {
+    run: Run,
+    features: Vec<Feature>,
+    ranges: Vec<Range<u32>>,
 }
 
 impl Core {
-    pub(crate) fn initialize(&mut self) -> Result<(), u32> {
-        let Some(buffer) = self.buffer.as_mut() else {
-            return Err(STATUS_INVALID_REQUEST);
-        };
-        if !buffer.reserve(DEFAULT_BUFFER_CAPACITY) {
-            return Err(STATUS_RESULT_TOO_LARGE);
-        }
-        self.context
-            .try_reserve_exact_cold(CONTEXT_LIMIT.saturating_sub(self.context.len()))
-            .map_err(|_| STATUS_RESULT_TOO_LARGE)?;
-        self.features
-            .try_reserve_exact_cold(DEFAULT_FEATURE_CAPACITY)
-            .map_err(|_| STATUS_RESULT_TOO_LARGE)
-    }
-
-    /// Replaces the lanes' contents with the window's glyphs. `ink` places marks the font has no
-    /// anchors for.
+    /// Replaces the lanes' contents with the window's glyphs.
     pub(crate) fn shape(
         &mut self,
         font: &mut Font,
-        ink: FontInkTable<'_>,
         plan: Plan<'_>,
         window: Window<'_>,
         lanes: &mut Lanes,
     ) -> Result<(), u32> {
-        let (shaped, simple) = self.run(font, ink, plan, window, SimpleText::Allowed)?;
-        #[cfg(test)]
-        if simple {
-            crate::engine::work_attribution::record(|work| {
-                work.simple_text_calls += 1;
-                work.simple_text_utf16_units += window.units.len();
+        let start = window.first_cluster;
+        let end = start + window.units.len() as u32;
+        debug_assert!(
+            window.graphemes.binary_search(&start).is_ok(),
+            "a window starts inside a grapheme"
+        );
+        self.features.clear();
+        self.ranges.clear();
+        for feature in plan.features {
+            let is_whole = feature.start <= start && feature.end >= end;
+            if !is_whole {
+                self.ranges.push(feature.start..feature.end);
+            }
+            self.features.push(Feature {
+                tag: feature.tag,
+                value: feature.value,
+                is_whole,
             });
         }
-        // Tests and the layout oracle shape every accepted item a second time with HarfRust and
-        // require the same glyphs, so each run they make proves the simple path on its inputs.
-        #[cfg(any(test, feature = "oracle"))]
-        if simple {
-            self.buffer = Some(UnicodeBuffer::new());
-            let (reference, _) = self.run(font, ink, plan, window, SimpleText::Refused)?;
-            assert!(
-                same_glyphs(&shaped, &reference),
-                "simple-text shaping differs from HarfRust for units {}..{}",
-                window.start,
-                window.start as usize + window.units.len(),
-            );
-        }
-        #[cfg(not(any(test, feature = "oracle")))]
-        let _ = simple;
-        let filled = lanes.fill(&shaped);
-        self.buffer = Some(shaped.clear());
-        filled
-    }
-
-    /// Shapes one window, and says whether the simple-text path produced it without HarfRust.
-    fn run(
-        &mut self,
-        font: &mut Font,
-        ink: FontInkTable<'_>,
-        plan: Plan<'_>,
-        window: Window<'_>,
-        simple_text: SimpleText,
-    ) -> Result<(harfrust::GlyphBuffer, bool), u32> {
-        let mut buffer = self.buffer.take().ok_or(STATUS_INVALID_REQUEST)?;
-        if let Err(status) = self.prepare(font, plan, window, &mut buffer) {
-            self.buffer = Some(buffer);
-            return Err(status);
-        }
-        let (Ok(font_ref), Some(cached)) = (FontRef::new(&font.bytes), font.plans.last_mut())
-        else {
-            self.buffer = Some(buffer);
-            return Err(STATUS_INVALID_FONT);
+        let Font { program, plans, .. } = font;
+        let is_backward = plan.direction != 0;
+        let plan = find_plan(program, plans, plan, &self.features)?;
+        let text = Text {
+            units: [window.units, &[]],
+            first_cluster: start,
+            starts: &window.graphemes[window.graphemes.partition_point(|at| *at < start)..],
+            around: window.around,
+            ranges: &self.ranges,
+            flags: REPORTED_FLAGS | window.edges,
+            level: MONOTONE_CHARACTERS,
         };
-        let shaper = font.data.shaper(&font_ref).build();
-        if simple_text == SimpleText::Allowed
-            && let Some(simple) = cached.simple.as_mut()
-        {
-            match simple.shape(&shaper, &cached.plan, buffer) {
-                Ok(shaped) => return Ok((shaped, true)),
-                Err(unshaped) => buffer = unshaped,
-            }
-        }
-        // The reference shaping that verifies a simple item is not work the product does.
         #[cfg(test)]
-        if simple_text == SimpleText::Allowed {
-            crate::engine::work_attribution::record(|work| {
-                work.harfrust_calls += 1;
-                work.harfrust_utf16_units += window.units.len();
-            });
-        }
-        let mut extents = Extents(ink);
-        let options = ShapeOptions::new()
-            .features(&self.features)
-            .plan(Some(&cached.plan))
-            .font_funcs(Some(&mut extents));
-        Ok((shaper.shape(buffer, options), false))
-    }
-
-    /// Makes the plan the font's last one and fills the buffer.
-    fn prepare(
-        &mut self,
-        font: &mut Font,
-        plan: Plan<'_>,
-        window: Window<'_>,
-        buffer: &mut UnicodeBuffer,
-    ) -> Result<(), u32> {
-        let direction = match plan.direction {
-            0 => Direction::LeftToRight,
-            1 => Direction::RightToLeft,
-            _ => return Err(STATUS_INVALID_REQUEST),
-        };
-        let script =
-            harfrust::Script::from_iso15924_tag(Tag::from_be_bytes(plan.script.to_be_bytes()))
-                .ok_or(STATUS_INVALID_REQUEST)?;
-        let language = plan
-            .language
-            .map(|value| parse_language(value).ok_or(STATUS_INVALID_REQUEST))
-            .transpose()?;
-        let features = &mut self.features;
-        shape_features(plan, window, features)?;
-        if let Some(index) = font
-            .plans
-            .iter()
-            .position(|cached| plan_key_matches(&cached.key, plan, language.as_ref(), features))
-        {
-            let cached = font.plans.remove(index);
-            font.plans.push(cached);
-        } else {
-            let font_ref = FontRef::new(&font.bytes).map_err(|_| STATUS_INVALID_FONT)?;
-            let shaper = font.data.shaper(&font_ref).build();
-            let tags = language
-                .as_ref()
-                .map(|language| language_tags::resolve(language.as_bytes()))
-                .unwrap_or_default();
-            let mut language_tags = [Tag::default(); 3];
-            for (tag, value) in language_tags.iter_mut().zip(tags.as_slice()) {
-                *tag = Tag::from_u32(*value);
-            }
-            let shape_plan = ShapePlan::new_with_language_tags(
-                &shaper,
-                direction,
-                Some(script),
-                language.as_ref(),
-                &language_tags[..tags.as_slice().len()],
-                features,
-            );
-            if font.plans.len() == MAX_CACHED_PLANS_PER_FONT {
-                font.plans.remove(0);
-            }
-            let key = PlanKey {
-                direction: plan.direction,
-                script: plan.script,
-                language: language.as_ref().map(|value| value.as_bytes().to_vec()),
-                features: features
-                    .iter()
-                    .map(|feature| PlanFeatureKey {
-                        tag: u32::from_be_bytes(feature.tag.to_be_bytes()),
-                        value: feature.value,
-                        global: feature.start == 0 && feature.end == u32::MAX,
-                    })
-                    .collect(),
-            };
-            let simple = SimpleTextPlan::new(&shaper, &shape_plan);
-            font.plans.push(CachedPlan {
-                key,
-                plan: shape_plan,
-                simple,
-            });
-        }
-
-        buffer.clear();
-        let (mut at, starts) = (0, window.graphemes);
-        let mut next = starts.partition_point(|start| *start < window.start);
-        while at < window.units.len() {
-            let (character, consumed) = decode_scalar(window.units, at);
-            next += usize::from(starts.get(next) == Some(&(window.start + at as u32)));
-            // A tab is a space: fonts have no glyph for it, or one that is not a gap.
-            let character = if character == '\t' { ' ' } else { character };
-            buffer.add(character, starts[next - 1]);
-            at += consumed;
-        }
-        let [before, after] = window.around;
-        if !before.is_empty() {
-            decode_context(before, Side::Before, &mut self.context)?;
-            buffer.set_pre_context_codepoints(&self.context);
-        }
-        if !after.is_empty() {
-            decode_context(after, Side::After, &mut self.context)?;
-            buffer.set_post_context_codepoints(&self.context);
-        }
-        buffer.set_direction(direction);
-        buffer.set_script(script);
-        if let Some(language) = language {
-            buffer.set_language(language);
-        }
-        buffer.set_flags(BufferFlags::from_bits(window.flags).ok_or(STATUS_INVALID_REQUEST)?);
-        // The clusters are the graphemes of the text already; the shaper must not join them further.
-        buffer.set_cluster_level(BufferClusterLevel::MonotoneCharacters);
+        crate::engine::work_attribution::record(|work| {
+            work.shape_calls += 1;
+            work.shape_utf16_units += window.units.len();
+        });
+        program::shape(program, plan, &text, &mut self.run).map_err(|error| match error {
+            program::Error::TooLong => STATUS_RESULT_TOO_LARGE,
+            _ => STATUS_INVALID_REQUEST,
+        })?;
+        lanes.fill(&self.run)?;
+        lanes.turned = (self.run.is_backward() != is_backward).then_some(is_backward);
         Ok(())
     }
 }
 
-struct CachedPlan {
-    key: PlanKey,
-    plan: ShapePlan,
-    /// The characters this plan shapes to their nominal glyphs whatever surrounds them, derived
-    /// once with the plan; `None` when the plan runs a stage that view does not model.
-    simple: Option<SimpleTextPlan>,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-struct PlanKey {
-    direction: u8,
-    script: u32,
-    language: Option<Vec<u8>>,
-    features: Vec<PlanFeatureKey>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct PlanFeatureKey {
-    tag: u32,
-    value: u32,
-    global: bool,
-}
-
-/// Whether an item may take the simple-text path. The reference shaping that verifies it may not.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SimpleText {
-    Allowed,
-    #[cfg(any(test, feature = "oracle"))]
-    Refused,
-}
-
-/// Every column the engine reads from a shaped item.
-#[cfg(any(test, feature = "oracle"))]
-fn same_glyphs(left: &harfrust::GlyphBuffer, right: &harfrust::GlyphBuffer) -> bool {
-    let rows = |buffer: &harfrust::GlyphBuffer| {
-        buffer
-            .glyph_infos()
-            .iter()
-            .zip(buffer.glyph_positions())
-            .map(|(info, position)| {
-                (
-                    info.glyph_id,
-                    info.cluster,
-                    info.flags().to_bits(),
-                    position.x_advance,
-                    position.y_advance,
-                    position.x_offset,
-                    position.y_offset,
-                )
-            })
-            .collect::<Vec<_>>()
-    };
-    rows(left) == rows(right)
-}
-
-fn plan_key_matches(
-    key: &PlanKey,
-    plan: Plan<'_>,
-    language: Option<&Language>,
+/// The plan for these settings, made if the font has none, and then its most recent one.
+fn find_plan<'a>(
+    program: &Program,
+    plans: &'a mut Vec<CachedPlan>,
+    wanted: Plan<'_>,
     features: &[Feature],
-) -> bool {
-    key.direction == plan.direction
-        && key.script == plan.script
-        && key.language.as_deref() == language.map(Language::as_bytes)
-        && key.features.len() == features.len()
-        && key.features.iter().zip(features).all(|(cached, feature)| {
-            cached.tag == u32::from_be_bytes(feature.tag.to_be_bytes())
-                && cached.value == feature.value
-                && cached.global == (feature.start == 0 && feature.end == u32::MAX)
-        })
-}
-
-fn shape_features(
-    plan: Plan<'_>,
-    window: Window<'_>,
-    output: &mut Vec<Feature>,
-) -> Result<(), u32> {
-    output.clear();
-    output
-        .try_reserve_cold(plan.features.len())
-        .map_err(|_| STATUS_RESULT_TOO_LARGE)?;
-    let start = window.start;
-    let end = start + window.units.len() as u32;
-    output.extend(plan.features.iter().map(|feature| {
-        let global = feature.start <= start && feature.end >= end;
-        Feature {
-            tag: Tag::from_be_bytes(feature.tag.to_be_bytes()),
-            value: feature.value,
-            start: if global { 0 } else { feature.start },
-            end: if global { u32::MAX } else { feature.end },
-        }
-    }));
-    Ok(())
-}
-
-/// Baked ink boxes as HarfRust asks for them.
-struct Extents<'a>(FontInkTable<'a>);
-
-impl Extents<'_> {
-    fn of(&self, glyph: u32) -> Option<GlyphExtents> {
-        let ink = self.0.extents(glyph)?;
-        Some(GlyphExtents {
-            x_bearing: ink.x_min,
-            y_bearing: ink.y_max,
-            width: ink.x_max - ink.x_min,
-            height: ink.y_min - ink.y_max,
-        })
-    }
-}
-
-impl FontFuncs for Extents<'_> {
-    fn extents(
-        &mut self,
-        _builtin: &BuiltinFontFuncs,
-        glyph: read_fonts::types::GlyphId,
-    ) -> Option<GlyphExtents> {
-        self.of(glyph.to_u32())
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Side {
-    Before,
-    After,
-}
-
-/// The characters nearest the window, nearest first.
-fn decode_context(units: &[u16], side: Side, decoded: &mut Vec<u32>) -> Result<(), u32> {
-    decoded.clear();
-    decoded
-        .try_reserve_exact_cold(CONTEXT_LIMIT.min(units.len()))
-        .map_err(|_| STATUS_RESULT_TOO_LARGE)?;
-    let mut start = 0;
-    if matches!(side, Side::Before) {
-        start = units.len();
-        let mut count = 0;
-        while start > 0 && count < CONTEXT_LIMIT {
-            let last = start - 1;
-            start -= if (0xdc00..=0xdfff).contains(&units[last])
-                && last > 0
-                && (0xd800..=0xdbff).contains(&units[last - 1])
-            {
-                2
-            } else {
-                1
-            };
-            count += 1;
-        }
-    }
-    while start < units.len() && decoded.len() < CONTEXT_LIMIT {
-        let (character, consumed) = decode_scalar(units, start);
-        decoded.push(character as u32);
-        start += consumed;
-    }
-    if matches!(side, Side::Before) {
-        decoded.reverse();
-    }
-    Ok(())
-}
-
-fn decode_scalar(units: &[u16], index: usize) -> (char, usize) {
-    let first = units[index];
-    if (0xd800..=0xdbff).contains(&first)
-        && let Some(second) = units.get(index + 1).copied()
-        && (0xdc00..=0xdfff).contains(&second)
-    {
-        let scalar = 0x1_0000 + (((first as u32 - 0xd800) << 10) | (second as u32 - 0xdc00));
-        return (
-            char::from_u32(scalar).unwrap_or(char::REPLACEMENT_CHARACTER),
-            2,
-        );
-    }
-    (
-        char::from_u32(first as u32).unwrap_or(char::REPLACEMENT_CHARACTER),
-        1,
-    )
-}
-
-fn parse_language(bytes: &[u8]) -> Option<Language> {
-    if crate::valid_language_bytes(bytes) {
-        Language::new(bytes)
+) -> Result<&'a program::Plan, u32> {
+    let found = plans.iter().position(|cached| {
+        cached.direction == wanted.direction
+            && cached.script == wanted.script
+            && cached.language.as_deref() == wanted.language
+            && cached.features == features
+    });
+    let cached = if let Some(at) = found {
+        plans.remove(at)
     } else {
-        None
-    }
+        let direction = match wanted.direction {
+            0 => Direction::LeftToRight,
+            1 => Direction::RightToLeft,
+            _ => return Err(STATUS_INVALID_REQUEST),
+        };
+        let language = wanted.language;
+        if language.is_some_and(|language| !crate::valid_language_bytes(language)) {
+            return Err(STATUS_INVALID_REQUEST);
+        }
+        let plan = program::Plan::new(
+            program,
+            direction,
+            wanted.script,
+            &language.unwrap_or_default().to_ascii_lowercase(),
+            features,
+        );
+        if plans.len() == MAX_CACHED_PLANS_PER_FONT {
+            plans.remove(0);
+        }
+        CachedPlan {
+            direction: wanted.direction,
+            script: wanted.script,
+            language: language.map(<[u8]>::to_vec),
+            features: features.to_vec(),
+            plan: plan.ok_or(STATUS_INVALID_REQUEST)?,
+        }
+    };
+    plans.push(cached);
+    plans
+        .last()
+        .map(|cached| &cached.plan)
+        .ok_or(STATUS_INVALID_REQUEST)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "compiler"))]
 mod tests {
     use super::*;
 
     #[test]
-    fn context_decoder_matches_utf16_and_caps_both_directions_at_five_scalars() {
-        fn assert_contexts_match(text: &[u16]) {
-            for start in 0..=text.len() {
-                for end in start..=text.len() {
-                    let units = &text[start..end];
-                    let expected = core::char::decode_utf16(units.iter().copied())
-                        .map(|decoded| decoded.unwrap_or(char::REPLACEMENT_CHARACTER) as u32)
-                        .collect::<Vec<_>>();
-                    for direction in [Side::Before, Side::After] {
-                        let mut expected = expected.clone();
-                        match direction {
-                            Side::Before => expected.reverse(),
-                            Side::After => {}
-                        }
-                        expected.truncate(CONTEXT_LIMIT);
-                        let mut decoded = Vec::new();
-                        decode_context(units, direction, &mut decoded).unwrap();
-                        assert_eq!(
-                            decoded, expected,
-                            "text={text:?}, range={start}..{end}, direction={direction:?}"
-                        );
-                    }
-                }
-            }
-        }
-
-        let alphabet = [0x0041, 0xd83d, 0xde00];
-        for length in 0usize..=6 {
-            for encoded in 0..alphabet.len().pow(length as u32) {
-                let mut value = encoded;
-                let mut text = Vec::with_capacity(length);
-                for _ in 0..length {
-                    text.push(alphabet[value % alphabet.len()]);
-                    value /= alphabet.len();
-                }
-                assert_contexts_match(&text);
-            }
-        }
-
-        let mut long = alloc::vec![0x0041; 128];
-        long.extend([0xd83d, 0xde00]);
-        let mut decoded = Vec::new();
-        decode_context(&long, Side::Before, &mut decoded).unwrap();
-        assert_eq!(decoded, [0x1f600, 0x41, 0x41, 0x41, 0x41]);
-        assert_eq!(decoded.len(), CONTEXT_LIMIT);
-
-        decode_context(&long, Side::After, &mut decoded).unwrap();
-        assert_eq!(decoded, [0x41_u32; CONTEXT_LIMIT]);
-        assert_eq!(decoded.len(), CONTEXT_LIMIT);
-    }
-
-    #[test]
-    fn languages_preserve_canonical_cjk_tags_and_reject_malformed_bytes() {
-        for language in [b"zh-hans".as_slice(), b"zh-hant", b"ja", b"ko"] {
-            let parsed = parse_language(language).expect("canonical language tag");
-            assert_eq!(parsed.as_bytes(), language);
-        }
-
-        for language in [
-            b"".as_slice(),
-            b"x",
-            b"en-",
-            b"en--us",
-            b"en_us",
-            b"en\0us",
-            b"en\nus",
-            b"123",
-            b"englishish",
-            &[0xff],
-        ] {
-            assert!(parse_language(language).is_none(), "accepted {language:?}");
-        }
-
-        let excessive = alloc::vec![b'a'; u16::MAX as usize + 1];
-        assert!(parse_language(&excessive).is_none());
-    }
-
-    #[test]
-    fn flat_extents_preserve_the_baked_coordinate_contract() {
-        let records = [
-            0, 0, 0, 0, 0, 0, 0, 0, // absent glyph 0
-            0xf6, 0xff, 0xec, 0xff, 0x1e, 0x00, 0x28, 0x00, // -10,-20,30,40
-        ];
-        let extents = Extents(FontInkTable {
-            records: &records,
-            availability: &[0b10],
-        });
-        assert!(extents.of(0).is_none());
-        let present = extents.of(1).unwrap();
-        assert_eq!(present.x_bearing, -10);
-        assert_eq!(present.y_bearing, 40);
-        assert_eq!(present.width, 40);
-        assert_eq!(present.height, -60);
+    fn a_language_counts_in_capital_letters_too() {
+        let path = "../../../../benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf";
+        let mut font = Font::new(&std::fs::read(path).unwrap()).unwrap();
+        let mut glyph = |language: Option<&[u8]>| {
+            let plan = Plan {
+                direction: 0,
+                script: u32::from_be_bytes(*b"Arab"),
+                language,
+                features: &[],
+            };
+            let window = Window {
+                units: &[0x6F4],
+                first_cluster: 0,
+                graphemes: &[0, 1],
+                around: [&[], &[]],
+                edges: 3,
+            };
+            let mut lanes = Lanes::default();
+            let shaped = Core::default().shape(&mut font, plan, window, &mut lanes);
+            shaped.map(|()| lanes.glyphs[0])
+        };
+        let urdu = glyph(Some(b"ur"));
+        assert_ne!(urdu, glyph(None));
+        assert_eq!(urdu, glyph(Some(b"UR-Arab-PK")));
     }
 }

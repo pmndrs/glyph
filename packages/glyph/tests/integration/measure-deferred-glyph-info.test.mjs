@@ -2,7 +2,7 @@
 // line glyph spans, ink) on first read. These tests hold it to the deferred, never-stale contract: exact before the
 // first publication, exact for the text as it was measured after later edits, exact in `onLayout` on the first
 // frame, and no growth across many measure and edit cycles.
-import { shaperInstanceCount, trapNextCall } from '../support/wasm-crossings.mjs';
+import { shaperInstanceCount, shaperMemoryPages, trapNextCall } from '../support/wasm-crossings.mjs';
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -92,3 +92,27 @@ for (const after of ['unchanged', 'edited', 'edited and published', 'disposed'])
     assert.equal(text.commitState().status, 'committed');
   });
 }
+
+// Growing the engine's memory detaches every view of it. A read that grows it must leave nothing behind that reads the
+// old memory: not a summary taken before, not the next read, not the next frame.
+test('reads stay exact when one of them grows the engine memory', { timeout }, async (t) => {
+  const large = { text: paragraph.repeat(90), constraints: wide.constraints };
+  const expected = await coldSummary(t, wide);
+  const { add, frame } = await createScene(t);
+  const text = add({ text: 'mounted', constraints: wide.constraints });
+  const sibling = add({ text: 'sibling', constraints: wide.constraints });
+  frame();
+  text.text = wide.text;
+  const before = text.measure();
+  const pages = shaperMemoryPages();
+  sibling.text = large.text;
+  const grown = sibling.measure();
+  assert.ok(shaperMemoryPages() > pages, 'the read grew the memory');
+  assert.deepEqual(summaryOf(before), expected, 'a summary taken before');
+  assert.deepEqual(summaryOf(text.measure()), expected, 'the next read');
+  assert.equal(grown.lineCount, sibling.measure().lineCount);
+  frame();
+  assert.equal(text.commitState().status, 'committed');
+  assert.deepEqual(summaryOf(text.measure()), expected, 'after the frame');
+  assert.deepEqual(summaryOf(grown), summaryOf(sibling.measure()));
+});

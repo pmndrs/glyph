@@ -73,12 +73,11 @@ pub(super) fn sum_advance_units(advances: &[i64]) -> i64 {
         .fold(vector_sum, |total, advance| total + *advance)
 }
 
-/// Shared intrinsic scan for the General SoA and the bounded leaf facts. Keeping the same
-/// operation order preserves exact min/max width bits across prepared representations.
+/// Every prepared representation measures the same quantized advances the line fitter sums.
 pub(crate) fn intrinsic_widths_from_facts(
     count: usize,
     wrap: u8,
-    at: impl Fn(usize) -> (f64, u8),
+    at: impl Fn(usize) -> (i64, u8),
 ) -> IntrinsicWidths {
     let mut min_run = 0.0_f64;
     let mut max_run = 0.0_f64;
@@ -86,7 +85,8 @@ pub(crate) fn intrinsic_widths_from_facts(
     let mut min_content = 0.0_f64;
     let mut max_content = 0.0_f64;
     for index in 0..count {
-        let (advance, flags) = at(index);
+        let (units, flags) = at(index);
+        let advance = crate::engine::layout_units::scaled_from_layout_units(units);
         if flags & CLUSTER_HARD_BREAK != 0 {
             min_content = min_content.max(min_run - space_tail);
             max_content = max_content.max(max_run - space_tail);
@@ -143,7 +143,7 @@ impl ClusterArena {
             work.measurement_intrinsic_cluster_visits += self.starts.len();
         });
         intrinsic_widths_from_facts(self.starts.len(), wrap, |index| {
-            (self.advances[index], self.flags[index])
+            (self.advance_units[index], self.flags[index])
         })
     }
 

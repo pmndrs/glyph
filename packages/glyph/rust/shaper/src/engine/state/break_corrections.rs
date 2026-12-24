@@ -89,16 +89,14 @@ impl ShapedBreakCorrections<'_, '_> {
                     features: self.styles.resolved_features(run.style),
                     direction: run.direction,
                     graphemes: &c.starts,
-                    flags: 0x40,
                 },
                 ShapeRangeRef {
                     item_start,
                     item_end,
                     context_start: if lead { item_start } else { before },
                     context_end: if trail { item_end } else { after },
-                    flags: 0x40
-                        | u32::from(lead || start == 0)
-                        | (u32::from(trail || end == c.starts.len()) << 1),
+                    edges: u32::from(lead || start == 0)
+                        | u32::from(trail || end == c.starts.len()) << 1,
                 },
                 consume,
             )

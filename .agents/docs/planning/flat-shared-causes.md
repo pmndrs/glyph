@@ -44,8 +44,8 @@ instead of in the middle. C deletes the stop rules and the list of ligature scri
 
 A character's cluster is the start of its grapheme when it goes into the shaper, at HarfBuzz's default cluster level. Nothing
 is joined or repaired afterwards. All 605 references hold main's values with the same input. A first version shaped separate
-characters and joined their clusters after the shaper; it is gone. The VM needs the same: the start of the grapheme per
-character in its text.
+characters and joined their clusters after the shaper; it is gone. The VM takes the
+starts of the graphemes with the text.
 
 A feature range that starts inside a grapheme acts from the next one.
 

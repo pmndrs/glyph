@@ -39,7 +39,7 @@ import type {
   RasterSelection,
   RegisteredRaster,
 } from './raster.js';
-import type { BakeProgressListener, RasterBakeArtifact } from './bake.js';
+import type { BakeProgressListener, BakeWarning, RasterBakeArtifact } from './bake.js';
 import { normalizeLayoutFeatures, normalizeUnicodeRanges } from './internal/font-selection.js';
 import { canonicalJson, compatibilityFingerprint, deriveRasterKey } from './internal/raster-identity.js';
 import type { RuntimeBakeRaster, RuntimeBakeUnicodeRange } from './internal/runtime-bake-protocol.js';
@@ -161,6 +161,8 @@ export interface RuntimeFontBakeRequest {
   readonly rasters?: readonly RuntimeBakeRaster[];
   readonly signal?: AbortSignal;
   readonly onProgress?: BakeProgressListener;
+  /** Hears what the bake left out or repaired in the font. A font from the cache was reported when it was baked. */
+  readonly onWarning?: (warning: BakeWarning) => void;
 }
 
 export type RuntimeFontBake = (request: RuntimeFontBakeRequest) => Promise<ArrayBufferView>;
@@ -353,7 +355,7 @@ export class FontRegistry {
                 ...(context.fetch === undefined ? {} : { fetch: context.fetch }),
               },
             ],
-      shapingSfnt: artifact.shapingSfnt,
+      shapingProgram: artifact.shapingProgram,
       glyphExtents: artifact.glyphExtents,
       glyphExtentsAvailability: artifact.glyphExtentsAvailability,
       ...(glyphOutlines === undefined ? {} : { glyphOutlines }),
@@ -643,6 +645,7 @@ export class FontLoader {
       ...(request.bakedUrl === undefined ? {} : { bakedUrl: request.bakedUrl }),
       ...(sourceResponse.expiresAt === undefined ? {} : { cache: { expiresAt: sourceResponse.expiresAt } }),
       signal,
+      onWarning: ({ code, message }) => this.#warn({ code, message, url: sourceLabel }),
     });
     signal.throwIfAborted();
     return this.registry._registerAsset(baked, {
@@ -705,7 +708,7 @@ export class FontLoader {
               ? 'BAKED_FONT_RESOURCE_LIMIT'
               : 'BAKED_FONT_INVALID',
           incompatible
-            ? 'baked font asset uses an incompatible version contract'
+            ? 'baked font asset is for another version of @pmndrs/glyph; bake its source font again'
             : resourceLimited
               ? 'baked font asset exceeds a configured resource limit'
               : 'baked font asset is invalid',
@@ -746,13 +749,16 @@ export class FontLoader {
   #warnMissing(url: string): void {
     if (!this.#development || this.#warnedMissing.has(url)) return;
     this.#warnedMissing.add(url);
-    const diagnostic = {
+    this.#warn({
       code: 'BAKED_FONT_MISSING',
       message: `No baked font asset was found at ${url}; using the runtime baker.`,
       url,
-    };
+    });
+  }
+
+  #warn(diagnostic: FontLoadDiagnostic): void {
     if (this.#onWarning !== undefined) this.#onWarning(diagnostic);
-    else console.warn(diagnostic.message);
+    else if (this.#development) console.warn(diagnostic.message);
   }
 
   #emitDiagnostic(error: GlyphFontError): void {
@@ -2754,12 +2760,17 @@ function declaredFontFaceIndex(provenance: Readonly<Record<string, unknown>>): n
 
 function assertMatchingShapingShape(existing: RegisteredFontImpl, candidate: RuntimeFontArtifact): void {
   const current = getRegisteredFontData(existing);
+  const views = ['shapingProgram', 'glyphExtents', 'glyphExtentsAvailability'] as const;
   if (
     existing.glyphCount !== candidate.extension.metrics.glyphCount ||
-    current.shapingSfnt.byteLength !== candidate.shapingSfnt.byteLength ||
-    current.glyphExtents.byteLength !== candidate.glyphExtents.byteLength ||
-    current.glyphExtentsAvailability.byteLength !== candidate.glyphExtentsAvailability.byteLength
+    views.some((view) => {
+      const bytes = candidate[view];
+      return current[view].byteLength !== bytes.byteLength || current[view].some((byte, at) => byte !== bytes[at]);
+    })
   ) {
-    throw new GlyphFontError('INVALID_FONT_ASSET', 'font shaping fingerprint contradicts its declared payload shape');
+    throw new GlyphFontError(
+      'INVALID_FONT_ASSET',
+      'font shaping fingerprint names two different shaping programs or glyph extents',
+    );
   }
 }

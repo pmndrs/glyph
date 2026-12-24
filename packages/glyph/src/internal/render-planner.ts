@@ -86,7 +86,8 @@ import {
   changesLayoutStyle,
   LAYOUT_PHASE_WRITE_MESSAGE,
   minimalTextReplacement,
-  statedTextReplacement,
+  statedReplacement,
+  type StatedReplacement,
   type TextRangeReplacement,
 } from '../text-mutation.js';
 import type { TextQuery } from './text-queries.js';
@@ -311,9 +312,12 @@ export interface RetainedText {
   /** Demand-reads positioned glyphs through a synchronous expiring view. */
   readGlyphs<Result>(read: (glyphs: BorrowedGlyphLayout) => Result): Result;
   /** Runs one editing query over the current desired state, preparing this paragraph first when it is dirty. */
-  textQuery<Result>(query: TextQuery<Result>): Result;
-  /** States the exact range the next text value replaces, so the engine is told that range and not a compared one. */
-  stateReplacement(replacement: TextRangeReplacement): void;
+  textQuery<Result>(query: TextQuery<Result>, summary?: boolean): Result;
+  /**
+   * States the exact range the next text value replaces, so the engine is told that range and not a compared one.
+   * Returns that value.
+   */
+  stateReplacement(replacement: TextRangeReplacement): string;
   /** Offers a complete checkpoint containing selected desired-layout stable glyph ids to one renderer target. */
   copyGlyphs(stableIds: ArrayLike<number>, target: PlanTarget): PlanAcceptance;
   /** Offers a complete checkpoint containing this paragraph's desired decorations. */
@@ -441,7 +445,7 @@ interface RetainedTextState {
   created: boolean;
   prepared: boolean;
   /** The range the last `replace()` named, used when it still takes the prepared text to the desired one. */
-  statedReplacement?: TextRangeReplacement;
+  statedReplacement?: StatedReplacement | undefined;
   /**
    * The error of a preparation the engine refused for this paragraph alone. The engine emptied the paragraph, so
    * it is restated from nothing once its input changes; until then it is left out of every batch.
@@ -917,7 +921,7 @@ class RenderPlannerImpl {
     this.#assertPublicationMutationAllowed();
     if (state.disposed) throw new Error('text engine text has been disposed');
     if (!isNonArrayObject(update)) throw new TypeError('text engine text update must be an object');
-    const textOnly = textOnlyUpdate(update, state.desired);
+    const textOnly = textOnlyUpdate(update, state);
     if (textOnly !== undefined && textOnly === state.desired.text) return;
     if (textOnly !== undefined) this.#assertTextUnits(textOnly);
     const desired =
@@ -926,6 +930,7 @@ class RenderPlannerImpl {
             this.#handleState,
             mergeRetainedTextOptions(state.desired.source, state.metrics.order, update),
             state.desired,
+            state.statedReplacement,
           )
         : forkResolvedTextWithText(state.desired, textOnly, state.metrics.order);
     try {
@@ -1167,8 +1172,8 @@ class RenderPlannerImpl {
   }
 
   /** @internal Runs one editing query over this paragraph, prepared first as any read prepares it. */
-  _textQuery<Result>(state: RetainedTextState, query: TextQuery<Result>): Result {
-    this.#assertTextQueryable(state);
+  _textQuery<Result>(state: RetainedTextState, query: TextQuery<Result>, summary = true): Result {
+    this.#assertTextQueryable(state, false, summary);
     return this.#transport.textQuery((exports, root) => query(exports, root, state.paragraphId));
   }
 
@@ -1727,9 +1732,13 @@ class RenderPlannerImpl {
       prepared === desired ? EMPTY_REQUEST_ITEMS : compileStyles(state, retainedStyleChanges(desired, prepared));
     const geometryChanged = state.geometryDirty || prepared === undefined;
     // An edit that stated its range is told to the engine as stated; a whole-string setter is compared.
+    const stated = state.statedReplacement;
     const replacement =
-      statedTextReplacement(state.statedReplacement, prepared?.text, desired.text) ??
-      minimalTextReplacement(prepared?.text ?? '', desired.text);
+      prepared?.text === desired.text
+        ? undefined
+        : stated !== undefined && stated.previous === prepared?.text && stated.next === desired.text
+          ? stated
+          : minimalTextReplacement(prepared?.text ?? '', desired.text);
     return {
       state,
       text:
@@ -1779,6 +1788,7 @@ class RenderPlannerImpl {
       state.preparedDesired = state.desired;
       if (previous !== undefined) releaseResolvedText(previous);
     }
+    state.statedReplacement = undefined;
     state.created = true;
     state.prepared = true;
     state.geometryDirty = false;
@@ -2293,17 +2303,18 @@ class RenderPlannerImpl {
   }
 
   /** `glyphInfo`: the caller reads positions, so the read positions now instead of leaving glyph info deferred. */
-  #assertTextQueryable(state: RetainedTextState, glyphInfo = false): void {
+  #assertTextQueryable(state: RetainedTextState, glyphInfo = false, summary = true): void {
     this.#assertMutable();
     this.#ensureEngineRebuilt();
     if (state.disposed) throw new Error('text engine text has been disposed');
     // A withheld paragraph has no layout to read: preparing it would put it back into the publication it broke.
     if (this.#withheld.has(state)) throw this.#withheld.get(state);
     // A read is never stale: it prepares this paragraph, and only this one, when a setter left it dirty.
-    if (this.#unprepared.has(state) || state.measurement === undefined) this.#prepareForRead(state, glyphInfo);
+    if (this.#unprepared.has(state) || (summary && state.measurement === undefined))
+      this.#prepareForRead(state, glyphInfo, summary || wantsMeasurement(state));
     else if (glyphInfo) this.#settleGlyphInfo(state);
-    // Every query reads the summary, so the next preparation keeps it current for a caller that alternates.
-    state.measurementRead = true;
+    // A query of the layout reads the summary, so the next preparation keeps it current for a caller that alternates.
+    if (summary) state.measurementRead = true;
   }
 
   /** Live paragraphs the engine does not hold yet. */
@@ -2318,10 +2329,10 @@ class RenderPlannerImpl {
    * read asks once more; a second trap means this paragraph's own input is what the engine cannot hold. While the
    * replacement is pending the read throws, and the next one is the second.
    */
-  #prepareForRead(state: RetainedTextState, glyphInfo = false): void {
+  #prepareForRead(state: RetainedTextState, glyphInfo: boolean, includeMeasurement: boolean): void {
     for (;;) {
       try {
-        this.#prepareAlone(state, true, glyphInfo);
+        this.#prepareAlone(state, includeMeasurement, glyphInfo);
       } catch (error) {
         if (!(error instanceof GlyphEngineRestartError) || error.restart === undefined) throw error;
         if (this.#trappedReads.has(state)) {
@@ -2663,12 +2674,14 @@ class RetainedTextImpl implements RetainedText {
     return this.#planner._readGlyphs(this.#state, read);
   }
 
-  textQuery<Result>(query: TextQuery<Result>): Result {
-    return this.#planner._textQuery(this.#state, query);
+  textQuery<Result>(query: TextQuery<Result>, summary?: boolean): Result {
+    return this.#planner._textQuery(this.#state, query, summary);
   }
 
-  stateReplacement(replacement: TextRangeReplacement): void {
-    this.#state.statedReplacement = replacement;
+  stateReplacement(replacement: TextRangeReplacement): string {
+    const stated = statedReplacement(this.#state.desired.text, replacement);
+    this.#state.statedReplacement = stated;
+    return stated.next;
   }
 
   copyGlyphs(stableIds: ArrayLike<number>, target: PlanTarget): PlanAcceptance {
@@ -2777,15 +2790,16 @@ function resolveTextOptions(
   handleState: GlyphHandleState,
   value: RetainedTextOptions,
   previous?: ResolvedTextOptions,
+  stated?: StatedReplacement,
 ): ResolvedTextOptions {
   if (!isNonArrayObject(value)) throw new TypeError('text engine text options must be an object');
   validateTextScalarOptions(value);
   const previousInput = typeof previous?.source.text === 'object' ? previous.source.text : undefined;
   const ownedText = ownTextInput(value.text, previousInput);
   // Lone surrogates are data, not a caller error: every integration reaches the engine with well-formed text.
-  // A text this planner already holds was made well formed when it arrived and is not scanned again.
+  // A text this planner already holds or made was made well formed then and is not scanned again.
   const formattedText =
-    ownedText.text === previous?.text || ownedText.text.isWellFormed()
+    ownedText.text === previous?.text || ownedText.text === stated?.next || ownedText.text.isWellFormed()
       ? ownedText
       : Object.freeze({ text: ownedText.text.toWellFormed(), spans: ownedText.spans });
   validateInlineObjects(value.inlineObjects, formattedText.text.length);
@@ -3030,7 +3044,10 @@ function mergeRetainedTextOptions(
   return retainedTextSource({ ...previous, order, ...update });
 }
 
-function textOnlyUpdate(update: RetainedTextUpdate, previous: ResolvedTextOptions): string | undefined {
+function textOnlyUpdate(
+  update: RetainedTextUpdate,
+  { desired: previous, statedReplacement: stated }: RetainedTextState,
+): string | undefined {
   const keys = Reflect.ownKeys(update);
   if (keys.length !== 1 || keys[0] !== 'text' || typeof update.text !== 'string' || previous.spans.length !== 0) {
     return undefined;
@@ -3039,6 +3056,7 @@ function textOnlyUpdate(update: RetainedTextUpdate, previous: ResolvedTextOption
   if (update.text.length !== previous.text.length) {
     assertTextStyleFeatureRanges(previous.source.style ?? {}, 0, update.text.length, 'text style');
   }
+  if (update.text === stated?.next) return update.text;
   return update.text.isWellFormed() ? update.text : update.text.toWellFormed();
 }
 

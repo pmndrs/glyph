@@ -1,10 +1,14 @@
-//! What a renderer is told of a flat paragraph: the same plan the retained engine publishes.
+//! What a renderer is told of the texts of a root: the same plan the retained engine publishes.
 //!
-//! The paragraph's lanes are the only copy of its records. A publication names the rows written
-//! since the last one and carries their bytes. Nothing of the last publication is kept but what
-//! decides whether the renderer's bindings still hold.
+//! The lanes of a text are the only copy of its records. All texts share the buffers, each with a
+//! block of rows of its own, so that one draw runs over many of them. A publication names the rows
+//! written since the last one and carries their bytes. Nothing of the last publication is kept but
+//! what decides whether the renderer's bindings still hold.
 
-use super::*;
+use super::{
+    blocks::{Block, Blocks, places},
+    *,
+};
 use crate::engine::{
     codec::{BATCH_TRANSFORM, BUFFER_USAGE_COPY_DST, BUFFER_USAGE_STORAGE, ScalarType},
     codec_gather::{PAINT_LAYER_GLYPH, PAINT_LAYER_OVER_DECORATION, PAINT_LAYER_UNDER_DECORATION},
@@ -16,10 +20,8 @@ use crate::engine::{
         RETIRE_BUFFER, RETIRE_RESOURCE, RenderPlanView, ResourceRecord, RetirementRecord,
         SESSION_PLACEMENT_BUFFER_ID,
     },
+    sort,
 };
-
-/// The most rows of one draw. Its length is 16 bits on the wire.
-const DRAW_ROWS: u32 = 1 << 15;
 
 /// A buffer the renderer holds.
 #[derive(Clone, Copy, Default)]
@@ -53,27 +55,136 @@ struct Writes {
     payload: Vec<u8>,
 }
 
-/// Publishes one paragraph to one renderer.
+/// The buffers that a program draws a layer from, whichever texts it draws.
+struct Shared {
+    program: Program,
+    /// One per buffer of the program.
+    held: Vec<Held>,
+    blocks: Blocks,
+    /// The places of the texts in the order that they are drawn.
+    order: Vec<u32>,
+}
+
+impl Shared {
+    /// Orders the texts that begin with the same key one after another, by `order`, so that labels
+    /// of a font are one draw whatever stands between them. The keys come in the order that they
+    /// first do. Says whether that is another order than before.
+    fn sort(&mut self, texts: &[(u32, &mut FlatParagraph)], order: &[u32]) -> Flat<bool> {
+        let (mut keys, mut pairs) = (Vec::new(), Vec::new());
+        grow(&mut keys, order.len())?;
+        sort::prepare_pairs(&mut pairs, order.len())?;
+        let mut key: Option<DrawKey> = None;
+        for (place, at) in (0..).zip(order) {
+            let text = &texts[*at as usize].1;
+            key =
+                (self.program.draws_of(text).next()).map_or(key, |(draw, _)| Some(draw.key(text)));
+            let prefix = key.map_or(0, |(material, resource, _)| {
+                sort::pack2(material, resource.id)
+            });
+            keys.push(key);
+            pairs.push((prefix, place));
+        }
+        sort::sort_pairs_by(&mut pairs, &mut |one, other| {
+            keys[one as usize].cmp(&keys[other as usize])
+        });
+        let (mut first, mut last) = (0, None);
+        for pair in &mut pairs {
+            let place = pair.1;
+            let key = Some(keys[place as usize]);
+            if core::mem::replace(&mut last, key) != key {
+                first = place;
+            }
+            *pair = (sort::pack2(first, place), order[place as usize]);
+        }
+        sort::sort_pairs(&mut pairs);
+        let sorted = pairs.iter().map(|(_, at)| *at);
+        if self.order.iter().copied().eq(sorted.clone()) {
+            return Ok(false);
+        }
+        self.order.clear();
+        grow(&mut self.order, order.len())?;
+        self.order.extend(sorted);
+        Ok(true)
+    }
+}
+
+/// How the draws of a text differ from the ones a publication was told of.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Differs {
+    No,
+    /// They hold others of its records.
+    InRecords,
+    /// They read something else too, so the text may belong between others.
+    InKeys,
+}
+
+/// What two draws of a program have in common to be one: material, resource and clip.
+type DrawKey = (u32, FontResource, u32);
+
+impl FlatDraw {
+    fn key(&self, text: &FlatParagraph) -> DrawKey {
+        (self.material, self.resource, text.seen.clip_id)
+    }
+}
+
+/// What names a program and the layer it draws: its technique and variant, and the layer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Program(u32, u16, u32);
+
+impl Program {
+    fn draws(table: &FlatTable, layer: u32) -> Self {
+        Self(table.technique, table.program_variant, layer)
+    }
+
+    fn find<'a>(self, context: &'a FlatContext<'_>) -> Flat<&'a ProgramDescriptor> {
+        let technique = crate::engine::codec::TechniqueId(self.0);
+        context
+            .codec
+            .program(context.capability_set, technique, self.1)
+            .ok_or(EngineError::InvalidRequest)
+    }
+
+    /// The draws of `text` that it has, and their ink. Where an edit removed much is nothing but
+    /// slack, which none draws.
+    fn draws_of(self, text: &FlatParagraph) -> impl Iterator<Item = &(FlatDraw, [f32; 4])> {
+        let own = move |(draw, ink): &&(FlatDraw, [f32; 4])| {
+            *ink != NO_INK && self == Self(draw.technique, draw.program_variant, self.2)
+        };
+        text.seen.draws[self.2 as usize].iter().filter(own)
+    }
+
+    /// The table of `text` whose rows it draws, what is dirty of it, and how many rows are not zeros.
+    fn table(self, text: &FlatParagraph) -> Option<(&FlatTable, &Dirty, u32)> {
+        let own = |table: &&FlatTable| Self::draws(table, self.2) == self;
+        if self.2 == PAINT_LAYER_GLYPH {
+            let table = text.tables.iter().find(own)?;
+            return Some((table, &text.dirty.records, text.record_end));
+        }
+        let layer = text.decoration_layer(self.2);
+        let table = layer.table.as_ref().filter(own)?;
+        Some((table, &layer.dirty, layer.rows.len() as u32))
+    }
+}
+
+/// The texts of a root by their ids, sorted.
+pub type FlatTexts<'a, 'b> = &'a mut [(u32, &'b mut FlatParagraph)];
+
+/// Publishes the texts of a root to one renderer.
 #[derive(Default)]
 pub struct FlatPublisher {
-    /// One per buffer of each of the paragraph's tables, in their order.
-    held: Vec<Held>,
-    /// One per buffer of its decoration table.
-    held_decorations: Vec<Held>,
+    tables: Vec<Shared>,
     placements: Held,
+    slots: Blocks,
     next_buffer: u32,
-    codec: Option<(u64, u32)>,
-    /// Ids of draws too long for one record: the draw's, the part's place, and the part's.
-    parts: Vec<(u32, u32, u32)>,
     /// The bindings the renderer has.
     live: Bindings,
-    /// Whether what was prepared last never reached the renderer, which then needs everything.
-    unsent: bool,
     checkpoint: bool,
 
     next: Bindings,
     replaced: bool,
     same_draws: bool,
+    /// Whether `next` was made. The renderer's bindings hold otherwise.
+    is_bound: bool,
     writes: Writes,
     session: Writes,
     session_buffers: Vec<BufferRecord>,
@@ -125,13 +236,57 @@ impl Bindings {
     }
 }
 
-fn too_large<T>(_: T) -> FlatError {
-    EngineError::ResultTooLarge.into()
+/// Where the first draw of its key begins, and where a draw does: the place of the text and the
+/// first record there.
+type Stand = [(u32, u32); 2];
+
+/// Orders the draws layer by layer, and in a layer by where each key first draws. Where a text
+/// outgrew its rows its key has several, which stay one after another.
+fn order_draws(draws: &mut Vec<DrawRecord>, stands: &mut [Stand]) -> Flat<()> {
+    let key = |draw: &DrawRecord| {
+        [
+            draw.depth_key,
+            draw.program_id,
+            draw.material_id,
+            draw.resource_start,
+            draw.clip_id,
+            draw.transform_id,
+        ]
+    };
+    let mut pairs = Vec::new();
+    sort::prepare_pairs(&mut pairs, draws.len())?;
+    let prefixes = draws.iter().map(|draw| u64::from(draw.material_id));
+    pairs.extend(prefixes.zip(0..));
+    sort::sort_pairs_by(&mut pairs, &mut |one, other| {
+        let [one, other] = [one, other].map(|at| (key(&draws[at as usize]), stands[at as usize]));
+        one.cmp(&other)
+    });
+    let mut first = None;
+    for (prefix, at) in &mut pairs {
+        let (key, own) = (key(&draws[*at as usize]), &mut stands[*at as usize]);
+        let (_, stand) = first
+            .filter(|(held, _)| *held == key)
+            .unwrap_or((key, own[0]));
+        first = Some((key, stand));
+        own[0] = stand;
+        *prefix = sort::pack2(key[0], stand.0);
+    }
+    sort::sort_pairs_by(&mut pairs, &mut |one, other| {
+        stands[one as usize].cmp(&stands[other as usize])
+    });
+    sort::apply_pair_order(draws, &mut pairs);
+    for (token, draw) in (0..).zip(draws) {
+        draw.order_token = token;
+    }
+    Ok(())
+}
+
+fn too_large<T>(_: T) -> EngineError {
+    EngineError::ResultTooLarge
 }
 
 fn bytes_of(rows: u32, stride: u32) -> Flat<u32> {
-    rows.checked_mul(stride)
-        .ok_or(EngineError::ResultTooLarge.into())
+    rows.checked_mul(stride).ok_or(EngineError::ResultTooLarge)
 }
 
 impl Writes {
@@ -152,42 +307,52 @@ impl Writes {
         Ok(())
     }
 
+    /// Makes the buffer if it is new, and finds the ranges of `changed` to send of it.
+    fn send(
+        &mut self,
+        context: &FlatContext<'_>,
+        (buffer, stride): (Held, u32),
+        blocks: &Blocks,
+        checkpoint: bool,
+        (changed, ranges): (&[Range<u32>], &mut Vec<Range<u32>>),
+    ) -> Flat<()> {
+        if (blocks.is_anew() || checkpoint) && buffer.rows != 0 {
+            self.allocate(buffer, stride)?;
+        }
+        Ranges::new(context, stride)?.of(changed, ranges)?;
+        if checkpoint {
+            // The renderer may hold the buffer, with anything in it.
+            ranges.clear();
+            grow(ranges, 1)?;
+            ranges.push(0..buffer.rows);
+        }
+        Ok(())
+    }
+
     /// Writes each of `ranges`, whose bytes `fill` appends.
     fn write_all(
         &mut self,
         buffer: Held,
         stride: u32,
         ranges: &[Range<u32>],
-        fill: impl Fn(&mut Vec<u8>, Range<usize>),
+        fill: impl Fn(&mut Vec<u8>, Range<u32>),
     ) -> Flat<()> {
-        for rows in ranges.iter().filter(|rows| !rows.is_empty()) {
-            self.write(buffer, stride, rows.clone(), &fill)?;
+        for rows in ranges {
+            let byte_length = bytes_of(rows.end - rows.start, stride)?;
+            let payload_start = u32::try_from(self.payload.len()).map_err(too_large)?;
+            grow(&mut self.payload, byte_length as usize)?;
+            grow(&mut self.patches, 1)?;
+            self.patches.push(PatchRecord {
+                opcode: PATCH_WRITE,
+                buffer_id: buffer.id,
+                buffer_generation: buffer.generation,
+                destination_offset: bytes_of(rows.start, stride)?,
+                byte_length,
+                payload_start,
+                ..PatchRecord::default()
+            });
+            fill(&mut self.payload, rows.clone());
         }
-        Ok(())
-    }
-
-    /// Writes `rows`, whose bytes `fill` appends.
-    fn write(
-        &mut self,
-        buffer: Held,
-        stride: u32,
-        rows: Range<u32>,
-        fill: impl FnOnce(&mut Vec<u8>, Range<usize>),
-    ) -> Flat<()> {
-        let byte_length = bytes_of(rows.end - rows.start, stride)?;
-        let payload_start = u32::try_from(self.payload.len()).map_err(too_large)?;
-        grow(&mut self.payload, byte_length as usize)?;
-        fill(&mut self.payload, rows.start as usize..rows.end as usize);
-        grow(&mut self.patches, 1)?;
-        self.patches.push(PatchRecord {
-            opcode: PATCH_WRITE,
-            buffer_id: buffer.id,
-            buffer_generation: buffer.generation,
-            destination_offset: bytes_of(rows.start, stride)?,
-            byte_length,
-            payload_start,
-            ..PatchRecord::default()
-        });
         Ok(())
     }
 }
@@ -215,25 +380,12 @@ impl Ranges {
         })
     }
 
-    /// The first `rows` rows as one range.
-    fn whole(rows: u32, out: &mut Vec<Range<u32>>) -> Flat<()> {
+    /// The changed rows, sorted, as few enough ranges of whole aligned stretches.
+    fn of(&self, changed: &[Range<u32>], out: &mut Vec<Range<u32>>) -> Flat<()> {
         out.clear();
-        grow(out, 1)?;
-        out.push(0..rows);
-        Ok(())
-    }
-
-    /// The end of whole aligned stretches that hold `rows` rows.
-    fn aligned(&self, rows: u32) -> u32 {
-        rows.next_multiple_of(self.alignment)
-    }
-
-    /// Dirty rows as few enough ranges.
-    fn of(&self, dirty: &Dirty, rows: u32, out: &mut Vec<Range<u32>>) -> Flat<()> {
-        out.clear();
-        for span in dirty.spans(rows) {
-            let start = span.start / self.alignment * self.alignment;
-            let end = self.aligned(span.end);
+        for rows in changed.iter().filter(|rows| !rows.is_empty()) {
+            let start = rows.start / self.alignment * self.alignment;
+            let end = rows.end.next_multiple_of(self.alignment);
             match out.last_mut() {
                 Some(last) if start <= last.end.saturating_add(self.gap) => last.end = end,
                 _ => {
@@ -259,116 +411,177 @@ impl Ranges {
 }
 
 impl FlatPublisher {
-    /// Prepares what `paragraph` has to tell the renderer: everything for a `checkpoint`, which
-    /// needs nothing of the renderer, and what changed since the last publication otherwise.
-    /// `published` then says that the renderer was sent it. Without that, or after an error, the
-    /// next publication is a checkpoint.
+    /// Gives a new text the slots of a short one, and says where they start.
+    pub(super) fn reserve(&mut self, context: &FlatContext<'_>, text: u32) -> Flat<u32> {
+        self.slots.push(text, usize::MAX, least_rows(context)?)
+    }
+
+    /// Prepares what `texts` have to tell the renderer: everything for a `checkpoint`, which needs
+    /// nothing of the renderer, and what changed since the last publication otherwise. With
+    /// `bindings` it names the draws even if they are the same.
+    /// `published` then says that the renderer was sent it. Without that, or after an error, only a
+    /// new publisher and a checkpoint go on.
+    /// `order` has the places in `texts` in the order that they paint: of two that begin with the same
+    /// key, the later one covers the other. All texts of a key, like a font, paint with the first.
+    /// `changed` are the places in `texts` of those that changed since the last publication, by
+    /// ascending place. It is for the same texts in the same order as then; `None` is
+    /// for others.
     pub fn publish(
         &mut self,
         context: &FlatContext<'_>,
-        paragraph: &FlatParagraph,
+        texts: FlatTexts<'_, '_>,
+        order: &[u32],
+        changed: Option<&[usize]>,
         checkpoint: bool,
+        bindings: bool,
     ) -> Flat<()> {
+        let changed = changed.filter(|_| !checkpoint);
         self.next.clear();
         self.writes.clear();
         self.session.clear();
         self.session_buffers.clear();
         self.retirements.clear();
         self.session_retirements.clear();
-        if !paragraph.valid {
-            return Err(EngineError::InvalidRequest.into());
-        }
-        let checkpoint = checkpoint || core::mem::replace(&mut self.unsent, true);
         self.checkpoint = checkpoint;
-        let codec = (context.codec.fingerprint(), context.capability_set.0);
-        // The records are what another codec wrote.
-        if self.codec.is_some_and(|before| before != codec) {
-            return Err(EngineError::InvalidRequest.into());
+        self.replaced = checkpoint || bindings;
+        let least = least_rows(context)?;
+        self.place_slots(context, texts, changed, least)?;
+        // Records name their slots, so a text whose slots moved wrote all of them again.
+        let changed = changed.filter(|_| !self.slots.is_fitted());
+        let mut is_same = !self.replaced && changed.is_some();
+        let mut is_sorted = changed.is_some();
+        for at in places(changed, texts.len()) {
+            let differs = texts[at].1.see()?;
+            is_same &= differs == Differs::No;
+            is_sorted &= differs != Differs::InKeys;
+            self.share_tables(&*texts[at].1)?;
         }
-        self.codec = Some(codec);
-        self.replaced = checkpoint;
-        let mut ranges = Vec::new();
-        self.write_tables(context, paragraph, checkpoint, &mut ranges)?;
-        self.write_placements(context, paragraph, checkpoint, &mut ranges)?;
-        self.bind(context, paragraph, checkpoint)?;
-        self.same_draws = !self.replaced && self.next.draws_like(&self.live);
+        let texts = &*texts;
+        let (mut dirty, mut ranges) = (Vec::new(), Vec::new());
+        let mut tables = core::mem::take(&mut self.tables);
+        let written = tables.iter_mut().try_for_each(|table| {
+            let is_sorted = is_sorted || !table.sort(texts, order)?;
+            let changed = changed.filter(|_| is_sorted);
+            let program = table.program;
+            let rows = |at: usize| {
+                let (id, text) = &texts[at];
+                let own = program.table(text).map_or(0, |(own, ..)| own.rows());
+                Ok((*id, u32::try_from(own).map_err(too_large)?))
+            };
+            let blocks = &mut table.blocks;
+            blocks.place(changed, texts.len(), Some(&table.order), rows, least)?;
+            is_same &= !table.blocks.is_fitted();
+            self.write_table(context, texts, changed, table, (&mut dirty, &mut ranges))
+        });
+        self.tables = tables;
+        written?;
+        self.write_placements(context, texts, changed, (&mut dirty, &mut ranges))?;
+        self.is_bound = !is_same;
+        if self.is_bound {
+            self.bind(context, texts, order)?;
+        }
+        self.same_draws = !self.replaced && (is_same || self.next.draws_like(&self.live));
         Ok(())
     }
 
-    fn write_tables(
+    /// Settles where the slots of each text start, which its records name.
+    fn place_slots(
         &mut self,
         context: &FlatContext<'_>,
-        paragraph: &FlatParagraph,
-        checkpoint: bool,
-        ranges: &mut Vec<Range<u32>>,
+        texts: FlatTexts<'_, '_>,
+        changed: Option<&[usize]>,
+        least: u32,
     ) -> Flat<()> {
-        let mut held = core::mem::take(&mut self.held);
-        let end = paragraph.record_end;
-        let records = (&paragraph.dirty.records, end, end);
-        let written = paragraph.tables.iter().try_fold(0, |at, table| {
-            self.write_table(context, table, (&mut held, at), records, checkpoint, ranges)
-        });
-        self.held = held;
-        written?;
-        let Some(table) = paragraph.decoration_table() else {
-            return Ok(());
+        let rows = |at: usize| {
+            let (id, text) = &texts[at];
+            let slots = u32::try_from(text.placements.len()).map_err(too_large)?;
+            Ok((*id, slots.next_power_of_two().max(least)))
         };
-        let live = u32::try_from(paragraph.decoration_rows().len()).map_err(too_large)?;
-        // The rows past the live ones hold what was there before.
-        let used = u32::try_from(table.rows()).map_err(too_large)?;
-        let rows = (&paragraph.dirty.decorations, live, used);
-        let mut held = core::mem::take(&mut self.held_decorations);
-        let written = self.write_table(context, table, (&mut held, 0), rows, checkpoint, ranges);
-        self.held_decorations = held;
-        written.map(|_| ())
+        self.slots.place(changed, texts.len(), None, rows, least)?;
+        if !self.slots.is_fitted() {
+            return Ok(());
+        }
+        for block in self.slots.iter().filter(|block| block.is_new) {
+            let (_, text) = &mut texts[block.at];
+            let owner = FlatOwner {
+                slot_base: block.start,
+                ..text.owner
+            };
+            if text.valid {
+                text.set_owner(context, owner)?;
+            } else {
+                text.owner = owner;
+            }
+        }
+        Ok(())
     }
 
-    /// Writes a table whose first buffer is `held` as number `at`, whose first `live` rows can be
-    /// drawn, and which is zeros past the first `used`. Returns the number after its last buffer.
+    /// Makes shared buffers for each program that `text` draws with.
+    fn share_tables(&mut self, text: &FlatParagraph) -> Flat<()> {
+        let glyphs = text.tables.iter().map(|table| (PAINT_LAYER_GLYPH, table));
+        let layers = [PAINT_LAYER_UNDER_DECORATION, PAINT_LAYER_OVER_DECORATION].into_iter();
+        let layers =
+            layers.filter_map(|layer| Some((layer, text.decoration_layer(layer).table.as_ref()?)));
+        for (layer, table) in glyphs.chain(layers) {
+            let program = Program::draws(table, layer);
+            if self.tables.iter().all(|shared| shared.program != program) {
+                grow(&mut self.tables, 1)?;
+                self.tables.push(Shared {
+                    program,
+                    held: alloc::vec![Held::default(); table.buffers.len()],
+                    blocks: Blocks::default(),
+                    order: Vec::new(),
+                });
+            }
+        }
+        Ok(())
+    }
+
     fn write_table(
         &mut self,
         context: &FlatContext<'_>,
-        table: &FlatTable,
-        (held, mut at): (&mut Vec<Held>, usize),
-        (dirty, live, used): (&Dirty, u32, u32),
-        checkpoint: bool,
-        ranges: &mut Vec<Range<u32>>,
-    ) -> Flat<usize> {
-        let rows = u32::try_from(table.rows()).map_err(too_large)?;
-        let program = table.program(context)?;
-        for (schema, bytes) in program.buffers.iter().zip(&table.buffers) {
+        texts: &[(u32, &mut FlatParagraph)],
+        changed: Option<&[usize]>,
+        Shared {
+            program,
+            held,
+            blocks,
+            ..
+        }: &mut Shared,
+        (dirty, ranges): (&mut Vec<Range<u32>>, &mut Vec<Range<u32>>),
+    ) -> Flat<()> {
+        let own = |at: usize| program.table(&*texts[at].1);
+        let blocks = &*blocks;
+        let of = |at: usize| own(at).map(|(_, dirty, used)| (dirty, used));
+        blocks.changed(changed, of, dirty)?;
+        let capacity = blocks.capacity();
+        let program = program.find(context)?;
+        for (at, (schema, held)) in program.buffers.iter().zip(held).enumerate() {
             let stride = u32::from(schema.stride);
-            if at == held.len() {
-                grow(held, 1)?;
-                held.push(Held::default());
+            if held.id == 0 {
+                self.next_buffer += 1;
+                held.id = self.next_buffer;
             }
-            let held = &mut held[at];
-            at += 1;
-            let grown = held.rows < rows;
-            if grown {
-                if held.id == 0 {
-                    self.next_buffer += 1;
-                    held.id = self.next_buffer;
-                }
-                held.replace(rows, stride, &mut self.retirements)?;
+            if blocks.is_anew() {
+                held.replace(capacity, stride, &mut self.retirements)?;
                 self.replaced = true;
             }
-            if grown || checkpoint {
-                self.writes.allocate(*held, stride)?;
-            }
-            let sent = Ranges::new(context, stride)?;
-            if checkpoint {
-                Ranges::whole(rows, ranges)?;
-            } else if grown {
-                // A new buffer is zeros.
-                Ranges::whole(sent.aligned(used).min(rows), ranges)?;
-            } else {
-                sent.of(dirty, rows, ranges)?;
-            }
+            self.writes.send(
+                context,
+                (*held, stride),
+                blocks,
+                self.checkpoint,
+                (dirty, ranges),
+            )?;
             self.writes
                 .write_all(*held, stride, ranges, |payload, rows| {
                     let stride = stride as usize;
-                    payload.extend_from_slice(&bytes[rows.start * stride..rows.end * stride]);
+                    blocks.read(rows, stride, payload, |text, row, out| {
+                        let bytes = own(text).map_or(&[][..], |(table, ..)| &table.buffers[at]);
+                        let bytes = bytes.get(row * stride..).unwrap_or_default();
+                        let length = bytes.len().min(out.len());
+                        out[..length].copy_from_slice(&bytes[..length]);
+                    });
                 })?;
             grow(&mut self.next.buffers, 1)?;
             self.next.buffers.push(BufferRecord {
@@ -380,12 +593,12 @@ impl FlatPublisher {
                 vector_width: schema.vector_width,
                 strategy: BUFFER_ORDERED_DIRECT,
                 flags: schema.usage as u16,
-                live_records: live,
-                capacity_records: rows,
-                byte_length: bytes_of(rows, stride)?,
+                live_records: blocks.end(),
+                capacity_records: capacity,
+                byte_length: bytes_of(capacity, stride)?,
             });
         }
-        Ok(at)
+        Ok(())
     }
 
     /// A placement row is where a segment starts and, if a program publishes the glyph's index,
@@ -393,25 +606,32 @@ impl FlatPublisher {
     fn write_placements(
         &mut self,
         context: &FlatContext<'_>,
-        paragraph: &FlatParagraph,
-        checkpoint: bool,
-        ranges: &mut Vec<Range<u32>>,
+        texts: &[(u32, &mut FlatParagraph)],
+        changed: Option<&[usize]>,
+        (dirty, ranges): (&mut Vec<Range<u32>>, &mut Vec<Range<u32>>),
     ) -> Flat<()> {
-        let rows = u32::try_from(paragraph.placements.len()).map_err(too_large)?;
         let bases = context.codec.reads_layout_index();
         let width: u8 = if bases { 4 } else { 2 };
         let stride = u32::from(width) * 4;
-        let held = &mut self.placements;
-        let grown = held.rows < rows;
-        if grown {
+        let (blocks, held) = (&self.slots, &mut self.placements);
+        if blocks.is_anew() {
             held.id = SESSION_PLACEMENT_BUFFER_ID;
-            let rows = rows.next_power_of_two().max(least_rows(context)?);
-            held.replace(rows, stride, &mut self.session_retirements)?;
+            held.replace(blocks.capacity(), stride, &mut self.session_retirements)?;
         }
-        let sent = Ranges::new(context, stride)?;
-        if grown || checkpoint && held.rows != 0 {
+        let of = |at: usize| {
+            let text = &texts[at].1;
+            Some((&text.dirty.placements, text.placements.len() as u32))
+        };
+        blocks.changed(changed, of, dirty)?;
+        self.session.send(
+            context,
+            (*held, stride),
+            blocks,
+            self.checkpoint,
+            (dirty, ranges),
+        )?;
+        if blocks.is_anew() || self.checkpoint && held.rows != 0 {
             self.replaced = true;
-            self.session.allocate(*held, stride)?;
             self.session_buffers.push(BufferRecord {
                 id: held.id,
                 generation: held.generation,
@@ -421,107 +641,115 @@ impl FlatPublisher {
                 vector_width: width,
                 strategy: BUFFER_SESSION_SHARED,
                 flags: (BUFFER_USAGE_STORAGE | BUFFER_USAGE_COPY_DST) as u16,
-                live_records: rows,
+                live_records: blocks.end(),
                 capacity_records: held.rows,
                 byte_length: bytes_of(held.rows, stride)?,
             });
-            Ranges::whole(rows, ranges)?;
-        } else {
-            sent.of(&paragraph.dirty.placements, rows, ranges)?;
         }
         self.session
             .write_all(*held, stride, ranges, |payload, rows| {
-                for row in rows {
+                let stride = stride as usize;
+                blocks.read(rows, stride, payload, |text, row, out| {
+                    let text = &texts[text].1;
                     // A slot without a segment is read by no record.
-                    let [inline, block] = paragraph.placements[row];
-                    payload.extend_from_slice(&inline.to_le_bytes());
-                    payload.extend_from_slice(&block.to_le_bytes());
-                    if bases {
-                        let base = paragraph.glyph_bases[row] as f32;
-                        payload.extend_from_slice(&base.to_le_bytes());
-                        payload.extend_from_slice(&[0; 4]);
+                    let placements = text.placements.get(row..).unwrap_or_default();
+                    for (at, (out, own)) in out.chunks_exact_mut(stride).zip(placements).enumerate()
+                    {
+                        out[..4].copy_from_slice(&own[0].to_le_bytes());
+                        out[4..8].copy_from_slice(&own[1].to_le_bytes());
+                        if bases {
+                            let base = text.glyph_bases[row + at] as f32;
+                            out[8..12].copy_from_slice(&base.to_le_bytes());
+                        }
                     }
-                }
-            })?;
-        Ok(())
+                });
+            })
     }
 
-    /// The resources, primitives and draws of the paragraph's draw calls, in drawing order.
+    /// The resources, primitives and draws of all texts, in the order they paint. One draw goes on
+    /// over the next text of its table if that one's rows follow, it can draw them, and no text of
+    /// several draws from this table has its place between the two, whose own might have to paint
+    /// there.
     fn bind(
         &mut self,
         context: &FlatContext<'_>,
-        paragraph: &FlatParagraph,
-        checkpoint: bool,
+        texts: &[(u32, &mut FlatParagraph)],
+        order: &[u32],
     ) -> Flat<()> {
-        let [under, over] = paragraph.decoration_draws();
-        let passes = [
-            (PAINT_LAYER_UNDER_DECORATION, under),
-            (PAINT_LAYER_GLYPH, &paragraph.draws),
-            (PAINT_LAYER_OVER_DECORATION, over),
-        ];
-        self.parts.retain(|(draw, _, _)| {
-            let mut draws = passes.iter().flat_map(|(_, draws)| *draws);
-            draws.any(|other| other.id == *draw && other.record_count > DRAW_ROWS)
-        });
-        let mut segments = paragraph.segments.iter().peekable();
-        for (layer, draws) in passes {
-            for draw in draws {
-                self.bind_draw(context, paragraph, (layer, draw), &mut segments, checkpoint)?;
+        let mut places = Vec::new();
+        grow(&mut places, order.len())?;
+        places.resize(order.len(), (0, 0, 0));
+        let tables = core::mem::take(&mut self.tables);
+        let (mut buffer_start, mut stands) = (0, Vec::new());
+        let bound = tables.iter().try_for_each(|table| {
+            let program = table.program.find(context)?;
+            let mut mixed = 0;
+            for (place, at) in (0..).zip(order) {
+                let mut draws = table.program.draws_of(&texts[*at as usize].1);
+                let before = mixed;
+                mixed += u32::from(draws.nth(1).is_some());
+                places[*at as usize] = (place, before, mixed);
             }
-        }
+            let (mut last, mut next) = (None, (0, 0));
+            for at in &table.order {
+                let Some((index, block)) = table.blocks.of(*at) else {
+                    continue;
+                };
+                let (place, before, mixed) = places[*at as usize];
+                if core::mem::replace(&mut next, (index + 1, mixed)) != (index, before) {
+                    last = None;
+                }
+                let text = (&*texts[*at as usize].1, place);
+                let last = (&mut last, &mut stands);
+                self.bind_text(table, text, block, (program, buffer_start), last)?;
+            }
+            buffer_start += table.held.len() as u32;
+            Ok(())
+        });
+        self.tables = tables;
+        bound?;
+        order_draws(&mut self.next.draws, &mut stands)?;
         self.drop_resources()
     }
 
-    fn bind_draw<'a>(
+    /// Binds the draws that read `block` of `table`, and joins them to the last draw where
+    /// that one, whose key and transform are `last`, can draw them too. The rest get a stand.
+    fn bind_text(
         &mut self,
-        context: &FlatContext<'_>,
-        paragraph: &FlatParagraph,
-        (layer, draw): (u32, &FlatDraw),
-        segments: &mut core::iter::Peekable<impl Iterator<Item = &'a Segment>>,
-        checkpoint: bool,
+        table: &Shared,
+        (text, place): (&FlatParagraph, u32),
+        block: &Block,
+        (program, buffer_start): (&ProgramDescriptor, u32),
+        (last, stands): (&mut Option<(DrawKey, u32)>, &mut Vec<Stand>),
     ) -> Flat<()> {
-        let mut buffer_start = 0;
-        let table = paragraph
-            .tables
-            .iter()
-            .chain(paragraph.decoration_table())
-            .find(|table| {
-                let own = (table.technique, table.program_variant)
-                    == (draw.technique, draw.program_variant);
-                if !own {
-                    buffer_start += table.buffers.len() as u32;
-                }
-                own
-            })
-            .ok_or(EngineError::InvalidRequest)?;
-        let program = table.program(context)?;
+        let layer = table.program.2;
         let glyphs = layer == PAINT_LAYER_GLYPH;
-        let resource_start = if glyphs {
-            self.resource(draw, checkpoint)?
-        } else {
-            0
-        };
-        let mut start = draw.record_start;
-        let mut part = 0;
-        while start < draw.record_end() {
-            let count = (draw.record_end() - start).min(DRAW_ROWS);
-            let id = self.part_id(context, draw.id, part)?;
-            part += 1;
-            let ink = if glyphs {
-                part_ink(paragraph, segments, start + count)
+        for (draw, ink) in table.program.draws_of(text) {
+            let record_index = block.start + draw.record_start;
+            let transform_id = if program.draw_key_mask & BATCH_TRANSFORM != 0 {
+                text.owner.paragraph_id
             } else {
-                rows_ink(paragraph, start..start + count)
+                0
             };
-            let record_index = start;
-            start += count;
-            if ink == NO_INK {
-                // Nothing but slack, where an edit removed much.
+            let clip_id = text.seen.clip_id;
+            let next = (draw.key(text), transform_id);
+            if let (Some(span), true) = (self.next.primitives.last_mut(), *last == Some(next)) {
+                // The rows between them are zeros.
+                span.record_count = record_index + draw.record_count - span.record_index;
+                let inline_end = (span.inline_start + span.inline_extent).max(ink[2]);
+                let block_end = (span.block_start + span.block_extent).max(ink[3]);
+                span.inline_start = span.inline_start.min(ink[0]);
+                span.block_start = span.block_start.min(ink[1]);
+                span.inline_extent = inline_end - span.inline_start;
+                span.block_extent = block_end - span.block_start;
                 continue;
             }
+            *last = Some(next);
+            let resource_start = if glyphs { self.resource(draw)? } else { 0 };
             let order = u32::try_from(self.next.draws.len()).map_err(too_large)?;
             grow(&mut self.next.primitives, 1)?;
             self.next.primitives.push(PrimitiveRecord {
-                id,
+                id: draw.id,
                 kind: if glyphs {
                     PRIMITIVE_GLYPH
                 } else {
@@ -532,42 +760,34 @@ impl FlatPublisher {
                 resource_generation: draw.resource.generation,
                 program_id: program.id.0,
                 program_variant: draw.program_variant,
-                record_count: count as u16,
-                buffer_id: self
-                    .next
-                    .buffers
-                    .get(buffer_start as usize)
-                    .ok_or(EngineError::InvalidRequest)?
-                    .id,
+                record_count: draw.record_count,
+                buffer_id: table.held[0].id,
                 record_index,
                 logical_order: order,
-                clip_id: paragraph.owner.clip_id,
+                clip_id,
                 inline_start: ink[0],
                 block_start: ink[1],
                 inline_extent: ink[2] - ink[0],
                 block_extent: ink[3] - ink[1],
                 ..PrimitiveRecord::default()
             });
+            grow(stands, 1)?;
+            stands.push([(place, draw.record_start); 2]);
             grow(&mut self.next.draws, 1)?;
             self.next.draws.push(DrawRecord {
-                id,
+                id: draw.id,
                 program_id: program.id.0,
                 program_variant: draw.program_variant,
                 material_id: draw.material,
-                clip_id: paragraph.owner.clip_id,
+                clip_id,
                 depth_key: layer,
-                transform_id: if program.draw_key_mask & BATCH_TRANSFORM != 0 {
-                    paragraph.owner.paragraph_id
-                } else {
-                    0
-                },
+                transform_id,
                 primitive_start: order,
                 primitive_count: 1,
                 buffer_start,
-                buffer_count: table.buffers.len() as u32,
+                buffer_count: table.held.len() as u32,
                 resource_start,
                 resource_count: u32::from(glyphs),
-                order_token: order,
                 ..DrawRecord::default()
             });
         }
@@ -595,7 +815,7 @@ impl FlatPublisher {
     }
 
     /// Where the draw's resource is among the ones published.
-    fn resource(&mut self, draw: &FlatDraw, checkpoint: bool) -> Flat<u32> {
+    fn resource(&mut self, draw: &FlatDraw) -> Flat<u32> {
         let resource = draw.resource;
         let own = |record: &ResourceRecord| {
             (record.id, record.generation) == (resource.id, resource.generation)
@@ -603,7 +823,7 @@ impl FlatPublisher {
         if let Some(at) = self.next.resources.iter().position(own) {
             return Ok(at as u32);
         }
-        let held = !checkpoint && self.live.resources.iter().any(own);
+        let held = !self.checkpoint && self.live.resources.iter().any(own);
         grow(&mut self.next.resources, 1)?;
         self.next.resources.push(ResourceRecord {
             id: resource.id,
@@ -621,41 +841,22 @@ impl FlatPublisher {
         Ok(self.next.resources.len() as u32 - 1)
     }
 
-    fn part_id(&mut self, context: &FlatContext<'_>, draw: u32, part: u32) -> Flat<u32> {
-        if part == 0 {
-            return Ok(draw);
-        }
-        let known = self
-            .parts
-            .iter()
-            .find(|known| (known.0, known.1) == (draw, part));
-        if let Some((_, _, id)) = known {
-            return Ok(*id);
-        }
-        let id = names::mint(context.next_id, 1)?;
-        grow(&mut self.parts, 1)?;
-        self.parts.push((draw, part, id));
-        Ok(id)
-    }
-
     /// Whether the publication names its bindings, and the renderer's are not the ones to use.
     pub fn publishes_bindings(&self) -> bool {
-        self.replaced
-            || self.next.draws != self.live.draws
-            || self.next.primitives != self.live.primitives
+        self.is_bound
+            && (self.replaced
+                || self.next.draws != self.live.draws
+                || self.next.primitives != self.live.primitives)
     }
 
     pub fn is_checkpoint(&self) -> bool {
         self.checkpoint
     }
 
-    pub(crate) fn plan(&self, codec_handle: u32) -> RenderPlanView<'_> {
-        let (codec_fingerprint, capability_set) = self.codec.unwrap_or_default();
+    /// What was prepared, without the codec that its host knows.
+    pub(crate) fn plan(&self) -> RenderPlanView<'_> {
         let plan = RenderPlanView {
             retained_host_topology: self.same_draws,
-            codec_handle,
-            capability_set,
-            codec_fingerprint,
             patches: &self.writes.patches,
             payload: &self.writes.payload,
             retirements: &self.retirements,
@@ -678,18 +879,76 @@ impl FlatPublisher {
     }
 
     /// Says that the renderer was sent what `publish` prepared. It has everything then, unless it
-    /// asks for a checkpoint.
-    pub fn published(&mut self, paragraph: &mut FlatParagraph) {
-        core::mem::swap(&mut self.live, &mut self.next);
-        self.unsent = false;
-        paragraph.clear_dirty();
+    /// asks for a checkpoint. Then nothing of the texts is dirty any more.
+    pub fn published(&mut self) {
+        if self.is_bound {
+            core::mem::swap(&mut self.live, &mut self.next);
+        }
+        self.slots.sent();
+        for table in &mut self.tables {
+            table.blocks.sent();
+        }
+    }
+}
+
+/// What a publication was told of the draws of a text and their ink, by layer.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Seen {
+    clip_id: u32,
+    draws: [Vec<(FlatDraw, [f32; 4])>; 3],
+}
+
+impl FlatParagraph {
+    /// Looks at the draws again and says how they differ.
+    fn see(&mut self) -> Flat<Differs> {
+        let mut seen = core::mem::take(&mut self.seen);
+        let clip_id = core::mem::replace(&mut seen.clip_id, self.owner.clip_id);
+        let mut differs = if clip_id == self.owner.clip_id {
+            Differs::No
+        } else {
+            Differs::InKeys
+        };
+        let [under, over] = self.decoration_layers();
+        let mut segments = self.segments.iter().peekable();
+        let layers = [&under.draws, &self.draws, &over.draws];
+        for (layer, (draws, seen)) in (0..).zip(layers.into_iter().zip(&mut seen.draws)) {
+            if draws.len() != seen.len() {
+                differs = Differs::InKeys;
+            }
+            seen.truncate(draws.len());
+            grow(seen, draws.len() - seen.len())?;
+            for (at, draw) in draws.iter().enumerate() {
+                let ink = if layer == PAINT_LAYER_GLYPH {
+                    segments_ink(self, &mut segments, draw.record_end())
+                } else {
+                    rows_ink(
+                        self.decoration_layer(layer),
+                        draw.record_start..draw.record_end(),
+                    )
+                };
+                let next = (*draw, ink);
+                match seen.get_mut(at) {
+                    Some(seen) => {
+                        let old = core::mem::replace(seen, next);
+                        if !old.0.draws_with(draw) || (old.1 == NO_INK) != (ink == NO_INK) {
+                            differs = Differs::InKeys;
+                        } else if old != next {
+                            differs = differs.max(Differs::InRecords);
+                        }
+                    }
+                    None => seen.push(next),
+                }
+            }
+        }
+        self.seen = seen;
+        Ok(differs)
     }
 }
 
 /// What the decorations of `rows` cover.
-fn rows_ink(paragraph: &FlatParagraph, rows: Range<u32>) -> [f32; 4] {
+fn rows_ink(layer: &DecorationLayer, rows: Range<u32>) -> [f32; 4] {
     let mut ink = NO_INK;
-    for row in &paragraph.decoration_rows()[rows.start as usize..rows.end as usize] {
+    for row in &layer.rows[rows.start as usize..rows.end as usize] {
         let own = row.ink();
         for axis in 0..2 {
             ink[axis] = ink[axis].min(own[axis]);
@@ -699,9 +958,9 @@ fn rows_ink(paragraph: &FlatParagraph, rows: Range<u32>) -> [f32; 4] {
     ink
 }
 
-/// The ink of the segments up to the record `end`, where a part of a draw ends. One that reaches
-/// past it stays the next of `segments`, for the part that follows.
-fn part_ink<'a>(
+/// The ink of the segments up to the record `end`. One that reaches past it stays the next of
+/// `segments`, for the draw that follows.
+fn segments_ink<'a>(
     paragraph: &FlatParagraph,
     segments: &mut core::iter::Peekable<impl Iterator<Item = &'a Segment>>,
     end: u32,
@@ -744,26 +1003,21 @@ mod tests {
     use super::*;
 
     fn ranges(marked: &[Range<u32>], (alignment, gap, most): (u32, u32, usize)) -> Vec<Range<u32>> {
-        let mut dirty = Dirty::default();
-        for rows in marked {
-            dirty.mark(rows.clone());
-        }
         let mut out = Vec::new();
         let ranges = Ranges {
             alignment,
             gap,
             most,
         };
-        ranges.of(&dirty, 1024, &mut out).unwrap();
+        ranges.of(marked, &mut out).unwrap();
         out
     }
 
     #[test]
     fn ranges_hold_all_dirty_rows_in_whole_aligned_stretches() {
         const PAGE: u32 = Dirty::PAGE;
-        let far = [0..1, 6 * PAGE..6 * PAGE + 1];
-        let apart = vec![0..PAGE, 6 * PAGE..7 * PAGE];
-        assert_eq!(ranges(&far, (1, 0, 8)), apart);
+        let far = [0..PAGE, 6 * PAGE..7 * PAGE];
+        assert_eq!(ranges(&far, (1, 0, 8)), far);
         let ends = |joined: Vec<Range<u32>>| (joined.len(), joined[0].start, joined[0].end);
         // Rows 0 to 4 and 4 to 8, which touch.
         assert_eq!(ends(ranges(&far, (4 * PAGE, 0, 8))), (1, 0, 8 * PAGE));

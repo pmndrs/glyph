@@ -263,7 +263,8 @@ draws, before the frame that draws them. MSDF quads are trimmed to the ink.
   inside a setter does it in `prepared()` now.
 - `GlyphTextController` gains `refusal`, `keepMeasured`, `preparedMeasurement()`, `awaitsPreparation` and
   `editing`: `caret`, `hitTest`, `move`, `boundary`, `rangeRects` and `beginReplace(start, end, insert)`, which
-  validates a replacement's range and states it to the engine before the integration sets the new text. An
+  validates a replacement's range, states it to the engine and returns it as a `TextReplacement`, whose `text` is the
+  whole new text. The integration sets that string, not one it joined itself: the engine compares the two. An
   integration that wrapped `createGlyphPlacements(...).caretAt` wraps `controller.editing` instead.
   `controller.update()` no longer enters the engine and no longer throws engine status errors.
 - While `layout()` hooks run, `controller.update()` throws `GlyphLayoutPhaseError` for a change to a layout input.

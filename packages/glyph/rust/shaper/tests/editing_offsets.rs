@@ -56,12 +56,15 @@ fn an_offset_is_validated_and_never_snapped() {
         ),
     ] {
         assert_eq!(
-            queries.validate_offset(OffsetArgument::Offset, offset),
+            queries
+                .offsets()
+                .validate_offset(OffsetArgument::Offset, offset),
             Err(expected),
             "{offset}"
         );
     }
     let nan = queries
+        .offsets()
         .validate_offset(OffsetArgument::Offset, f64::NAN)
         .unwrap_err();
     assert_eq!(
@@ -71,7 +74,9 @@ fn an_offset_is_validated_and_never_snapped() {
     assert!(nan.offset.is_nan(), "the offset comes back as given");
     for offset in [0.0, 1.0, 5.0, 6.0, 7.0, 9.0] {
         assert_eq!(
-            queries.validate_offset(OffsetArgument::Offset, offset),
+            queries
+                .offsets()
+                .validate_offset(OffsetArgument::Offset, offset),
             Ok(offset as u32)
         );
     }
@@ -96,21 +101,21 @@ fn an_offset_is_validated_and_never_snapped() {
 
     // Ranges name the argument at fault; a reversed range is an error about its end.
     assert_eq!(
-        queries.validate_range(1.0, 3.0),
+        queries.offsets().validate_range(1.0, 3.0),
         Err(OffsetError {
             argument: OffsetArgument::End,
             ..refused(3.0, OffsetReason::InsideGrapheme, Some(1), Some(5))
         })
     );
     assert_eq!(
-        queries.validate_range(12.0, 5.0),
+        queries.offsets().validate_range(12.0, 5.0),
         Err(OffsetError {
             argument: OffsetArgument::Start,
             ..refused(12.0, OffsetReason::OutOfRange, Some(9), None)
         })
     );
     assert_eq!(
-        queries.validate_range(5.0, 1.0),
+        queries.offsets().validate_range(5.0, 1.0),
         Err(OffsetError {
             argument: OffsetArgument::End,
             offset: 1.0,
@@ -121,7 +126,7 @@ fn an_offset_is_validated_and_never_snapped() {
         })
     );
     assert_eq!(
-        queries.validate_range(5.0, 5.0),
+        queries.offsets().validate_range(5.0, 5.0),
         Ok(TextRange { start: 5, end: 5 })
     );
 }
@@ -238,7 +243,8 @@ fn a_sequence_is_one_grapheme_and_one_stop() {
         // Every offset inside the sequence is refused with the sequence's two ends.
         for inside in pair[0] + 1..pair[1] {
             let refused = queries
-                .check_offset(OffsetArgument::Offset, inside)
+                .offsets()
+                .validate_offset(OffsetArgument::Offset, f64::from(inside))
                 .unwrap_err();
             assert_eq!(
                 (refused.reason, refused.before, refused.after),

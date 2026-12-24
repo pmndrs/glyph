@@ -44,7 +44,7 @@ pub(crate) const MEASUREMENT_FLAG_PRIOR_GLYPH_INFO: u16 = 8;
 /// keeps the box absent, the second reports a real zero-extent box. Collapsing them would publish a
 /// box at the origin for a paragraph whose ink was never measured.
 #[derive(Clone, Copy, Default)]
-struct InkBounds {
+pub(crate) struct InkBounds {
     inline_min: f64,
     block_min: f64,
     inline_max: f64,
@@ -80,6 +80,18 @@ impl InkBounds {
         Ok(())
     }
 
+    /// The ink from `[inline, block]` to `[inline, block]`.
+    #[cfg(feature = "flat")]
+    pub(crate) fn from_box([inline_min, block_min, inline_max, block_max]: [f64; 4]) -> Self {
+        Self {
+            inline_min,
+            block_min,
+            inline_max,
+            block_max,
+            joined: true,
+        }
+    }
+
     /// A line's ink as positioning measured it.
     fn from_line(line: LineInk) -> Self {
         Self {
@@ -91,7 +103,7 @@ impl InkBounds {
         }
     }
 
-    fn join(&mut self, other: Self) {
+    pub(crate) fn join(&mut self, other: Self) {
         if !other.joined {
             return;
         }
@@ -107,7 +119,7 @@ impl InkBounds {
 
     /// Writes the box onto a record. An unjoined box leaves the record's zeroed default in place,
     /// which the reader reads as absent because the record's flag bit stays clear.
-    fn write(self, record: &mut SemanticRecord) -> Result<(), EngineError> {
+    pub(crate) fn write(self, record: &mut SemanticRecord) -> Result<(), EngineError> {
         if !self.joined {
             return Ok(());
         }
@@ -121,7 +133,7 @@ impl InkBounds {
 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn semantic_line_record(
+pub(crate) fn semantic_line_record(
     paragraph_id: u32,
     index: usize,
     text_start: u32,
@@ -720,7 +732,10 @@ fn append_measurement_from_occurrences_source(
             || (empty_ink_authoritative && line_count == 0)
             || source.nothing_to_draw(cluster_count));
     target[summary_index] = paragraph_measurement_record(
-        constraint,
+        [
+            (constraint.width_mode, constraint.width),
+            (constraint.height_mode, constraint.height),
+        ],
         &totals,
         MeasurementSummary {
             paragraph_id,
@@ -849,15 +864,16 @@ fn count_measured_lines(
 }
 
 /// What a measurement accumulates over its lines.
-struct MeasurementTotals {
+#[derive(Default)]
+pub(crate) struct MeasurementTotals {
     glyph_cursor: usize,
-    missing_glyph_count: usize,
-    content_width: f64,
-    content_height: f64,
-    paragraph_ink: InkBounds,
-    first_ascent: f64,
+    pub missing_glyph_count: usize,
+    pub content_width: f64,
+    pub content_height: f64,
+    pub paragraph_ink: InkBounds,
+    pub first_ascent: f64,
     line_count_emitted: usize,
-    consumed_clusters: usize,
+    pub consumed_clusters: usize,
 }
 
 /// The per-glyph half of a measurement: one positioned glyph at a time from the source.
@@ -925,21 +941,22 @@ fn glyph_record(paragraph_id: u32, glyph: super::positioning::SemanticGlyph) -> 
 }
 
 /// The paragraph facts a measurement record states besides its accumulated totals.
-struct MeasurementSummary {
-    paragraph_id: u32,
-    text_length: usize,
-    cluster_count: usize,
-    line_start: u32,
-    line_count: usize,
-    visible_glyph_count: usize,
-    ink_measured: bool,
-    glyphs_deferred: bool,
-    intrinsic_extents: Option<LayoutExtents>,
-    intrinsics: super::cluster_state::IntrinsicWidths,
+pub(crate) struct MeasurementSummary {
+    pub paragraph_id: u32,
+    pub text_length: usize,
+    pub cluster_count: usize,
+    pub line_start: u32,
+    pub line_count: usize,
+    pub visible_glyph_count: usize,
+    pub ink_measured: bool,
+    pub glyphs_deferred: bool,
+    pub intrinsic_extents: Option<LayoutExtents>,
+    pub intrinsics: super::cluster_state::IntrinsicWidths,
 }
 
-fn paragraph_measurement_record(
-    constraint: &super::semantic_wire::FlowConstraint,
+/// `axes` are the width and the height that were asked for, each with its mode.
+pub(crate) fn paragraph_measurement_record(
+    [(width_mode, own_width), (height_mode, own_height)]: [(u8, f32); 2],
     totals: &MeasurementTotals,
     summary: MeasurementSummary,
 ) -> Result<SemanticRecord, EngineError> {
@@ -951,16 +968,12 @@ fn paragraph_measurement_record(
     });
     let full_content_width = content_width.max(intrinsic.width);
     let full_content_height = content_height.max(intrinsic.height);
-    let width = resolve_axis(constraint.width_mode, constraint.width, content_width)?;
-    let height = resolve_axis(constraint.height_mode, constraint.height, content_height)?;
+    let width = resolve_axis(width_mode, own_width, content_width)?;
+    let height = resolve_axis(height_mode, own_height, content_height)?;
     let overflowed = totals.consumed_clusters < summary.cluster_count
         || intrinsic.consumed_clusters < summary.cluster_count
-        || axis_overflowed(constraint.width_mode, constraint.width, full_content_width)?
-        || axis_overflowed(
-            constraint.height_mode,
-            constraint.height,
-            full_content_height,
-        )?;
+        || axis_overflowed(width_mode, own_width, full_content_width)?
+        || axis_overflowed(height_mode, own_height, full_content_height)?;
     let mut flags = 0;
     if overflowed {
         flags |= MEASUREMENT_FLAG_OVERFLOWED;

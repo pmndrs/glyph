@@ -18,13 +18,11 @@ import { syncSlugDraws } from './internal/slug-residency.js';
 import { ThreeTransformSynchronizer, type ThreeTransformState } from './transform-synchronizer.js';
 import {
   disposeStorageAttribute,
-  bufferWrites,
   commitBufferMutations,
   commitTransforms,
   includeMutationRange,
   SHADOW_FLAGS_COMPONENT,
   transformCapacity,
-  scalarArray,
   threeCodecAttributeName,
   transformAttribute,
   type RetainedBuffer,
@@ -35,6 +33,7 @@ import {
 import { disposeDrawGeometry, updateGeometryInstances } from './internal/geometry.js';
 import { prepareDrawReplacement } from './internal/draw-realizer.js';
 import { visibleBelowRoot } from './internal/scene-tree.js';
+import { scalarArray, WriteLog } from '../raster/internal/written-records.js';
 import { GlyphOriginIndex } from './internal/glyph-origin-index.js';
 import { ALL_SHADOW_FLAGS, setDrawShadowFlags } from './internal/shadow-flags.js';
 import { threeSystemBuffers } from './codec.js';
@@ -474,8 +473,8 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
     if (prepared.draws.changed) {
       for (const update of prepared.draws.reusedUpdates) applyReusedDrawUpdate(update);
     }
-    syncMsdfDraws(prepared.draws.draws, prepared);
-    syncSlugDraws(prepared.draws.draws, prepared);
+    syncMsdfDraws(prepared.draws.draws, prepared.context.materials);
+    syncSlugDraws(prepared.draws.draws);
     if (prepared.transforms !== undefined) {
       commitTransforms(prepared.context.transformAttribute, prepared.transforms);
       for (const update of prepared.transforms.direct) applyTransformUpdate(update);
@@ -594,7 +593,7 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
         capacityRecords: command.capacityRecords,
         array,
         attribute,
-        writes: bufferWrites(),
+        writes: new WriteLog(),
       };
       buffers.set(command.buffer, retained);
       if (codecBufferId === 'placement') {

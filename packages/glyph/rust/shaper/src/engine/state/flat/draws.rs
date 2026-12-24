@@ -22,7 +22,7 @@ impl FlatDraw {
         self.record_start + self.record_count
     }
 
-    fn draws_with(&self, other: &Self) -> bool {
+    pub(super) fn draws_with(&self, other: &Self) -> bool {
         (
             self.technique,
             self.program_variant,

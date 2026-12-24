@@ -10,7 +10,6 @@ const JSON_CHUNK = 0x4e4f534a;
 const BIN_CHUNK = 0x004e4942;
 let artifact;
 let outlinedArtifact;
-let cjkProfileArtifact;
 
 before(async () => {
   const [source, wasm] = await Promise.all([
@@ -21,50 +20,6 @@ before(async () => {
   artifact = baker.bake({ source, descriptor: { formatVersion: 0, fontFaceIndex: 0 } }).artifacts[0].bytes;
   outlinedArtifact = baker.bake({ source, descriptor: { formatVersion: 0, fontFaceIndex: 0, outlines: true } })
     .artifacts[0].bytes;
-  const cjkProfileSource = source.slice();
-  for (const [sourceTag, retainedTag] of [
-    ['cvt ', 'BASE'],
-    ['fpgm', 'vhea'],
-    ['gasp', 'vmtx'],
-    ['name', 'VORG'],
-  ]) {
-    const record = sourceTableRecord(cjkProfileSource, sourceTag);
-    cjkProfileSource.write(retainedTag, record, 4, 'ascii');
-  }
-  cjkProfileArtifact = baker.bake({
-    source: cjkProfileSource,
-    descriptor: { formatVersion: 0, fontFaceIndex: 0 },
-  }).artifacts[0].bytes;
-});
-
-test('accepts only the expanded closed CJK shaping-table profile', async () => {
-  const validated = await validateFontArtifact(cjkProfileArtifact);
-  assert.deepEqual(sourceTableTags(validated.shapingSfnt), [
-    'BASE',
-    'GDEF',
-    'GPOS',
-    'GSUB',
-    'OS/2',
-    'VORG',
-    'cmap',
-    'head',
-    'hhea',
-    'hmtx',
-    'maxp',
-    'vhea',
-    'vmtx',
-  ]);
-
-  const outsideProfile = artifact.slice();
-  const decoded = decodeDocument(outsideProfile);
-  const shaping = decoded.document.extensions.PMNDRS_font.shaping;
-  const shapingView = decoded.document.bufferViews[shaping.bufferView];
-  outsideProfile.set(new TextEncoder().encode('JSTF'), decoded.binStart + shapingView.byteOffset + 12);
-  await rejectsWithCode(outsideProfile, 'SFNT_TABLE_PROFILE');
-
-  const nonAsciiTag = artifact.slice();
-  nonAsciiTag[decoded.binStart + shapingView.byteOffset + 12] |= 0x80;
-  await rejectsWithCode(nonAsciiTag, 'SFNT_TABLE_PROFILE');
 });
 
 test('rejects malformed GLB framing before schema or payload work', async () => {
@@ -75,6 +30,14 @@ test('rejects malformed GLB framing before schema or payload work', async () => 
     ['GLB_CHUNK_ORDER', mutateU32(artifact, 16, BIN_CHUNK)],
     ['GLB_CHUNK_ALIGNMENT', mutateU32(artifact, 12, readU32(artifact, 12) - 1)],
   ];
+  const binHeader = decodeDocument(artifact).binStart - 8;
+  const binLength = readU32(artifact, binHeader);
+  cases.push(
+    ['GLB_CHUNK_ALIGNMENT', mutateU32(artifact, binHeader, binLength + 1)],
+    ['GLB_CHUNK_RANGE', mutateU32(artifact, binHeader, binLength + 4)],
+    ['GLB_CHUNK_HEADER', mutateU32(artifact, binHeader, binLength - 4)],
+    ['GLB_CHUNK_ORDER', mutateU32(artifact, binHeader + 4, JSON_CHUNK)],
+  );
   for (const [code, bytes] of cases) await rejectsWithCode(bytes, code);
 
   const invalidJson = artifact.slice();
@@ -115,7 +78,7 @@ test('covers every PMNDRS_font required field and raster-source union one field 
       'sourceFingerprint',
       'fontFaceIndex',
       'bakerVersion',
-      'harfrustVersion',
+      'programVersion',
       'harfbuzzReferenceVersion',
       'unicodeVersion',
     ].map((name) => [...fontPath, 'provenance', name]),
@@ -155,11 +118,51 @@ test('covers every PMNDRS_font required field and raster-source union one field 
   }
 });
 
+test('names what is wrong with a buffer or a buffer view', async () => {
+  const { document, binStart } = decodeDocument(artifact);
+  const { glyphExtentsBufferView: extents, glyphExtentsAvailabilityBufferView: available } =
+    document.extensions.PMNDRS_font.shaping.fontFunctions;
+  const program = document.extensions.PMNDRS_font.shaping.bufferView;
+  const cases = [
+    ['BIN_LENGTH', ({ buffers }) => (buffers[0].byteLength -= 4)],
+    // The Khronos validator reads the file first and names these two itself.
+    ['KHRONOS_CORE_INVALID', ({ bufferViews }) => (bufferViews[program].buffer = 1)],
+    ['KHRONOS_CORE_INVALID', ({ bufferViews, buffers }) => (bufferViews[available].byteLength = buffers[0].byteLength)],
+    ['BUFFER_VIEW_ALIGNMENT', ({ bufferViews }) => (bufferViews[extents].byteOffset += 2)],
+    ['BUFFER_VIEW_OVERLAP', ({ bufferViews }) => (bufferViews[extents].byteOffset -= 4)],
+    ['BUFFER_VIEW_GAP', ({ bufferViews }) => (bufferViews[program].byteLength = 4)],
+    [
+      'FONT_BUFFER_VIEW_ALIAS',
+      ({ extensions }) => (extensions.PMNDRS_font.shaping.fontFunctions.glyphExtentsBufferView = program),
+    ],
+    ['GLYPH_EXTENTS_LAYOUT', ({ bufferViews }) => (bufferViews[extents].byteStride = 12)],
+    ['GLYPH_EXTENTS_AVAILABILITY_LAYOUT', ({ bufferViews }) => (bufferViews[available].byteLength -= 1)],
+  ];
+  for (const [code, change] of cases) {
+    const changed = structuredClone(document);
+    change(changed);
+    await rejectsWithCode(encodeDocument(artifact, changed), code);
+  }
+
+  const { glyphCount } = document.extensions.PMNDRS_font.metrics;
+  assert.notEqual(glyphCount % 8, 0);
+  const unusedBit = artifact.slice();
+  const { byteOffset, byteLength } = document.bufferViews[available];
+  unusedBit[binStart + byteOffset + byteLength - 1] |= 0x80;
+  await rejectsWithCode(unusedBit, 'GLYPH_EXTENTS_UNUSED_BITS');
+
+  const padded = artifact.slice();
+  padded[padded.length - 1] = 1;
+  const shorter = structuredClone(document);
+  shorter.buffers[0].byteLength = padded.length - binStart - 1;
+  await rejectsWithCode(encodeDocument(padded, shorter), 'BIN_PADDING');
+});
+
 test('rejects semantic and embedded-payload mutations deterministically', async () => {
   const decoded = decodeDocument(artifact);
 
   const incompatible = structuredClone(decoded.document);
-  incompatible.extensions.PMNDRS_font.provenance.harfrustVersion = '0.13.0';
+  incompatible.extensions.PMNDRS_font.provenance.harfbuzzReferenceVersion = '13.0.0';
   await rejectsWithCode(encodeDocument(artifact, incompatible), 'FONT_VERSION_INCOMPATIBLE');
 
   const malformedFingerprint = structuredClone(decoded.document);
@@ -175,9 +178,13 @@ test('rejects semantic and embedded-payload mutations deterministically', async 
   extentsMutation[decoded.binStart + extentsView.byteOffset] ^= 1;
   assert.equal((await validateFontArtifact(extentsMutation)).shapingFingerprint, '0c522d6ea0db73ba74bcc389dc50263b');
 
-  const sfntMutation = artifact.slice();
-  sfntMutation[decoded.binStart + 16] ^= 1;
-  await rejectsWithCode(sfntMutation, 'SFNT_TABLE_CHECKSUM');
+  const programMutation = artifact.slice();
+  programMutation[decoded.binStart] ^= 1;
+  await rejectsWithCode(programMutation, 'SHAPING_PROGRAM');
+
+  const otherMetrics = structuredClone(decoded.document);
+  otherMetrics.extensions.PMNDRS_font.metrics.ascender += 1;
+  await rejectsWithCode(encodeDocument(artifact, otherMetrics), 'SHAPING_PROGRAM_METRICS');
 
   const reciprocal = structuredClone(decoded.document);
   reciprocal.extensionsUsed.push('PMNDRS_font_bitmap');
@@ -315,21 +322,4 @@ function encodeDocument(source, document) {
 
 function atPath(root, path) {
   return path.slice(0, -1).reduce((value, key) => value[key], root);
-}
-
-function sourceTableRecord(font, wanted) {
-  const count = font.readUInt16BE(4);
-  for (let index = 0; index < count; index += 1) {
-    const record = 12 + index * 16;
-    if (font.toString('ascii', record, record + 4) === wanted) return record;
-  }
-  throw new Error(`missing source table ${wanted}`);
-}
-
-function sourceTableTags(font) {
-  const view = new DataView(font.buffer, font.byteOffset, font.byteLength);
-  const count = view.getUint16(4, false);
-  return Array.from({ length: count }, (_, index) =>
-    new TextDecoder().decode(font.subarray(12 + index * 16, 16 + index * 16)),
-  );
 }

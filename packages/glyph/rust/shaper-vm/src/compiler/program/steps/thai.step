@@ -1,0 +1,102 @@
+# Thai and Lao: sara am is a mark and a letter, and fonts without substitutions keep shifted
+# marks in the private use area. Lao mirrors Thai 0x80 higher.
+
+const SARA_AM = 0xE33
+const MAI_HAN_AKAT = 0xE31
+# Marks above the base, counted from mai han-akat.
+const ABOVE = {0, 3..7, 10, 22..30}
+
+step thai_text {
+    i = 0
+    while i < count {
+        c = g[i].char
+        if without(c, 0x80) == SARA_AM {
+            # Nikhahit goes on the consonant, below any tone mark; sara aa follows.
+            insert(i, i, c + 0x1A)
+            g[i].props = without(g[i].props, JOINING) | MARK | NONSPACING | CONTINUES
+            i += 1
+            g[i].char = c - 1
+            start = i - 1
+            while start > 0 && without(g[start - 1].char, 0x80) - MAI_HAN_AKAT in ABOVE {
+                start -= 1
+            }
+            if start < i - 1 {
+                if (flags & KEEPS_CLUSTERS) == 0 { merge(start, i + 1) }
+                rotate(start, i, i - 1 - start)
+            }
+            if start > 0 { merge_grapheme(start - 1, i + 1) }
+        }
+        i += 1
+    }
+    if traits & IS_THAI && version == 0 { shift_marks() }
+}
+
+const DOWN = 1
+const LEFT = 2
+const DOWN_LEFT = 3
+const CLIPPED = 4
+
+# Exchanges a character for how it looks when moved, in the fonts of Windows or of the Mac.
+fn move_mark(at, by) {
+    forms = lookup(THAI_MOVED, (by << 16) | g[at].char)
+    if forms < 0 { return }
+    c = 0xF700 + (forms & 255)
+    if glyph(c) < 0 { c = 0xF800 + (forms >> 8) }
+    if glyph(c) >= 0 { g[at].char = c }
+}
+
+# Room above: a tall stem on the right pushes marks left, and holds two of them. Without one there
+# is room for one, low for a tone mark.
+const LOW = 0
+const TALL = 1
+const TALL_AFTER_ONE = 2
+const FULL = 3
+
+fn fill(room) {
+    if room == TALL { room = TALL_AFTER_ONE } else { room = FULL }
+}
+
+# Descenders go, or push vowels below down. Letters and marks are counted from ko kai.
+const KO_KAI = 0xE01
+
+fn shift_marks() {
+    room = FULL
+    clips = 0
+    deep = 1
+    base = 0
+    for i in 0..count {
+        c = g[i].char - KO_KAI
+        by = 0
+        is_mark = 1
+        if c in {48, 51..55} || c == 70 || c == 76 || c == 77 {
+            if room == TALL { by = LEFT }
+            fill(room)
+        } else if c >= 71 && c <= 75 {
+            if room == LOW { by = DOWN }
+            if room == TALL { by = DOWN_LEFT }
+            if room == TALL_AFTER_ONE { by = LEFT }
+            fill(room)
+        } else if c in {55..58} {
+            if clips { by = CLIPPED } else if deep { by = DOWN }
+            clips = 0
+            deep = 1
+        } else {
+            is_mark = 0
+            clips = 0
+            deep = 1
+            room = FULL
+            if c in {0..46} {
+                room = LOW
+                deep = 0
+            }
+            if c in {26, 28, 30} { room = TALL }
+            if c in {12, 15} { clips = 1 }
+            if c in {13, 14} { deep = 1 }
+            base = i
+        }
+        if is_mark {
+            unsafe_to_break(base, i)
+            if by == CLIPPED { move_mark(base, by) } else { move_mark(i, by) }
+        }
+    }
+}
