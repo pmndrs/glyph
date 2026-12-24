@@ -250,15 +250,7 @@ function apply(op: Op, notes: FrameNotes): void {
       return replaceText(entry, op.start, op.end, op.insert);
     case 'set': {
       const { fontSize = 16 } = entry.model.style;
-      const { format } = entry.model;
       entry.model = { ...entry.model, ...op.patch };
-      if (format !== entry.model.format && avoids('flat-format-change')) {
-        // Its new root is the last to be drawn.
-        entry.text.dispose();
-        texts.delete(op.id);
-        texts.set(op.id, { model: entry.model, text: mount(live, entry.model) });
-        return;
-      }
       const drawn =
         fault === 'stale-style' ? { ...entry.model, style: { ...entry.model.style, fontSize } } : entry.model;
       const update = patchedProperties(drawn, op.patch, stacks);
@@ -373,14 +365,17 @@ async function frame(batch: readonly Pending[]): Promise<void> {
       });
     }
     publishState({ layout });
-    checkFonts();
-    checkSpaces();
-    checkLines();
+    // The retained engine answers `glyphs()` and the caret for the flat one, which says nothing about flat.
+    if (!isFlat()) {
+      checkFonts();
+      checkSpaces();
+      checkLines();
+    }
   } finally {
     fresh.dispose();
     drawFlat(true);
   }
-  if (query.get('carets') !== 'none') checkCarets();
+  if (!isFlat() && query.get('carets') !== 'none') checkCarets();
   if (log.length % IDLE_EVERY === 0) checkIdle();
 
   const errors = observedErrors();
@@ -487,8 +482,6 @@ function checkFonts(): void {
 
 /** What one layout shows without a fresh one, which finds the faults that both share. */
 function checkLines(): void {
-  // The retained engine answers `glyphs()` for the flat one.
-  if (isFlat()) return;
   const lines = { ...state.lines };
   for (const { model, text } of texts.values()) {
     const layout = text.object.glyphs();

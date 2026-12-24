@@ -224,7 +224,7 @@ with today's engine instead, and then allows 8 steps of 255, because the two pla
 
 | Fault or difference                                                                                                                                                     | State                                                                       |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| After a text changes its raster format, its next change fails with status 13 (font stack missing), or Three.js throws that a draw is missing its transform-index buffer | Known fault `flat-format-change`, reported                                  |
+| After a text changes its raster format, its next change fails with status 13 (font stack missing), or Three.js throws that a draw is missing its transform-index buffer | No longer happens in `26ff693f7` of `spike/flat-engine`                     |
 | Where a mark lies over a letter of the line above, the two engines can draw them in another order                                                                       | Open. Seen only with `--fresh=retained`, and neither order is plainly wrong |
 
 Missing before flat can pass the whole suite:

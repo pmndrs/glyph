@@ -287,8 +287,13 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
     // The line cannot end before what hangs either.
     if (/\s\p{M}/u.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs')) continue;
     const spaces = breaksIn(text.slice(line.start, inked)).map((place) => line.start + place);
+    // Only between letters: beside a bracket shaping can reach further back than this line, which then does not show it.
+    const between = ({ start }: Cluster) =>
+      /\p{L}\p{M}*$/u.test(text.slice(0, start)) && /^\p{L}/u.test(text.slice(start));
     const parted =
-      model.layout.wrap === 'character' ? seen.slice(1).flatMap(({ start, safe }) => (safe ? [start] : [])) : [];
+      model.layout.wrap === 'character'
+        ? seen.slice(1).flatMap((one) => (one.safe && between(one) ? [one.start] : []))
+        : [];
     const places = [...parted, ...spaces];
     if (places.length === 0) continue;
     // Known fault `rtl-space-break`: a paragraph with right-to-left letters does not break at a space when shaping reaches
@@ -340,6 +345,10 @@ const LETTER = '[\\p{sc=Latn}\\p{sc=Grek}\\p{sc=Cyrl}\\p{sc=Arab}\\p{sc=Deva}\\p
 const LETTER_BEFORE = new RegExp(`(?=${LETTER})\\p{L}\\p{M}*$`, 'u');
 /** A no-break space joins two words (LB12). */
 const UNBROKEN = '(?:\\S|[\u00a0\u2007\u202f])*';
+/** No line starts with these, also not after a space (LB13, LB15d), or, for a mark, because it is one with the space. */
+const STAYS = '[\\p{M}\\p{Pe}\\p{Pf}!?,.:;/،؛؟、。]';
+/** Where two words are one piece in spite of the space between them. An opening bracket keeps what follows (LB14). */
+const JOINED = new RegExp(`^\\s+${STAYS}`, 'u');
 const LETTER_AFTER = new RegExp(`^(?=${LETTER})\\p{L}`, 'u');
 
 /** 4. A word is broken inside only when it does not fit on a line of its own. */
@@ -356,8 +365,9 @@ function wholeWords(lines: Lines, avoids: Avoids): string | null {
     const word = clusters.filter((cluster) => cluster.start >= start && cluster.start < end);
     lines.checked += 1;
     const left = width - sum(word) - slack(word);
-    // A space and a mark after it are one character here, so no line ends between them. Browsers break there.
-    if (/^\p{M}/u.test(text.slice(start))) continue;
+    // Such words are one piece with their neighbour. For a mark after a space browsers break there, the engine does not.
+    const space = start - /\s*$/u.exec(text.slice(0, start))![0].length;
+    if ([space, end].some((place) => JOINED.test(text.slice(place)) || /\p{Ps}$/u.test(text.slice(0, place)))) continue;
     if (turned(lines) && word[0]?.safe === false && avoids('rtl-space-break')) continue;
     if (model.layout.wrap === 'none' || left > 0)
       return `${quote(text.slice(start, end))} is broken before line ${String(line.index)} and would fit on one line, with ${left.toFixed(2)} px more`;

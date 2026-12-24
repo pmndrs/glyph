@@ -60,11 +60,6 @@ export const KNOWN_FAULTS = {
     test: 'exact-gap',
     avoids: 'a line did not go into a gap between two boxes that is exactly as high as the line',
   },
-  'flat-format-change': {
-    renderers: ['three'],
-    engine: 'flat',
-    avoids: 'a text was made anew when its raster format changed, after which the flat engine refuses any change',
-  },
   'viewport-upload': {
     renderers: ['typegpu'],
     avoids: 'an idle frame uploaded only the 8 bytes of the viewport',

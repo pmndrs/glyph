@@ -277,25 +277,38 @@ function plant(view: GlyphLayoutInspection): GlyphLayoutInspection {
   return view;
 }
 
-function layout(item: Case): { readonly lines: readonly Line[]; readonly faults: Fault[] } {
-  const font = stacks.get(item.font)!;
-  const object = handle.createText({
-    font,
+const lay = (item: Case, wrap: Case['wrap'] | 'none') =>
+  handle.createText({
+    font: stacks.get(item.font)!,
     text: item.text,
     style: {
       fontSize: SIZE,
       direction: item.direction,
       ...(item.language === undefined ? {} : { language: item.language }),
     },
-    layout: { wrap: item.wrap },
+    layout: { wrap },
     constraints: { width: { mode: 'exact', size: item.width } },
   });
+
+/** The characters the shaper parts from what is before them only by shaping again, with the text in one line. */
+function unsafePlaces(item: Case): ReadonlySet<number> {
+  const object = lay(item, 'none');
+  const view = object.glyphs();
+  object.dispose();
+  return new Set(
+    Array.from(view.clusters).filter((_, index) => (view.glyphFlags[index]! & glyphFlags.unsafeToBreak) !== 0),
+  );
+}
+
+function layout(item: Case): { readonly lines: readonly Line[]; readonly faults: Fault[] } {
+  const object = lay(item, item.wrap);
   const view = plant(object.glyphs());
   object.dispose();
   const scripts = scriptsOf(item.text);
   const faults: Fault[] = [];
   const lines: Line[] = [];
   let covered = 0;
+  let unsafe: ReadonlySet<number> | undefined;
   for (let row = 0; row < view.lineCount; row += 1) {
     const [start, end] = [view.lineTextStarts[row]!, view.lineTextEnds[row]!];
     const [from, count] = [view.lineGlyphStarts[row]!, view.lineGlyphCounts[row]!];
@@ -401,15 +414,12 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
     // One word may be wider than the column, and where lines break between letters, letters no break may part: the
     // engine breaks only where the shaper calls it safe. Anything else must fit.
     const content = text.trim();
-    const unsafe = new Set(
-      logical
-        .filter((index) => (view.glyphFlags[index]! & glyphFlags.unsafeToBreak) !== 0)
-        .map((index) => view.clusters[index]!),
-    );
+    // The engine takes these places from the text in one piece, not from the line it shaped again.
+    const parted = (unsafe ??= unsafePlaces(item));
     const clusters = new Set(logical.map((index) => view.clusters[index]!));
     const lead = start + text.length - text.trimStart().length;
     const breaks = [...graphemes.segment(content)].filter(
-      (group) => group.index > 0 && clusters.has(lead + group.index) && !unsafe.has(lead + group.index),
+      (group) => group.index > 0 && clusters.has(lead + group.index) && !parted.has(lead + group.index),
     );
     if (item.wrap === 'word' ? BREAKING_SPACE.test(content) : breaks.length > 0) {
       const outside = drawn.filter(
@@ -428,7 +438,7 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
           !strict &&
           item.direction !== 'ltr' &&
           /\s/u.test(content) &&
-          spaces.every((space) => unsafe.has(lead + space.index + space[0].length));
+          spaces.every((space) => parted.has(lead + space.index + space[0].length));
         if (refused) {
           knownSpaces += 1;
           continue;
