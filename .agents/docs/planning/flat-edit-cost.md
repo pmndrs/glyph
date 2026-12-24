@@ -86,22 +86,32 @@ avoids this, a rope neither: the lines really are other lines. What bounds it is
   - walks over every segment of the text, also before the edit: `part_ink` for the bounds of the draws at each publication,
     `move_segments`, `count_glyphs` if a codec reads the layout index; `write_decorations` over every line if there are any;
   - whole analysis again in Hindi, Japanese and Korean, which is a fault of its own and is mended first.
-- Counted together: 0.32, 1.30 and 6.40 million instructions at 1,000, 22,000 and 200,000 glyphs. The share of each is being
-  counted. Copies are probably the small part.
+- Counted, a letter at a random place in one English paragraph, whole process in Node, median: 0.99, 2.12 and 7.65 million
+  instructions at 1,000, 22,000 and 200,000 characters, with the VM's flags and the JavaScript side mended. 0.2.0 needs 10.9,
+  117 and 1,132. The shares at 200,000:
+
+  | Loop                         | Share | What becomes of it                                                      |
+  | ---------------------------- | ----- | ----------------------------------------------------------------------- |
+  | plain copies (`regap`)       | 24%   | stay; lanes that can go or be narrower are looked for before blocks are |
+  | `part_ink`                   | 15.8% | goes: an ink box per line                                               |
+  | `move_segments`              | 3.4%  | changed only where that removes lines                                   |
+  | `shift`, all three lanes     | 3.3%  | changed only where that removes lines                                   |
+  | the changed text, JavaScript | rest  | not split further                                                       |
+
+- **Correction:** this page first said that values counted from the start of the text are the cost. They are 3%.
+- A paste of 500 characters in Arabic spends 27% at 22,000 and 36% at 200,000 on the bidi analysis of the whole paragraph. A
+  letter does not.
+- An edit near a bracket in Inter shaped the whole run in 15 of about 350 edits. The rules reach four letters past a
+  bracket, more than the three steps a window was allowed; its steps now double and have no limit.
 - 0.2.0 also composes everything with an ellipsis, when a font's metrics change, and when a line below the edit has moved.
 
 ## Structure
 
-**Rule: no stored value is counted from the start of the text, and nothing walks what an edit did not reach.**
+**Rule: nothing walks what an edit did not reach, except to copy it or to add one number to it.**
 
-1. **Lanes stay whole, their values become relative.** Offsets count from the line or from a base every few hundred clusters, so
-   that an edit adds to a short list of bases and leaves the values alone. The bounds of a draw come from one ink box per line.
-   What is left for `after` is a plain copy: at 60 bytes a cluster, 1.3 MB at 22,000 for an edit at the start, half on average.
-2. **Blocks with storage of their own are held back** until the counts show that the copies themselves miss the gate. They would
-   cost: runs and segments that span blocks, a fitter called twice with carried state, edge keys of block and offset, and line
-   tops in layout units instead of a repeated `f64` sum. The text stays contiguous in either case, since the shaper and the
-   Unicode code take one slice.
-   **Lines** hold their length, and their first cluster relative to a base.
+1. **Lanes stay whole and are copied.** The bounds of a draw come from one ink box per line, and only touched lines and the
+   total are read again. Values counted from the start of the text stay where they are, unless a relative one is less code.
+2. **No blocks.** The copies are 24% at 200,000 and far less at 22,000. Fewer and narrower lanes come first.
 3. **Fitting** compares `(first cluster, width)`. Where rows matter it compares the row as well, down to the lower edge of the
    last box, and from there on without.
 4. **Justify** keeps, per line, the share of a space and the remainder. Word positions are counted from the line's start.
@@ -121,7 +131,7 @@ is the case in question. A rope costs `log N` and a cursor on every read, and gi
 
 | Case                                           | Gate                                                                  |
 | ---------------------------------------------- | --------------------------------------------------------------------- |
-| One letter, prose, start, justified, 3 columns | below 0.2.0; at 200,000 at most twice 1,000                           |
+| One letter, prose, start, justified, 3 columns | below 0.2.0 (next table); at 200,000 at most three times 1,000        |
 | Lines fitted                                   | the table above plus four at 45 characters a line; counted, not timed |
 | Clusters touched                               | `k` plus the clusters of the `r` lines; bytes copied stated apart     |
 | Justify against start                          | at most `r` lines more work                                           |
@@ -130,18 +140,32 @@ is the case in question. A rope costs `log N` and a cursor on every read, and gi
 | Japanese, one paragraph                        | below 0.2.0 for the same edit; cost per changed line stated           |
 | First layout, resize                           | not above flat today by more than 2%                                  |
 
+**0.2.0 today, justified text in three columns, medians, a letter in.** It fits every line on every edit.
+
+| Text     | Characters | Million instructions | kB sent |
+| -------- | ---------- | -------------------- | ------- |
+| English  | 22,000     | 124                  | 491     |
+| English  | 200,000    | 1,195                | -       |
+| Arabic   | 22,000     | 150                  | 454     |
+| Japanese | 22,000     | 138                  | 535     |
+
+**Three times, not twice.** The copies at 200,000 are 1.8 million instructions, and an edit at 1,000 costs 0.99 in all. With
+everything else over the text gone, 2.8 is left. This is arithmetic from the shares, not a measurement; 4.1 million of today's
+7.65 are not yet assigned to a loop and have to be before the gate can be called reachable.
+
+**Bytes:** no row above 0.2.0 in the median. Pastes in Arabic and Japanese are above it today.
+
 The work counters (`FlatWork`) get clusters moved and lines stacked, so a test fails when a stage reaches farther than this
-page says. Wrong complexity then shows in a unit test, not in a benchmark. No committed speed row for editing justified
-columns was found in the benchmarks of 0.2.0; it has to be added for both engines first.
+page says. Wrong complexity then shows in a unit test, not in a benchmark.
 
 ## Order
 
-1. The share of each loop, counters, and the row for editing justified columns in 0.2.0 and flat.
-2. Relative values and ink boxes per line, the largest share first; count again. Only if the copies alone miss the gate at
-   200,000: blocks, with a stop at 2% of first layout or resize or 3 kB of Brotli.
+1. Whole reshapes at brackets; then the bytes: segments of right-to-left lines that are not found again, and the ranges joined
+   into one.
+2. The ink box per line; one restart rule for all analyses, bidi, Hindi, Japanese and Korean; counters. Then the copies are
+   counted again, lane by lane.
 3. Breaking and stacking apart, with the limits.
 4. Justify, then columns, then cuts and ellipsis, each with its gate.
 5. Boxes and drop caps last: they alone make breaks depend on rows.
 
-Unproven: the share of the copies, and whether they stay small enough at 200,000. The rest follows from the code and the count
-of `r`. Checked against the code by the author of the flat engine, whose corrections are in this version.
+Unproven: what the unassigned part at 200,000 is. The rest follows from the code and the counts. Checked against the code by the author of the flat engine, whose corrections are in this version.
