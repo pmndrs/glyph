@@ -505,7 +505,6 @@ fn program_index(
         })
 }
 
-#[cfg(test)]
 pub(crate) fn low_bits(count: u8) -> u32 {
     if count == 0 {
         0
