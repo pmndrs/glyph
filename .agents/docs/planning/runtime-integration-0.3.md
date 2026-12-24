@@ -121,12 +121,21 @@ dev-dependency for one test of language tags.
 
 ## Tests that are red on purpose
 
-| Test                                                    | Cause                                                                                            | Green with                              |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------- |
-| `layout_oracle`, 109 of 158 cases                       | flags at glyphs, nearly all; `para-mixed-bidi-start` breaks a line elsewhere, as below           | new references, once clusters are final |
-| Two `length_edit_*` tests of the shaper                 | they read a font baked by an older version of the compiler; green with fonts of the same version | the font files                          |
-| Font baker, `shaping`                                   | next section                                                                                     | `fix/skera-delta`                       |
-| VM crate: `aat`, and four Vedic texts in `differential` | not explained yet                                                                                | the VM lead                             |
+| Test                                                                                     | Cause                                             | Green with                    |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------- |
+| `layout_oracle`, 110 of 164 cases                                                        | flags at glyphs, nearly all; the causes are below | new references, recorded once |
+| VM crate: `differential::other_fonts` (23 texts of Noto Sans CJK, one of Dancing Script) | the old port against the fork                     | goes with the old port        |
+
+The 110 cases, by cause:
+
+| Cases | Cause                                                                                                                                  |
+| ----: | -------------------------------------------------------------------------------------------------------------------------------------- |
+|    48 | HarfRust misses marks "unsafe to concatenate"; HarfBuzz 15.2.0 agrees with the VM at every one                                         |
+|    47 | also marks where the VM is more careful than HarfBuzz, among them `mech-turned-leaf` (two glyphs: one like HarfBuzz, one more careful) |
+|    12 | characters without a glyph, where the VM leaves out marks that HarfBuzz sets; nothing is drawn there                                   |
+|     3 | `feature-fallback-three-fonts`, `label-mixed-bidi-256-start`, `para-mixed-bidi-start`: digits decide the direction of a run            |
+
+Only `para-mixed-bidi-start` draws something else, and no reference is recorded for it while it is worse.
 
 `para-mixed-bidi-start`: "? 100%" is shaped with script `Hebr`. Digits decide the direction of such a run, so "? " cut from
 them would be turned around. The VM flags that cut as unsafe, HarfBuzz 15.2.0 does not. The retained engine then drops the line
@@ -445,6 +454,30 @@ lays all blocks out again; native and Wasm; draws, buffers, bytes sent; buffer m
 fonts; the size by removal. To test: each publication against a fresh root's, text by text; labels added and removed one by
 one, with the ids of removed texts used again; one failing text among good ones.
 Limits: draws as today, one changed text no slower than today, memory at most 1.25 times today's, 3,000–5,000 B.
+
+**Target for one changed text: at most 2 kB out of Wasm, wherever it stands in the root.** Today it depends on the place, as
+the glyph records behind the text move and are sent again. In a root of 1,000 labels, one letter more or less:
+
+| Changed label      | Bytes out of Wasm today |
+| ------------------ | ----------------------: |
+| First, same length |                     820 |
+| First              |                 355,684 |
+| Middle             |                 178,408 |
+| Last               |                   1,448 |
+
+### The bar for typing in a long text
+
+One letter into the middle of 21,600 glyphs through the public `replace`, the workload of 2026-11-22, counted in million
+instructions of the whole Node process, median of 100 steps:
+
+| Stage                           | bcc5b8644 (November) | 0.2.0 |
+| ------------------------------- | -------------------: | ----: |
+| `replace`, `measure()`, publish |                120.3 |  93.9 |
+| `replace`, publish              |                120.3 |  92.2 |
+
+An edit of the flat engine must cost the same in a short and in a long text. It does not yet: through the raw engine it
+takes 0.32 million instructions at 1,000 glyphs, 1.30 at 22,000 and 6.40 at 200,000. Every lane moves what stands behind
+the edit (`regap`, `splice`), and a loop in `publish` grows too.
 
 ### What goes away when flat takes text and styles itself
 

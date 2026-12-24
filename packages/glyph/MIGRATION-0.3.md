@@ -6,6 +6,10 @@ A font file now holds the shaping program that the runtime runs, made when the f
 version are refused with `FONT_VERSION_INCOMPATIBLE` and the advice to bake the source font again. Glyph cannot convert
 them, because they lack outlines that some programs need. The atlases of a font baked again are the same.
 
+A few fonts lose optional features when you bake them again. The 0.2 baker kept every feature of a font whose layout tables
+it could not reduce. Now every font follows the same rule: a feature that nothing applies by default, such as a stylistic set, is kept only if you ask
+for it with `--layout-features`, or `layoutFeatures` in code.
+
 ## Line heights of some fonts change
 
 Fonts can ask for their typographic line metrics with the `USE_TYPO_METRICS` bit of `OS/2.fsSelection`. The layout engine
