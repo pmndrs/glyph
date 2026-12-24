@@ -582,11 +582,17 @@ function plantGlyph(stage: Stage, right: number): void {
   stage.add(properties({ ...model, style: { fontSize: 24, color: '#ffffff' } }, stacks), 300 + right, 300);
 }
 
-/** Kept, because a device that is collected as garbage no longer reports its errors. */
+/** The browser may never report the error of a device that does nothing else, so this one fails again in every frame. */
 let faultyDevice: GPUDevice | undefined;
 
+function failAgain(device: GPUDevice): void {
+  device.createBuffer({ size: 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.VERTEX });
+  device.queue.submit([]);
+}
+
 function plantErrors(): void {
-  if (log.length !== 3 || faultyDevice !== undefined) return;
+  if (faultyDevice !== undefined) failAgain(faultyDevice);
+  if (log.length !== 3) return;
   if (fault === 'uncaught-error')
     setTimeout(() => {
       throw new Error('planted');
@@ -598,7 +604,7 @@ function plantErrors(): void {
       .then((adapter) => adapter!.requestDevice())
       .then((device) => {
         faultyDevice = device;
-        device.createBuffer({ size: 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.VERTEX });
+        failAgain(device);
       });
   }
 }

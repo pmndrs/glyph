@@ -426,8 +426,8 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
         const spaces = Array.from(content.matchAll(/\s+/gu));
         const refused =
           !strict &&
-          item.wrap === 'word' &&
           item.direction !== 'ltr' &&
+          /\s/u.test(content) &&
           spaces.every((space) => unsafe.has(lead + space.index + space[0].length));
         if (refused) {
           knownSpaces += 1;

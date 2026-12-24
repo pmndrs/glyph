@@ -247,6 +247,8 @@ function fullLines(lines: Lines, avoids: Avoids): string | null {
         space !== undefined &&
         next.clusters.some(({ start, safe }) => start >= space.start && start <= space.start + 1 && !safe);
       if (mixed && unsafe && avoids('rtl-space-break')) continue;
+      // Known fault `marked-space-hangs`: after such a space the next line may have no place to break but this one.
+      if (/\s\p{M}/u.test(text.slice(line.start, next.end)) && avoids('marked-space-hangs')) continue;
       const word = quote(text.slice(next.start, hung(text, next.start, (piece.at(-1)?.start ?? next.start) + 1)));
       return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} has room for ${word} and ${left.toFixed(2)} px more`;
     }
@@ -282,7 +284,8 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
     const shrinks = model.layout.align === 'justify' && (model.layout.justify?.minWordSpaceRatio ?? 1) < 1;
     if (last && shrinks && avoids('last-line-too-wide')) continue;
     // Known fault `marked-space-hangs`: a space with a mark on it, which draws, hangs like one without.
-    if (MARKED_SPACE.test(text.slice(line.start, inked)) && avoids('marked-space-hangs')) continue;
+    // The line cannot end before what hangs either.
+    if (/\s\p{M}/u.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs')) continue;
     const spaces = breaksIn(text.slice(line.start, inked)).map((place) => line.start + place);
     const parted =
       model.layout.wrap === 'character' ? seen.slice(1).flatMap(({ start, safe }) => (safe ? [start] : [])) : [];
