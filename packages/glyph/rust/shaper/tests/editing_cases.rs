@@ -1406,3 +1406,40 @@ fn each_line_at_any_measure_is_its_text_shaped_alone() {
         failures[..failures.len().min(6)].join("\n")
     );
 }
+
+/// Alignment moves a line only into room it has: one that is wider than the measure starts at its
+/// start edge, the left one here.
+#[test]
+fn a_line_wider_than_the_measure_is_not_aligned_out_of_it() {
+    for align in [ALIGN_CENTER, ALIGN_END] {
+        let mut narrow = model("unbreakable");
+        narrow.layout.width = 20.0;
+        narrow.layout.wrap = WRAP_NONE;
+        narrow.layout.align = align;
+        let session = lay_out(&["inter"], &narrow);
+        assert_eq!(x(&editing(&session), down(0)), 0.0, "align {align}");
+    }
+}
+
+/// The first line indent takes its room from the side the paragraph starts on.
+#[test]
+fn a_first_line_indent_is_at_the_start_side() {
+    let (width, indent) = (400.0_f32, 24.0_f32);
+    for (text, direction) in [("one two", 0), ("ابج دهو", DIRECTION_RTL)] {
+        let mut indented = model(text);
+        indented.root.direction = direction;
+        indented.layout.width = width;
+        indented.layout.first_line_indent = indent;
+        let session = lay_out(&["inter", "amiri"], &indented);
+        let start = x(&editing(&session), down(0));
+        let expected = if direction == DIRECTION_RTL {
+            width - indent
+        } else {
+            indent
+        };
+        assert!(
+            (start - f64::from(expected)).abs() < 0.02,
+            "{text:?} starts at {start}"
+        );
+    }
+}
