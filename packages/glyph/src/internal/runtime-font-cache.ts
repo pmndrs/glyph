@@ -1,5 +1,3 @@
-import { FONT_BAKER_VERSION, FONT_FORMAT_VERSION } from '../font-baker/contract.js';
-
 import { copyToOwnedArrayBuffer } from './owned-array-buffer.js';
 import { canonicalJson } from './raster-identity.js';
 import type { RuntimeBakeRequest } from './runtime-bake-protocol.js';
@@ -8,9 +6,9 @@ import { fingerprint128, fingerprintDomain, isFingerprint } from './content-dige
 
 const textEncoder = new TextEncoder();
 
-const CACHE_IDENTITY_VERSION = 1;
-const CACHE_NAME = `pmndrs-glyph-font-bakes-${FONT_FORMAT_VERSION}-${FONT_BAKER_VERSION}-${CACHE_IDENTITY_VERSION}`;
-/** A digest of the baker modules this build ships, written in by `scripts/build.mjs`. */
+/** One name for every version of the package, so each one prunes what earlier ones left. */
+const CACHE_NAME = 'pmndrs-glyph-font-bakes-0-0.0.0-1';
+/** A digest of this build's scripts and Wasm modules, written in by `scripts/build.mjs`. */
 declare const __PMNDRS_GLYPH_BAKER_BUILD__: string;
 const CACHE_PATH = '/.pmndrs-glyph/font-bakes/';
 const EXPIRES_HEADER = 'x-pmndrs-expires-at';
@@ -51,14 +49,12 @@ export function createCache(
   return {
     key(sourceFingerprint, request) {
       const identity = canonicalJson({
-        // Another baker may prepare or draw the same source differently. The key holds it, not the cache's name, so
-        // entries of earlier builds are still pruned when they expire.
+        // Another build may prepare or draw the same source differently, or store it in another form.
         bakerBuild,
         face: request.font.fontFaceIndex,
         rasters: request.rasters ?? [],
         sourceFingerprint,
         unicodeRanges: request.unicodeRanges ?? null,
-        // Present in every key: artifacts cached before bakes pruned layout features never match.
         layoutFeatures: request.layoutFeatures ?? null,
       });
       return fingerprint128(textEncoder.encode(identity), fingerprintDomain.cache);

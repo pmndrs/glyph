@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import { createCache } from '../../dist/internal/runtime-font-cache.js';
@@ -36,14 +34,8 @@ test('a font baked by another baker build is not used', async () => {
   await earlier.put(earlier.key(source, request), artifact, 2_000);
   assert.deepEqual(await earlier.match(open('a'.repeat(32)).key(source, request)), artifact);
 
-  // The build names its own bakers by the bytes it ships.
-  const digest = createHash('sha256');
-  for (const name of ['font', 'bitmap', 'mtsdf', 'slug']) {
-    digest.update(await readFile(new URL(`../../dist/${name}-baker.wasm`, import.meta.url)));
-  }
   const current = open();
   assert.equal(await current.match(current.key(source, request)), undefined);
-  assert.equal(current.key(source, request), open(digest.digest('hex').slice(0, 32)).key(source, request));
 });
 
 test('runtime GLB cache failure remains a transparent miss', async () => {

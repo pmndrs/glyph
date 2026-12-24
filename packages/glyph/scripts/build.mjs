@@ -1,5 +1,4 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -12,6 +11,7 @@ import {
   shaperOptimizationArguments,
   zstdDecoderCargoArguments,
 } from './support/shaper-build.mjs';
+import { buildDigest } from './support/build-digest.mjs';
 import { captureCommand } from './support/capture-command.mjs';
 import { rewritePublishedSourceMaps } from './support/published-source-maps.mjs';
 import { writeGeneratedTypescriptAbi } from './support/generated-typescript-abi.mjs';
@@ -326,14 +326,10 @@ await run(wasmOpt, [
 // replace every supported application entry with a tree-shaken tsdown bundle. This keeps
 // private test seams out of the public module graph while the published subpaths share
 // package-owned chunks and TypeGPU metadata compiled at publish time.
-// Cached runtime bakes are keyed on the bakers that made them, so the digest needs the finished modules.
-const bakerBuild = createHash('sha256');
-for (const wasm of [distributedFontBakerWasm, distributedWasm, distributedMtsdfWasm, distributedSlugWasm]) {
-  bakerBuild.update(await readFile(wasm));
-}
+// Cached runtime bakes are keyed on the build that made them: tsc's scripts and the finished Wasm, which all lie here.
 await run(tsdown, ['--out-dir', fileURLToPath(stagingDirectory), '--no-clean'], {
   ...process.env,
-  PMNDRS_GLYPH_BAKER_BUILD: bakerBuild.digest('hex').slice(0, 32),
+  PMNDRS_GLYPH_BAKER_BUILD: await buildDigest(stagingPath),
 });
 await rewritePublishedSourceMaps(stagingPath, fileURLToPath(distributionDirectory), join(packageRoot, 'src'));
 await Promise.all([
