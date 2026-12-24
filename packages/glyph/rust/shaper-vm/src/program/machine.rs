@@ -594,8 +594,7 @@ impl<'a> Machine<'a> {
                     // Every later choice depends on how many there were before, in this text or in one
                     // put before it.
                     self.run.unsafe_to_break(0, self.run.glyphs.len());
-                    let alone = CONCAT | self.run.beyond();
-                    self.run.glyphs.iter_mut().for_each(|g| g.mask |= alone);
+                    self.run.unsafe_to_concat(0, self.run.glyphs.len());
                     let next = self.run.chance.wrapping_mul(48271) % i32::MAX as u32;
                     self.run.chance = next;
                     choice = next % list.len() as u32 + 1;

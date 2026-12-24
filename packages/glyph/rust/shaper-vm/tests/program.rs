@@ -2099,8 +2099,11 @@ fn what_is_picked_by_chance_joins_nothing() {
     };
     let ids = |text| shaped(text).iter().map(|g| g.0).collect::<Vec<_>>();
     assert_ne!(ids("aa"), [ids("a"), ids("a")].concat());
+    // Nothing meets the first glyph from the left, which is all the third flag speaks of.
     for text in ["a", "aa", "ca", "acc", "cca"] {
-        assert!(shaped(text).iter().all(|g| g.1 & 6 == 6), "{text}");
+        let glyphs = shaped(text);
+        assert!(glyphs.iter().all(|g| g.1 & 2 != 0), "{text}");
+        assert!(glyphs[1..].iter().all(|g| g.1 & 4 != 0), "{text}");
     }
 }
 
