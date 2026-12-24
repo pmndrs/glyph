@@ -213,6 +213,9 @@ mod tests {
     const INTER: &[u8] =
         include_bytes!("../../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
     const SHAPING_FINGERPRINT: &str = "0c522d6ea0db73ba74bcc389dc50263b";
+    const DANCING_SCRIPT: &[u8] = include_bytes!(
+        "../../../../../benches/fixtures/fonts/dancing-script-3.000/DancingScript-Regular.otf"
+    );
 
     /// Drops a table record, matching a subsetted CFF source whose outline table is absent.
     fn without_table(source: &[u8], tag: &[u8; 4]) -> Vec<u8> {
@@ -331,6 +334,28 @@ mod tests {
                 assert_eq!(page, 0xffff);
             }
         }
+
+        // A CFF face draws cubics. Its 16 px 'S' is nothing but curves, and keeps its size.
+        let mut cff = request();
+        cff.source_fingerprint = pmndrs_glyph_raster_artifact::fingerprint128(
+            DANCING_SCRIPT,
+            pmndrs_glyph_raster_artifact::SOURCE_FINGERPRINT_V0,
+        );
+        let face = read_fonts::FontRef::new(DANCING_SCRIPT).unwrap();
+        cff.glyph_count = read_fonts::TableProvider::maxp(&face).unwrap().num_glyphs();
+        cff.descriptor.coverage = Some(RasterCoverageV0 {
+            unicode_ranges: None,
+            text: Some("S".into()),
+            glyph_ids: None,
+        });
+        cff.raster_key = descriptor_raster_key(&cff.descriptor);
+        let records = record_bytes(&bake_bitmap(DANCING_SCRIPT, cff).unwrap().artifacts[0].bytes);
+        let drawn = records
+            .chunks_exact(20)
+            .find(|record| record[16..18] != [0xff, 0xff])
+            .expect("the selected glyph is drawn");
+        let bound = |at: usize| i16::from_le_bytes([drawn[at], drawn[at + 1]]);
+        assert!(bound(4) - bound(0) >= 8 && bound(6) - bound(2) >= 12);
     }
 
     #[test]
@@ -393,14 +418,20 @@ mod tests {
     }
 
     #[test]
-    fn descriptor_rejects_strikes_larger_than_the_atlas_can_represent() {
-        let mut invalid = request();
-        invalid.descriptor.strikes = vec![MAX_BITMAP_PPEM + 1];
-        invalid.raster_key = descriptor_raster_key(&invalid.descriptor);
+    fn descriptor_rejects_strikes_the_atlas_cannot_represent_or_that_do_not_ascend() {
+        for strikes in [vec![MAX_BITMAP_PPEM + 1], vec![16, 16], vec![32, 16]] {
+            let mut invalid = request();
+            invalid.descriptor.strikes = strikes.clone();
+            invalid.raster_key = descriptor_raster_key(&invalid.descriptor);
 
-        let error = bake_bitmap(&[], invalid).unwrap_err();
-        assert_eq!(error.code, BitmapBakeErrorCode::InvalidDescriptor);
-        assert_eq!(error.path.as_deref(), Some("/descriptor/strikes"));
+            let error = bake_bitmap(&[], invalid).unwrap_err();
+            assert_eq!(
+                error.code,
+                BitmapBakeErrorCode::InvalidDescriptor,
+                "{strikes:?}"
+            );
+            assert_eq!(error.path.as_deref(), Some("/descriptor/strikes"));
+        }
     }
 
     fn record_bytes(glb: &[u8]) -> Vec<u8> {

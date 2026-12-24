@@ -211,22 +211,28 @@ test('decodes a power-of-two-high curve page, as every bake before exact sizing 
 
 test('surfaces structured identity failures before rasterizing', async () => {
   const { source, core } = await setup();
-  assert.throws(
-    () =>
-      core.bake({
-        source,
-        request: {
-          sourceFingerprint: fingerprint128(source, fingerprintDomain.source),
-          fontFaceIndex: 0,
-          glyphCount: 2937,
-          shapingFingerprint,
-          rasterKey: '0'.repeat(32),
-          packaging: { artifact: 'external' },
-          descriptor: slugDescriptor(),
-        },
-      }),
-    (error) => error instanceof SlugBakeError && error.reason === 'INVALID_IDENTITY',
-  );
+  const refuses = (identity) =>
+    assert.throws(
+      () =>
+        core.bake({
+          source,
+          request: {
+            sourceFingerprint: fingerprint128(source, fingerprintDomain.source),
+            fontFaceIndex: 0,
+            glyphCount: 2937,
+            shapingFingerprint,
+            rasterKey: slugDescriptorRasterKey(),
+            packaging: { artifact: 'external' },
+            descriptor: slugDescriptor(),
+            ...identity,
+          },
+        }),
+      (error) => error instanceof SlugBakeError && error.reason === 'INVALID_IDENTITY',
+      JSON.stringify(identity),
+    );
+  refuses({ rasterKey: '0'.repeat(32) });
+  // A fingerprint is exactly 32 lowercase hexadecimal digits.
+  for (const malformed of ['a'.repeat(31), 'A'.repeat(32)]) refuses({ shapingFingerprint: malformed });
 });
 
 test('releases the source allocation when the request allocation fails', () => {

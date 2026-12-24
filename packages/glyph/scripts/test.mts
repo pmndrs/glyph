@@ -13,6 +13,7 @@ const completeRustTargets = [
 ] as const;
 
 const libraryRustTargets = [
+  { manifest: 'rust/glyph-outline/Cargo.toml' },
   // raster-artifact defines fingerprint128 and every domain seed. Its tests were linted but
   // never executed until it was listed here.
   { manifest: 'rust/raster-artifact/Cargo.toml' },
