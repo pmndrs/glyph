@@ -7,12 +7,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Project, SyntaxKind } from 'ts-morph';
 import { version as reactVersion } from 'react';
 
 import { forwardedWorkflowArguments, workflowCommandArguments } from './workflow-arguments.mts';
 import { hasVitexecFailure } from './workflow-output.mts';
+import { bakeBitmapFixture } from '../labs/package/bake-fixture.ts';
 import { acceptLabsResult, assertLabsResultHasNoErrors } from './support/labs-result.mts';
 import { type LabsComparison, type LabsRow, renderLabsSummary, writeLabsSummary } from './support/labs-summary.mts';
 import { LOOPBACK_HOST, selectLoopbackPort } from './support/loopback-port.mts';
@@ -437,6 +438,44 @@ test('forwards runner options in the position each runner parses', () => {
     '/tmp/profile',
     'probe.ts',
   ]);
+});
+
+test('bakes each fixture once per installed package and never shares it between two', async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), 'glyph-labs-fixture-test-'));
+  const previous = process.env.GLYPH_LABS_FIXTURE_CACHE;
+  context.after(async () => {
+    if (previous === undefined) delete process.env.GLYPH_LABS_FIXTURE_CACHE;
+    else process.env.GLYPH_LABS_FIXTURE_CACHE = previous;
+    await rm(directory, { recursive: true, force: true });
+  });
+  process.env.GLYPH_LABS_FIXTURE_CACHE = join(directory, 'cache');
+  const bakes = join(directory, 'bakes');
+  // Stands in for an installed package: its baker writes the package's name and records that it ran.
+  const install = async (name: string) => {
+    const root = join(directory, name);
+    await mkdir(join(root, 'dist/node'), { recursive: true });
+    await mkdir(join(root, 'dist/bakers'), { recursive: true });
+    await writeFile(join(root, 'package.json'), '{ "type": "module" }');
+    await writeFile(
+      join(root, 'dist/node/bake.js'),
+      `import { appendFile, writeFile } from 'node:fs/promises';
+export async function bakeFont({ output }) {
+  await appendFile(${JSON.stringify(bakes)}, '${name}\\n');
+  await writeFile(output, '${name}');
+}`,
+    );
+    await writeFile(join(root, 'dist/bakers/bitmap.js'), 'export const bitmapBaker = {};');
+    return root;
+  };
+  const [baseline, candidate] = [await install('baseline'), await install('candidate')];
+  const font = pathToFileURL(join(directory, 'font.ttf'));
+  const baked = async (root: string) => new TextDecoder().decode(await bakeBitmapFixture(root, font));
+
+  assert.deepEqual(
+    [await baked(baseline), await baked(candidate), await baked(baseline), await baked(candidate)],
+    ['baseline', 'candidate', 'baseline', 'candidate'],
+  );
+  assert.equal(await readFile(bakes, 'utf8'), 'baseline\ncandidate\n');
 });
 
 test('installs the archive emitted by pnpm pack regardless of package version', () => {
