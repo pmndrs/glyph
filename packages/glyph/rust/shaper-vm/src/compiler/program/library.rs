@@ -745,7 +745,7 @@ mod tests {
     /// Joined letters are passed over only where a font has nothing the step asks for.
     #[test]
     fn joined_letters_are_arranged_for_every_feature_asked_for() {
-        const VISITED: u32 = 0b11_0101_0111;
+        const VISITED: u32 = 0b1_0101_0001_0111;
         let code = sources().compile("indic_arrange");
         let mut asked = BTreeSet::new();
         let mut at = 0;
