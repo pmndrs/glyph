@@ -116,7 +116,8 @@ pub(super) fn prepare_boundary_candidate(
                     .then_some(next)
                     .ok_or(EngineError::InvalidRequest)
             })?;
-        for cluster in cluster_start..cluster_end {
+        for glyphs in source_shape.clusters.chunk_by(|a, b| a == b) {
+            let cluster = clusters.index_at[glyphs[0] as usize] as usize;
             source_advance += run.style.spacing(clusters.flags[cluster]);
         }
     }
