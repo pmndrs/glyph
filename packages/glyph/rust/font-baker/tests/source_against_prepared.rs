@@ -1,0 +1,197 @@
+//! What a prepared font shapes against the font it was made from, by HarfRust, with made-up texts. A rule may be lost
+//! only with an error, which the Node bake answers by keeping the whole font.
+
+#![cfg(feature = "subsetting")]
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use harfrust::{Direction, Script, ShapeOptions, Shaper, ShaperData, UnicodeBuffer};
+use pmndrs_glyph_font_baker::{BakeError, FontSelectionV0, UnicodeRangeV0, prepare_font};
+use skrifa::MetadataProvider;
+use write_fonts::read::FontRef;
+
+type Placed = Vec<(u32, u32, [i32; 4])>;
+
+fn read(path: &str) -> Vec<u8> {
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+    std::fs::read(repository.join(path)).expect("font")
+}
+
+fn prepare(source: &[u8], ranges: &[(u32, u32)]) -> Result<Vec<u8>, BakeError> {
+    let range = |&(start, end): &(u32, u32)| UnicodeRangeV0 { start, end };
+    let selection = FontSelectionV0 {
+        format_version: 0,
+        font_face_index: 0,
+        unicode_ranges: ranges.iter().map(range).collect(),
+        layout_features: None,
+    };
+    prepare_font(source, selection).map(|prepared| prepared.bytes)
+}
+
+/// Glyph, cluster, advance and offset of each glyph.
+fn shape(shaper: &Shaper, script: &[u8; 4], text: &str) -> Placed {
+    let mut buffer = UnicodeBuffer::new();
+    buffer.push_str(text);
+    buffer.set_direction(match script {
+        b"Arab" => Direction::RightToLeft,
+        _ => Direction::LeftToRight,
+    });
+    buffer.set_script(Script::from_iso15924_tag(harfrust::Tag::new(script)).expect("script"));
+    let shaped = shaper.shape(buffer, ShapeOptions::new());
+    let glyphs = shaped.glyph_infos().iter().zip(shaped.glyph_positions());
+    glyphs
+        .map(|(g, p)| {
+            (
+                g.glyph_id,
+                g.cluster,
+                [p.x_advance, p.y_advance, p.x_offset, p.y_offset],
+            )
+        })
+        .collect()
+}
+
+/// Each character alone, then texts of two to seven neighbours, the same in every run. A character the font lacks is
+/// left out: shaping makes some of others, which a subset does not keep.
+fn texts(font: &[u8], ranges: &[(u32, u32)]) -> Vec<String> {
+    let charmap = FontRef::new(font).expect("font").charmap();
+    let kept = ranges.iter().flat_map(|&(start, end)| start..=end);
+    let kept: Vec<char> = kept
+        .filter_map(char::from_u32)
+        .filter(|&c| charmap.map(c).is_some())
+        .collect();
+    let mut state = 1_u32;
+    let mut next = |below: usize| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 8) as usize % below
+    };
+    let mut texts: Vec<String> = kept.iter().map(|c| c.to_string()).collect();
+    for _ in 0..4_000 {
+        let near = next(kept.len());
+        let mut letter = |_| match next(6) {
+            0 => ' ',
+            _ => kept[(near + next(40)) % kept.len()],
+        };
+        texts.push((0..2 + near % 6).map(&mut letter).collect());
+    }
+    texts
+}
+
+/// The first text that differs. A subset has numbers of its own, each for one glyph of the source.
+fn difference(
+    source: &[u8],
+    prepared: &[u8],
+    script: &[u8; 4],
+    texts: &[String],
+) -> Option<String> {
+    let fonts = [source, prepared].map(|font| harfrust::FontRef::new(font).expect("font"));
+    let data = [&fonts[0], &fonts[1]].map(ShaperData::new);
+    let source = data[0].shaper(&fonts[0]).build();
+    let prepared = data[1].shaper(&fonts[1]).build();
+    let mut original = BTreeMap::new();
+    texts.iter().find_map(|text| {
+        let expected = shape(&source, script, text);
+        let mut actual = shape(&prepared, script, text);
+        for (a, e) in actual.iter_mut().zip(&expected) {
+            a.0 = *original.entry(a.0).or_insert(e.0);
+        }
+        (actual != expected).then(|| format!("{text:?} is {actual:?}, not {expected:?}"))
+    })
+}
+
+const FULL: &[(u32, u32)] = &[(0, 0x10_ffff)];
+const LATIN: &[(u32, u32)] = &[(0x20, 0x7e), (0xa1, 0x17f), (0x25cc, 0x25cc)];
+
+#[test]
+fn a_prepared_font_shapes_as_its_source() {
+    let cases: [(&str, &[u8; 4], &[(u32, u32)]); 9] = [
+        (
+            "amiri-1.002/Amiri-Regular.ttf",
+            b"Arab",
+            &[(0x20, 0x20), (0x600, 0x6ff), (0x25cc, 0x25cc)],
+        ),
+        (
+            "dancing-script-3.000/DancingScript-Regular.otf",
+            b"Latn",
+            LATIN,
+        ),
+        (
+            "dot-gothic-16/DotGothic16-Regular.ttf",
+            b"Kana",
+            &[(0x20, 0x20), (0x3041, 0x3096), (0x309b, 0x30ff)],
+        ),
+        (
+            "font-awesome-free-6.7.2/fa-solid-900.ttf",
+            b"Latn",
+            &[(0x20, 0x7e), (0xf000, 0xf2ff)],
+        ),
+        ("inter-v4.1/Inter-Regular.ttf", b"Latn", LATIN),
+        (
+            "noto-sans-cjk-2.004/NotoSansCJKjp-Regular.otf",
+            b"Hang",
+            &[(0x20, 0x20), (0xac00, 0xadff)],
+        ),
+        (
+            "noto-sans-cjk-2.004/NotoSansCJKjp-Regular.otf",
+            b"Hani",
+            &[(0x20, 0x20), (0x3000, 0x3029), (0x4e00, 0x4fff)],
+        ),
+        (
+            "noto-sans-devanagari/NotoSansDevanagari.ttf",
+            b"Deva",
+            &[
+                (0x20, 0x20),
+                (0x900, 0x97f),
+                (0x200c, 0x200d),
+                (0x25cc, 0x25cc),
+            ],
+        ),
+        (
+            "source-serif-4.005/SourceSerif4-Regular.ttf",
+            b"Latn",
+            LATIN,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (font, script, ranges) in cases {
+        let source = read(&format!("benches/fixtures/fonts/{font}"));
+        let texts = texts(&source, ranges);
+        for selection in [ranges, FULL] {
+            // Preparing the whole of the 16 MB font takes longer than all the others.
+            if selection == FULL && source.len() > 4_000_000 {
+                continue;
+            }
+            let prepared = prepare(&source, selection).expect("prepared font");
+            let found = difference(&source, &prepared, script, &texts);
+            wrong.extend(found.map(|found| format!("{font}, {selection:x?}: {found}")));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Each font has one rule that skera 0.5.1 loses. `lost-layout-rules.md` tells of them.
+#[test]
+fn a_rule_is_kept_or_the_font_refused() {
+    let cases = [
+        ("cursive-null-record", "AC", true),
+        ("context-class-past-sets", "A", false),
+        ("chain-class-past-sets", "A", false),
+        ("value-dangling-variation", "A", false),
+        ("anchor-dangling-variation", "AC", false),
+        ("single-pos-long-coverage", "A", false),
+    ];
+    for (name, text, is_kept) in cases {
+        let source = read(&format!(
+            ".agents/docs/planning/lost-layout-rules/{name}.ttf"
+        ));
+        let prepared = prepare(&source, &[(0x20, 0x7e)]);
+        assert_eq!(prepared.is_ok(), is_kept, "{name}");
+        if let Ok(prepared) = prepared {
+            assert_eq!(
+                difference(&source, &prepared, b"Latn", &[text.into()]),
+                None,
+                "{name}"
+            );
+        }
+    }
+}
