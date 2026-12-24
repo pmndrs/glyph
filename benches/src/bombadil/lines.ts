@@ -53,7 +53,8 @@ export type Avoids = (
     | 'flow-without-width'
     | 'invisible-takes-spacing'
     | 'exact-gap'
-    | 'space-shifts-word',
+    | 'space-shifts-word'
+    | 'rtl-leaves-at-right',
 ) => boolean;
 export interface Lines {
   /** How many lines, letters or words a question looked at. */
@@ -428,7 +429,14 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
     const { bounds } = columns[line.column]!;
     const before = leftOf(seen) - bounds[0];
     const after = bounds[2] - rightOf(seen);
-    if (before + after < ROUNDING) continue;
+    if (before + after < ROUNDING) {
+      // A line that is too wide keeps its start at the start edge. Known fault `rtl-leaves-at-right`: from right to left it
+      // does not.
+      const start = rtl ? after : before;
+      if (before + after > -ROUNDING || (model.layout.align ?? 'start') !== 'start' || start > -ROUNDING) continue;
+      if (rtl && avoids('rtl-leaves-at-right')) continue;
+      return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is too wide, and starts ${(-start).toFixed(2)} px outside its column`;
+    }
     if (MARKED_SPACE.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs')) continue;
     // Whether a space hangs before an invisible character is written nowhere.
     if (/[ \t]\p{Default_Ignorable_Code_Point}+[ \t]*$/u.test(text.slice(line.start, line.end))) continue;
