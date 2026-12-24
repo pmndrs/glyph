@@ -60,7 +60,6 @@ pub(super) fn fragment_pen(
     clusters: &ClusterArena,
     cluster_start: usize,
     cluster_end: usize,
-    indent: f64,
     controls: JustifyControls,
     paragraph_level: u8,
     hung_leads: bool,
@@ -72,19 +71,11 @@ pub(super) fn fragment_pen(
         clusters,
         cluster_start,
         cluster_end,
-        indent,
         controls,
     );
     let justification =
         crate::engine::layout_units::scaled_from_layout_units(justify.total_units());
-    let origin = fragment_pen_origin(
-        line,
-        fragment,
-        indent,
-        paragraph_level,
-        justification,
-        hung_leads,
-    );
+    let origin = fragment_pen_origin(line, fragment, paragraph_level, justification, hung_leads);
     (justify, origin)
 }
 
@@ -94,16 +85,14 @@ pub(super) fn fragment_pen(
 pub(crate) fn fragment_pen_origin(
     line: FlowLine,
     fragment: FlowFragment,
-    indent: f64,
     paragraph_level: u8,
     justification: f64,
     hung_leads: bool,
 ) -> f64 {
-    let room =
-        fragment.slot_end - fragment.slot_start - indent - fragment.line.advance - justification;
+    let room = fragment.room() - fragment.line.advance - justification;
     let offset = alignment_offset(line.align, paragraph_level, room);
     let indent_shift = if paragraph_level & 1 == 0 {
-        indent
+        fragment.indent
     } else {
         0.0
     };
@@ -135,18 +124,15 @@ fn alignment_offset(align: u8, paragraph_level: u8, room: f64) -> f64 {
     }
 }
 
-/// Resolve one constraint's typography for positioning and measurement.
-pub(crate) fn constraint_typography(
+/// How `constraint` justifies its lines.
+pub(crate) fn justify_controls(
     constraint: &crate::engine::semantic_wire::FlowConstraint,
-) -> ThreadTypography {
-    ThreadTypography {
-        first_line_indent: f64::from(constraint.first_line_indent),
-        justify: JustifyControls {
-            word_space_shrink: constraint_word_space_shrink(constraint),
-            maximum_word_space_ratio: constraint.justify_max_word_space_ratio,
-            letter_space_expansion: constraint.justify_letter_space_expansion,
-            last_line_justify: constraint.last_line == crate::engine::frame::LAST_LINE_JUSTIFY,
-        },
+) -> JustifyControls {
+    JustifyControls {
+        word_space_shrink: constraint_word_space_shrink(constraint),
+        maximum_word_space_ratio: constraint.justify_max_word_space_ratio,
+        letter_space_expansion: constraint.justify_letter_space_expansion,
+        last_line_justify: constraint.last_line == crate::engine::frame::LAST_LINE_JUSTIFY,
     }
 }
 impl JustifyDistribution {
@@ -221,7 +207,6 @@ pub(super) fn justification_adjustment(
     clusters: &ClusterArena,
     cluster_start: usize,
     cluster_end: usize,
-    indent: f64,
     controls: JustifyControls,
 ) -> JustifyDistribution {
     if line.align != ALIGN_JUSTIFY {
@@ -234,7 +219,7 @@ pub(super) fn justification_adjustment(
     // ONE quantization site per fragment: the signed deficit rounds half-up into
     // layout units, and every bound below is exact integer arithmetic from here.
     let deficit_units = crate::engine::layout_units::layout_units_from_scaled(
-        fragment.slot_end - fragment.slot_start - indent - fragment.line.advance,
+        fragment.room() - fragment.line.advance,
     );
     let space = elastic_space(
         span.space_advance_units,
@@ -304,13 +289,12 @@ pub(super) fn justification_adjustment(
 }
 
 /// The inline extent one fragment occupies: its (possibly justified) advance
-/// plus the paragraph first-line indent when the fragment starts the thread.
+/// plus its indent.
 pub(crate) fn positioned_fragment_advance(
     line: FlowLine,
     fragment: FlowFragment,
     final_line: bool,
     clusters: &ClusterArena,
-    indent: f64,
     controls: JustifyControls,
 ) -> Result<f64, EngineError> {
     let cluster_start =
@@ -324,12 +308,11 @@ pub(crate) fn positioned_fragment_advance(
         clusters,
         cluster_start,
         cluster_end,
-        indent,
         controls,
     );
     // The distributed total is exact in layout units and dyadic in f64, so this
     // advance agrees bit-for-bit with the adjustments positioning applies.
-    Ok(indent
+    Ok(fragment.indent
         + fragment.line.advance
         + crate::engine::layout_units::scaled_from_layout_units(distribution.total_units()))
 }

@@ -10,12 +10,12 @@ use crate::{FontMetrics, bidi::BidiAnalysis};
 use super::{
     BodyLine, CLUSTER_HARD_BREAK, ClusterArena, ClusterOrder, EngineError, FRAGMENT_ADJUSTS_GAPS,
     FRAGMENT_ADJUSTS_SPACES, FRAGMENT_HUNG_LEADS, FRAGMENT_VISUAL_ORDER, FlowFragment, FlowLine,
-    FragmentPositionState, GlyphSource, JustifyDistribution, LayoutRun, LayoutRunOwner,
-    LayoutRunSourceKind, NO_LANE, OccurrenceSpan, PenStep, PlacementCluster, PositionedCluster,
-    PositionedGlyphArena, RopeCursorRange, RunGeometry, STEP_CHECKED, STEP_JOINED, STEP_MERGEABLE,
-    STEP_REVERSE, SegmentTranslation, SegmentWalk, SourceLine, SourceLineFacts, ThreadTypography,
-    apply_justification, boundary_role_index, cluster_level, finite_f32, fragment_pen,
-    paragraph_level_at, positioned_fragment_advance, reserve,
+    FragmentPositionState, GlyphSource, JustifyControls, JustifyDistribution, LayoutRun,
+    LayoutRunOwner, LayoutRunSourceKind, NO_LANE, OccurrenceSpan, PenStep, PlacementCluster,
+    PositionedCluster, PositionedGlyphArena, RopeCursorRange, RunGeometry, STEP_CHECKED,
+    STEP_JOINED, STEP_MERGEABLE, STEP_REVERSE, SegmentTranslation, SegmentWalk, SourceLine,
+    SourceLineFacts, apply_justification, boundary_role_index, cluster_level, finite_f32,
+    fragment_pen, paragraph_level_at, positioned_fragment_advance, reserve,
 };
 
 /// Whether a retained fragment's steps still cut where its justification now does, and if so
@@ -341,7 +341,7 @@ impl PositionedGlyphArena {
         (line_index, line): (usize, FlowLine),
         fragments: &RopeCursorRange<'_, FlowFragment>,
         final_line: bool,
-        typography: ThreadTypography,
+        justify: JustifyControls,
         clusters: &ClusterArena,
         bidi: &BidiAnalysis,
         fragment_start: u32,
@@ -369,11 +369,6 @@ impl PositionedGlyphArena {
         // The published f32 pair of the segment the pen is in.
         let mut segment = (0_u32, 0_u32);
         for (fragment, topology) in fragments.iter().zip(topology) {
-            let indent = if fragment.line.cluster_start == 0 {
-                typography.first_line_indent
-            } else {
-                0.0
-            };
             let (justify, origin) = fragment_pen(
                 line,
                 *fragment,
@@ -383,8 +378,7 @@ impl PositionedGlyphArena {
                     .map_err(|_| EngineError::InvalidRequest)?,
                 usize::try_from(fragment.line.cluster_end)
                     .map_err(|_| EngineError::InvalidRequest)?,
-                indent,
-                typography.justify,
+                justify,
                 paragraph_level_at(bidi, fragment.line.text_start),
                 topology.flags & FRAGMENT_HUNG_LEADS != 0,
             );
@@ -415,7 +409,7 @@ impl PositionedGlyphArena {
             }
             inline_end = inline_end.max(
                 fragment.slot_start
-                    + (indent
+                    + (fragment.indent
                         + fragment.line.advance
                         + super::super::layout_units::scaled_from_layout_units(
                             justify.total_units(),
@@ -541,7 +535,7 @@ impl PositionedGlyphArena {
         (line_index, line): (usize, FlowLine),
         fragments: &RopeCursorRange<'_, FlowFragment>,
         final_line: bool,
-        typography: ThreadTypography,
+        justify: JustifyControls,
         clusters: &ClusterArena,
         fragment_start: u32,
     ) -> Result<Option<f64>, EngineError> {
@@ -585,21 +579,9 @@ impl PositionedGlyphArena {
 
         let mut inline_end = f64::NEG_INFINITY;
         for fragment in fragments.iter() {
-            let indent = if fragment.line.cluster_start == 0 {
-                typography.first_line_indent
-            } else {
-                0.0
-            };
             inline_end = inline_end.max(
                 fragment.slot_start
-                    + positioned_fragment_advance(
-                        line,
-                        *fragment,
-                        final_line,
-                        clusters,
-                        indent,
-                        typography.justify,
-                    )?,
+                    + positioned_fragment_advance(line, *fragment, final_line, clusters, justify)?,
             );
         }
 

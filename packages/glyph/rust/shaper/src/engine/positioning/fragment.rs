@@ -25,7 +25,6 @@ impl PositionedGlyphArena {
             styles,
             bidi,
             visually_ltr,
-            0.0,
             JustifyControls::default(),
             metrics_for,
         )
@@ -43,7 +42,6 @@ impl PositionedGlyphArena {
         styles: &[StyleSegment],
         bidi: &BidiAnalysis,
         visually_ltr: bool,
-        indent: f64,
         controls: JustifyControls,
         metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
     ) -> Result<f64, EngineError> {
@@ -108,7 +106,6 @@ impl PositionedGlyphArena {
             clusters,
             cluster_start,
             cluster_end,
-            indent,
             controls,
             paragraph_level,
             hung_leads,
@@ -222,7 +219,7 @@ impl PositionedGlyphArena {
                 flags: fragment_topology_flags(layout_run_order, justify, hung_leads),
             });
         }
-        Ok(indent
+        Ok(fragment.indent
             + fragment.line.advance
             + crate::engine::layout_units::scaled_from_layout_units(justify.total_units()))
     }

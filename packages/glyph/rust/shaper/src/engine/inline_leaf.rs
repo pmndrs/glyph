@@ -770,6 +770,7 @@ impl InlineLeaf {
             line: composed,
             slot_start: slot.start,
             slot_end: slot.end,
+            indent: f64::from(constraint.first_line_indent),
             flexible_end: false,
             boundary_index: NO_BOUNDARY,
             lead_index: NO_BOUNDARY,
@@ -782,19 +783,11 @@ impl InlineLeaf {
     /// The simple LTR/no-justification line uses the same placement translation formula and
     /// PlacementState segment validation as General. Word anchors, numeric blocks, and the
     /// terminating hung-space run all bound segments independently.
-    pub(crate) fn build_one_line_placement(
-        &mut self,
-        geometry: &FlowGeometryArena,
-    ) -> Result<(), EngineError> {
+    pub(crate) fn build_one_line_placement(&mut self) -> Result<(), EngineError> {
         let line = self.line.ok_or(EngineError::InvalidRequest)?;
         let fragment = self.fragment.ok_or(EngineError::InvalidRequest)?;
-        let constraint = geometry
-            .constraints
-            .first()
-            .ok_or(EngineError::InvalidRequest)?;
         let run = self.layout_run.ok_or(EngineError::InvalidRequest)?;
-        let indent = f64::from(constraint.first_line_indent);
-        let mut cursor = fragment_pen_origin(line, fragment, indent, 0, 0.0, false);
+        let mut cursor = fragment_pen_origin(line, fragment, 0, 0.0, false);
         let baseline = line.block_start + line.baseline;
         self.placement.clear();
         self.placement.prepare_run_resolution(&[run], &[])?;

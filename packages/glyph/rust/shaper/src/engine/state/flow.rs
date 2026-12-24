@@ -506,8 +506,8 @@ impl ParagraphState {
             styles,
             bidi,
             &mut self.pending_next_run_canonical_revision,
-            |thread| thread_typography(geometry, thread),
-            |thread| thread_typography(self.geometry.committed(), thread),
+            |thread| thread_justify(geometry, thread),
+            |thread| thread_justify(self.geometry.committed(), thread),
             |handle| shaper.font_metrics(handle),
             |handle, glyph| shaper.font_glyph_extents(handle, glyph),
         )?;
