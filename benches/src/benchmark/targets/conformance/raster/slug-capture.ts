@@ -1,7 +1,6 @@
 import { type Font, type GlyphLayout, slug } from '@pmndrs/glyph';
 import type { Text, ThreeRoot } from '@pmndrs/glyph/three';
 
-import { loadBenchmarkFont as loadGlyphFont } from '../../../../workloads/font-assets/library';
 import * as THREE from 'three/webgpu';
 
 import type { TargetRunOutput } from '../../../contracts';
@@ -12,7 +11,6 @@ import { renderFlatSlugCpuReference, type SlugCpuReferenceData } from '../../../
 import { sha256 } from '../../shared';
 import type { FontDelivery } from '../../../url-state';
 import type { BakedSlugArtifactSource as SlugBakedArtifactSource } from '../../../../workloads/font-assets';
-import { compiledSlugData } from '../../../../workloads/font-assets/compiled-data';
 import { loadSlugFontAsset } from '../../../../workloads/font-assets/slug';
 import type { PersistentRenderSceneRenderer } from '../../../../renderer/persistent-render-host';
 import { withRendererStateRestored } from '../../../../renderer/renderer-state-transaction';
@@ -51,28 +49,6 @@ export interface SlugTextConformanceCapture {
   readonly evaluatedCurves: number;
   readonly viewportClipped: boolean;
   readonly renderSubmitMs: number;
-}
-
-export interface SlugRasterSourceTypes {
-  readonly raster: 'embedded' | 'external';
-  readonly curve: 'bufferView' | 'external';
-  readonly headers: 'bufferView' | 'external';
-  readonly references: 'bufferView' | 'external';
-}
-
-export interface SlugExternalRenderParityCapture {
-  readonly backend: RendererBackend;
-  readonly width: number;
-  readonly height: number;
-  readonly embedded: Uint8Array;
-  readonly external: Uint8Array;
-  readonly externalSourceTypes: SlugRasterSourceTypes;
-  readonly embeddedGlyphCount: number;
-  readonly externalGlyphCount: number;
-  readonly embeddedEvaluatedCurves: number;
-  readonly externalEvaluatedCurves: number;
-  readonly embeddedRenderSubmitMs: number;
-  readonly externalRenderSubmitMs: number;
 }
 
 export interface SlugRoleSceneCapture {
@@ -150,7 +126,6 @@ interface FlatSlugConformanceResources {
   readonly data: SlugCpuReferenceData;
   readonly line: Text<typeof slug>;
   readonly root: ThreeRoot;
-  readonly sourceTypes?: SlugRasterSourceTypes;
 }
 
 interface FlatSlugSceneOptions {
@@ -240,54 +215,6 @@ export async function captureSlugTextConformance(options: {
     return capture;
   } finally {
     await disposeFlatSlugConformanceResources(resources);
-  }
-}
-
-export async function captureSlugExternalRenderParity(options: {
-  readonly backend: RendererBackend;
-  readonly externalArtifactUrl: string;
-  readonly fetch: typeof fetch;
-  readonly signal?: AbortSignal;
-}): Promise<SlugExternalRenderParityCapture> {
-  const embeddedResources = await createFlatSlugConformanceResources({
-    backend: options.backend,
-    dpr: 1,
-    fontFixture: 'inter',
-    ...(options.signal === undefined ? {} : { signal: options.signal }),
-  });
-  let externalResources: FlatSlugConformanceResources | undefined;
-  try {
-    externalResources = await createFlatSlugConformanceResources({
-      backend: options.backend,
-      dpr: 1,
-      fontFixture: 'inter',
-      ...(options.signal === undefined ? {} : { signal: options.signal }),
-      loadFont: (signal) => loadExternalSlugFont(options.externalArtifactUrl, options.fetch, signal),
-    });
-    const [embedded, external] = await Promise.all([
-      captureFlatSlugConformance(embeddedResources),
-      captureFlatSlugConformance(externalResources),
-    ]);
-    if (embedded.width !== external.width || embedded.height !== external.height) {
-      throw new Error('Embedded and external Slug parity scenes have different dimensions');
-    }
-    return {
-      backend: options.backend,
-      width: embedded.width,
-      height: embedded.height,
-      embedded: embedded.candidate,
-      external: external.candidate,
-      externalSourceTypes: requireExternalSlugSources(externalResources.sourceTypes),
-      embeddedGlyphCount: embedded.glyphCount,
-      externalGlyphCount: external.glyphCount,
-      embeddedEvaluatedCurves: embedded.evaluatedCurves,
-      externalEvaluatedCurves: external.evaluatedCurves,
-      embeddedRenderSubmitMs: embedded.renderSubmitMs,
-      externalRenderSubmitMs: external.renderSubmitMs,
-    };
-  } finally {
-    if (externalResources !== undefined) await disposeFlatSlugConformanceResources(externalResources);
-    await disposeFlatSlugConformanceResources(embeddedResources);
   }
 }
 
@@ -566,14 +493,12 @@ interface CreateFlatSlugConformanceResourcesOptions {
   readonly delivery?: FontDelivery;
   readonly bakedArtifact?: SlugBakedArtifactSource;
   readonly sceneOptions?: FlatSlugSceneOptions;
-  readonly loadFont?: (signal?: AbortSignal) => Promise<LoadedSlugConformanceFont>;
   readonly renderer?: PersistentRenderSceneRenderer;
 }
 
 interface LoadedSlugConformanceFont {
   readonly font: Font<typeof slug>;
   readonly data: SlugCpuReferenceData;
-  readonly sourceTypes?: SlugRasterSourceTypes;
 }
 
 async function createFlatSlugConformanceResources({
@@ -584,7 +509,6 @@ async function createFlatSlugConformanceResources({
   delivery = 'baked',
   bakedArtifact,
   sceneOptions,
-  loadFont,
   renderer: borrowedRenderer,
 }: CreateFlatSlugConformanceResourcesOptions): Promise<FlatSlugConformanceResources> {
   signal?.throwIfAborted();
@@ -604,10 +528,7 @@ async function createFlatSlugConformanceResources({
   let line: Text<typeof slug> | undefined;
   const root = createBenchmarkThreeRoot(`slug-conformance-${backend}`);
   try {
-    const loaded =
-      loadFont === undefined
-        ? await loadConformanceSlugFont(fontFixture, delivery, bakedArtifact, signal)
-        : await loadFont(signal);
+    const loaded = await loadConformanceSlugFont(fontFixture, delivery, bakedArtifact, signal);
     font = loaded.font;
     const data = loaded.data;
     const specimen = sceneOptions ?? rasterConformanceSpecimen(fontFixture);
@@ -635,7 +556,6 @@ async function createFlatSlugConformanceResources({
     if (missingGlyphs !== 0) {
       throw new Error(`${fontFixture} Slug conformance specimen contains ${String(missingGlyphs)} missing glyphs`);
     }
-    const sourceTypes = loaded.sourceTypes;
     signal?.throwIfAborted();
     const logicalWidth = sceneOptions?.width ?? WIDTH;
     const logicalHeight = sceneOptions?.height ?? FLAT_CONFORMANCE_HEIGHT;
@@ -665,7 +585,6 @@ async function createFlatSlugConformanceResources({
       data,
       line,
       root,
-      ...(sourceTypes === undefined ? {} : { sourceTypes }),
     };
   } catch (error) {
     line?.dispose();
@@ -700,124 +619,6 @@ async function loadConformanceSlugFont(
         },
   );
   return { font: loaded.loaded, data: loaded.data };
-}
-
-/** No public fetch hook exists, so this owns `globalThis.fetch` for the call's duration to observe artifact URLs; restored unconditionally in `finally`. */
-async function loadExternalSlugFont(
-  artifactUrl: string,
-  fetcher: typeof fetch,
-  signal?: AbortSignal,
-): Promise<LoadedSlugConformanceFont> {
-  signal?.throwIfAborted();
-  let sourceTypes: SlugRasterSourceTypes | undefined;
-  let sourceInspectionError: unknown;
-  const installedFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = input instanceof Request ? input.url : String(input);
-    const response = await fetcher(input, init);
-    if (response.ok && new URL(url, globalThis.location.href).pathname.endsWith('.glb')) {
-      try {
-        sourceTypes ??= slugRasterSourceTypesFromGlb(new Uint8Array(await response.clone().arrayBuffer()));
-      } catch (error) {
-        sourceInspectionError ??= error;
-      }
-    }
-    return response;
-  }) as typeof fetch;
-  try {
-    let font: Font<typeof slug>;
-    try {
-      font = await loadGlyphFont({ baked: artifactUrl }, slug, signal === undefined ? {} : { signal });
-    } catch (error) {
-      throw new Error(`External Slug load failed: ${errorMessages(error).join(' <- ')}`, { cause: error });
-    }
-    if (sourceTypes === undefined) {
-      if (sourceInspectionError !== undefined) throw sourceInspectionError;
-      throw new Error('Slug external raster GLB omitted source metadata');
-    }
-    return {
-      font,
-      data: compiledSlugData(font),
-      sourceTypes,
-    };
-  } finally {
-    globalThis.fetch = installedFetch;
-  }
-}
-
-function errorMessages(error: unknown): string[] {
-  const messages: string[] = [];
-  let current: unknown = error;
-  while (current instanceof Error && !messages.includes(current.message)) {
-    messages.push(current.message);
-    current = current.cause;
-  }
-  return messages.length === 0 ? [String(error)] : messages;
-}
-
-function slugRasterSourceTypesFromGlb(bytes: Uint8Array): SlugRasterSourceTypes | undefined {
-  const json = glbJson(bytes);
-  const extensions = nonArrayObject(json.extensions, 'GLB extensions');
-  if (extensions.PMNDRS_font_slug === undefined) return undefined;
-  const extension = nonArrayObject(extensions.PMNDRS_font_slug, 'Slug extension');
-  if (!Array.isArray(extension.pages) || extension.pages.length !== 1) {
-    throw new TypeError('Slug external parity requires exactly one Inter page');
-  }
-  const page = nonArrayObject(extension.pages[0], 'Slug page');
-  const curve = nonArrayObject(page.curve, 'Slug curve');
-  if (!Array.isArray(curve.variants) || curve.variants.length !== 1) {
-    throw new TypeError('Slug external parity requires exactly one curve variant');
-  }
-  const curveVariant = nonArrayObject(curve.variants[0], 'Slug curve variant');
-  const headerResource = nonArrayObject(page.headerResource, 'Slug header resource');
-  const referenceResource = nonArrayObject(page.referenceResource, 'Slug reference resource');
-  return {
-    raster: 'external',
-    curve: resourceSourceType(curveVariant.source, 'Slug curve source'),
-    headers: resourceSourceType(headerResource.source, 'Slug header source'),
-    references: resourceSourceType(referenceResource.source, 'Slug reference source'),
-  };
-}
-
-function glbJson(bytes: Uint8Array): Record<string, unknown> {
-  if (bytes.byteLength < 20) throw new TypeError('Slug external GLB is truncated');
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (view.getUint32(0, true) !== 0x4654_6c67 || view.getUint32(4, true) !== 2) {
-    throw new TypeError('Slug external artifact is not GLB v2');
-  }
-  const byteLength = view.getUint32(8, true);
-  const jsonLength = view.getUint32(12, true);
-  if (byteLength !== bytes.byteLength || view.getUint32(16, true) !== 0x4e4f_534a || 20 + jsonLength > byteLength) {
-    throw new TypeError('Slug external GLB JSON chunk is invalid');
-  }
-  const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + jsonLength)).trimEnd());
-  return nonArrayObject(parsed, 'Slug external GLB JSON');
-}
-
-function requireExternalSlugSources(sourceTypes: SlugRasterSourceTypes | undefined): SlugRasterSourceTypes {
-  if (
-    sourceTypes === undefined ||
-    sourceTypes.raster !== 'external' ||
-    sourceTypes.curve !== 'external' ||
-    sourceTypes.headers !== 'external' ||
-    sourceTypes.references !== 'external'
-  ) {
-    throw new Error(`Slug parity resource was not fully external: ${JSON.stringify(sourceTypes)}`);
-  }
-  return sourceTypes;
-}
-
-function resourceSourceType(value: unknown, label: string): 'bufferView' | 'external' {
-  const source = nonArrayObject(value, label);
-  if (source.type !== 'bufferView' && source.type !== 'external') throw new TypeError(`${label} has an invalid type`);
-  return source.type;
-}
-
-function nonArrayObject(value: unknown, label: string): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new TypeError(`${label} must be an object`);
-  }
-  return value as Record<string, unknown>;
 }
 
 async function captureFlatSlugConformance(

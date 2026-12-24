@@ -50,7 +50,7 @@ export interface DirectRasterBakerAbi {
   };
 }
 
-export interface DirectRasterBakerExports {
+interface DirectRasterBakerExports {
   readonly memory: WebAssembly.Memory;
   readonly allocate: (length: number) => number;
   readonly deallocate: (pointer: number, length: number) => void;
@@ -145,7 +145,7 @@ export function createDirectRasterBakerFromInstance<Request, Kind extends string
   };
 }
 
-export function readExports(
+function readExports(
   wasmExports: WebAssembly.Exports,
   abi: DirectRasterBakerAbi,
   label: string,
@@ -198,7 +198,7 @@ function readSegmentedExports(
   return values as DirectRasterBakerExports['segmented'];
 }
 
-export function copyIntoWasm(exports: DirectRasterBakerExports, bytes: Uint8Array, label: string): number {
+function copyIntoWasm(exports: DirectRasterBakerExports, bytes: Uint8Array, label: string): number {
   const pointer = u32(exports.allocate(bytes.byteLength));
   if (pointer === 0 && bytes.byteLength !== 0) {
     throw new RangeError(`${label} Wasm allocation failed`);
@@ -212,7 +212,7 @@ export function copyIntoWasm(exports: DirectRasterBakerExports, bytes: Uint8Arra
   }
 }
 
-export function decodeSegmentedResponse<Kind extends string>(
+function decodeSegmentedResponse<Kind extends string>(
   exports: DirectRasterBakerExports,
   abi: DirectRasterBakerAbi,
   spec: DirectRasterBakerSpec<Kind>,
@@ -297,7 +297,7 @@ export function decodeSegmentedResponse<Kind extends string>(
   };
 }
 
-export function decodeResponse<Kind extends string>(
+function decodeResponse<Kind extends string>(
   response: Uint8Array,
   abi: DirectRasterBakerAbi,
   spec: DirectRasterBakerSpec<Kind>,
@@ -438,11 +438,11 @@ function parseError(value: unknown, label: string): SerializedBakeError {
   };
 }
 
-export function u32(value: number): number {
+function u32(value: number): number {
   return value >>> 0;
 }
 
-export function memoryRange(memory: WebAssembly.Memory, pointer: number, length: number, label: string): Uint8Array {
+function memoryRange(memory: WebAssembly.Memory, pointer: number, length: number, label: string): Uint8Array {
   const end = pointer + length;
   if (
     !Number.isSafeInteger(pointer) ||

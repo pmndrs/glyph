@@ -28,9 +28,7 @@
     "bin",
     "dist",
     "src",
-    "!dist/.tsbuildinfo",
-    "!dist/internal/raster-baker-profile.*",
-    "!src/internal/raster-baker-profile.ts"
+    "!dist/.tsbuildinfo"
   ],
   "type": "module",
   "sideEffects": [
@@ -296,6 +294,7 @@
   },
   "devDependencies": {
     "@cto.af/linebreak": "4.0.3",
+    "@oxc-project/types": "0.150.0",
     "@pixi/3d": "catalog:pixi3d",
     "@pixi/react": "catalog:pixi3d",
     "@react-three/fiber": "catalog:renderer",
@@ -325,7 +324,7 @@
     "unicode-property-value-aliases": "3.9.0",
     "unicode-segmenter": "0.15.0",
     "unplugin-typegpu": "0.12.9",
-    "vite": "8.4.0",
+    "vite": "8.4.5",
     "vue": "3.5.46"
   },
   "peerDependencies": {

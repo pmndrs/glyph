@@ -700,8 +700,8 @@ props requests nothing. A pending Vue font switch keeps the current Three object
 are ready; constructor arguments remain valid for that mounted object's lifetime. React retains its ordinary Suspense
 lifecycle.
 
-`pnpm scripts run glyph:adapters-check` runs the shared React/Vue behavior cases and each framework's lifecycle tests
-against a freshly built distribution, plus adapter formatting, lint, and source declaration checks. Shared cases cover
+The package's Node lane runs the shared React/Vue behavior cases and each framework's lifecycle tests
+against the built distribution. Shared cases cover
 prop removal, nested property replacement, presentation-only changes, equivalent PropertyList shapes, malformed property
 input, frame requests with an identical-snapshot negative control that also retains flow and measurement identity, flow
 retention and removal, group material and render-order removal, loaded-to-pending font switches, and lease disposal. Vue
