@@ -66,7 +66,8 @@ dev-dependency for one test of language tags.
 | No `width`, `at-most`, any `height`                                              | retained                                                         |
 | `maxLines`, `overflow`, `align`, `justify`, indents, spacing, columns, `dropCap` | retained                                                         |
 | `flow`: regions, clips, exclusions                                               | retained                                                         |
-| `measure()`, `constraints.anchor`                                                | retained                                                         |
+| `measure()`                                                                      | flat; an inspection view at the same time is retained            |
+| `constraints.anchor`                                                             | retained                                                         |
 | `glyphs()`, `readGlyphs()`, `measureGlyphs()`, `split()`                         | retained                                                         |
 | `caret()`, `hitTest()`, `move()`, `boundary()`, `rangeRects()`                   | retained; ligature carets from the VM                            |
 | Several texts in a root, `order`, `TextGroup`                                    | flat                                                             |
@@ -520,16 +521,18 @@ label is taken back between the frames, uncounted; the row of one label then lea
 
 Flat at 805f024eb, counted the same way:
 
-| Change, then publish |   200 | 0.2.0 |  1,000 |  0.2.0 |
-| -------------------- | ----: | ----: | -----: | -----: |
-| Set all              | 22.21 | 35.73 | 106.59 | 179.36 |
-| Colour all           | 20.30 | 21.43 |  99.62 | 115.46 |
-| One changed          |  0.91 |  3.70 |   2.97 |  20.57 |
-| One coloured         |  0.83 |  0.76 |   2.66 |   2.89 |
-| One added            |  4.94 |  7.46 |  18.81 |  33.95 |
-| One removed          |  4.72 |  9.91 |  17.68 |  49.76 |
+| Change, then publish  |   200 | 0.2.0 |  1,000 |  0.2.0 |
+| --------------------- | ----: | ----: | -----: | -----: |
+| Set all               | 22.21 | 35.73 | 106.59 | 179.36 |
+| Colour all            | 20.30 | 21.43 |  99.62 | 115.46 |
+| One changed           |  0.91 |  3.70 |   2.97 |  20.57 |
+| One coloured          |  0.83 |  0.76 |   2.66 |   2.89 |
+| Set all, measure all  | 30.09 | 41.59 | 147.61 | 210.19 |
+| One changed, measured |  0.99 |  3.87 |   2.76 |  20.18 |
+| One added             |  4.94 |  7.46 |  18.81 |  33.95 |
+| One removed           |  4.72 |  9.91 |  17.68 |  49.76 |
 
-Flat has no `measure()` yet, so those two rows are open. Rows of one label differ by a factor of two and more from run to run,
+The two measured rows are from 5f8d5f545. Rows of one label differ by a factor of two and more from run to run,
 with the state of the JavaScript compiler; after 2,000 frames to warm up, one changed label is 0.59 M against 0.63 M. A
 changed label that keeps its length moves nothing today, and is close: 2.11 M against 2.21 M of 1,000. The frame that lays all
 blocks out again: 500 labels added one by one to 1,000, then 1,000 removed, have as dearest frames 191 and 211 M with flat,
@@ -568,25 +571,83 @@ the edit (`regap`, `splice`), and a loop in `publish` grows too.
 
 ### The bar for edits at random places
 
-The public `replace` at random places, then one frame: 200 edits, million instructions, median / 95 %, Inter MSDF in Three.
-0.2.0 reached 94 edits at 200,000 in the time given.
+The public `replace` at random places, then one frame: 200 edits, million instructions, median / 95 % / dearest, Inter or Amiri
+MSDF in Three. The frame tests culling as a renderer does: Three asks each draw for its bounds. **Every edit is counted this way
+from now on.** At 200,000 letters 0.2.0 reached 66 edits in English and 20 in Arabic in the time given.
 
-| Letters | Edit           | 0.2.0         | Flat at 0734f9f8d |
-| ------: | -------------- | ------------- | ----------------- |
-|   1,000 | a letter in    | 10.94 / 23.2  | 0.97 / 4.3        |
-|   1,000 | 500 letters in | 16.42 / 31.2  | 3.86 / 13.0       |
-|  22,000 | a letter in    | 116.9 / 128.8 | 2.03 / 11.6       |
-|  22,000 | 500 letters in | 123.8 / 203.8 | 10.3 / 22.7       |
-| 200,000 | a letter in    | 1,132 / 1,158 | 7.4 / 28.1        |
-| 200,000 | 500 letters in | 1,159 / 1,283 | 20.3 / 68.1       |
+| Text             | Edit            | 0.2.0                 | Flat at 0734f9f8d  |
+| ---------------- | --------------- | --------------------- | ------------------ |
+| English, 1,000   | a letter in     | 11.3 / 16.9 / 52.6    | 1.6 / 5.2 / 29.3   |
+| English, 1,000   | a letter out    | 11.6 / 18.5 / 58.4    | 1.4 / 6.0 / 21.0   |
+| English, 1,000   | a word in       | 11.5 / 21.0 / 54.2    | 1.9 / 7.6 / 24.3   |
+| English, 1,000   | 500 letters in  | 16.8 / 29.1 / 116     | 4.6 / 15.8 / 31.1  |
+| English, 1,000   | 500 letters out | 11.8 / 24.8 / 63.0    | 2.3 / 9.4 / 26.0   |
+| English, 22,000  | a letter in     | 122 / 134 / 153       | 8.0 / 17.1 / 40.5  |
+| English, 22,000  | a letter out    | 119 / 134 / 175       | 7.0 / 10.6 / 29.1  |
+| English, 22,000  | a word in       | 121 / 133 / 147       | 8.9 / 18.3 / 97.0  |
+| English, 22,000  | 500 letters in  | 129 / 220 / 245       | 16.1 / 26.4 / 47.0 |
+| English, 22,000  | 500 letters out | 123 / 137 / 154       | 11.1 / 17.5 / 72.8 |
+| English, 200,000 | a letter in     | 1,166 / 1,196 / 1,208 | 60.8 / 84.4 / 167  |
+| English, 200,000 | a letter out    | 1,182 / 1,202 / 1,214 | 59.4 / 63.8 / 129  |
+| English, 200,000 | a word in       | 1,150 / 1,194 / 1,217 | 61.0 / 86.3 / 127  |
+| English, 200,000 | 500 letters in  | 1,202 / 1,322 / 1,378 | 73.0 / 124 / 1,039 |
+| English, 200,000 | 500 letters out | 1,193 / 1,216 / 1,261 | 66.4 / 112 / 168   |
+| Arabic, 1,000    | a letter in     | 13.6 / 19.1 / 49.1    | 2.0 / 5.8 / 35.6   |
+| Arabic, 1,000    | a letter out    | 13.9 / 24.4 / 53.6    | 1.8 / 4.9 / 18.7   |
+| Arabic, 1,000    | a word in       | 14.2 / 42.8 / 70.4    | 3.7 / 10.3 / 22.2  |
+| Arabic, 1,000    | 500 letters in  | 24.4 / 52.5 / 124     | 10.3 / 20.4 / 46.8 |
+| Arabic, 1,000    | 500 letters out | 14.1 / 32.0 / 88.3    | 6.2 / 12.8 / 28.3  |
+| Arabic, 22,000   | a letter in     | 130 / 144 / 176       | 9.7 / 33.7 / 46.8  |
+| Arabic, 22,000   | a letter out    | 130 / 147 / 467       | 7.6 / 25.2 / 42.4  |
+| Arabic, 22,000   | a word in       | 134 / 150 / 470       | 12.8 / 43.6 / 71.9 |
+| Arabic, 22,000   | 500 letters in  | 145 / 249 / 273       | 51.1 / 73.6 / 172  |
+| Arabic, 22,000   | 500 letters out | 134 / 148 / 445       | 48.2 / 69.4 / 105  |
+| Arabic, 200,000  | a letter in     | 1,247 / 1,287 / 1,287 | 73.0 / 239 / 372   |
+| Arabic, 200,000  | a letter out    | 1,273 / 4,017 / 4,017 | 66.4 / 218 / 242   |
+| Arabic, 200,000  | a word in       | 1,265 / 1,290 / 1,290 | 78.2 / 357 / 584   |
+| Arabic, 200,000  | 500 letters in  | 1,268 / 1,479 / 1,479 | 361 / 553 / 617    |
+| Arabic, 200,000  | 500 letters out | 1,280 / 1,777 / 1,777 | 351 / 526 / 683    |
 
-- **The dearest edits** are the few that shape the whole text again, 870 to 1,060 at 200,000 against 1,336 in 0.2.0. They are up
-  to a tenth dearer than before the renderer read only written records, not because of garbage collection: the numbers are
-  the same with room for all garbage. A frame that writes every record costs 264 instead of 245, since each record's
-  effects are kept, and more until its loops are compiled.
-- **Culling is not in these rows.** Three asks each draw for its bounds, and a draw whose records changed measures all of them: 0.6
-  more at 1,000 letters, 6 at 22,000 and 45 at 200,000, where it is most of a frame. 0.2.0 pays about the same at 1,000 and 22,000.
-  Open: ink boxes per line from flat.
+The same without a frame, which is how edits were counted before:
+
+| Text             | Edit            | 0.2.0                 | Flat at 0734f9f8d  |
+| ---------------- | --------------- | --------------------- | ------------------ |
+| English, 1,000   | a letter in     | 11.1 / 18.6 / 66.3    | 0.9 / 6.5 / 24.8   |
+| English, 1,000   | a letter out    | 11.1 / 20.4 / 79.0    | 0.8 / 3.0 / 14.6   |
+| English, 1,000   | a word in       | 11.1 / 21.1 / 79.8    | 1.4 / 5.8 / 25.3   |
+| English, 1,000   | 500 letters in  | 16.4 / 37.5 / 94.7    | 3.9 / 9.3 / 27.5   |
+| English, 1,000   | 500 letters out | 11.4 / 31.3 / 83.4    | 1.7 / 6.4 / 16.9   |
+| English, 22,000  | a letter in     | 117 / 129 / 147       | 2.0 / 10.1 / 37.4  |
+| English, 22,000  | a letter out    | 114 / 128 / 169       | 1.2 / 3.9 / 29.5   |
+| English, 22,000  | a word in       | 116 / 128 / 143       | 3.2 / 14.0 / 72.4  |
+| English, 22,000  | 500 letters in  | 123 / 202 / 232       | 10.3 / 19.2 / 32.4 |
+| English, 22,000  | 500 letters out | 118 / 131 / 157       | 5.1 / 11.9 / 66.2  |
+| English, 200,000 | a letter in     | 1,130 / 1,155 / 1,168 | 7.3 / 32.1 / 124   |
+| English, 200,000 | a letter out    | 1,149 / 1,164 / 1,170 | 5.3 / 9.9 / 73.3   |
+| English, 200,000 | a word in       | 1,127 / 1,153 / 1,156 | 8.6 / 35.7 / 83.6  |
+| English, 200,000 | 500 letters in  | 1,159 / 1,282 / 1,337 | 20.4 / 68.2 / 912  |
+| English, 200,000 | 500 letters out | 1,164 / 1,180 / 1,233 | 14.7 / 60.7 / 110  |
+| Arabic, 1,000    | a letter in     | 13.1 / 20.1 / 89.8    | 1.6 / 5.8 / 13.9   |
+| Arabic, 1,000    | a letter out    | 13.4 / 25.5 / 114     | 1.3 / 4.4 / 8.2    |
+| Arabic, 1,000    | a word in       | 13.7 / 35.7 / 56.5    | 3.1 / 8.4 / 19.0   |
+| Arabic, 1,000    | 500 letters in  | 23.5 / 47.5 / 122     | 9.7 / 17.4 / 38.8  |
+| Arabic, 1,000    | 500 letters out | 13.8 / 34.3 / 75.8    | 5.7 / 12.6 / 27.6  |
+| Arabic, 22,000   | a letter in     | 124 / 139 / 166       | 3.9 / 27.0 / 54.1  |
+| Arabic, 22,000   | a letter out    | 125 / 141 / 463       | 1.9 / 19.4 / 36.8  |
+| Arabic, 22,000   | a word in       | 129 / 142 / 465       | 6.4 / 35.7 / 66.0  |
+| Arabic, 22,000   | 500 letters in  | 139 / 239 / 267       | 44.9 / 65.3 / 112  |
+| Arabic, 22,000   | 500 letters out | 129 / 143 / 439       | 42.6 / 63.8 / 92.8 |
+| Arabic, 200,000  | a letter in     | 1,235 / 1,270 / 1,313 | 12.4 / 180 / 317   |
+| Arabic, 200,000  | a letter out    | 1,242 / 3,998 / 4,001 | 7.7 / 161 / 238    |
+| Arabic, 200,000  | a word in       | 1,223 / 1,250 / 1,255 | 19.5 / 300 / 530   |
+| Arabic, 200,000  | 500 letters in  | 1,244 / 1,419 / 1,433 | 306 / 498 / 535    |
+| Arabic, 200,000  | 500 letters out | 1,246 / 1,734 / 1,738 | 296 / 487 / 589    |
+
+- **The dearest edits** are the few that shape the whole text again. In English at 200,000 that is 1,039 with a frame, against 1,378 in 0.2.0.
+- **Culling is most of a frame in a long text**: a draw whose records changed measures all of them, 52 of 61 million at 200,000 letters.
+  Flat knows the ink of each line and will send a box for each text beside the draws; `draw-bounds.ts` then reads those. Detached
+  `Glyphs` whose matrices the application moves still need the walk over records.
+- A frame that writes every record costs 264 instead of 245, since each record's effects are kept.
 
 ### In what order draws paint
 
@@ -594,8 +655,28 @@ Layer by layer, and in a layer in the order of the first text of each draw, as i
 order the buffers were first made, which was wrong where texts of two fonts or two techniques overlap. The scene page `overlap` holds the
 cases. Texts of one font, material and clip are one draw, so all of them paint with the first; 0.2.0 does that too.
 
+A font that needs a second buffer has two draws, and both keep the place of the font's first text (768229b11). A material that draws
+each transform by itself (`drawKeyMask`) is the exception: its draws stand where their own texts do. 0.2.0 paints the same.
+
 **New buffers begin as zeros by the contract with the renderer, not by the device's.** Each host makes a zeroed array. Three, on WebGL2
 and WebGPU, and TypeGPU upload the whole of it; PixiJS 3D builds its meshes from it. `BufferUpdate` says so for renderers written elsewhere.
+
+### What `measure()` answers
+
+One crossing: the update that lays the text out also writes its measurement, as in 0.2.0. Flat builds it from facts each line already
+keeps, so nothing is laid out for it. Sizes, lines, baselines and glyph counts equal those of the retained engine in all texts tried.
+
+**Ink differs on purpose.** `inkBounds` takes in only glyphs that are drawn. The retained engine also takes in the point where a blank
+stands, so a line that begins or ends with one gets a larger box than its ink.
+
+A text at its own measured width used to wrap, since intrinsic widths summed unrounded advances and lines rounded ones. Both use the
+rounded advances now (43f7dcea0, from the same fix for 0.2.0). Widths that are `at-most` or left out still belong to the retained engine.
+
+### Fonts are checked when they are baked
+
+The baker checks, repairs and warns; the runtime trusts what it reads and may throw. One check stays at load, the version, because an old
+font file with a new runtime is an ordinary mistake. `onWarning` of a loader hears what a bake at run time warned of, as the command line
+prints it (298fdc60d). A baked file from the cache repeats no warnings.
 
 ### Moving by word: what is open
 
