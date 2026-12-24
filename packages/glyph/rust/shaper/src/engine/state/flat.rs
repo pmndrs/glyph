@@ -2293,7 +2293,7 @@ impl FlatParagraph {
         // than its rows, it would be drawn apart from the texts beside it.
         let mut record = low;
         for (index, segment) in self.segments[at..end].iter_mut().enumerate() {
-            if index != 0 && at + index == fresh && total > RECORD_FILL {
+            if index != 0 && at + index == fresh && low + total > RECORD_FILL {
                 record += RECORD_PAGE - RECORD_FILL;
             }
             let used = record % RECORD_PAGE;
