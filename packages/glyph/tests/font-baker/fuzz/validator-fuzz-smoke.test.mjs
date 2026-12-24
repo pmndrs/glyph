@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import { createFontBaker } from '../../../dist/font-baker/index.js';
-import { FontArtifactValidationError, validateFontArtifact } from '../../../dist/font-baker/validator.js';
-import { FONT_ARTIFACT_FUZZ_SEED, mutateFontArtifact } from '../support/font-artifact-mutations.mjs';
+import { FontArtifactValidationError, parseGlb, validateFontArtifact } from '../../../dist/font-baker/validator.js';
+import { mutateArtifact } from '../../support/artifact-mutations.mjs';
 
 test('fixed-seed font artifact mutations fail safely and deterministically', async () => {
   const [source, wasm] = await Promise.all([
@@ -17,14 +17,27 @@ test('fixed-seed font artifact mutations fail safely and deterministically', asy
     descriptor: { formatVersion: 0, fontFaceIndex: 0 },
   }).artifacts[0].bytes;
 
-  let rejected = 0;
-  for (const mutation of mutateFontArtifact(artifact, 128)) {
-    const first = await outcome(mutation.bytes);
-    const second = await outcome(mutation.bytes);
-    assert.deepEqual(second, first, `mutation ${mutation.id} from seed ${mutation.seed}`);
-    if (!first.ok) rejected += 1;
+  const { document } = parseGlb(artifact);
+  const json = new DataView(artifact.buffer, artifact.byteOffset).getUint32(12, true);
+  const payload = 28 + json;
+  const [program] = document.bufferViews;
+  // A part and the faults that its changes must meet. The program fills most of the file, so changes anywhere would
+  // hardly ever meet the others.
+  for (const [part, start, end, faults] of [
+    ['headers', 0, 20, ['GLB_MAGIC', 'GLB_VERSION', 'GLB_CHUNK_RANGE']],
+    ['JSON', 20, 20 + json, ['GLB_JSON']],
+    ['shaping program', payload, payload + program.byteLength, ['SHAPING_PROGRAM']],
+    ['extents', payload + program.byteLength, artifact.byteLength, ['GLYPH_EXTENTS_ABSENT_DATA']],
+  ]) {
+    const met = new Set();
+    for (const mutation of mutateArtifact(artifact, 48, undefined, [start, end])) {
+      const first = await outcome(mutation.bytes);
+      const second = await outcome(mutation.bytes);
+      assert.deepEqual(second, first, `mutation ${mutation.id} of the ${part} from seed ${mutation.seed}`);
+      for (const { code } of first.issues ?? []) met.add(code);
+    }
+    for (const fault of ['GLB_LENGTH', ...faults]) assert(met.has(fault), `changes of the ${part} must meet ${fault}`);
   }
-  assert(rejected > 100, `seed ${FONT_ARTIFACT_FUZZ_SEED} must exercise hostile paths`);
 });
 
 async function outcome(bytes) {

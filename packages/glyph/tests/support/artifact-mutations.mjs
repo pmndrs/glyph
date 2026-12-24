@@ -1,7 +1,13 @@
 export const ARTIFACT_FUZZ_SEED = 0x504d4e44;
 
-export function* mutateArtifact(source, runs, seed = ARTIFACT_FUZZ_SEED) {
-  const structuralSpan = Math.min(source.byteLength, 65_536);
+/** Changes in place stay between `start` and `end`; those of the length fall anywhere. */
+export function* mutateArtifact(
+  source,
+  runs,
+  seed = ARTIFACT_FUZZ_SEED,
+  [start, end] = [0, Math.min(source.byteLength, 65_536)],
+) {
+  const span = end - start;
   let state = seed >>> 0;
   const random = () => {
     state ^= state << 13;
@@ -15,13 +21,13 @@ export function* mutateArtifact(source, runs, seed = ARTIFACT_FUZZ_SEED) {
     let bytes;
     if (mode === 0) {
       bytes = source.slice();
-      const offset = random() % structuralSpan;
+      const offset = start + (random() % span);
       bytes[offset] ^= 1 << (random() & 7);
     } else if (mode === 1) {
       bytes = source.slice(0, random() % source.byteLength);
     } else if (mode === 2) {
       bytes = source.slice();
-      const offset = random() % (structuralSpan - 3);
+      const offset = start + (random() % (span - 3));
       new DataView(bytes.buffer).setUint32(offset, random(), true);
     } else if (mode === 3) {
       const length = 1 + (random() & 15);
@@ -31,16 +37,16 @@ export function* mutateArtifact(source, runs, seed = ARTIFACT_FUZZ_SEED) {
       for (let index = 0; index < length; index += 1) bytes[offset + index] = random() & 0xff;
       bytes.set(source.subarray(offset), offset + length);
     } else if (mode === 4) {
-      const start = random() % source.byteLength;
-      const length = Math.min(1 + (random() & 31), source.byteLength - start);
+      const offset = random() % source.byteLength;
+      const length = Math.min(1 + (random() & 31), source.byteLength - offset);
       bytes = new Uint8Array(source.byteLength - length);
-      bytes.set(source.subarray(0, start));
-      bytes.set(source.subarray(start + length), start);
+      bytes.set(source.subarray(0, offset));
+      bytes.set(source.subarray(offset + length), offset);
     } else {
       bytes = source.slice();
-      const start = random() % structuralSpan;
-      const length = Math.min(1 + (random() & 31), structuralSpan - start);
-      bytes.fill(random() & 0xff, start, start + length);
+      const offset = start + (random() % span);
+      const length = Math.min(1 + (random() & 31), end - offset);
+      bytes.fill(random() & 0xff, offset, offset + length);
     }
     yield { id, mode, seed: seed >>> 0, bytes };
   }
