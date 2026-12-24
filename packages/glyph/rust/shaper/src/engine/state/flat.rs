@@ -1914,7 +1914,7 @@ impl FlatParagraph {
                 .order(lanes!(self), (start, end), &mut self.visual)?;
             let fitted = self.lines[line];
             let mut pen = if order.base & 1 != 0 {
-                (self.width - fitted.advance).max(0.0)
+                self.width - fitted.advance
             } else {
                 0.0
             };
