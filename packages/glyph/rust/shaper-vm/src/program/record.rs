@@ -407,14 +407,17 @@ impl Run {
             }
         }
         let beside = [start.saturating_sub(1), end].map(|i| self.place(i));
-        // What waits at an end of the text for what comes there still does.
-        let ends = [(start == 0, start), (end == self.len(), end - 1)];
-        let ends = ends.map(|(is_end, i)| self.glyphs[self.place(i)].mask * is_end as u32);
+        // Glyphs no rule has reached yet still wait for others, and so do those at an end of the text.
+        let waits = |i: &usize| *i >= self.write || *i == 0 || i + 1 == self.len();
+        let masks = (start..end)
+            .filter(waits)
+            .map(|i| self.glyphs[self.place(i)].mask);
+        let waits = masks.fold(0, |all, mask| all | mask) & CONCAT;
         for i in start..end {
             let place = self.place(i);
             self.leave(place, beside);
             self.glyphs[place].join(cluster);
-            self.glyphs[place].mask |= (ends[0] | ends[1]) & CONCAT;
+            self.glyphs[place].mask |= waits;
         }
     }
 

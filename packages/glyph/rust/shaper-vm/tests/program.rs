@@ -1670,6 +1670,7 @@ fn what_waits_at_an_end_says_so() {
         (0xCCD, sign),
         (0xCF1, first),
         (0x1B13, letter),
+        (0x1B3E, second),
         (0x1B44, sign),
     ];
     let count = to.len() as u16;
@@ -1706,7 +1707,7 @@ fn what_waits_at_an_end_says_so() {
         &ligature([first, letter], other),
     ];
     let [apart, together] = [apart.concat(), together.concat()];
-    let mut wrong = Vec::new();
+    let (mut wrong, mut lost) = (Vec::new(), Vec::new());
     for (script, tag, lookups, before, after) in [
         (
             b"Bali",
@@ -1754,6 +1755,22 @@ fn what_waits_at_an_end_says_so() {
                 wrong.push((before, level));
             }
         }
+        // The second sign waits for a letter, also in the middle of a text and with signs after it
+        // that wait for nothing.
+        for signs in (1..5).filter(|_| before.ends_with("\u{1B44}\u{1B13}\u{1B44}")) {
+            for next in ["", after] {
+                let text = [before, &"\u{1B3E}".repeat(signs), next].concat();
+                let mut r = Request::new(&text, 0, script);
+                (r.flags, r.level) = (0x140, 0);
+                let plan = program_plan(&program, &r).unwrap();
+                let mut run = program::Run::default();
+                program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+                let mut first = run.glyphs().iter().filter(|g| g.cluster == 0);
+                if first.all(|g| g.flags() & 2 == 0) {
+                    lost.push(text);
+                }
+            }
+        }
     }
     // A mark goes to the letter that is before it, which here is another one in the whole.
     let bare = with_tables(&font, &[(*b"GSUB", &[]), (*b"GPOS", &[])]);
@@ -1764,6 +1781,7 @@ fn what_waits_at_an_end_says_so() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+    assert!(lost.is_empty(), "{lost:?}");
 }
 
 /// Pairs of a lookup leave the glyph after a cut as it was. Those of a `kern` table move it too.
