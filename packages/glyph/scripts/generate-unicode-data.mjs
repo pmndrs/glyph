@@ -460,6 +460,6 @@ for (const [url, bytes] of written) {
 console.log(`${shapes.map(([runs, rows]) => `${runs} runs of ${rows} rows`).join(', ')}, ${out.length} bytes`);
 if (harfbuzz === undefined) {
   console.log(
-    'What shaping reads is what the file already had: nothing was compared with HarfBuzz, whose source was not given.',
+    "What shaping reads is what the file already had, as HarfBuzz's source was not given. The Rust test every_character_agrees_with_the_full_tables compares it.",
   );
 }
