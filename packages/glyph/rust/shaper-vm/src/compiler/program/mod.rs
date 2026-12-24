@@ -576,6 +576,7 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
     let lowered = passes.lower(first, marks, &mut low, &mut kerning, &mut ops)?;
     triggers.extend((0..passes.count()).map(|_| Vec::new()));
     let mut legacy = Vec::new();
+    let mut crossed = BTreeSet::new();
     for kern in &kerns {
         ops.num(match kern.work {
             KernWork::Pairs(_) => KERN,
@@ -594,7 +595,8 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
                 entries,
             } => {
                 let machine = passes::legacy(glyphs, *classes, entries);
-                first = Set::of(aat::starts_of(&machine));
+                let crossed = kern.crosses.then_some(&mut crossed);
+                first = Set::of(aat::starts_of(&machine, crossed));
                 legacy.push(machine);
             }
         }

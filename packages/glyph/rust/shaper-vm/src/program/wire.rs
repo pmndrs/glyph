@@ -2,7 +2,7 @@
 //! column after another.
 
 /// Rises with every change of what the compiler writes for any font: see `tests/version.rs`.
-pub const VERSION: u32 = 34;
+pub const VERSION: u32 = 35;
 /// How many classes of glyphs there can be that characters are mapped to. They are the first.
 pub const MAPPED_CLASSES: usize = 1 << 15;
 

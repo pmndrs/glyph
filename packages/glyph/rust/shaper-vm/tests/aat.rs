@@ -276,8 +276,8 @@ fn walk<T>(
             let inserts = edge.actions.iter().any(|a| matches!(a, Action::Insert(..)));
             if at_end {
                 walked.at_end += 1;
-                // The reference marks nothing there.
-                assert!(!edge.cuts, "{name}: state {state} at the end");
+                // Whether something is done there, for text cut where a feature's range ends.
+                assert_eq!(edge.cuts, acts(&entry), "{name}: state {state} at the end");
             } else {
                 let safe = is_safe(table, acts, ends, state, class, &entry);
                 assert_eq!(edge.cuts, !safe, "{name}: state {state} class {class}");
@@ -995,6 +995,120 @@ fn wrong_break(font: &program::Program, r: &Request, whole: &Shaped) -> Option<(
     })
 }
 
+/// What a machine of the older kerning remembers reaches past the glyph an action is at. Entries are
+/// the next state and flags by state and class: the end, none, deleted, a line's end, and `letters`.
+#[test]
+fn older_kerning_says_where_its_places_reach() {
+    const PUSH: u16 = 0x8000;
+    // Where the list of distances is, and the state after the first.
+    let kern = |letters: &[(char, u16)], states: &[&[(u16, u16)]]| {
+        let path = repository("benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
+        let data = std::fs::read(path).unwrap();
+        let base = FontRef::new(&data).unwrap();
+        let glyph = |c: char| base.cmap().unwrap().map_codepoint(c).unwrap().to_u32() as u16;
+        let of: BTreeMap<u16, u16> = letters.iter().map(|(c, of)| (glyph(*c), *of)).collect();
+        let (first, last) = (*of.keys().next().unwrap(), *of.keys().last().unwrap());
+        let width = states[0].len() as u16;
+        let count = last - first + 1;
+        let array_at = (14 + count).next_multiple_of(2);
+        let entries_at = (array_at + width * states.len() as u16).next_multiple_of(2);
+        let cells = states.concat();
+        let distances = entries_at + 4 * cells.len() as u16;
+        let two = |v: &[u16]| -> Vec<u8> { v.iter().flat_map(|v| v.to_be_bytes()).collect() };
+        let mut body = two(&[width, 10, array_at, entries_at, distances, first, count]);
+        body.extend((first..=last).map(|g| of.get(&g).copied().unwrap_or(1) as u8));
+        body.resize(array_at as usize, 0);
+        body.extend((0..cells.len()).map(|cell| cell as u8));
+        body.resize(entries_at as usize, 0);
+        for (next, flags) in cells {
+            let list = if flags & 1 != 0 { distances } else { 0 };
+            body.extend(two(&[array_at + next * width, flags & 0xC000 | list]));
+        }
+        body.extend(two(&[-200i16 as u16 | 1]));
+        body.resize(body.len().next_multiple_of(4), 0);
+        let length = body.len() as u16 + 8;
+        let table = [two(&[1, 0, 0, 1, 0, length, 1, 0]), body].concat();
+        let made = with_tables(
+            &base,
+            &[(*b"GPOS", &[]), (*b"GSUB", &[]), (*b"kern", &table)],
+        );
+        let font = FontRef::new(&made).unwrap();
+        let bytes = pmndrs_glyph_shaper_vm::compiler::program::compile(&font, PROGRAM_OPTIONS);
+        (made, bytes.unwrap())
+    };
+    let holds = |what: &str, (made, bytes): (Vec<u8>, Vec<u8>), text: &str| {
+        let font = FontRef::new(&made).unwrap();
+        let sides = Sides {
+            font: &font,
+            compiled: program::Program::new(&bytes).unwrap(),
+            reference: harfbuzz::Font::new(&made, 0).unwrap(),
+            maps_end: false,
+        };
+        let alone = sides.shape(&Request::new("ab", 0, b"Latn"), 0, &Notes::default());
+        assert_eq!(difference(&alone.0, &alone.1), None, "{what}");
+        let r = Request::new(text, 0, b"Latn");
+        let (expected, actual) = sides.shape(&r, 0, &Notes::default());
+        assert_eq!(difference(&expected, &actual), None, "{what}");
+        if let Some((at, _)) = wrong_break(&sides.compiled, &r, &actual) {
+            println!(
+                "{what}: a break before {at} is wrong, {:#?}",
+                Rows(&actual.glyphs)
+            );
+            return false;
+        }
+        true
+    };
+    let nothing = (0, 0);
+    // The ninth place it remembers makes it forget all of them.
+    let forgets = kern(
+        &[('a', 4), ('b', 5)],
+        &[&[nothing, nothing, nothing, nothing, (0, PUSH), (0, 1)]],
+    );
+    // A letter with the class of the end leads on, and without it the last does nothing.
+    let leads = kern(
+        &[('a', 4), ('b', 5), ('c', 0), ('d', 6)],
+        &[
+            &[nothing, nothing, nothing, nothing, (1, 0), nothing, nothing],
+            &[(2, 0), nothing, nothing, nothing, nothing, nothing, nothing],
+            &[
+                nothing,
+                nothing,
+                nothing,
+                nothing,
+                nothing,
+                (3, PUSH),
+                nothing,
+            ],
+            &[nothing, nothing, nothing, nothing, nothing, nothing, (0, 1)],
+        ],
+    );
+    let both = [
+        holds("forgets", forgets, "aaaaaaaaab"),
+        holds("leads", leads, "acbd"),
+    ];
+    assert_eq!(both, [true; 2]);
+
+    // Any glyph leads on, but only this one is moved. Without it each break is right.
+    let counts = kern(
+        &[('b', 4)],
+        &[
+            &[nothing, (1, PUSH), nothing, nothing, nothing],
+            &[nothing, (2, PUSH), nothing, nothing, nothing],
+            &[nothing, (0, 0), nothing, nothing, (0, 1)],
+        ],
+    );
+    let compiled = program::Program::new(&counts.1).unwrap();
+    let breaks = |text: &str| {
+        let r = Request::new(text, 0, b"Latn");
+        let plan = program_plan(&compiled, &r).unwrap();
+        let mut run = program::Run::default();
+        program::shape(&compiled, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+        let glyphs = program_shaped(&run).glyphs;
+        glyphs.iter().filter(|g| g.flags & 1 != 0).count()
+    };
+    assert_eq!([breaks("xyzxyz"), breaks("xyb")], [0, 2]);
+}
+
 #[test]
 fn made_tables_match() {
     let path = repository("benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
@@ -1064,6 +1178,7 @@ fn made_tables_match() {
             reference: harfbuzz::Font::new(&listed_font, 0).unwrap(),
             maps_end: false,
         };
+        let plain = harfbuzz::Font::new(&made_font, 0).unwrap();
         for _ in 0..40 {
             let length = 1 + rng.below(number("MADE_LONG", 9) as usize);
             let mut text = String::new();
@@ -1099,7 +1214,14 @@ fn made_tables_match() {
                     println!("{:#?}\n{:#?}", Rows(&actual.glyphs), Rows(&parts));
                 }
             }
-            if let Some(class) = difference(&expected, &actual).filter(|_| !gave_up) {
+            // The other font forbids breaks for machines that do nothing in this text. HarfBuzz leaves
+            // them out for the font as it is, and then all of its answer must be the same.
+            let is_idle = |class: &&str| {
+                let of = |font| crate::expected(font, &r, &actual, &notes);
+                *class == "unsafe to break" && difference(&of(&plain), &actual).is_none()
+            };
+            let class = difference(&expected, &actual).filter(|_| !gave_up);
+            if let Some(class) = class.filter(|class| !is_idle(class)) {
                 *classes.entry(class).or_default() += 1;
                 wrong += 1;
                 if wrong <= number("GLYPH_VM_SHOW", 1) {
