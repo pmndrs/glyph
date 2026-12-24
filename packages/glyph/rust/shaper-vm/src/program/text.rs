@@ -122,7 +122,7 @@ pub(super) fn load(
     }
     if continues {
         each_grapheme(run, |run, start, end| match run.level {
-            0 | 3 => run.merge_grapheme(start, end),
+            0 | 3 => _ = run.merge_grapheme(start, end),
             _ => run.unsafe_to_break(start, end),
         });
     }

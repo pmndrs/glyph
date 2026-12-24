@@ -363,6 +363,13 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// Bits and marks of glyphs that changed or lost them to a merge, and of the one before.
+    fn renew(&mut self, [before, after]: [usize; 2]) {
+        for number in before.saturating_sub(1)..self.run.len() - after {
+            self.retrigger(number);
+        }
+    }
+
     /// Bits of the glyph with a number, from it and the one after.
     fn retrigger(&mut self, number: usize) {
         let mut next = ANY;
@@ -619,8 +626,9 @@ impl<'a> Machine<'a> {
         if let [glyph] = glyphs {
             return self.replace(*glyph as u32, SUBSTITUTED, None);
         }
+        let mut around = [at, self.run.len() - at - 1];
         if glyphs.is_empty() {
-            self.run.delete();
+            around = self.run.delete();
         } else {
             self.run.spend(glyphs.len());
             if self.run.work == 0 {
@@ -645,9 +653,7 @@ impl<'a> Machine<'a> {
             self.run.write += glyphs.len();
             self.run.read += 1;
         }
-        for at in at.saturating_sub(1)..self.run.write {
-            self.retrigger(at);
-        }
+        self.renew(around);
     }
 
     /// Writes another glyph in place of the current one, as another kind if one is given.
@@ -1044,7 +1050,7 @@ impl<'a> Machine<'a> {
         let program = self.program;
         let gap = self.run.read - self.run.write;
         let from = self.run.write;
-        self.run.merge_from(from, end - gap, 0, end - gap);
+        let around = self.run.merge(from, end - gap);
         let in_set = |run: &Run, place: u32, set: usize| {
             program.has(set as u32, run.glyphs[place as usize].class())
         };
@@ -1120,9 +1126,7 @@ impl<'a> Machine<'a> {
                 );
             }
         }
-        for at in from.saturating_sub(1)..self.run.write {
-            self.retrigger(at);
-        }
+        self.renew(around);
     }
 
     /// Adds a value to a position. Whether it said anything about this direction.

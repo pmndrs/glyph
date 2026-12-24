@@ -1710,6 +1710,13 @@ fn what_waits_at_an_end_says_so() {
         &ligature([first, letter], other),
     ];
     let together = together.concat();
+    // The letter goes, and its cluster is one with the next.
+    let deleted = [
+        &[2, 6, 30, 2, 0, 1, 8, 1, 8, 1, 14, 1, 1, letter, 0][..],
+        &[4, 0, 1, 8],
+        &ligature([sign, first], second),
+    ];
+    let deleted = deleted.concat();
     let load = |tag: [[u8; 2]; 2], lookups: &[u16]| {
         let mut head = HEAD.to_vec();
         if lookups[0] == 2 {
@@ -1764,13 +1771,13 @@ fn what_waits_at_an_end_says_so() {
     }
     let bali = [*b"ba", *b"li"];
     let mut other_than = Vec::new();
-    for (script, tag, lookups, level, text, waits) in [
+    for (script, tag, lookups, (level, direction), text, waits) in [
         // The second sign waits for a letter, however many come after it that wait for nothing.
         (
             b"Bali",
             bali,
             &together,
-            0,
+            (0, 0),
             "\u{1B13}\u{1B44}\u{1B13}\u{1B44}\u{1B3E}",
             true,
         ),
@@ -1778,7 +1785,7 @@ fn what_waits_at_an_end_says_so() {
             b"Bali",
             bali,
             &together,
-            0,
+            (0, 0),
             "\u{1B13}\u{1B44}\u{1B13}\u{1B44}\u{1B3E}\u{1B13}",
             true,
         ),
@@ -1786,7 +1793,7 @@ fn what_waits_at_an_end_says_so() {
             b"Bali",
             bali,
             &together,
-            0,
+            (0, 0),
             "\u{1B13}\u{1B44}\u{1B13}\u{1B44}\u{1B3E}\u{1B3E}",
             true,
         ),
@@ -1794,7 +1801,7 @@ fn what_waits_at_an_end_says_so() {
             b"Bali",
             bali,
             &together,
-            0,
+            (0, 0),
             "\u{1B13}\u{1B44}\u{1B13}\u{1B44}\u{1B3E}\u{1B3E}\u{1B13}",
             true,
         ),
@@ -1802,32 +1809,70 @@ fn what_waits_at_an_end_says_so() {
             b"Bali",
             bali,
             &together,
-            0,
+            (0, 0),
             "\u{1B13}\u{1B44}\u{1B13}\u{1B44}\u{1B3E}\u{1B3E}\u{1B3E}\u{1B3E}",
             true,
         ),
+        (
+            b"Latn",
+            [*b"la", *b"tn"],
+            &deleted,
+            (0, 0),
+            "bx\u{301}\u{301}x",
+            true,
+        ),
+        (
+            b"Latn",
+            [*b"la", *b"tn"],
+            &deleted,
+            (1, 0),
+            "bx\u{301}\u{301}x",
+            false,
+        ),
+        (
+            b"Latn",
+            [*b"la", *b"tn"],
+            &deleted,
+            (0, 1),
+            "bx \u{301}",
+            true,
+        ),
         // A part of a ligature waits no more, nor does what is put in order.
-        (b"Latn", [*b"la", *b"tn"], &taken, 0, "fxf", false),
-        (b"Latn", [*b"la", *b"tn"], &taken, 1, "fxf", false),
-        (b"Bali", bali, &taken, 1, "\u{1B32}\u{1B35}\u{1B35}", false),
+        (b"Latn", [*b"la", *b"tn"], &taken, (0, 0), "fxf", false),
+        (b"Latn", [*b"la", *b"tn"], &taken, (1, 0), "fxf", false),
+        (
+            b"Bali",
+            bali,
+            &taken,
+            (1, 0),
+            "\u{1B32}\u{1B35}\u{1B35}",
+            false,
+        ),
         (
             b"Bali",
             bali,
             &together,
-            1,
+            (1, 0),
             "\u{1B13}\u{1B41}\u{1B13}",
             false,
         ),
     ] {
         let program = load(tag, lookups);
-        let mut r = Request::new(text, 0, script);
+        let mut r = Request::new(text, direction, script);
         (r.flags, r.level) = (0x140, level);
         let plan = program_plan(&program, &r).unwrap();
         let mut run = program::Run::default();
         program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
         let mut first = run.glyphs().iter().filter(|g| g.cluster == 0);
         if first.any(|g| g.flags() & 2 != 0) != waits {
-            other_than.push((text, level, waits));
+            other_than.push((text, level, direction, waits));
+        }
+    }
+    let program = load([*b"kn", *b"d2"], &deleted);
+    for level in [0, 1] {
+        let parts = [" ", "\u{C95}\u{CCD} "];
+        if !joins_or_says_so(&program, b"Knda", parts, level, 0) {
+            wrong.push((parts[1], level));
         }
     }
     // A mark goes to the letter that is before it, which here is another one in the whole.

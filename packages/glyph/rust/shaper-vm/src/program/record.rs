@@ -331,18 +331,20 @@ impl Run {
         self.write += times;
     }
 
-    /// Deletes the current record, giving its cluster to a neighbour.
-    pub(super) fn delete(&mut self) {
+    /// Deletes the current record, giving its cluster to a neighbour. Says as `merge` what is around.
+    pub(super) fn delete(&mut self) -> [usize; 2] {
+        let mut around = [self.write, self.len() - self.write - 1];
         let cluster = |at: usize| self.glyphs.get(at).map(|glyph| glyph.cluster);
         let here = cluster(self.read);
         if here != cluster(self.read + 1) {
             if self.write == 0 {
-                self.merge(0, self.len().min(2));
+                around = self.merge(0, self.len().min(2));
             } else if here < cluster(self.write - 1) {
-                self.merge_grapheme(self.write - 1, self.write + 1);
+                around = self.merge_grapheme(self.write - 1, self.write + 1);
             }
         }
         self.leave_out();
+        around
     }
 
     /// Drops the current record.
@@ -374,32 +376,25 @@ impl Run {
     }
 
     /// Gives records `start..end`, by number, one cluster, along with whatever shares a cluster
-    /// with either end.
+    /// with either end. Says how many records are before those, and how many after.
     #[inline(never)]
-    pub(super) fn merge(&mut self, start: usize, end: usize) {
-        self.merge_from(start, end, 0, usize::MAX);
+    pub(super) fn merge(&mut self, start: usize, end: usize) -> [usize; 2] {
+        self.merge_from(start, end, 0)
     }
 
     /// The same, but for records before the start, which stay as they are.
     pub(super) fn merge_after(&mut self, start: usize, end: usize) {
-        self.merge_from(start, end, start, usize::MAX);
+        self.merge_from(start, end, start);
     }
 
-    /// Merges as well, and leaves marks to records from `ahead` on, which rules have yet to reach.
-    pub(super) fn merge_from(
-        &mut self,
-        mut start: usize,
-        mut end: usize,
-        first: usize,
-        ahead: usize,
-    ) {
+    fn merge_from(&mut self, mut start: usize, mut end: usize, first: usize) -> [usize; 2] {
         if end - start < 2 {
-            return;
+            return [start, self.len() - end];
         }
         if self.level > 1 {
             // Clusters may repeat and are never merged.
-            let (start, end) = (self.place(start), self.place(end - 1) + 1);
-            return self.unsafe_to_break(start, end);
+            self.unsafe_to_break(self.place(start), self.place(end - 1) + 1);
+            return [start, self.len() - end];
         }
         let of = |i: usize| self.glyphs[self.place(i)].cluster;
         let cluster = (start..end).map(of).min().unwrap_or(0);
@@ -415,24 +410,23 @@ impl Run {
         }
         let beside = [start.saturating_sub(1), end].map(|i| self.place(i));
         // What waits at an end of the text for what comes there still does.
-        let waits = |i: &usize| *i >= ahead || *i == 0 || i + 1 == self.len();
-        let masks = (start..end)
-            .filter(waits)
-            .map(|i| self.glyphs[self.place(i)].mask);
-        let waits = masks.fold(0, |all, mask| all | mask) & CONCAT;
+        let ends = [(start == 0, start), (end == self.len(), end - 1)];
+        let ends = ends.map(|(is_end, i)| self.glyphs[self.place(i)].mask * is_end as u32);
         for i in start..end {
             let place = self.place(i);
             self.leave(place, beside);
             self.glyphs[place].join(cluster);
-            self.glyphs[place].mask |= waits;
+            self.glyphs[place].mask |= (ends[0] | ends[1]) & CONCAT;
         }
+        [start, self.len() - end]
     }
 
     /// Merges a grapheme's clusters, which the one level that merges nothing else does too.
-    pub(super) fn merge_grapheme(&mut self, start: usize, end: usize) {
+    pub(super) fn merge_grapheme(&mut self, start: usize, end: usize) -> [usize; 2] {
         let level = core::mem::replace(&mut self.level, 0);
-        self.merge(start, end);
+        let around = self.merge(start, end);
         self.level = level;
+        around
     }
 
     /// Moves records on one side of the gap about, and all that goes with them.
