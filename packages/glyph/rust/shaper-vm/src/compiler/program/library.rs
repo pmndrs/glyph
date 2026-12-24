@@ -259,7 +259,7 @@ impl Runs {
         let mut runs: Vec<[u32; 3]> = Vec::new();
         let mut is_open = false;
         for c in 0..0x110000 {
-            let value = if own.writes(c) || c.is_default_ignorable() {
+            let value = if own.writes(c) || pmndrs_glyph_unicode::unicode().is_ignorable(c) {
                 of(c)
             } else if own.shows(c) {
                 other
@@ -687,6 +687,22 @@ fn references(code: &mut [u32], kind: u8, mut visit: impl FnMut(&mut u32)) {
 mod tests {
     use super::*;
     use crate::compiler::program::scripts;
+
+    /// What is never seen is what it is in all of Unicode, whatever scripts a font has.
+    #[test]
+    fn signs_that_are_never_seen_keep_their_category() {
+        let deva = Own::of([(0x915, 1)].into_iter(), &Default::default());
+        for (of, other) in [
+            (syllabic_category as fn(u32) -> u32, NO_POSITION << 8),
+            (universal_category, 0),
+        ] {
+            let runs = Runs::new(&deva, other, of).runs;
+            for c in (0..0x110000).filter(|c| pmndrs_glyph_unicode::unicode().is_ignorable(*c)) {
+                let run = runs.iter().find(|r| (r[0]..=r[1]).contains(&c));
+                assert_eq!(run.map_or(other, |r| r[2]), of(c), "{c:x}");
+            }
+        }
+    }
 
     /// A character the font lacks still counts in the syllables of its scripts.
     #[test]

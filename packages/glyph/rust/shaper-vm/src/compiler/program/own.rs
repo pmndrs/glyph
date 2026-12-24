@@ -172,7 +172,7 @@ impl Own {
         let mapped = self.mapped.as_ref();
         let is_replaced = |run: &(u32, u32)| (run.0..=run.1).contains(&c);
         mapped.is_none_or(|mapped| mapped.contains_key(&c))
-            || c.is_default_ignorable()
+            || pmndrs_glyph_unicode::unicode().is_ignorable(c)
             || REPLACED.iter().any(is_replaced)
             || decompose(c).is_some_and(|(first, second)| {
                 self.shows(first) && (second == 0 || self.shows(second))

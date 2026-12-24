@@ -193,7 +193,7 @@ fn signs_of_other_scripts_that_are_never_seen_are_known() {
         let data = std::fs::read(format!("{root}{path}")).unwrap();
         let font = FontRef::new(&data).unwrap();
         let [own, whole] = [false, true].map(|every| load_with(&font, every).unwrap());
-        for sign in "\u{180B}\u{180E}\u{17B4}\u{34F}\u{200D}".chars() {
+        for sign in "\u{180B}\u{180F}\u{180E}\u{17B4}\u{34F}\u{200D}".chars() {
             for [a, b, c] in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 1, 0], [2, 2, 0]] {
                 let [a, b, c] = [a, b, c].map(|i: usize| letters[i]);
                 for text in [
