@@ -32,13 +32,14 @@ async function setup(t) {
   const url = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16-32.font.glb', import.meta.url);
   const font = await loadFont({ baked: { bytes: await readFile(url) } }, bitmap({ strikes: [16, 32] }));
   t.after(() => font.dispose());
-  return (text, fontSize, columns, height) => {
+  return (text, fontSize, columns, height, layout) => {
     const node = three.createText({
       font,
       text,
       style: { fontSize, lineHeight: 1.25 },
       constraints: { width: { mode: 'exact', size: WIDTH } },
       flow: flow(columns, height),
+      layout,
     });
     t.after(() => node.dispose());
     return node;
@@ -147,5 +148,26 @@ test('a line follows the lower edge of a box that moves', async (t) => {
     // prettier-ignore
     node.flow = flow([[box]], 300);
     assert.deepEqual(starts(node), starts(lay(text, 16, [[box]], 300)), `${box}`);
+  }
+});
+
+test('a box that moves the first line moves its drop cap, and the lines beside it', async (t) => {
+  const lay = await setup(t);
+  // The cap is as high as two lines, and its margin below reaches the third line only from the lower place.
+  const layout = { dropCap: { lines: 2, align: 'baseline', marginBlock: 30 } };
+  const text = 'T'.padEnd(80, ' iii');
+  const node = lay(text, 16, [[[20, 40]]], 300, layout);
+  for (const box of [
+    [20, 40],
+    [0, 20],
+    [20, 40],
+    [40, 60],
+    [0, 20],
+  ]) {
+    // prettier-ignore
+    const fresh = lay(text, 16, [[box]], 300, layout);
+    node.flow = flow([[box]], 300);
+    assert.deepEqual([...node.glyphs().lineTextStarts], [...fresh.glyphs().lineTextStarts], `${box}`);
+    assert.deepEqual(starts(node), starts(fresh), `${box}`);
   }
 });

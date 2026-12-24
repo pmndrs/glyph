@@ -6,9 +6,7 @@ use crate::{FontMetrics, bidi::BidiAnalysis};
 
 use super::{
     EngineError, FrameFault,
-    cluster_state::{
-        CLUSTER_ALLOWED_BREAK, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, CLUSTER_SPACE, ClusterArena,
-    },
+    cluster_state::{CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, CLUSTER_SPACE, ClusterArena},
     flow_geometry::{
         ExclusionDirtyBand, FlowGeometryArena, InlineCut, InlineSlotArena, polygon_projection,
     },
@@ -35,10 +33,8 @@ mod build;
 mod convergence;
 mod drop_cap;
 mod ellipsis;
-mod exclusion;
 mod extents;
 mod threads;
-use convergence::*;
 use drop_cap::*;
 pub(crate) use extents::inline_line_extents;
 use extents::*;
@@ -61,6 +57,8 @@ pub(crate) struct FlowLine {
     pub baseline: f64,
     pub height: f64,
     pub typography: LineTypography,
+    /// One past the last cluster read to place the line. An edit from there on leaves it as it is.
+    pub read_end: u32,
 }
 
 impl RopeRecord for FlowLine {
@@ -359,37 +357,6 @@ impl FlowLayoutArena {
         self.lines
             .prefix_summary(line_index)
             .map(|summary| summary.fragments)
-    }
-
-    /// The line above the word at `offset`, whose first cluster was tried there and may now fit.
-    fn source_restart_line(&self, offset: u32, clusters: &ClusterArena) -> Option<usize> {
-        // A word broken over several lines was tried whole, above its first part.
-        let edited = *clusters.index_at.get(offset as usize)? as usize;
-        let word = clusters.flags[..edited]
-            .iter()
-            .rposition(|flags| flags & (CLUSTER_ALLOWED_BREAK | CLUSTER_HARD_BREAK) != 0)
-            .map_or(0, |before| before + 1);
-        let offset = *clusters.starts.get(word)?;
-        let containing = self
-            .fragments
-            .find_source(offset, |fragment, offset| {
-                fragment.line.text_start <= offset
-                    && offset
-                        < fragment
-                            .line
-                            .text_end
-                            .max(fragment.line.text_start.saturating_add(1))
-            })
-            .and_then(|fragment| self.lines.index_for_fragment(fragment))?;
-        let flow_thread_id = self.lines.get(containing)?.flow_thread_id;
-        let Some(previous) = containing.checked_sub(1) else {
-            return Some(containing);
-        };
-        if self.lines.get(previous)?.flow_thread_id == flow_thread_id {
-            Some(previous)
-        } else {
-            Some(containing)
-        }
     }
 
     pub(crate) fn line_fragments(
@@ -864,6 +831,7 @@ mod tests {
         let mut fragments = Vec::new();
         for index in 0..257u32 {
             lines.push(FlowLine {
+                read_end: 0,
                 flow_thread_id: 1,
                 region_id: 7,
                 transform_index: 0,
@@ -1208,7 +1176,7 @@ mod tests {
                     &runs,
                     &styles,
                     &mut InlineSlotArena::default(),
-                    core::iter::once(0..1),
+                    &[0..1],
                     (&BidiAnalysis::default(), &BidiAnalysis::default()),
                     8,
                     4,
@@ -1327,7 +1295,7 @@ mod tests {
                     &[],
                     &styles,
                     &mut InlineSlotArena::default(),
-                    core::iter::once(3..7),
+                    &[3..7],
                     (&BidiAnalysis::default(), &BidiAnalysis::default()),
                     8,
                     1,
@@ -1353,6 +1321,56 @@ mod tests {
             changed.recomposed_line_ranges(),
             Some(core::slice::from_ref(&(0..3)))
         );
+    }
+
+    /// An edit starts again from the first line whose fit read it. In character wrap a fit reads one
+    /// cluster past its line, however long the word is.
+    #[test]
+    fn an_edit_late_in_a_long_word_lays_out_the_lines_that_read_it() {
+        let geometry = plain_geometry(constraint());
+        let styles = [uniform_style(80)];
+        let clusters = uniform_clusters(80, 1.0);
+        let mut previous = FlowLayoutArena::default();
+        previous
+            .build(
+                &geometry,
+                &clusters,
+                &styles,
+                &mut InlineSlotArena::default(),
+                8,
+                1,
+                fixture_metrics,
+                |_| Some(1),
+            )
+            .unwrap();
+        assert_eq!(previous.lines.len(), 8);
+        // Two clusters of the eighth line; the line above tried the first of them.
+        for (edited, lines) in [(75, 1), (70, 2)] {
+            crate::engine::work_attribution::reset();
+            let mut flow = FlowLayoutArena::default();
+            assert!(
+                flow.rebuild_until_state_converges(
+                    &previous,
+                    &geometry,
+                    &clusters,
+                    &clusters,
+                    &[],
+                    &styles,
+                    &mut InlineSlotArena::default(),
+                    &[edited..edited + 1],
+                    (&BidiAnalysis::default(), &BidiAnalysis::default()),
+                    99,
+                    1,
+                    fixture_metrics,
+                    |_| Some(1),
+                    &mut NoCorrections,
+                )
+                .unwrap()
+            );
+            let work = crate::engine::work_attribution::snapshot();
+            assert_eq!(work.recomposed_flow_lines, lines, "an edit at {edited}");
+            assert_eq!(flow.lines, previous.lines);
+        }
     }
 
     /// Lines kept across a localized recomposition were composed in the old reading order.
@@ -1416,14 +1434,15 @@ mod tests {
         let incremental = |previous: &FlowLayoutArena, bidi: (&BidiAnalysis, &BidiAnalysis)| {
             let mut flow = FlowLayoutArena::default();
             let converged = flow
-                .rebuild_after_exclusion_change_until_state_converges(
+                .rebuild_until_state_converges(
                     previous,
                     &next_geometry,
+                    &clusters,
                     &clusters,
                     &[],
                     &styles,
                     &mut InlineSlotArena::default(),
-                    dirty,
+                    previous.text_in_band(dirty).as_slice(),
                     bidi,
                     16,
                     4,

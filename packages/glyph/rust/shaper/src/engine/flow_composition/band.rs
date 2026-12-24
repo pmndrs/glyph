@@ -50,6 +50,7 @@ impl FlowLayoutArena {
         region_block_end: f64,
         initial_extents: LineExtents,
         extra_cut: Option<InlineCut>,
+        read_end: &mut u32,
         wrap: u8,
         align: u8,
         flexible_width: bool,
@@ -141,6 +142,7 @@ impl FlowLayoutArena {
                 let Some((line, witness)) = fitted else {
                     break;
                 };
+                *read_end = (*read_end).max(witness.read_end);
                 reserve_amortized(&mut self.fit_witnesses)?;
                 self.fit_witnesses.push((line, witness));
                 include_range_extents(
@@ -199,6 +201,7 @@ impl FlowLayoutArena {
                     baseline: extents.above,
                     height: extents.height(),
                     typography: measured.typography,
+                    read_end: core::mem::take(read_end),
                 })
                 .map_err(|()| EngineError::ResultTooLarge)?;
             #[cfg(test)]
