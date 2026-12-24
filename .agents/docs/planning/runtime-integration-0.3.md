@@ -386,17 +386,24 @@ flat is a judgement, not a measurement.
 
 | Missing part                                                    | Lines | Today, Brotli | Flat has already                                                    | Estimate for flat |
 | --------------------------------------------------------------- | ----: | ------------: | ------------------------------------------------------------------- | ----------------: |
-| A narrow reader of updates and batches, straight into flat      | 3,808 |        26,320 | styles resolved into its runs, edits as one replaced range          |       6,000–9,000 |
 | Several texts in a root, order                                  | 4,035 |    in no part | owners in every record; one publisher holds one text                |       3,000–5,000 |
 | `measure()`, `anchor`, widths that depend on the text           |   670 |        10,811 | line widths and heights; it must lay out without publishing         |       4,000–8,000 |
 | `align`, `justify`, `maxLines`, `overflow`, indents, `dropCap`  |   469 |    over 4,400 | hung spaces, line ends shaped anew, segments that move by their row |       4,000–6,000 |
 | Columns, regions, exclusions                                    | 3,112 |        22,999 | lines that stop at a width; it knows one box                        |      8,000–15,000 |
 | Caret, hit test, movement, word and sentence boundaries, ranges | 3,535 |        19,183 | clusters, levels and visual order                                   |     12,000–19,000 |
 | Glyph reads and copies                                          |   373 |    over 5,687 | the published records                                               |       4,000–8,000 |
-| **Sum**                                                         |       |               |                                                                     | **41,000–70,000** |
+| **Sum**                                                         |       |               |                                                                     | **35,000–61,000** |
 
 The lines of `justify` and `align` in `line_composition.rs` are not counted, since other jobs share that file. The changes that
 TypeGPU and PixiJS 3D need for flat's records (`flat-record-contract.md`) are in JavaScript and add nothing to this module.
+
+### What the reader of updates cost
+
+It is built, `flat/root.rs`, and costs **10,071** where 6,000 to 9,000 were estimated: 157,354 for flat with the calls that only
+the measurement uses, 167,425 with the reader in their place and every branch into the retained engine cut by hand. The
+retained engine's own path took 26,320. Largest by raw bytes: preparing a paragraph with its styles 13,440, making and
+resetting a root 7,900, reading and checking the wire about 6,900, and 5,500 of a sort that `validate_root_mutations` uses
+to put styles in order. The sort is the one part that may still shrink, once the retained engine no longer shares it.
 
 ### What goes away when flat takes text and styles itself
 
@@ -430,22 +437,22 @@ application would name them when it starts.
 | Before the cuts                                                                                  | 175,411 |            |
 | Codec check, doubled ideographs and languages are out                                            | 166,602 |     −8,809 |
 | The same with VERSION 35 and equal language systems merged                                       | 166,801 |       +199 |
-| Now: one packed Unicode table                                                                    | 156,523 |    −10,278 |
+| One packed Unicode table                                                                         | 156,523 |    −10,278 |
+| The same with flat's merged fixes                                                                | 157,354 |       +831 |
+| The reader of updates in place of the calls that only the measurement uses                       | 167,425 |    +10,071 |
 | All Unicode tables blank, their code kept: the most a new form saves                             | 145,409 |    −21,193 |
 | Their data packed in one file, without the code that unpacks it                                  | 156,652 |     −9,950 |
 | No resolver for direction (`unicode-bidi`), its table kept: the most a resolver of our own saves | 159,347 |     −7,255 |
 
-The rows with tables are corrected by 499, what the same tool adds when it changes nothing.
+The last three rows compare with 166,602. Those with tables are corrected by 499, what the same tool adds when it changes nothing.
 
-| Still to cut                                      |           Saves | Known how                                                         |
-| ------------------------------------------------- | --------------: | ----------------------------------------------------------------- |
-| A resolver for direction of our own, last         |     3,000–4,000 | the 7,255 are measured; that ours needs 3,000 to 4,000 is a guess |
-| State of the retained engine, its calls and drops |     2,000–2,500 | a guess, from the list of functions                               |
-| **Sum**                                           | **5,000–6,500** |                                                                   |
+| Still to cut                              |       Saves | Known how                                                         |
+| ----------------------------------------- | ----------: | ----------------------------------------------------------------- |
+| A resolver for direction of our own, last | 3,000–4,000 | the 7,255 are measured; that ours needs 3,000 to 4,000 is a guess |
 
-With the cuts the core is 150 to 152 kB. The missing parts are 41 to 70 kB, a guess from the retained engine's code for the same jobs, so the
-module comes to **191 to 222 kB**. Nearly all of that range is the missing parts; the first one built says more than another
-estimate. A second module would bring that to
-about 180 to 206 kB, so it does not guarantee 200 either. **Decided**: no second module now; that is decided when the first missing
+With that cut the core is 163 to 164 kB, the reader in it. The other missing parts are 35 to 61 kB, a guess from the retained
+engine's code for the same jobs, so the module comes to **198 to 225 kB**. The first part built came out 1,000 above the top of
+its estimate, so the lower end is unlikely. A second module would bring that to
+about 188 to 208 kB, so it does not guarantee 200 either. **Decided**: no second module now; that is decided when the first missing
 parts are built and measured. `Intl.Segmenter` is not used. The VM's support for variable fonts (4,421) and Apple's tables (4,145) is not on
 the list, since the VM was built for them.
