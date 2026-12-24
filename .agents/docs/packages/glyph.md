@@ -599,7 +599,7 @@ empty charstring for each glyph the subset does not reach. Every preparation kee
 default, so a missing glyph draws the font's box ([issue 18](../planning/issues-0.2.0/18-subset-drops-legacy-kern.md)).
 A subset also keeps what shaping may draw for the requested characters: `I` and a breve for a `Ĭ` the font lacks, the space
 for an em space, the two halves of Thai sara am and of letters that Indic scripts take apart, `é` for `e` and U+0301, Hebrew
-letters with points, the shifted marks of old Thai fonts, and U+25CC for a mark that stands alone. hb-subset 15.2.0 loses
+letters with points, the shifted marks of old Thai fonts, and U+25CC for a mark of the font that stands alone. hb-subset 15.2.0 loses
 these. The rule follows Unicode and not the font's layout rules, so it can keep a few glyphs that shaping does not use, such
 as the pointed Hebrew letters of a font that places points itself. Two limits: jamo do not bring the Hangul syllables they
 make, which would be all 11,172, and a syllable does not bring its jamo for an old final consonant that follows it.

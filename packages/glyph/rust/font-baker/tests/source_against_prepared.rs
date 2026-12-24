@@ -271,7 +271,7 @@ fn a_gdef_known_to_be_wrong_is_left_out() {
 fn a_subset_keeps_what_its_characters_are_made_of() {
     let letters = read(".agents/docs/planning/lost-layout-rules/cursive-null-record.ttf");
     let letters = FontRef::new(&letters).expect("font");
-    let cases: [(&[u8; 4], &str, &str); 18] = [
+    let cases: [(&[u8; 4], &str, &str); 19] = [
         (b"Latn", "\u{12c}", "I\u{306}"),
         (b"Latn", "\u{1d5}", "U\u{308}\u{304}"),
         (b"Latn", "\u{1d5}", "\u{dc}\u{304}"),
@@ -287,6 +287,11 @@ fn a_subset_keeps_what_its_characters_are_made_of() {
         // These come together.
         (b"Latn", "e\u{301}", "e\u{301}\u{e9}"),
         (b"Latn", "U\u{308}\u{304}", "U\u{308}\u{304}\u{dc}\u{1d5}"),
+        (
+            b"Latn",
+            "\u{ea}\u{323}",
+            "\u{ea}\u{323}e\u{302}\u{1eb9}\u{1ec7}",
+        ),
         (b"Hebr", "\u{5e9}\u{5c1}", "\u{5e9}\u{5c1}\u{fb2a}"),
         // Without GSUB a mark beside a tall letter is one of Windows' or the Mac's.
         (b"Thai", "\u{e1b}\u{e48}", "\u{e1b}\u{e48}\u{f705}"),

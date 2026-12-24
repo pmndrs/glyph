@@ -224,10 +224,12 @@ pub fn prepare_font(
 fn keep_what_shaping_draws(font: &FontRef<'_>, unicodes: &mut IntSet<u32>) {
     let charmap = font.charmap();
     let has = |c: &u32| charmap.map(*c).is_some();
+    // A mark can go between a letter and its accent: `ê` and U+0323 make `ệ`, by way of `e`.
+    let has_marks = unicodes.intersects_range(0x300..=0x36f);
     for c in unicodes.clone().iter() {
         // Letters of these scripts, from Devanagari to Khmer and beyond, are taken apart though a font has them.
         let is_split = matches!(c, 0x900..=0x1cff | 0x10000..=0x16fff);
-        let mut whole = Some(c).filter(|c| is_split || !has(c));
+        let mut whole = Some(c).filter(|c| is_split || has_marks || !has(c));
         while let Some((first, second)) = whole.and_then(parts) {
             // One half is of no use.
             if second != 0 && !has(&second) {
@@ -236,8 +238,11 @@ fn keep_what_shaping_draws(font: &FontRef<'_>, unicodes: &mut IntSet<u32>) {
             unicodes.extend([first, second].into_iter().filter(|c| *c != 0));
             whole = Some(first);
         }
-        // A mark without a letter stands on a circle.
-        if c.general_category().is_mark() {
+        // A mark without a letter stands on a circle. Most marks have a class; these are the scripts and signs of those
+        // without one, since a table of all marks would add 10 KB to the baker.
+        let is_classless = is_split
+            || matches!(c, 0x488..=0x489 | 0x7a6..=0x7b0 | 0x20dd..=0x20e4 | 0xa670..=0xa672 | 0xa800..=0xabff);
+        if (is_classless || c.combining_class() != 0) && has(&c) {
             unicodes.insert(0x25cc);
         }
     }

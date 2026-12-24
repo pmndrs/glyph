@@ -304,7 +304,7 @@ release that has it.
 ### `decompose` and `CharExt` are public
 
 `src/lib.rs` exports both beside `is_default_ignorable`. The font baker keeps the parts of the characters asked for in a
-subset, and asks here what they are and which characters are marks. Nothing changes in shaping.
+subset, and asks here what they are and what combining class a character has. Nothing changes in shaping.
 
 ### `is_gdef_blocklisted` is public
 
