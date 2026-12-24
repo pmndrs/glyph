@@ -687,6 +687,10 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
   return null;
 }
 
+/** Whether a paragraph that runs right to left has a tab, which `rtl-space-side` is about. */
+export const turnsTab = (model: TextModel): boolean =>
+  Array.from(model.text.matchAll(/\t/gu)).some(({ index }) => startsAtRight(model.text, model, index));
+
 /** Whether a text has a space with a mark on it, which `marked-space-hangs` is about. */
 export const marksSpace = (text: string): boolean => /\s[\p{M}\u200d]/u.test(text);
 

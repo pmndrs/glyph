@@ -441,12 +441,12 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
           knownWords += 1;
           continue;
         }
-        // Known fault `rtl-space-break`: a line of a right-to-left paragraph does not break at a space when the shaper
-        // calls the word after it unsafe to part from it. In a left-to-right one the engine breaks there.
+        // Known fault `rtl-space-break`: a line with right-to-left letters, or of a right-to-left paragraph, does not break
+        // at a space when the shaper calls the word after it unsafe to part from it. Any other line breaks there.
         const spaces = Array.from(content.matchAll(/\s+/gu));
         const refused =
           !strict &&
-          item.direction !== 'ltr' &&
+          (item.direction !== 'ltr' || /[\p{sc=Arab}\p{sc=Hebr}]/u.test(item.text)) &&
           /\s/u.test(content) &&
           spaces.every((space) => parted.has(lead + space.index + space[0].length));
         if (refused) {
