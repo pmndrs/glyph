@@ -26,6 +26,8 @@ pub struct FlatStyle {
     pub foreground_rgba: u32,
     /// Of the paragraph: 0 takes it from the text, 1 is left to right and 2 right to left.
     pub direction: u8,
+    /// Bits of the lines along the text, in the text's colour.
+    pub decorations: u32,
 }
 
 impl FlatStyle {
@@ -41,6 +43,8 @@ impl FlatStyle {
         style.foreground_rgba = self.foreground_rgba;
         style.font_stack_handle = self.font_stack;
         style.direction = self.direction;
+        style.decoration_flags = self.decorations;
+        style.decoration_rgba = self.foreground_rgba;
         FlatStyles::one(style, units as u32)
     }
 }

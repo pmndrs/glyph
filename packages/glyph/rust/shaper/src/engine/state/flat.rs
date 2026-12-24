@@ -71,8 +71,8 @@ mod names;
 mod publisher;
 mod root;
 mod styles;
-pub use decorations::DecorationRow;
 use decorations::Decorations;
+pub use decorations::{DecorationLayer, DecorationRow};
 pub use draws::FlatDraw;
 use fonts::{Fonts, Run, font_at, stretch_end, stretch_of, stretch_start};
 use islands::{Islands, Lanes, Part, Pricing};
@@ -322,8 +322,6 @@ pub struct FlatDirty {
     pub records: Dirty,
     /// Rows of the placement lane.
     pub placements: Dirty,
-    /// Rows of the decoration table.
-    pub decorations: Dirty,
 }
 
 /// What the host says of a paragraph beyond its text and styles, the same for all of its glyphs.
@@ -490,7 +488,7 @@ impl FlatParagraph {
     pub fn clear_dirty(&mut self) {
         self.dirty.records.0.clear();
         self.dirty.placements.0.clear();
-        self.dirty.decorations.0.clear();
+        self.decorations.clear_dirty();
     }
     pub fn work(&self) -> FlatWork {
         self.work
@@ -2158,9 +2156,7 @@ impl FlatParagraph {
             return;
         }
         for table in &mut self.tables {
-            for (buffer, stride) in table.buffers.iter_mut().zip(&table.strides) {
-                buffer[records.start as usize * stride..records.end as usize * stride].fill(0);
-            }
+            table.erase(records.clone());
         }
         self.dirty.records.mark(records);
     }
@@ -2481,6 +2477,13 @@ impl FlatTable {
             strides: schemas.map(|schema| schema.stride()).collect(),
             buffers: alloc::vec![Vec::new(); program.buffers.len()],
         })
+    }
+
+    /// Zeros `rows`.
+    fn erase(&mut self, rows: Range<u32>) {
+        for (buffer, stride) in self.buffers.iter_mut().zip(&self.strides) {
+            buffer[rows.start as usize * stride..rows.end as usize * stride].fill(0);
+        }
     }
 
     /// The rows its buffers hold.

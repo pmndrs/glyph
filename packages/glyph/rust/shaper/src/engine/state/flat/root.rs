@@ -15,6 +15,7 @@ use crate::engine::{
     },
     id_map::IdMap,
     semantic_wire::{FlowConstraint, FlowRegion, GeometryBatch, ParagraphMutation, RecordSpan},
+    sort,
 };
 use alloc::boxed::Box;
 
@@ -28,7 +29,9 @@ pub(crate) struct FlatRoot {
     codec: Option<(u32, u32)>,
     codec_fingerprint: u64,
     texts: IdMap<Text>,
-    /// Whether there are other texts than at the last publication.
+    /// The places of the texts, by ascending id, in the order that they paint.
+    order: Vec<u32>,
+    /// Whether there are other texts than at the last publication, or another order.
     has_others: bool,
     publisher: FlatPublisher,
 }
@@ -41,6 +44,10 @@ struct Text {
     is_gone: bool,
     /// Whether its host spoke of it since the last publication.
     is_changed: bool,
+    order: u32,
+    /// What it trades places with the others of, unless it is 0, and its rank among those.
+    scope: u32,
+    rank: f64,
 }
 
 /// The records of one text in a request: its edits, styles, constraints and inline objects.
@@ -308,7 +315,8 @@ impl FlatRoot {
     fn parts(&self, request: UpdateRequest<'_>) -> Result<(Option<Vec<u32>>, Vec<Part>), Refusal> {
         let mut ids = Vec::new();
         let mutations = request.paragraph_mutations;
-        let mut names_texts = mutations.len() != 0;
+        let orders = request.paragraph_order_mutations;
+        let mut names_texts = mutations.len() + orders.len() != 0;
         if names_texts {
             grow(&mut ids, self.texts.len() + mutations.len())?;
             let here = self.texts.iter().filter(|(_, text)| !text.is_gone);
@@ -331,6 +339,12 @@ impl FlatRoot {
                         ids.insert(at, paragraph_id);
                     }
                 }
+            }
+        }
+        for index in 0..orders.len() {
+            let own = orders.get(index).ok_or(EngineError::InvalidRequest)?;
+            if ids.binary_search(&own.paragraph_id).is_err() {
+                return Err(Refusal::of(own.paragraph_id, EngineError::InvalidRequest));
             }
         }
         let (texts, styles) = (request.text_mutations, request.style_mutations);
@@ -387,7 +401,8 @@ impl FlatRoot {
         }
     }
 
-    /// Lets go of the texts that `request` removes and makes the new ones among `ids`.
+    /// Lets go of the texts that `request` removes, makes the new ones among `ids`, and notes how they
+    /// are ordered.
     fn name(
         &mut self,
         context: &FlatContext<'_>,
@@ -413,6 +428,62 @@ impl FlatRoot {
             text.paragraph.owner.paragraph_id = *id;
             text.paragraph.owner.slot_base = self.publisher.reserve(context, *id)?;
             self.texts.insert(*id, text);
+        }
+        for index in 0..mutations.len() {
+            if let Some(ParagraphMutation::Upsert {
+                paragraph_id,
+                order,
+            }) = mutations.get(index)
+                && let Some(text) = self.texts.get_mut(&paragraph_id)
+            {
+                text.order = order;
+            }
+        }
+        let orders = request.paragraph_order_mutations;
+        for own in (0..orders.len()).filter_map(|index| orders.get(index)) {
+            if let Some(text) = self.texts.get_mut(&own.paragraph_id) {
+                (text.scope, text.rank) = (own.scope, own.rank);
+            }
+        }
+        Ok(())
+    }
+
+    /// Sorts the texts by the order their host gave them, then by id. Those of a scope trade the
+    /// places they have so by their ranks.
+    fn sort(&mut self) -> Flat<()> {
+        let here = self.texts.values().filter(|text| !text.is_gone);
+        let mut texts: Vec<&Text> = Vec::new();
+        grow(&mut texts, self.texts.len())?;
+        texts.extend(here);
+        let (mut all, mut held, mut ranked) = (Vec::new(), Vec::new(), Vec::new());
+        for pairs in [&mut all, &mut held, &mut ranked] {
+            sort::prepare_pairs(pairs, texts.len())?;
+        }
+        all.extend(
+            (0..)
+                .zip(&texts)
+                .map(|(at, text)| (u64::from(text.order), at)),
+        );
+        sort::sort_pairs(&mut all);
+        for (place, (_, at)) in (0..).zip(&all) {
+            let text = texts[*at as usize];
+            if text.scope != 0 {
+                held.push((u64::from(text.scope), place));
+                ranked.push((sort::f64_key(text.rank), place));
+            }
+        }
+        sort::sort_pairs(&mut held);
+        sort::sort_pairs(&mut ranked);
+        let at = |place: u32| all[place as usize].1;
+        for (rank, own) in (0..).zip(&mut ranked) {
+            own.0 = sort::pack2(texts[at(own.1) as usize].scope, rank);
+        }
+        sort::sort_pairs(&mut ranked);
+        self.order.clear();
+        grow(&mut self.order, all.len())?;
+        self.order.extend(all.iter().map(|(_, at)| *at));
+        for ((_, place), (_, own)) in held.iter().zip(&ranked) {
+            self.order[*place as usize] = at(*own);
         }
         Ok(())
     }
@@ -448,6 +519,9 @@ impl FlatRoot {
             .ok_or(EngineError::CodecMissing)?;
         let checkpoint = self.revision.root == 0 || request.consumed_revision != self.revision.root;
         let bindings = request.publish_bindings;
+        if self.has_others {
+            self.sort()?;
+        }
         let made = {
             let (mut texts, mut changed) = (Vec::new(), Vec::new());
             grow(&mut texts, self.texts.len())?;
@@ -459,8 +533,14 @@ impl FlatRoot {
                 texts.push((id, &mut *text.paragraph));
             }
             let changed = (!self.has_others).then_some(&changed[..]);
-            self.publisher
-                .publish(&context, &mut texts, changed, checkpoint, bindings)
+            self.publisher.publish(
+                &context,
+                &mut texts,
+                &self.order,
+                changed,
+                checkpoint,
+                bindings,
+            )
         };
         made.map_err(|error| self.refuse(error))
     }
@@ -489,9 +569,8 @@ impl FlatRoot {
             }
         }
         for (_, text) in self.texts.iter_mut() {
-            if core::mem::take(&mut text.is_changed) {
-                text.paragraph.clear_dirty();
-            }
+            text.is_changed = false;
+            text.paragraph.clear_dirty();
         }
         self.is_lost = false;
         self.revision.engine += 1;

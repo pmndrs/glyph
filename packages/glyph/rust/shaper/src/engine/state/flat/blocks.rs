@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// The places of the texts to look at: the ones at `changed`, or all.
+pub(super) fn places(changed: Option<&[usize]>, texts: usize) -> impl Iterator<Item = usize> + '_ {
+    let count = changed.map_or(texts, <[usize]>::len);
+    (0..count).map(move |at| changed.map_or(at, |changed| changed[at]))
+}
+
 /// The rows of one text, which count from 0 for the text itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Block {
@@ -22,6 +28,9 @@ impl Block {
 
 const NONE: u32 = u32::MAX;
 
+/// How often the order of the blocks may leave the one asked for, where a draw has to end.
+const MOST_BREAKS: usize = 16;
+
 /// Blocks one after another. A text keeps its block while it fits, so that no edit touches the
 /// rows of another text.
 #[derive(Default)]
@@ -29,8 +38,6 @@ pub(super) struct Blocks {
     own: Vec<Block>,
     /// The block of the text at each place, `NONE` for one without rows.
     of: Vec<u32>,
-    /// The blocks whose texts changed.
-    asked: Vec<u32>,
     /// Where the last block ends or ended. The buffer is zeros from here.
     end: u32,
     capacity: u32,
@@ -43,6 +50,12 @@ pub(super) struct Blocks {
 impl Blocks {
     pub fn iter(&self) -> core::slice::Iter<'_, Block> {
         self.own.iter()
+    }
+
+    /// The block of the text at a place and how many are before it.
+    pub fn of(&self, at: u32) -> Option<(usize, &Block)> {
+        let block = self.of[at as usize] as usize;
+        Some((block, self.own.get(block)?))
     }
 
     pub fn end(&self) -> u32 {
@@ -64,54 +77,35 @@ impl Blocks {
     }
 
     /// Settles where the rows of each text are, of which `rows` says the id and how many. Looks only
-    /// at the texts at `changed`, by ascending place, while those fit where they are.
+    /// at the texts at `changed` while those fit where they are. Texts come by ascending id; `order`
+    /// has their places in the order to keep, if one matters.
     pub fn place(
         &mut self,
         changed: Option<&[usize]>,
         texts: usize,
+        order: Option<&[u32]>,
         rows: impl Fn(usize) -> Flat<(u32, u32)>,
         least: u32,
     ) -> Flat<()> {
         self.left.clear();
         self.is_anew = false;
-        self.asked.clear();
-        self.is_fitted = !self.keeps(changed, &rows)?;
-        if self.is_fitted {
+        self.is_fitted = false;
+        for at in places(changed, texts) {
+            let (_, rows) = rows(at)?;
+            let held = self.of.get(at).map(|block| self.own.get(*block as usize));
+            self.is_fitted |= changed.is_none()
+                || held.is_none_or(|held| rows > held.map_or(0, |block| block.rows));
+        }
+        if self.is_fitted || self.of.len() != texts {
+            self.is_fitted = true;
             let mut all = Vec::new();
             grow(&mut all, texts)?;
             for at in 0..texts {
                 all.push(rows(at)?);
             }
-            self.fit(&all, least)?;
+            self.fit(&all, order, least)?;
         }
         Ok(())
-    }
-
-    /// Whether the texts at `changed` fit where they are. Asks for the blocks of them.
-    fn keeps(
-        &mut self,
-        changed: Option<&[usize]>,
-        rows: impl Fn(usize) -> Flat<(u32, u32)>,
-    ) -> Flat<bool> {
-        let Some(changed) = changed else {
-            return Ok(false);
-        };
-        grow(&mut self.asked, changed.len())?;
-        for at in changed {
-            let (_, rows) = rows(*at)?;
-            match self.of.get(*at) {
-                Some(&NONE) if rows == 0 => {}
-                Some(&block) if block != NONE => {
-                    if rows > self.own[block as usize].rows {
-                        return Ok(false);
-                    }
-                    self.asked.push(block);
-                }
-                _ => return Ok(false),
-            }
-        }
-        self.asked.sort_unstable();
-        Ok(true)
     }
 
     /// Gives `text` a block behind the others and says where it starts. The next `fit` looks for
@@ -130,14 +124,15 @@ impl Blocks {
         Ok(start)
     }
 
-    /// Gives each of `texts`, sorted by id, the rows it asks for in multiples of `least`, and takes
-    /// the blocks of all others. A text that outgrew its block moves behind the others.
-    fn fit(&mut self, texts: &[(u32, u32)], least: u32) -> Flat<()> {
-        let mut is_placed = Vec::new();
-        grow(&mut is_placed, texts.len())?;
-        is_placed.resize(texts.len(), false);
+    /// Gives each of `texts` the rows it asks for in multiples of `least`, and takes the blocks of
+    /// all others. A text that outgrew its block moves behind the others.
+    fn fit(&mut self, texts: &[(u32, u32)], order: Option<&[u32]>, least: u32) -> Flat<()> {
+        self.of.clear();
+        grow(&mut self.of, texts.len())?;
+        self.of.resize(texts.len(), NONE);
         grow(&mut self.left, self.own.len())?;
-        let (end, left) = (&mut self.end, &mut self.left);
+        let (end, left, of) = (&mut self.end, &mut self.left, &mut self.of);
+        let mut kept = 0;
         self.own.retain_mut(|block| {
             // Mostly where it was.
             let is_there = texts.get(block.at).is_some_and(|(id, _)| *id == block.text);
@@ -153,39 +148,46 @@ impl Blocks {
             }
             let stays = 0 < rows && rows <= block.rows;
             if stays {
-                is_placed[block.at] = true;
+                of[block.at] = kept;
+                kept += 1;
             } else {
                 left.push(block.start..block.end());
             }
             stays
         });
-        for (at, (text, rows)) in texts.iter().enumerate() {
-            if !is_placed[at] && *rows != 0 {
-                self.push(*text, at, *rows)?;
+        let place = |at: usize| order.map_or(at, |order| order[at] as usize);
+        let (mut breaks, mut before) = (0, None);
+        for at in (0..texts.len()).map(place) {
+            let (text, rows) = texts[at];
+            if self.of[at] == NONE && rows != 0 {
+                self.of[at] = self.own.len() as u32;
+                self.push(text, at, rows)?;
+            }
+            if self.of[at] != NONE {
+                breaks += usize::from(before.is_some_and(|before| before + 1 != self.of[at]));
+                before = Some(self.of[at]);
             }
         }
         let live: u32 = self.own.iter().map(|block| block.rows).sum();
-        if live != 0 && (self.end > self.capacity || self.end > live * 2 + 1024) {
-            // Room for a quarter more, for others than the longest text: that one doubles.
-            let longest = self.own.iter().map(|block| block.rows).max().unwrap_or(0);
-            self.capacity = live + ((live - longest) / 4).next_multiple_of(least);
-            self.end = 0;
-            for block in &mut self.own {
-                block.start = self.end;
-                block.is_new = true;
-                self.end = block.end();
-            }
-            self.left.clear();
-            self.is_anew = true;
+        if live == 0
+            || self.end <= self.capacity
+                && self.end <= live * 2 + 1024
+                && (order.is_none() || breaks <= MOST_BREAKS)
+        {
+            return Ok(());
         }
-        self.of.clear();
-        grow(&mut self.of, texts.len())?;
-        self.of.resize(texts.len(), NONE);
-        self.asked.clear();
-        grow(&mut self.asked, self.own.len())?;
-        for (block, own) in (0..).zip(&self.own) {
-            self.of[own.at] = block;
-            self.asked.push(block);
+        // Room for a quarter more, for others than the longest text: that one doubles.
+        let longest = self.own.iter().map(|block| block.rows).max().unwrap_or(0);
+        self.capacity = live + ((live - longest) / 4).next_multiple_of(least);
+        self.end = 0;
+        self.left.clear();
+        self.is_anew = true;
+        let held = core::mem::take(&mut self.own);
+        for at in (0..texts.len()).map(place) {
+            if let Some(block) = held.get(self.of[at] as usize) {
+                self.of[at] = self.own.len() as u32;
+                self.push(block.text, at, block.rows)?;
+            }
         }
         Ok(())
     }
@@ -194,14 +196,21 @@ impl Blocks {
     /// is dirty of it, and the rows that a text left.
     pub fn changed<'a>(
         &self,
+        changed: Option<&[usize]>,
         of: impl Fn(usize) -> Option<(&'a Dirty, u32)>,
         out: &mut Vec<Range<u32>>,
     ) -> Flat<()> {
         out.clear();
-        grow(out, self.left.len() + self.asked.len())?;
+        let changed = changed.filter(|_| !self.is_fitted);
+        grow(
+            out,
+            self.left.len() + changed.map_or(self.own.len(), <[usize]>::len),
+        )?;
         out.extend(self.left.iter().cloned());
-        for block in &self.asked {
-            let block = &self.own[*block as usize];
+        for at in places(changed, self.of.len()) {
+            let Some((_, block)) = self.of(at as u32) else {
+                continue;
+            };
             let Some((dirty, used)) = of(block.at) else {
                 continue;
             };
@@ -214,9 +223,7 @@ impl Blocks {
                 out.push(block.start + rows.start..block.start + rows.end);
             }
         }
-        if !self.left.is_empty() {
-            out.sort_unstable_by_key(|rows| rows.start);
-        }
+        out.sort_unstable_by_key(|rows| rows.start);
         Ok(())
     }
 
@@ -249,8 +256,10 @@ impl Blocks {
 
     /// Says that the buffer was sent all of it.
     pub fn sent(&mut self) {
-        for block in &self.asked {
-            self.own[*block as usize].is_new = false;
+        if self.is_fitted {
+            for block in &mut self.own {
+                block.is_new = false;
+            }
         }
     }
 }
@@ -267,7 +276,7 @@ mod tests {
 
     fn fit(blocks: &mut Blocks, texts: &[(u32, u32)]) {
         let rows = |at: usize| Ok(texts[at]);
-        blocks.place(None, texts.len(), rows, 16).unwrap();
+        blocks.place(None, texts.len(), None, rows, 16).unwrap();
     }
 
     #[test]
@@ -288,18 +297,18 @@ mod tests {
         assert_eq!(fit(&[(5, 16)]), (vec![(5, 0, 16)], vec![], true, 16));
         assert_eq!(fit(&[(5, 64)]), (vec![(5, 0, 64)], vec![], true, 64));
         let three = [(2, 64), (5, 64), (9, 64)];
-        let placed = vec![(5, 0, 64), (2, 64, 64), (9, 128, 64)];
+        let placed = vec![(2, 0, 64), (5, 64, 64), (9, 128, 64)];
         assert_eq!(fit(&three), (placed.clone(), vec![], true, 224));
         assert_eq!(fit(&three), (placed, vec![], false, 224));
         // One goes, and one that asks for less stays.
-        let two = vec![(5, 0, 64), (9, 128, 64)];
-        assert_eq!(fit(&[(5, 16), (9, 64)]), (two, vec![64..128], false, 224));
+        let two = vec![(5, 64, 64), (9, 128, 64)];
+        assert_eq!(fit(&[(5, 16), (9, 64)]), (two, vec![0..64], false, 224));
         // Small ones go behind the last, not into the gap, whose rows are zeros only from now on.
         let made = fit(&[(1, 16), (5, 64), (9, 64)]);
         assert_eq!(
             made,
             (
-                vec![(5, 0, 64), (9, 128, 64), (1, 192, 16)],
+                vec![(5, 64, 64), (9, 128, 64), (1, 192, 16)],
                 vec![],
                 false,
                 224
@@ -310,13 +319,13 @@ mod tests {
         assert_eq!(
             made,
             (
-                vec![(9, 0, 64), (1, 64, 16), (5, 80, 128)],
+                vec![(1, 0, 16), (5, 16, 128), (9, 144, 64)],
                 vec![],
                 true,
                 240
             )
         );
-        assert_eq!(fit(&[]), (vec![], vec![0..64, 64..80, 80..208], false, 240));
+        assert_eq!(fit(&[]), (vec![], vec![0..16, 16..144, 144..208], false, 240));
     }
 
     #[test]
@@ -343,7 +352,7 @@ mod tests {
         let clean = Dirty::default();
         let mut out = Vec::new();
         let of = |at| Some((if at == 1 { &dirty } else { &clean }, 5));
-        blocks.changed(of, &mut out).unwrap();
+        blocks.changed(None, of, &mut out).unwrap();
         assert_eq!(out, [16..32, 32..48, 48..53]);
         let mut payload = vec![9];
         // Text 1 has two rows only.
