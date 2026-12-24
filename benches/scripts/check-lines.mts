@@ -41,7 +41,8 @@ const found = new Map<Question, { model: TextModel; detail: string }[]>();
 const asked = new Map<Question, number>();
 const planted = options.plant as Question | undefined;
 let lines = 0;
-let refused = 0;
+/** The model makes valid texts only, so a refusal is a fault. */
+const refused: TextModel[] = [];
 
 /** Calls `read` with the lines of a fresh text, or answers undefined when the engine refuses the text. */
 function withLines<Result>(
@@ -130,12 +131,16 @@ for (let id = 1; id <= Number(options.texts); id += 1) {
     }
     return true;
   });
-  if (read === undefined) refused += 1;
+  if (read === undefined) refused.push(model);
 }
 
 process.stdout.write(
-  `${options.texts} texts, ${String(lines)} lines, ${String(refused)} refused, seed ${options.seed}\n`,
+  `${options.texts} texts, ${String(lines)} lines, ${String(refused.length)} refused, seed ${options.seed}\n`,
 );
+for (const { text, layout, order, style, width } of refused
+  .toSorted((a, b) => a.text.length - b.text.length)
+  .slice(0, 2))
+  process.stdout.write(`FAIL refused: ${JSON.stringify({ text, layout, order, style, width })}\n`);
 for (const question of QUESTIONS) {
   const faults = (found.get(question) ?? []).toSorted((one, other) => one.model.text.length - other.model.text.length);
   const count = `asked ${String(asked.get(question) ?? 0)} times`;
@@ -153,6 +158,6 @@ for (const question of QUESTIONS) {
   }
 }
 for (const [name, count] of known) if (count > 0) process.stdout.write(`known fault ${name}, ${String(count)} times\n`);
-const broken = options.plant === undefined ? found.size > 0 : !found.has(options.plant as Question);
+const broken = options.plant === undefined ? found.size + refused.length > 0 : !found.has(options.plant as Question);
 process.exitCode = broken ? 1 : 0;
 handle.dispose();

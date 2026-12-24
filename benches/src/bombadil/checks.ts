@@ -48,7 +48,16 @@ export interface LayoutDifference {
   readonly where: string | null;
 }
 
-export function compareLayouts(live: GlyphLayoutInspection, fresh: GlyphLayoutInspection): LayoutDifference {
+/** Known fault `invisible-names-cluster`: whether only characters that draw nothing part the starts of two clusters. */
+export const onlyInvisibleBetween = (text: string, one: number, other: number): boolean =>
+  /^\p{Default_Ignorable_Code_Point}+$/u.test(text.slice(Math.min(one, other), Math.max(one, other)));
+
+/** `sameCluster` may take two different clusters for the same one. */
+export function compareLayouts(
+  live: GlyphLayoutInspection,
+  fresh: GlyphLayoutInspection,
+  sameCluster: (left: number, right: number) => boolean = () => false,
+): LayoutDifference {
   for (const key of EXACT_VALUES) {
     if (live[key] !== fresh[key]) return broken(`${key} is ${String(live[key])}, fresh ${String(fresh[key])}`);
   }
@@ -57,7 +66,9 @@ export function compareLayouts(live: GlyphLayoutInspection, fresh: GlyphLayoutIn
     if (left.length !== right.length) {
       return broken(`${key} has ${String(left.length)} entries, fresh ${String(right.length)}`);
     }
-    const index = left.findIndex((value, at) => value !== right[at]);
+    const index = left.findIndex(
+      (value, at) => value !== right[at] && !(key === 'clusters' && sameCluster(value, right[at]!)),
+    );
     if (index !== -1)
       return broken(`${key}[${String(index)}] is ${String(left[index])}, fresh ${String(right[index])}`);
   }

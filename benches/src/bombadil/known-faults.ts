@@ -55,6 +55,12 @@ export const KNOWN_FAULTS = {
     avoids:
       'in a right-to-left paragraph of Latin letters the space that ends a line hung at the right, or a tab did not turn',
   },
+  'invisible-names-cluster': {
+    renderers: EVERY,
+    test: 'invisible-names-cluster',
+    avoids:
+      'a glyph behind characters that draw nothing named one of them as its first character after an edit or in a new text only',
+  },
   'viewport-upload': {
     renderers: ['typegpu'],
     avoids: 'an idle frame uploaded only the 8 bytes of the viewport',

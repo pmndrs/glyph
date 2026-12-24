@@ -22,6 +22,7 @@ import {
   checkCarets as judgeCarets,
   comparePixels,
   compareLayouts,
+  onlyInvisibleBetween,
   missingLetter,
   whiteSpace,
   type LayoutDifference,
@@ -440,7 +441,12 @@ function draw(notes: FrameNotes): void {
 function compareAllLayouts(copies: readonly (readonly [number, StageText])[]): PageState['layout'] {
   let worst: LayoutDifference = { structure: null, delta: 0, where: null };
   for (const [id, copy] of copies) {
-    const found = compareLayouts(texts.get(id)!.text.object.glyphs(), copy.object.glyphs());
+    const { model, text } = texts.get(id)!;
+    const found = compareLayouts(
+      text.object.glyphs(),
+      copy.object.glyphs(),
+      (left, right) => onlyInvisibleBetween(model.text, left, right) && avoids('invisible-names-cluster'),
+    );
     const named = { ...found, where: found.where === null ? null : `text ${String(id)}: ${found.where}` };
     if (found.structure !== null) {
       worst = { ...named, structure: `text ${String(id)}: ${found.structure}` };
