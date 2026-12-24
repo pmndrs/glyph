@@ -108,6 +108,23 @@ fn cold_shape(shaper: &mut ShaperRegistry, text: &[u16]) -> ShapeArena {
     shape
 }
 
+/// The edges of lines stop where only a pair reaches across, so the engine has to be told which
+/// boundaries more than a pair crosses.
+#[test]
+fn a_shape_tells_pairs_from_rules_that_see_farther() {
+    let mut shaper = ShaperRegistry::default();
+    let (extents, availability) = ([0; 109 * 8], [0; 109_usize.div_ceil(8)]);
+    let registered = shaper.register_font(1, KERNED_SFNT, &extents, &availability, 0, 0);
+    assert_eq!(registered, crate::STATUS_OK);
+    let mut second = |text: &str| {
+        let shape = cold_shape(&mut shaper, &utf16(text));
+        (shape.glyph_flags[1] & GLYPH_FLAG_UNSAFE_TO_CONCAT != 0, shape.beyond_pairs[1])
+    };
+    assert_eq!(second("AV"), (true, false), "a kerned pair");
+    assert_eq!(second("fa"), (true, true), "the start of a ligature");
+    assert_eq!(second("ab"), (false, false), "letters of no rule");
+}
+
 fn assert_shapes_equal(actual: &ShapeArena, expected: &ShapeArena, label: &str) {
     assert_eq!(actual.runs, expected.runs, "{label}: shaped runs");
     assert_eq!(actual.glyph_ids, expected.glyph_ids, "{label}: glyph ids");

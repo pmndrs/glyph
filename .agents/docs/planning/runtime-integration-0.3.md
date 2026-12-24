@@ -199,22 +199,67 @@ Not covered: variable fonts, which the baker refuses, and colour fonts, which th
 
 ## Sizes
 
-Production build at `b5fe84faa`, in bytes. The last two are experiments: branches that only the retained engine takes were cut out by hand.
+Production build at `b5fe84faa`, in bytes. The last two are experiments: branches that only the retained engine takes were
+cut out by hand.
 
 | Module                                                                                  |       Raw |  Brotli |
 | --------------------------------------------------------------------------------------- | --------: | ------: |
-| Before the VM: both engines, HarfRust                                                   | 1,335,790 | 424,166 |
-| Now: both engines, the VM                                                               | 1,282,497 | 426,108 |
-| Flat and the VM behind today's host path, 54 exports, those for reads answer "not here" |   770,998 | 247,963 |
-| Flat and the VM alone: fonts, codecs, one text, edits, publication; 19 exports           |   560,215 | 177,302 |
+| Before: the retained engine with HarfRust                                                | 1,335,790 | 424,166 |
+| The retained engine with the VM                                                          | 1,139,411 | 377,269 |
+| Now: both engines with the VM                                                            | 1,282,497 | 426,108 |
+| Flat and the VM behind today's host path, 54 exports, those for reads answer "not here"  |   770,998 | 247,963 |
+| Flat and the VM alone: fonts, codecs, one text, edits, publication; 19 exports            |   560,215 | 177,302 |
 
-So the host path, which still keeps text, styles and geometry in retained state, costs about 71 kB Brotli. The limit for the
-whole module is 200 kB, which leaves about 23 kB over the core for what it lacks:
+The VM saves 46,897 bytes of Brotli, and flat adds 48,839, which is why the module is a little larger than before. No code of
+HarfRust or read-fonts is linked.
 
-| Present in the core                                                              | Missing from it                                                      |
-| -------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Shaping, fallback, features, languages, both directions                          | The reader of update requests, batches, several texts in a root       |
-| Styles on spans, colour, decorations, outline, shadow, material                  | `measure()`, `anchor`, no width, `at-most`, height                    |
-| Line breaking at one width, edits, publication for Three                         | `maxLines`, `overflow`, `align`, `justify`, indents, spacing, `dropCap` |
-| Fonts, stacks, bindings, codecs                                                  | Columns, regions, exclusions                                         |
-|                                                                                  | Glyph reads, copies, caret, hit test, movement, boundaries, ranges    |
+### What the core consists of
+
+Each part is compressed by itself, so the sum, 174,553, is not that of the module. Code is sorted by function name, and a
+function that was inlined counts where it went.
+
+| Part                                                       |     Raw | Brotli |
+| ---------------------------------------------------------- | ------: | -----: |
+| VM: shaping                                                | 104,668 | 38,951 |
+| VM: loading a font                                         |  44,617 | 16,995 |
+| Flat: styles, fallback, edits, lines                       |  93,710 | 34,262 |
+| Flat: placement, publication, draws, decorations           |  48,471 | 19,160 |
+| Unicode code: direction, scripts, line breaks, graphemes   |  47,221 | 18,779 |
+| Tables, nearly all of them Unicode data                    | 139,639 | 21,841 |
+| Shaping adapter, language tags, registration               |  21,513 |  7,997 |
+| Codecs                                                     |  21,510 |  6,891 |
+| Transport and host calls                                   |  19,101 |  6,998 |
+| Allocator, sorting, drops, other                           |  12,231 |  2,679 |
+
+### What the missing parts may cost
+
+"Today" is the code of the retained engine for the same job, compressed by itself. The estimate for flat is a judgement, not a
+measurement: it assumes that flat reuses its own lines and records.
+
+| Missing part                                                        | Today, Brotli | Estimate for flat |
+| ------------------------------------------------------------------- | ------------: | ----------------: |
+| A narrow reader of updates and batches, straight into flat          |        26,320 |       6,000–9,000 |
+| Several texts in a root, order                                      |    in no part |       3,000–5,000 |
+| `measure()`, `anchor`, intrinsic widths                             |        10,811 |       4,000–8,000 |
+| `align`, `justify`, `maxLines`, `overflow`, indents, `dropCap`       |    over 4,400 |       4,000–6,000 |
+| Columns, regions, exclusions                                        |        22,999 |      8,000–15,000 |
+| Caret, hit test, movement, word and sentence boundaries, ranges     |        19,183 |     12,000–19,000 |
+| Glyph reads and copies                                              |   over 5,687 |       4,000–8,000 |
+| **Sum**                                                             |               | **41,000–70,000** |
+
+With the core that is 218 to 247 kB, so **200 kB does not hold** without cuts of 18 to 47 kB.
+
+### What could shrink
+
+| Candidate                                                                                     | Brotli in it today      |
+| --------------------------------------------------------------------------------------------- | ----------------------- |
+| Unicode tables as run lengths, expanded at load                                                | saves about 6,000; costs 128 kB of memory and 0.3 ms (`flat-engine-size.md`) |
+| `unicode-bidi`, replaced by a resolver over our own lanes                                      | 7,575                   |
+| Variable fonts in the VM, which the baker refuses today                                        | 4,421                   |
+| State machines of Apple's tables, likewise                                                     | 4,145                   |
+| Checking a codec at run time, instead of when the package is built                             | 3,710                   |
+| Doubled ideographs moved into fonts, `b8735ada0`                                               | saves 1,900             |
+| What drops retained state, gone with the retained engine                                       | 1,127                   |
+
+The whole list is at most 29 kB, and leaving out variable fonts or Apple's tables would take back what the VM was built for. The
+other way is a second module for reads, loaded when a text is first asked for a caret: 12 to 19 kB would leave the startup module.

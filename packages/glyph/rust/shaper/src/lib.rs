@@ -671,16 +671,22 @@ mod tests {
             STATUS_OK
         );
         // No letters at all, and brackets whose Script_Extensions exclude Hebrew on both sides.
-        let cases: [(&str, core::ops::Range<u32>, &[(u16, u32)]); 2] = [
+        let cases: [(&str, core::ops::Range<u32>, &[(u16, u32, i32)]); 2] = [
             (
                 "(\u{2192}\u{301} -",
                 0..5,
-                &[(1459, 4), (1777, 3), (1805, 1), (1770, 1), (1438, 0)],
+                &[
+                    (1459, 4, 942),
+                    (1777, 3, 576),
+                    (1805, 1, 1954),
+                    (1770, 1, 0),
+                    (1438, 0, 747),
+                ],
             ),
             (
                 "\u{5d0}\u{3008}\u{3001}\u{3009}\u{5d0}",
                 1..4,
-                &[(0, 3), (0, 2), (0, 1)],
+                &[(0, 3, 1344), (0, 2, 1344), (0, 1, 1344)],
             ),
         ];
         for (text, run, expected) in cases {
@@ -704,8 +710,15 @@ mod tests {
                 flags: 0x40,
             };
             let glyphs = registry.with_shaped_run(1, &units, run, |lanes| {
-                Ok(core::iter::zip(&lanes.glyphs, &lanes.clusters)
-                    .map(|(glyph, cluster)| (*glyph, *cluster))
+                assert!(
+                    lanes
+                        .x_offsets
+                        .iter()
+                        .chain(&lanes.y_offsets)
+                        .all(|offset| *offset == 0)
+                );
+                Ok((0..lanes.len())
+                    .map(|at| (lanes.glyphs[at], lanes.clusters[at], lanes.x_advances[at]))
                     .collect::<alloc::vec::Vec<_>>())
             });
             assert_eq!(glyphs.as_deref(), Ok(expected), "{text}");
