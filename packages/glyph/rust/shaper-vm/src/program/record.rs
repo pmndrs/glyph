@@ -346,6 +346,7 @@ impl Run {
     }
 
     /// Drops the current record.
+    #[inline(never)]
     pub(super) fn leave_out(&mut self) {
         self.leave(self.read, [self.write.saturating_sub(1), self.read + 1]);
         self.read += 1;
