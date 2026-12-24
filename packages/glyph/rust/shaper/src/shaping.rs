@@ -11,9 +11,7 @@ use core::ops::Range;
 use pmndrs_glyph_shaper_vm::program::{self, Direction, Feature, Program, Run, Text};
 
 use crate::cold_growth::ColdGrowth;
-use crate::{
-    FeatureRecord, FontMetrics, STATUS_INVALID_REQUEST, STATUS_RESULT_TOO_LARGE, language_tags,
-};
+use crate::{FeatureRecord, FontMetrics, STATUS_INVALID_REQUEST, STATUS_RESULT_TOO_LARGE};
 
 const MAX_CACHED_PLANS_PER_FONT: usize = 64;
 /// Whether a glyph is unsafe to concatenate, and whether for more than a pair.
@@ -28,7 +26,7 @@ pub(crate) struct Plan<'a> {
     pub direction: u8,
     /// ISO 15924 tag.
     pub script: u32,
-    /// BCP 47, ASCII lowercase.
+    /// BCP 47, in small or capital letters.
     pub language: Option<&'a [u8]>,
     /// Their ranges are clusters.
     pub features: &'a [FeatureRecord],
@@ -265,8 +263,13 @@ fn find_plan<'a>(
         if language.is_some_and(|language| !crate::valid_language_bytes(language)) {
             return Err(STATUS_INVALID_REQUEST);
         }
-        let tags = language.map(language_tags::resolve).unwrap_or_default();
-        let plan = program::Plan::new(program, direction, wanted.script, tags.as_slice(), features);
+        let plan = program::Plan::new(
+            program,
+            direction,
+            wanted.script,
+            &language.unwrap_or_default().to_ascii_lowercase(),
+            features,
+        );
         if plans.len() == MAX_CACHED_PLANS_PER_FONT {
             plans.remove(0);
         }
@@ -283,4 +286,36 @@ fn find_plan<'a>(
         .last()
         .map(|cached| &cached.plan)
         .ok_or(STATUS_INVALID_REQUEST)
+}
+
+#[cfg(all(test, feature = "compiler"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_language_counts_in_capital_letters_too() {
+        let path = "../../../../benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf";
+        let mut font = Font::new(&std::fs::read(path).unwrap()).unwrap();
+        let mut glyph = |language: Option<&[u8]>| {
+            let plan = Plan {
+                direction: 0,
+                script: u32::from_be_bytes(*b"Arab"),
+                language,
+                features: &[],
+            };
+            let window = Window {
+                units: &[0x6F4],
+                first_cluster: 0,
+                graphemes: &[0, 1],
+                around: [&[], &[]],
+                edges: 3,
+            };
+            let mut lanes = Lanes::default();
+            let shaped = Core::default().shape(&mut font, plan, window, &mut lanes);
+            shaped.map(|()| lanes.glyphs[0])
+        };
+        let urdu = glyph(Some(b"ur"));
+        assert_ne!(urdu, glyph(None));
+        assert_eq!(urdu, glyph(Some(b"UR-Arab-PK")));
+    }
 }

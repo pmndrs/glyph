@@ -600,7 +600,7 @@ function preflightCapabilitySet(set: CodecCapabilitySet, label: string): void {
   }
 }
 
-/** Program-level contract mirrored from validate_codec's per-program checks. */
+/** What a program must keep to, its operations apart. */
 function preflightProgramSemantics(
   program: CodecProgram,
   capabilitySets: readonly CodecCapabilitySet[],
@@ -725,7 +725,7 @@ function capabilitySetKey(set: CodecCapabilitySet): string {
   ].join(':');
 }
 
-/** Buffer schemas, exact input counts, and the straight-line operation graph from validate_program. */
+/** Buffer schemas, exact input counts, and the straight-line operation graph. */
 function preflightProgramBody(program: CodecProgram): void {
   const label = `codec program ${program.programId}`;
   if (program.f32InputCount > MAX_CODEC_REGISTERS || program.u32InputCount > MAX_CODEC_REGISTERS) {

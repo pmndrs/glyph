@@ -112,19 +112,18 @@ dev-dependency for one test of language tags.
    - Retained publishing (about 13,600 lines), then retained layout (about 20,200), as the table above empties. What flat
      borrows moves out first: `LineCursor`, `layout_next_line_integer_facts`, line extents, cluster flags,
      `apply_opacity`, `same_decoration_group` and the sRGB table.
-     Order: `vendor/harfrust` and `harfrust-parity` first, with the language tag table moved out and the tests that ask
+     Order: `vendor/harfrust` and `harfrust-parity` first (the shaper crate no longer uses HarfRust, not even in tests), with the tests that ask
      HarfRust given frozen HarfBuzz results; then the old port, after the VM's faults; then the retained engine.
      Proof: the suites, the size of the module, net lines.
 
 ## Tests that are red on purpose
 
-| Test                                                                    | Cause                                                                                                                        | Green with                              |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| `flat_equals_cold`: `a_line_is_drawn_as_its_text_alone`, one Amiri case | a line end shaped anew starts its window, once that is 32 characters long, at a cluster that is not safe to cut: 105 for 349 | flat's fix in `Lanes::beside`           |
-| `layout_oracle`, 109 of 158 cases                                       | flags at glyphs, nearly all; `para-mixed-bidi-start` breaks a line elsewhere, as below                                       | new references, once clusters are final |
-| Two `length_edit_*` tests of the shaper                                 | they read a font baked by an older version of the compiler                                                                   | the font files                          |
-| Font baker, `shaping`                                                   | next section                                                                                                                 | `fix/skera-delta`                       |
-| VM crate: `aat`, and four Vedic texts in `differential`                 | not explained yet                                                                                                            | the VM lead                             |
+| Test                                                    | Cause                                                                                            | Green with                              |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------- |
+| `layout_oracle`, 109 of 158 cases                       | flags at glyphs, nearly all; `para-mixed-bidi-start` breaks a line elsewhere, as below           | new references, once clusters are final |
+| Two `length_edit_*` tests of the shaper                 | they read a font baked by an older version of the compiler; green with fonts of the same version | the font files                          |
+| Font baker, `shaping`                                   | next section                                                                                     | `fix/skera-delta`                       |
+| VM crate: `aat`, and four Vedic texts in `differential` | not explained yet                                                                                | the VM lead                             |
 
 `para-mixed-bidi-start`: "? 100%" is shaped with script `Hebr`. Digits decide the direction of such a run, so "? " cut from
 them would be turned around. The VM flags that cut as unsafe, HarfBuzz 15.2.0 does not. The retained engine then drops the line
@@ -252,6 +251,67 @@ cut out by hand.
 The VM saves 46,897 bytes of Brotli, and flat adds 48,839, which is why the module is a little larger than before. No code of
 HarfRust or read-fonts is linked.
 
+### What the cuts have saved
+
+Measured on the whole module with both engines, one after the other.
+
+| Cut                                                                                                |       Raw |  Brotli | Saves |
+| -------------------------------------------------------------------------------------------------- | --------: | ------: | ----: |
+| Before                                                                                             | 1,275,405 | 423,946 |       |
+| The codec check left the engine, and one walk finds what a program reads                           | 1,270,625 | 422,684 | 1,262 |
+| The VM's doubled ideographs in the fonts that have them (`8e381f05e`), and what was merged with it | 1,267,652 | 420,410 | 2,274 |
+| Languages in the font                                                                              | 1,260,349 | 416,846 | 3,564 |
+
+**A part compressed by itself does not say what its removal saves.** The codec check was estimated at 3,700 that way and saved
+965: two thirds of it was the analysis of dependencies, which stays. The language table was estimated at 3,293 and saved 5,001,
+of which the matcher in the VM takes back 1,437. So the estimates below are measured by removal where that is possible.
+
+**The codec check.** No public call takes the bytes of a codec. Every codec, ours or an app's, is a descriptor that `compileCodec`
+turns into bytes, and that refuses a broken one with an error that names the fault. So our own and those of an app need not be
+told apart. 900,000 random descriptors gave the same answer in the engine and in the compiler but for numbers in fields that an
+operation does not read, which the compiler now refuses too.
+
+**Languages.** The compiler writes the rules of HarfBuzz 15.2.0 that lead to the systems a font has, and the VM reads them. The
+programs of ten test fonts grow by 1 byte to 2.5 kB: 232 for Fredoka, 268 for Inter, 348 for Source Serif, 405 for Dancing Script,
+1,051 for Amiri, 2,541 for Noto Sans CJK, which has the rules for all Chinese languages.
+Names of languages are read in small and capital letters. Two differences from HarfBuzz are on purpose: retired names such as
+`zh-min` and `no-bok` are known with a region or script behind them too, where HarfBuzz takes `zh-min-nan-tw` for
+Minangkabau; and for a language of three letters with another behind it (`hak-yue-tw`), which does not exist, not every rule is
+kept.
+
+### Compiling for size
+
+The module is compiled for speed throughout (`opt-level` 3). Instructions per piece of work, in Node and with flat alone,
+in thousands; the host's JavaScript is counted too, so the engine's own share grows by more than it says. The last column is
+the retained engine at level 3, with the VM.
+
+|                                       |   all 3 |  VM `s` | VM 3, rest `s` | all `s` | all `z` | retained |
+| ------------------------------------- | ------: | ------: | -------------: | ------: | ------: | -------: |
+| Both engines, Brotli                  | 422,981 | 416,505 |        387,011 | 381,660 | 363,112 |          |
+| Flat behind today's host path, Brotli | 247,963 | 241,858 |                | 229,193 | 221,921 |          |
+| Flat core, by parts, Brotli           | 180,923 | 174,576 |                | 168,488 | 163,678 |          |
+| First layout, Latin                   | 113,079 |    −0 % |           +2 % |    +2 % |    +8 % |  120,594 |
+| First layout, Arabic                  | 123,925 |    +1 % |           +3 % |    +4 % |   +12 % |  136,135 |
+| First layout, CJK                     | 124,257 |    −0 % |           +3 % |    +3 % |   +10 % |  123,219 |
+| Width changed, Latin                  |   2,244 |    −0 % |           +4 % |    +4 % |   +11 % |    6,084 |
+| Width changed, Arabic                 |   5,898 |    −1 % |          +12 % |   +16 % |   +46 % |   10,412 |
+| Edit, Latin                           |   8,714 |    +4 % |          +11 % |   +16 % |   +60 % |   14,344 |
+| Edit, Arabic                          |  16,310 |   +11 % |           +6 % |   +20 % |   +63 % |   25,370 |
+| Edit, CJK                             |   5,289 |    +0 % |          +14 % |   +15 % |   +56 % |   19,527 |
+
+Instructions are not time. D-242 had measured 22 to 98 % for the old shaper at size levels, in time.
+
+- `s` for everything saves 12,400 of the flat core, and stays below the retained engine in every row but the first layout of
+  CJK. That row counts storage which flat alone still reserves for the retained engine.
+- `s` for the VM crate alone needs no work and saves half of that, 6,300. It costs nothing where width changes and up to 11 % on edits.
+- `z` is out: an Arabic edit becomes slower than today.
+- Cargo sets the level for a crate. At `s` the crates `unicode-*` grow the module by 600, so what is a crate already offers nothing else.
+  Loading fonts (17,002 by itself), reading codecs and transport run once, but would have to move into crates first. By the
+  figures for the whole VM crate, that would save about 2,000 for loading: a guess.
+
+**Proposed:** nothing now. With the Unicode crate, its unpacking is a crate of its own and gets `s`. Once the missing parts are in,
+choose between `s` for the VM and `s` for all by time in Node and Chromium, if the module is over 200 kB without it.
+
 ### What the core consists of
 
 Each part is compressed by itself, so the sum, 180,923, is not that of the module. Code is sorted by function name, and a
@@ -334,7 +394,7 @@ By reading the list of functions: little, because the core was built without tod
 | Codecs, 6,891         | running a program for each record, 1,434; rows for the gathered fields; decoding  | the check, 3,710, if it runs where a codec is made: at build time for ours, in JavaScript for others        |
 | Calling the VM, 7,997 | windows and cached plans, 2,702; fonts, bindings and stacks, which flat reads too | choosing the language tag, with its table above                                                             |
 
-The check protects the runtime from a custom codec that reads or writes past its rows, so it may move but not vanish.
+The check now runs where a codec is made, see above.
 
 ### What a second module would save
 
@@ -349,16 +409,28 @@ application would name them when it starts.
 
 ### What it comes to
 
-| Cut without loss of features                                   |                Saves | Where the cost goes                                            |
-| -------------------------------------------------------------- | -------------------: | -------------------------------------------------------------- |
-| One packed Unicode table for the VM, layout and segmentation   |         about 13,000 | time at load; the doubled ideographs into fonts that have them |
-| Language systems named in the font                             |          about 3,000 | bytes in the font files; private `x-` tags still need code     |
-| The codec check moved, for codecs of our own build             |          up to 3,700 | codecs from an app are still checked, in JavaScript            |
-| State of the retained engine, its calls and drops              |          2,000–2,500 | nowhere                                                        |
-| `unicode-bidi`, 7,575, replaced by a resolver of our own, last | 3,500–4,500, a guess | nowhere; must pass BidiTest and BidiCharacterTest              |
-| **Sum**                                                        |    **25,000–27,000** |                                                                |
+**Measured by removal**, in the production module cut down to flat alone, every row by the same steps:
 
-The core is 177,302. With everything missing it is 218 to 247 kB, with the cuts about **192 to 222 kB**. A second module would bring that to
-about 182 to 205 kB, so it does not guarantee 200 either. **Decided**: no second module now; that is decided when the first missing
+| Flat core                                                                                        |  Brotli | Difference |
+| ------------------------------------------------------------------------------------------------ | ------: | ---------: |
+| Before the cuts                                                                                  | 175,411 |            |
+| Now: codec check, doubled ideographs and languages are out                                       | 166,602 |     −8,809 |
+| All Unicode tables blank, their code kept: the most a new form saves                             | 145,409 |    −21,193 |
+| Their data packed in one file, without the code that unpacks it                                  | 156,652 |     −9,950 |
+| No resolver for direction (`unicode-bidi`), its table kept: the most a resolver of our own saves | 159,347 |     −7,255 |
+
+The rows with tables are corrected by 499, what the same tool adds when it changes nothing.
+
+| Still to cut                                      |             Saves | Known how                                                                                                               |
+| ------------------------------------------------- | ----------------: | ----------------------------------------------------------------------------------------------------------------------- |
+| One packed Unicode table                          |      9,000–11,000 | the data is measured; the code to unpack, 500 to 1,000, and 1,700 from one joint column for more properties are guesses |
+| A resolver for direction of our own, last         |       3,000–4,000 | the 7,255 are measured; that ours needs 3,000 to 4,000 is a guess                                                       |
+| State of the retained engine, its calls and drops |       2,000–2,500 | a guess, from the list of functions                                                                                     |
+| **Sum**                                           | **14,000–17,500** |                                                                                                                         |
+
+With the cuts the core is 149 to 153 kB. The missing parts are 41 to 70 kB, a guess from the retained engine's code for the same jobs, so the
+module comes to **190 to 223 kB**. Nearly all of that range is the missing parts; the first one built says more than another
+estimate. A second module would bring that to
+about 180 to 206 kB, so it does not guarantee 200 either. **Decided**: no second module now; that is decided when the first missing
 parts are built and measured. `Intl.Segmenter` is not used. The VM's support for variable fonts (4,421) and Apple's tables (4,145) is not on
 the list, since the VM was built for them.

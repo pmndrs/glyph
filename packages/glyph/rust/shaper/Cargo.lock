@@ -84,17 +84,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "harfrust"
-version = "0.12.0"
-dependencies = [
- "bitflags",
- "bytemuck",
- "core_maths",
- "read-fonts",
- "smallvec",
-]
-
-[[package]]
 name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -142,7 +131,6 @@ name = "pmndrs-glyph-shaper"
 version = "0.0.0"
 dependencies = [
  "flate2",
- "harfrust",
  "pmndrs-glyph-shaper-vm",
  "read-fonts",
  "serde_json",

@@ -23,7 +23,7 @@ mod scripts;
 mod steps;
 mod unjoined;
 
-use super::{aat, refuse, Result};
+use super::{aat, languages, refuse, Result};
 use crate::format::*;
 use crate::program::record::{CHARACTER_MARK, IGNORABLE};
 use crate::program::wire::*;
@@ -753,6 +753,20 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
     out.section(TRIGGERS, vec![Column::Tables(triggers.collect())]);
     systems.write_others(&mut out);
     passes.write(&lowered, &mut out);
+    let of = |setup: &Setup| {
+        setup
+            .tables
+            .each_ref()
+            .map(|table| table.1.clone())
+            .concat()
+    };
+    let tags = systems.setups.iter().flat_map(of).map(|system| system.0);
+    let names = passes
+        .languages
+        .iter()
+        .filter_map(|language| language.0.clone());
+    let names: Vec<_> = names.collect();
+    out.section(LANGUAGES, languages::rules(&tags.collect(), &names));
     design.write(&mut out);
     // What the reader refuses is a font that says something this does not foresee.
     if crate::program::Program::new(&out.0).is_err() {
@@ -1416,6 +1430,7 @@ impl Lists<'_> {
                 }
                 languages.push((language, index));
             }
+            languages::settle(languages, *default);
         }
         Ok(Some(Setup {
             style: styles.add(style),

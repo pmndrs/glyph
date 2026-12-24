@@ -72,6 +72,7 @@ library! {
     hb_buffer_get_glyph_infos: fn(Ptr, *mut c_uint) -> *const Info;
     hb_buffer_get_glyph_positions: fn(Ptr, *mut c_uint) -> *const Position;
     hb_language_from_string: fn(*const c_char, c_int) -> Ptr;
+    hb_ot_tags_from_script_and_language: fn(u32, Ptr, *mut c_uint, *mut u32, *mut c_uint, *mut u32);
     hb_font_get_face: fn(Ptr) -> Ptr;
     hb_ot_layout_has_substitution: fn(Ptr) -> c_int;
     hb_ot_layout_has_positioning: fn(Ptr) -> c_int;
@@ -144,6 +145,18 @@ pub fn library() -> Result<&'static Library, String> {
         .get_or_init(|| load(library_path()))
         .as_ref()
         .map_err(String::clone)
+}
+
+/// The OpenType language systems of a language, the closest first.
+pub fn language_systems(language: &str) -> Vec<Tag> {
+    let hb = library().expect("HarfBuzz");
+    let (mut tags, mut count) = ([0; 8], 8);
+    // SAFETY: the language has a length, and there is room for as many tags as `count` says.
+    unsafe {
+        let language = (hb.hb_language_from_string)(language.as_ptr().cast(), language.len() as c_int);
+        (hb.hb_ot_tags_from_script_and_language)(0, language, null_mut(), null_mut(), &mut count, tags.as_mut_ptr());
+    }
+    tags[..count as usize].iter().map(|tag| tag.to_be_bytes()).collect()
 }
 
 /// The same release built for speed, when `HARFBUZZ_FAST` names one.

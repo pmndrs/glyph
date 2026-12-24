@@ -96,8 +96,6 @@ serde_json = "1.0.145"
 
 [dev-dependencies]
 flate2 = "1.1.9"
-# Tests only: the differential test compares `language_tags` with HarfRust's own resolution.
-harfrust = { version = "0.12.0", default-features = false, features = ["libm", "language-tags"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 talc = "=5.0.4"
@@ -108,10 +106,7 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
-# HarfRust is forked in-tree (vendor/harfrust, see GLYPH-FORK.md there). The fork adds default-on
-# `aat` and `rand` cargo features; the dependency above leaves both off.
 [patch.crates-io]
-harfrust = { path = "../../../../vendor/harfrust" }
 # unicode-segmentation is vendored (vendor/unicode-segmentation, see GLYPH-FORK.md there) with its
 # category range tables re-encoded as one trie.
 unicode-segmentation = { path = "../../../../vendor/unicode-segmentation" }

@@ -1003,7 +1003,7 @@ export const textShaperAbi = {
   "version": 2,
   "versions": {
     "fontFormat": 0,
-    "program": 34,
+    "program": 36,
     "shaper": "0.0.0",
     "unicode": "17.0.0"
   }

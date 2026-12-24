@@ -81,6 +81,10 @@ name = "sound"
 required-features = ["oracle"]
 
 [[test]]
+name = "language"
+required-features = ["oracle"]
+
+[[test]]
 name = "hostile"
 required-features = ["oracle"]
 

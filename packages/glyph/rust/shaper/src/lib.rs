@@ -7,7 +7,6 @@ mod abi_contract;
 pub mod bidi;
 mod cold_growth;
 pub mod engine;
-mod language_tags;
 pub mod line_break;
 mod shaping;
 pub mod unicode;
