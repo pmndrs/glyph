@@ -241,9 +241,7 @@ impl FlowLayoutArena {
             && new_line.baseline == old_line.baseline;
         let unmoved = cursor.start_correction
             == previous_clusters
-                .break_corrections
-                .get(old_end.wrapping_sub(1))
-                .and_then(|state| state[1].get())
+                .break_correction(old_end, 1)
                 .unwrap_or_default();
         // The cursor also carries the empty line a final hard break still owes. The old
         // flow continues in this thread exactly when its cursor was not complete here,

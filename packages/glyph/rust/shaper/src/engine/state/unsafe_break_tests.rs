@@ -4,7 +4,9 @@ use core::cell::Cell;
 
 use super::*;
 use crate::engine::{
-    cluster_state::{CLUSTER_ALLOWED_BREAK, CLUSTER_BREAK_CORRECTION, ISLAND_CAP},
+    cluster_state::{
+        CLUSTER_ALLOWED_BREAK, CLUSTER_BREAK_CORRECTION, CLUSTER_SAFE_BEFORE, ISLAND_CAP,
+    },
     frame::WRAP_WORD,
     line_composition::{LineCursor, layout_next_line_integer},
 };
@@ -21,6 +23,7 @@ fn corrected_arena(count: usize) -> ClusterArena {
         c.source_runs.push(0);
         c.binding_handles.push(1);
         c.font_handles.push(1);
+        c.glyph_counts.push(1);
         let last = i + 1 == count;
         c.flags.push(match (i, last) {
             (0, _) => CLUSTER_SAFE_BEFORE | CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION,
@@ -28,7 +31,6 @@ fn corrected_arena(count: usize) -> ClusterArena {
             _ => CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION,
         });
     }
-    c.break_corrections.resize_with(count, Default::default);
     c
 }
 
@@ -76,26 +78,15 @@ fn lines(
 }
 
 #[test]
-fn a_chain_of_unsafe_boundaries_longer_than_the_cap_is_never_shaped() {
-    // No font is registered, so any attempt to reshape an island fails.
+fn an_island_ends_a_set_number_of_clusters_from_its_boundary() {
+    // One chain: a letter further away must not decide what happens at a boundary.
     let clusters = corrected_arena(10 * ISLAND_CAP);
-    let (mut registry, styles) = (ShaperRegistry::default(), StyleArena::default());
-    let shaper = RefCell::new(&mut registry);
-    let mut corrections = ShapedBreakCorrections {
-        shaper: &shaper,
-        text: &[u16::from(b'n'); 10 * ISLAND_CAP],
-        runs: &[],
-        styles: &styles,
-        clusters: &clusters,
-    };
-    for boundary in [1, ISLAND_CAP, 5 * ISLAND_CAP] {
-        assert_eq!(corrections.left(boundary).unwrap(), Correction::ZERO);
-        assert!(corrections.refused(boundary), "boundary {boundary}");
-        assert_eq!(corrections.right(boundary).unwrap(), Correction::ZERO);
-        assert_eq!(corrections.whole_line(0, boundary + 1).unwrap(), None);
-    }
-    // Every break is refused, so the paragraph is one overlong line: the fit never reaches for a shaper.
-    assert_eq!(lines(&clusters, WRAP_WORD, 10 * UNIT, &mut corrections), 1);
+    assert_eq!(clusters.island(1), (0, 1 + ISLAND_CAP));
+    let boundary = 5 * ISLAND_CAP;
+    assert_eq!(
+        clusters.island(boundary),
+        (boundary - ISLAND_CAP, boundary + ISLAND_CAP)
+    );
 }
 
 /// Inter, registered as font 1 with empty extents: enough to shape islands for real.
@@ -119,7 +110,6 @@ fn text_arena(text: &[u16]) -> ClusterArena {
         c.units_per_em.push(1000.0);
         c.index_at.push(i as u32);
         c.glyph_starts.push(i as u32);
-        c.glyph_counts.push(1);
         c.glyph_ids.push(0);
         c.stable_ids.push(i as u32 + 1);
         // Words break after a space, and only there.

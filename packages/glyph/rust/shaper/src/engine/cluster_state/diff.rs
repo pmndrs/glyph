@@ -15,10 +15,10 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use super::{
-    CLUSTER_BREAK_CORRECTION, ClusterArena, ClusterComparison, EngineError, IdentityIndex,
-    LAYOUT_CHUNK, LayoutDirtyRanges, LayoutRun, NO_SOURCE_RUN, RunCanonicalInput,
-    RunCanonicalRevision, ShapingRun, clusters_canonically_equal, geometric_style_equal,
-    identity_index_error, prepare_run_revision_index,
+    ClusterArena, ClusterComparison, EngineError, IdentityIndex, LAYOUT_CHUNK, LayoutDirtyRanges,
+    LayoutRun, NO_SOURCE_RUN, RunCanonicalInput, RunCanonicalRevision, ShapingRun,
+    clusters_canonically_equal, geometric_style_equal, identity_index_error,
+    prepare_run_revision_index,
 };
 use crate::engine::style_state::{ResolvedStyle, StyleArena};
 
@@ -781,18 +781,11 @@ impl RunPair<'_> {
     }
 
     /// Whether paired clusters sit at the same index and text offsets with the same glyph
-    /// counts and no break correction: what a source-coordinate dirty range relies on.
+    /// counts: what a source-coordinate dirty range relies on.
     fn coordinates_kept(&self, new: usize, old: usize, len: usize) -> bool {
         let (a, b) = (self.new, self.old);
         let (n, o) = (new..new + len, old..old + len);
-        let corrected = a.flags[n.clone()]
-            .iter()
-            .zip(&b.flags[o.clone()])
-            .fold(0, |flags, (new, old)| flags | new | old)
-            & CLUSTER_BREAK_CORRECTION
-            != 0;
         new == old
-            && !corrected
             && lanes_equal!(&a.starts[n.clone()], &b.starts[o.clone()])
             && lanes_equal!(&a.ends[n.clone()], &b.ends[o.clone()])
             && lanes_equal!(&a.glyph_counts[n], &b.glyph_counts[o])

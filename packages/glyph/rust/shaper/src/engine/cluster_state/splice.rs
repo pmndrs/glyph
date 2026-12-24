@@ -433,7 +433,6 @@ impl ClusterArena {
 
         self.rebuild_layout_runs_for_shaping(runs)?;
         let flagged = self.reflag_breaks(&plan, previous, unicode, &splice);
-        self.break_corrections.resize_with(count, Default::default);
         // One run rebuilt with every cluster where it was and as many glyphs: the corrections
         // cached away from it still hold. A correction reshapes an island plus SHAPING_CONTEXT
         // clusters either side of its boundary.
@@ -445,10 +444,9 @@ impl ClusterArena {
             && window.glyphs == window.old_glyphs.len()
             && self.starts[window.clusters.clone()] == previous.starts[window.clusters.clone()]
             && self.ends[window.clusters.clone()] == previous.ends[window.clusters.clone()]
-            && previous.break_corrections.len() == count
         {
             self.break_corrections
-                .clone_from_slice(&previous.break_corrections);
+                .clone_from(&previous.break_corrections);
             let first = self.island(window.clusters.start.max(1) - 1).0;
             let last = self.island(window.clusters.end.min(count - 1)).1;
             self.reset_break_corrections(
@@ -759,6 +757,7 @@ impl ClusterArena {
         for flags in &mut self.flags[range.clone()] {
             *flags &= !BREAK_BITS;
         }
+        self.mark_corrected_boundaries(range.clone());
         let text_from = if range.start == 0 {
             0
         } else {
@@ -850,11 +849,6 @@ impl ClusterArena {
             "spliced units_per_em"
         );
         assert_eq!(self.ltr, full.ltr, "spliced ltr");
-        assert_eq!(
-            self.break_corrections.len(),
-            full.break_corrections.len(),
-            "spliced corrections"
-        );
         assert!(
             self.layout_runs.runs == full.layout_runs.runs,
             "spliced layout runs"

@@ -1,6 +1,7 @@
 //! Layout runs: their ownership of clusters, run-local geometry and intrinsic widths.
 
 use super::*;
+use crate::engine::line_composition::break_allowed_after;
 
 pub(super) fn summarize_unit_chunks(
     units: &[i64],
@@ -102,15 +103,12 @@ pub(crate) fn intrinsic_widths_from_facts(
         } else {
             0.0
         };
-        let allowed = flags & CLUSTER_ALLOWED_BREAK != 0
-            && flags & (CLUSTER_BREAK_CORRECTION | CLUSTER_HANGS) != CLUSTER_BREAK_CORRECTION;
-        let can_break_after = match wrap {
-            WRAP_WORD => allowed,
-            WRAP_CHARACTER => allowed || index + 1 == count || starts_line(at(index + 1).1),
-            WRAP_NONE => false,
-            _ => false,
-        };
-        if can_break_after {
+        // A break that needs a correction, except behind a space, is left out: its width is not known here, and
+        // no line may be wider than the minimum.
+        let corrected =
+            flags & (CLUSTER_BREAK_CORRECTION | CLUSTER_HANGS) == CLUSTER_BREAK_CORRECTION;
+        let next = (index + 1 < count).then(|| at(index + 1).1);
+        if !corrected && break_allowed_after(flags, next, wrap) {
             min_content = min_content.max(min_run - space_tail);
             min_run = 0.0;
         }
