@@ -237,6 +237,36 @@ impl Bindings {
     }
 }
 
+/// Gives the draws of a program that have the same key the place of the first of them: where a text
+/// outgrew its rows there are several, and that must not show.
+fn paint_together(draws: &mut [DrawRecord]) -> Flat<()> {
+    let key = |draw: &DrawRecord| {
+        [
+            draw.material_id,
+            draw.resource_start,
+            draw.clip_id,
+            draw.transform_id,
+        ]
+    };
+    let mut pairs = Vec::new();
+    sort::prepare_pairs(&mut pairs, draws.len())?;
+    let prefixes = draws.iter().map(|draw| u64::from(draw.material_id));
+    pairs.extend(prefixes.zip(0..));
+    sort::sort_pairs_by(&mut pairs, &mut |one, other| {
+        let [one, other] = [one, other].map(|at| &draws[at as usize]);
+        (key(one), one.order_token).cmp(&(key(other), other.order_token))
+    });
+    let (mut held, mut place) = (None, 0);
+    for (_, at) in pairs {
+        let draw = &mut draws[at as usize];
+        if held.replace(key(draw)) != Some(key(draw)) {
+            place = draw.order_token;
+        }
+        draw.order_token = place;
+    }
+    Ok(())
+}
+
 fn too_large<T>(_: T) -> EngineError {
     EngineError::ResultTooLarge
 }
@@ -616,7 +646,7 @@ impl FlatPublisher {
     }
 
     /// The resources, primitives and draws of all texts: layer by layer, and in a layer by the first
-    /// text of each. One draw goes on over the next text of its table if that one's rows follow and
+    /// text of each key. One draw goes on over the next text of its table if that one's rows follow and
     /// it can draw them.
     fn bind(
         &mut self,
@@ -634,7 +664,7 @@ impl FlatPublisher {
         let mut buffer_start = 0;
         let bound = tables.iter().try_for_each(|table| {
             let program = table.program.find(context)?;
-            let (mut last, mut next) = (None, 0);
+            let (mut last, mut next, made) = (None, 0, self.next.draws.len());
             for at in &table.order {
                 let Some((index, block)) = table.blocks.of(*at) else {
                     continue;
@@ -646,7 +676,7 @@ impl FlatPublisher {
                 self.bind_text(table, text, block, (program, buffer_start), &mut last)?;
             }
             buffer_start += table.held.len() as u32;
-            Ok(())
+            paint_together(&mut self.next.draws[made..])
         });
         self.tables = tables;
         bound?;

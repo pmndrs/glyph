@@ -1088,9 +1088,9 @@ by the versions of the attributes it reads, so a static draw does one version co
 and the publication path does no bounds work. Those record buffers are root-wide, so a publication bumps their
 versions for every draw; a draw measures its records again only when its run moved or resized, when the publication
 wrote inside the bytes of its run, or when a placement entry its records name changed value. Each retained buffer
-keeps the byte ranges of its last four committed uploads with the attribute version each found (`BufferWrites`:
-the upload ranges the commit already has, so recording them adds no pass); a draw walks them back to the upload
-that found the version it last saw, and one that missed more publications than the log holds measures again. Uploads
+keeps the byte ranges of its last four committed uploads (`WriteLog`: the upload ranges the commit already has, so
+recording them adds no pass); a draw reads the ones after the upload it last saw, and one that missed more
+publications than the log holds measures again. Uploads
 are the only writes to a retained buffer, which is what makes those ranges everything the draw missed. A same-count
 edit therefore re-measures one draw. An edit that changes a glyph count still re-measures every draw after it: the
 engine publishes the moved tail as rewritten bytes, with nothing that says the records at the new offset are the

@@ -3042,48 +3042,50 @@ fn texts_that_share_buffers_draw_what_each_of_them_holds() {
     }
 }
 
-/// The draws of a layer paint in the order of the first text of each, whichever font was drawn first,
-/// and a new order alone puts them in another.
+/// A font paints where its first text stands, whichever font was drawn first, and all of it there:
+/// also while its rows are cut because a text outgrew its own.
 #[test]
-fn draws_paint_in_the_order_of_their_first_texts() {
+fn a_font_paints_where_its_first_text_stands() {
     let library = library(&["inter", "amiri"]);
     let mut own = Session::with_pages(&library, &[&["inter"], &["amiri"]], 1).unwrap();
     let context = &mut own.flat_context().unwrap();
-    let mut texts: Vec<_> = (0..4)
+    let mut texts: Vec<_> = (0..16)
         .map(|id| {
             let config = FlatConfig {
                 font_stack: FIRST_STACK_HANDLE + id % 2,
                 ..plain_config(300.0)
             };
             let mut text = FlatParagraph::new(context, config).unwrap();
-            text.set_text(context, &utf16("overlapping")).unwrap();
+            text.set_text(context, &utf16("over")).unwrap();
             text
         })
         .collect();
     let mut publisher = FlatPublisher::default();
     let mut host = HostBuffers::default();
-    for order in [[0, 1, 2, 3], [3, 0, 2, 1], [2, 0, 3, 1]] {
+    let ascending: Vec<u32> = (0..16).collect();
+    let mut cuts = 0;
+    for step in 0..12_usize {
+        if step != 0 {
+            let grown = "over".repeat(step * 4);
+            texts[step % 3].set_text(context, &utf16(&grown)).unwrap();
+        }
+        let mut order = ascending.clone();
+        order.rotate_left(step / 4);
         let mut all: Vec<_> = (0..).zip(&mut texts).collect();
         publisher
             .publish(context, &mut all, &order, None, false, false)
             .unwrap();
         host.receive(&publisher).unwrap();
-        // Each font where its first text stands. A font has two draws while its texts keep their rows.
-        let firsts = |resources: Vec<u32>| {
-            let mut firsts = Vec::new();
-            for own in resources {
-                if !firsts.contains(&own) {
-                    firsts.push(own);
-                }
-            }
-            firsts
-        };
-        let drawn = draws_of(&host).map(|(_, own)| own.resource_id).collect();
-        let stand = order.map(|at| texts[at as usize].draws()[0].resource.id);
-        assert_eq!(firsts(drawn), firsts(stand.to_vec()), "{order:?}");
+        let drawn: Vec<_> = draws_of(&host).map(|(_, own)| own.resource_id).collect();
+        cuts += usize::from(drawn.len() > 2);
+        let mut fonts = drawn;
+        fonts.dedup();
+        let stand = [0, 1].map(|at| texts[order[at] as usize].draws()[0].resource.id);
+        assert_eq!(fonts, stand, "step {step}");
         publisher.published();
         texts.iter_mut().for_each(FlatParagraph::clear_dirty);
     }
+    assert_ne!(cuts, 0, "no text left its place");
 }
 
 /// Labels of one font and clip are one draw, whatever font the labels between them have, and a
