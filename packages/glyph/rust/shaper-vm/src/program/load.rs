@@ -1036,7 +1036,7 @@ impl Shared {
 
     /// Whether no style splits characters without end.
     fn splits_end(&self) -> bool {
-        self.table(STYLES).column(6).iter().all(|splits| {
+        self.table(STYLES).column(5).iter().all(|splits| {
             let table = self.keys((*splits as usize).wrapping_sub(1));
             table.is_none_or(|table| {
                 let next = |c: &u32| match table.find(*c) {

@@ -1347,6 +1347,7 @@ impl Lists<'_> {
         styles: &mut Pool<Style>,
         way: usize,
         passes: &Passes,
+        is_own: bool,
     ) -> Result<Option<Setup>> {
         let vertical = way == scripts::DOWN;
         let listed = [0, 1].map(|table| self.listed(table, script));
@@ -1365,7 +1366,15 @@ impl Lists<'_> {
         } else {
             FROM_NOWHERE
         };
-        let style = if rewrites { style.untaught() } else { style };
+        let style = match rewrites {
+            true => style.untaught(),
+            // Without its letters nothing else is left of what a script asks for.
+            false if !is_own => scripts::Style {
+                kind: scripts::Kind::Plain,
+                ..style
+            },
+            false => style,
+        };
         if !style.is_finished() {
             return Ok(None);
         }
@@ -1452,16 +1461,14 @@ fn systems(
     let mut styles = Pool::new();
     let mut scripts = Vec::new();
     // Scripts that are shaped as common characters are not listed.
-    let mut all: Vec<_> = scripts::all()
-        .chain(scripts::others(&listed))
-        .filter(|script| own.has(&script.name))
-        .collect();
+    let mut all: Vec<_> = scripts::all().chain(scripts::others(&listed)).collect();
     all.sort_by_key(|script| &script.name != b"Zyyy");
     for script in all {
         let is_first = scripts.is_empty();
         let mut ways = [None; 3];
+        let is_own = own.has(&script.name);
         for (way, place) in ways.iter_mut().enumerate() {
-            let Some(setup) = lists.setup(&script, &mut styles, way, passes)? else {
+            let Some(setup) = lists.setup(&script, &mut styles, way, passes, is_own)? else {
                 continue;
             };
             *place = Some(setups.add(setup));
@@ -1495,7 +1502,10 @@ impl Systems {
         let all = self
             .scripts
             .iter()
-            .filter(|(_, setups)| setups.iter().flatten().any(stacks));
+            // Boxes for text nobody can read are not worth their bytes.
+            .filter(|(script, setups)| {
+                own.has(&script.name) && setups.iter().flatten().any(stacks)
+            });
         let mut names = all.map(|(script, _)| script.name).peekable();
         match names.peek() {
             None => Own::none(),

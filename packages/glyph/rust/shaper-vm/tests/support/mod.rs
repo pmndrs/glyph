@@ -556,7 +556,7 @@ pub fn is_rtl(script: &[u8; 4]) -> bool {
         b"Arab", b"Hebr", b"Syrc", b"Thaa", b"Cprt", b"Khar", b"Phnx", b"Nkoo", b"Lydi", b"Avst",
         b"Armi", b"Phli", b"Prti", b"Sarb", b"Orkh", b"Samr", b"Mand", b"Merc", b"Mero", b"Mani",
         b"Mend", b"Nbat", b"Narb", b"Palm", b"Phlp", b"Hatr", b"Adlm", b"Rohg", b"Sogo", b"Sogd",
-        b"Elym", b"Chrs", b"Yezi", b"Ougr",
+        b"Elym", b"Chrs", b"Yezi", b"Ougr", b"Gara", b"Sidt",
     ];
     RTL.iter().any(|t| script.tag() == Tag::new(t))
 }
@@ -1002,7 +1002,7 @@ pub fn program_plan(font: &vm::program::Program, r: &Request) -> Option<vm::prog
     vm::program::Plan::new(
         font,
         direction,
-        vm::compiler::program::scripts::for_plans(r.script),
+        u32::from_be_bytes(r.script),
         &languages,
         &features,
     )

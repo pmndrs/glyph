@@ -50,6 +50,15 @@ fn number(text: &Text, run: &mut Run) {
     if text.starts.is_empty() {
         return;
     }
+    let is_whole = |start: &u32| {
+        let at = start.wrapping_sub(text.first_cluster) as usize;
+        let mut units = text.units[0].iter().chain(text.units[1]);
+        let pair = at
+            .checked_sub(1)
+            .and_then(|at| Some((*units.nth(at)?, *units.next()?)));
+        !pair.is_some_and(|(a, b)| a & 0xFC00 == 0xD800 && b & 0xFC00 == 0xDC00)
+    };
+    debug_assert!(text.starts.is_sorted() && text.starts.iter().all(is_whole));
     let mut starts = text.starts.iter().peekable();
     let mut cluster = text.first_cluster;
     for glyph in &mut run.glyphs {
@@ -130,12 +139,18 @@ pub(super) fn load(
         let whole = run.glyphs.len();
         run.unsafe_to_concat(0, whole);
         run.beyond_pairs(0, whole);
-        // Digits cut from all letters would decide otherwise.
-        let is_letter = |c: &u32| run.backward && unicode.is_letter(*c);
-        if let Some(first) = run.lane.iter().position(is_letter) {
-            let last = run.lane.iter().rposition(is_letter).unwrap_or(first);
-            run.unsafe_to_break(0, first + 1);
-            run.unsafe_to_break(last, whole);
+        // Digits cut from all letters would decide otherwise, or what is cut from all digits.
+        let decides = |of: (&Glyph, &u32)| match run.backward {
+            true => unicode.is_letter(*of.1),
+            false => is_digit(of),
+        };
+        let mut all = run.glyphs.iter().zip(&run.lane);
+        if let Some(first) = all.clone().position(decides) {
+            let last = all.rposition(decides).unwrap_or(first);
+            // One character alone is the same either way, but for a mark, which gets a circle.
+            let is_mark = run.glyphs[0].props & CHARACTER_MARK != 0;
+            run.unsafe_to_break(!is_mark as usize, first + 1);
+            run.unsafe_to_break(last, whole - 1);
         }
     }
     if run.backward != backward {
@@ -231,9 +246,12 @@ fn look_around(text: &Text, run: &mut Run) {
     }
 }
 
+fn is_digit((glyph, c): (&Glyph, &u32)) -> bool {
+    glyph.props & DIGIT != 0 || (0x1F1E6..=0x1F1FF).contains(c)
+}
+
 fn has_digits(run: &Run) -> bool {
-    let is_indicator = |c: &u32| (0x1F1E6..=0x1F1FF).contains(c);
-    run.glyphs.iter().any(|g| g.props & DIGIT != 0) || run.lane.iter().any(is_indicator)
+    run.glyphs.iter().zip(&run.lane).any(is_digit)
 }
 
 /// Whether text of a script that runs right to left is a number or a flag, which do not.

@@ -3,7 +3,6 @@
 
 use super::tag;
 use crate::program::wire::*;
-use crate::program::{RUNS_BACKWARD, RUNS_EITHER};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -27,11 +26,10 @@ pub enum Kind {
     Untaught(bool),
 }
 
-/// How a script is shaped, and `FORWARD`, `BACKWARD` or `EITHER`.
+/// How a script is shaped.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Style {
     pub kind: Kind,
-    pub way: u32,
     /// Whether letters stretch over the word after them.
     pub stretches: bool,
 }
@@ -40,33 +38,29 @@ pub struct Style {
 pub struct Script {
     pub name: [u8; 4],
     kind: Kind,
-    way: u32,
 }
 
-/// Scripts by their kind and way.
+/// Scripts by their kind.
 #[rustfmt::skip]
-const SCRIPTS: &[(Kind, u32, &[u8])] = &[
-    (Kind::Plain, FORWARD, b"LatnGrekCyrlZyyyZinhZzzzAghbArmnBamuBassBopoBraiCansCariCherCoptDsrt\
-ElbaEthiGeorGlagGothHaniHiraHluwKanaLinaLinbLisuLyciMrooNshuOgamOlckOsgeOsmaPaucPermSgnwShawSora\
-TaluTangUgarVaiiWaraXpeoXsuxYiiiZmth"),
-    (Kind::Plain, BACKWARD, b"ThaaSamrCprtArmiPalmNbatHatrPhnxLydiMeroMercSarbNarbAvstPrtiPhliOrkh\
-Mend"),
-    (Kind::Plain, EITHER, b"HungItalRunr"),
-    (Kind::Arabic, BACKWARD, b"Arab"),
-    (Kind::Syriac, BACKWARD, b"Syrc"),
-    (Kind::Hebrew, BACKWARD, b"Hebr"),
-    (Kind::Thai, FORWARD, b"ThaiLaoo"),
-    (Kind::Hangul, FORWARD, b"Hang"),
-    (Kind::Indic, FORWARD, b"BengDevaGujrGuruKndaMlymOryaTamlTelu"),
-    (Kind::Khmer, FORWARD, b"Khmr"),
-    (Kind::Myanmar, FORWARD, b"Mymr"),
-    (Kind::Zawgyi, FORWARD, b"Qaag"),
-    (Kind::Universal, FORWARD, b"TibtMongSinhBuhdHanoTglgTagbLimbTaleBugiSyloBaliPhagChamKaliLepc\
-RjngSaurSundEgypJavaKthiMteiLanaTavtBatkBrahCakmPlrdShrdTakrDuplGranKhojSindMahjModiHmngSiddTirh\
-AhomMultBhksMarcNewaGonmSoyoZanbDogrGongMakaMedfNandHmnpWchoDiakKitsCpmnTnsaTotoVithKawiNagmGukh\
-KraiOnaoSunuTodrTutgBerfTayoTolsJurcPcunSeal"),
-    (Kind::Universal, BACKWARD, b"KharNkooMandManiPhlpAdlmRohgSogoSogdElymChrsYeziOugrGaraSidt"),
-    (Kind::Universal, EITHER, b"Tfng"),
+const SCRIPTS: &[(Kind, &[u8])] = &[
+    (Kind::Plain, b"LatnGrekCyrlZyyyZinhZzzzAghbArmnBamuBassBopoBraiCansCariCherCoptDsrtElba\
+EthiGeorGlagGothHaniHiraHluwKanaLinaLinbLisuLyciMrooNshuOgamOlckOsgeOsmaPaucPermSgnwShawSora\
+TaluTangUgarVaiiWaraXpeoXsuxYiiiZmthThaaSamrCprtArmiPalmNbatHatrPhnxLydiMeroMercSarbNarbAvst\
+PrtiPhliOrkhMendHungItalRunr"),
+    (Kind::Arabic, b"Arab"),
+    (Kind::Syriac, b"Syrc"),
+    (Kind::Hebrew, b"Hebr"),
+    (Kind::Thai, b"ThaiLaoo"),
+    (Kind::Hangul, b"Hang"),
+    (Kind::Indic, b"BengDevaGujrGuruKndaMlymOryaTamlTelu"),
+    (Kind::Khmer, b"Khmr"),
+    (Kind::Myanmar, b"Mymr"),
+    (Kind::Zawgyi, b"Qaag"),
+    (Kind::Universal, b"TibtMongSinhBuhdHanoTglgTagbLimbTaleBugiSyloBaliPhagChamKaliLepcRjng\
+SaurSundEgypJavaKthiMteiLanaTavtBatkBrahCakmPlrdShrdTakrDuplGranKhojSindMahjModiHmngSiddTirh\
+AhomMultBhksMarcNewaGonmSoyoZanbDogrGongMakaMedfNandHmnpWchoDiakKitsCpmnTnsaTotoVithKawiNagm\
+GukhKraiOnaoSunuTodrTutgBerfTayoTolsJurcPcunSealKharNkooMandManiPhlpAdlmRohgSogoSogdElymChrs\
+YeziOugrGaraSidtTfng"),
 ];
 
 /// Scripts of the last kind whose letters join.
@@ -82,27 +76,16 @@ pub fn others(listed: &BTreeSet<u32>) -> Vec<Script> {
         .map(|[first, rest @ ..]| Script {
             name: [first.to_ascii_uppercase(), rest[0], rest[1], rest[2]],
             kind: Kind::Plain,
-            way: FORWARD,
         })
         .collect()
 }
 
 /// All scripts there are.
 pub fn all() -> impl Iterator<Item = Script> {
-    SCRIPTS.iter().flat_map(|(kind, way, names)| {
+    SCRIPTS.iter().flat_map(|(kind, names)| {
         let names = names.chunks_exact(4).map(|name| name.try_into().unwrap());
-        names.map(|name| Script {
-            name,
-            kind: *kind,
-            way: *way,
-        })
+        names.map(|name| Script { name, kind: *kind })
     })
-}
-
-/// What `Plan::new` takes for a script: its tag and the way it runs.
-pub fn for_plans(name: [u8; 4]) -> u32 {
-    let way = all().find(|script| script.name == name).map(|s| s.way);
-    tag(&name) | [0, RUNS_BACKWARD, RUNS_EITHER][way.unwrap_or(FORWARD) as usize]
 }
 
 // What steps are told of a script, as bits.
@@ -215,7 +198,6 @@ impl Script {
         };
         Style {
             kind,
-            way: self.way,
             stretches: false,
         }
     }
@@ -536,8 +518,11 @@ impl Style {
             Kind::Myanmar => SYLLABIC | FLATTENS_EARLY,
             Kind::Universal => SYLLABIC | KEEPS_MARKS_APART | FLATTENS_EARLY,
         };
-        let is_plain = matches!(self.kind, Kind::Plain) && self.way != BACKWARD;
-        asks | if is_plain { IS_PLAIN } else { 0 }
+        asks | if self.kind == Kind::Plain {
+            IS_PLAIN
+        } else {
+            0
+        }
     }
 
     /// Steps before normalization, once marks are in order, once glyphs have their masks, and once

@@ -215,11 +215,22 @@ struct Wanted {
     default: u32,
 }
 
-/// Goes with a script's tag in `Plan::new` where the script is written from right to left. A font
-/// says so only of scripts it has.
-pub const RUNS_BACKWARD: u32 = 1 << 31;
-/// The same for one that is written either way.
-pub const RUNS_EITHER: u32 = 1 << 23;
+/// Scripts written from right to left, after the four written either way. All others are written
+/// from left to right.
+const SCRIPT_WAYS: &[u8] =
+    b"HungItalRunrTfngArabHebrSyrcThaaCprtKharPhnxNkooLydiAvstArmiPhliPrtiSarb\
+OrkhSamrMandMercMeroManiMendNbatNarbPalmPhlpHatrAdlmRohgSogoSogdElymChrsYeziOugrGaraSidt";
+
+/// `FORWARD`, `BACKWARD` or `EITHER`.
+fn way(script: u32) -> u32 {
+    let script = script.to_be_bytes();
+    let place = SCRIPT_WAYS
+        .as_chunks()
+        .0
+        .iter()
+        .position(|name| *name == script);
+    place.map_or(FORWARD, |place| if place < 4 { EITHER } else { BACKWARD })
+}
 
 impl Plan {
     /// The lowest mask bit of a feature, given one more than its place, or zero.
@@ -236,6 +247,8 @@ impl Plan {
 
     /// `None` when the program does not cover the script (an ISO 15924 tag), or lacks vertical
     /// metrics for a vertical direction. `languages` are OpenType tags, best first.
+    /// Whoever splits text by script gives characters of none, such as spaces and brackets, that of
+    /// what is beside them.
     pub fn new(
         program: &Program,
         direction: Direction,
@@ -252,8 +265,7 @@ impl Plan {
             return None;
         }
         // The first stands for those that are not listed.
-        let runs = (script >> 31) | (script >> 22 & EITHER);
-        let script = script & !(RUNS_BACKWARD | RUNS_EITHER);
+        let runs = way(script);
         let script = scripts.column(0).iter().position(|name| *name == script);
         let script = |column: usize| scripts.at(script.unwrap_or(0), column);
         let way = match direction {
@@ -266,10 +278,10 @@ impl Plan {
         let (version, how) = (setup(1), setup(2));
         let (from, rewrites) = (how & !REWRITES, how & REWRITES != 0);
         let style = |column: usize| program.table(STYLES).at(setup(0) as usize, column);
-        let asks = style(1);
+        let asks = style(0);
         let names = program.table(FEATURE_NAMES).column(0);
         // What the style says of each feature of the font: `WHEN`, `MANUAL` and the like.
-        let said = program.table_at(style(8));
+        let said = program.table_at(style(7));
         let said = names
             .iter()
             .map(|name| said.find(*name).unwrap_or(ON_REQUEST));
@@ -535,6 +547,7 @@ impl Plan {
             cases: program.cases,
             is_plain: direction == Direction::LeftToRight
                 && ranged.iter().all(|r| r.0 == 0)
+                && runs != BACKWARD
                 && asks & IS_PLAIN != 0,
             rounds: rounds.all,
             mask,
@@ -546,10 +559,10 @@ impl Plan {
             unmirrored: first(b"rtlm"),
             ranged,
             style: Style {
-                way: style(0) | runs,
-                steps: [2, 3, 4, 5].map(style),
-                splits: style(6),
-                joins_pairs: style(7),
+                way: runs,
+                steps: [1, 2, 3, 4].map(style),
+                splits: style(5),
+                joins_pairs: style(6),
             },
             upright: !horizontal && first(b"vert") == 0,
             chosen,
