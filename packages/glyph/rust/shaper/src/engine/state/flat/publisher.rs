@@ -253,7 +253,8 @@ impl Ranges {
 
 impl FlatPublisher {
     /// Prepares what `paragraph` has to tell the renderer: everything for a `checkpoint`, which
-    /// needs nothing of the renderer, and what changed since the last publication otherwise.
+    /// needs nothing of the renderer, and what changed since the last publication otherwise. With
+    /// `bindings` it names the draws even if they are the same.
     /// `published` then says that the renderer was sent it. Without that, or after an error, the
     /// next publication is a checkpoint.
     pub fn publish(
@@ -261,6 +262,7 @@ impl FlatPublisher {
         context: &FlatContext<'_>,
         paragraph: &FlatParagraph,
         checkpoint: bool,
+        bindings: bool,
     ) -> Flat<()> {
         self.next.clear();
         self.writes.clear();
@@ -268,9 +270,6 @@ impl FlatPublisher {
         self.session_buffers.clear();
         self.retirements.clear();
         self.session_retirements.clear();
-        if !paragraph.valid {
-            return Err(EngineError::InvalidRequest.into());
-        }
         let checkpoint = checkpoint || core::mem::replace(&mut self.unsent, true);
         self.checkpoint = checkpoint;
         let codec = (context.codec.fingerprint(), context.capability_set.0);
@@ -279,7 +278,7 @@ impl FlatPublisher {
             return Err(EngineError::InvalidRequest.into());
         }
         self.codec = Some(codec);
-        self.replaced = checkpoint;
+        self.replaced = checkpoint || bindings;
         let mut ranges = Vec::new();
         self.write_tables(context, paragraph, checkpoint, &mut ranges)?;
         self.write_placements(context, paragraph, checkpoint, &mut ranges)?;

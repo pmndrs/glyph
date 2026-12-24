@@ -19,7 +19,6 @@ use crate::{
         },
         semantic_wire::{StyleMutation, StyleMutationBatch, StyleValue},
     },
-    valid_utf16_boundary,
 };
 
 use super::{EngineError, FrameFault, sort};
@@ -680,13 +679,13 @@ impl StyleArena {
     /// Rechecks caller-dependent text and font validity without rediscovering unchanged nesting.
     pub(crate) fn validate_text(
         &self,
-        text: &[u16],
+        text_length: u32,
+        mut is_utf16_boundary: impl FnMut(u32) -> bool,
         mut font_stack_exists: impl FnMut(u32) -> bool,
     ) -> Result<(), EngineError> {
         if self.records.is_empty() {
             return Ok(());
         }
-        let text_length = u32::try_from(text.len()).map_err(|_| EngineError::InvalidRequest)?;
         let mut root_count = 0;
         for style in &self.records {
             if style.root {
@@ -696,7 +695,7 @@ impl StyleArena {
                 *style,
                 self.features(*style),
                 text_length,
-                &mut |offset| valid_utf16_boundary(text, offset),
+                &mut is_utf16_boundary,
                 &mut font_stack_exists,
             )?;
         }
@@ -708,14 +707,15 @@ impl StyleArena {
 
     pub(crate) fn validate(
         &self,
-        text: &[u16],
+        text_length: u32,
+        is_utf16_boundary: impl FnMut(u32) -> bool,
         font_stack_exists: impl FnMut(u32) -> bool,
         order_scratch: &mut Vec<usize>,
         nesting_scratch: &mut Vec<u32>,
         sort_pairs: &mut Vec<(u64, u32)>,
         sort_pairs_pass: &mut Vec<(u64, u32)>,
     ) -> Result<(), EngineError> {
-        self.validate_text(text, font_stack_exists)?;
+        self.validate_text(text_length, is_utf16_boundary, font_stack_exists)?;
         if self.records.is_empty() {
             return Ok(());
         }
@@ -1628,7 +1628,8 @@ mod tests {
         let mut nesting = Vec::new();
         arena
             .validate(
-                &[0x61; 8],
+                8,
+                |_| true,
                 |handle| handle == 7,
                 &mut order,
                 &mut nesting,
@@ -1814,7 +1815,8 @@ mod tests {
                 ..StyleArena::default()
             }
             .validate(
-                &[0x61; 8],
+                8,
+                |_| true,
                 |handle| handle == 7,
                 &mut Vec::new(),
                 &mut Vec::new(),

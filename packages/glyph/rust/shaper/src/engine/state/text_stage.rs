@@ -228,8 +228,10 @@ impl ParagraphState {
             return Err(EngineError::InvalidRequest);
         }
         let text = self.text.active().units.as_slice();
+        let text_length = u32::try_from(text.len()).map_err(|_| EngineError::InvalidRequest)?;
         if let Err(error) = self.styles.pending_mut().arena.validate(
-            text,
+            text_length,
+            |offset| valid_utf16_boundary(text, offset),
             font_stack_exists,
             &mut self.style_order_scratch,
             &mut self.style_nesting_scratch,

@@ -65,7 +65,7 @@ pub const STATUS_TEXT_QUERY_INVALID: u32 = 22;
 /// The status of the first of `UNSUPPORTED`; the others follow it.
 pub const STATUS_UNSUPPORTED: u32 = 256;
 /// What the flat engine does not have yet, by its public name. Goes when the list is empty.
-pub const UNSUPPORTED: [&str; 16] = [
+pub const UNSUPPORTED: [&str; 17] = [
     "several texts in a root",
     "width",
     "height",
@@ -79,6 +79,7 @@ pub const UNSUPPORTED: [&str; 16] = [
     "exclusions",
     "columns",
     "flow",
+    "inlineObjects",
     "measure()",
     "glyph and caret queries",
     "cluster order",

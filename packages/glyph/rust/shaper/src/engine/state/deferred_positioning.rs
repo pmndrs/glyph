@@ -24,8 +24,6 @@ pub(super) enum PositioningDemand {
     Now,
     /// A summary-only read or the frame's batch ahead of publication: positioning may wait.
     Deferrable,
-    /// Text, styles and constraints only: the flat engine lays them out.
-    Inputs,
 }
 
 /// The facts of a positioning run that depend on which stages its preparation staged, captured

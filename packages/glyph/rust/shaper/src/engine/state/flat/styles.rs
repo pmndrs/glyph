@@ -8,8 +8,9 @@ use super::*;
 use crate::{
     bidi,
     engine::{
+        semantic_wire::StyleMutationBatch,
         shaping_state::forced_level,
-        style_state::{StyleArena, StyleSegment},
+        style_state::{ResolvedStyleArena, StyleArena, StyleSegment},
     },
 };
 
@@ -57,6 +58,33 @@ impl FlatStyles {
             arena: arena.clone(),
             segments: segments.to_vec(),
         }
+    }
+
+    /// The styles `held` after `changes`, over a text of `units` UTF-16 units.
+    pub(super) fn after(
+        held: &StyleArena,
+        changes: StyleMutationBatch<'_>,
+        units: u32,
+        is_boundary: impl FnMut(u32) -> bool,
+        stacks: &[RegisteredFontStack],
+    ) -> Flat<Self> {
+        let mut arena = StyleArena::default();
+        let (mut order, mut resolved) = (Vec::new(), ResolvedStyleArena::default());
+        let (mut pairs, mut pass) = (Vec::new(), Vec::new());
+        // Their ends move to graphemes when the paragraph adopts them.
+        arena.prepare_from(held, changes, &[], &mut Vec::new(), &mut pairs)?;
+        arena.validate(
+            units,
+            is_boundary,
+            |handle| find_font_stack(stacks, handle).is_ok(),
+            &mut order,
+            &mut Vec::new(),
+            &mut pairs,
+            &mut pass,
+        )?;
+        arena.resolve(&order, &mut resolved, &mut Vec::new())?;
+        let segments = resolved.segments().to_vec();
+        Ok(Self { arena, segments })
     }
 
     fn one(style: ResolvedStyle, text_end: u32) -> Self {

@@ -619,39 +619,125 @@ fn assert_default_latn_lookup_map(sfnt: &[u8]) {
     );
 }
 
-/// With the flat engine answering, an update takes in its text and lays out nothing.
-#[test]
-fn an_update_for_the_flat_engine_only_takes_its_inputs() {
-    let (mut engine, mut shaper) = single_font_engine(KERNED_SFNT, &"before".encode_utf16().collect::<Vec<_>>(), false);
-    engine.planners.get_mut(&4).unwrap().inputs_only = true;
-    let text: Vec<u16> = "after it".encode_utf16().collect();
-    let bytes = text_mutation_bytes(&[(0, 6, &text)]);
-    let style = window_style(text.len());
-    let mut request = replace_text_request(&engine, &bytes, &style);
-    super::super::work_attribution::reset();
-    assert!(
-        engine
-            .measure_paragraph_with_shaper(&mut shaper, request, 1)
-            .is_err(),
-        "a measurement needs the layout"
-    );
-    request.semantic_view_mask = 0;
-    let prepared = engine
-        .prepare_update_with_shaper(&mut shaper, request, 2)
-        .unwrap();
-    engine.commit_update(prepared).unwrap();
-    assert_eq!(
-        super::super::work_attribution::snapshot(),
-        super::super::work_attribution::Work {
-            publication_commit_visits: 1,
-            ..Default::default()
+/// A root of the flat engine with the generation it is at.
+#[cfg(feature = "flat")]
+#[derive(Default)]
+struct FlatHost {
+    root: super::flat::FlatRoot,
+    generation: u32,
+}
+
+#[cfg(feature = "flat")]
+impl FlatHost {
+    /// Whether everything was sent, and the draws. Sends edits, and the geometry too if the paragraph has none, as the host package does.
+    fn send(
+        &mut self,
+        (engine, shaper): (&TextEngine, &mut ShaperRegistry),
+        edits: &[(u32, u32, &[u16])],
+        length: usize,
+        change: impl FnOnce(&mut UpdateRequest<'_>),
+    ) -> Result<(bool, usize), super::flat::FlatError> {
+        let revision = self.root.revision().unwrap().engine;
+        let (bytes, style) = (text_mutation_bytes(edits), window_style(length));
+        let mut geometry = multiline_root_geometry_bytes();
+        let constraint = ENGINE_UPDATE_REQUEST_HEADER_SIZE as usize;
+        let region = constraint + abi::ENGINE_CONSTRAINT_RECORD_SIZE as usize;
+        geometry[constraint + abi::ENGINE_CONSTRAINT_HEIGHT_MODE] =
+            super::super::frame::AXIS_UNCONSTRAINED;
+        geometry[constraint + abi::ENGINE_CONSTRAINT_OVERFLOW] =
+            super::super::frame::OVERFLOW_VISIBLE;
+        write_f32(&mut geometry, constraint + abi::ENGINE_CONSTRAINT_HEIGHT, 0.0);
+        for field in [
+            constraint + abi::ENGINE_CONSTRAINT_VIEWPORT_BLOCK_END,
+            region + abi::ENGINE_REGION_BLOCK_END,
+            region + abi::ENGINE_REGION_CLIP_BLOCK_END,
+        ] {
+            write_f32(&mut geometry, field, 16_777_216.0);
         }
-    );
-    assert_eq!(engine.root_text(4).unwrap(), text);
-    let refused = Some(EngineError::Unsupported("glyph and caret queries"));
-    let (codec, set) = (request.codec_handle, request.capability_set);
-    let copied = engine.copy_decorations(4, codec, set, 4);
-    assert_eq!(copied.err(), refused, "its lines are not here");
-    let copied = engine.copy_glyphs(4, 4, codec, set, &[1]);
-    assert_eq!(copied.err(), refused, "its glyphs are not here");
+        let mut request = update(revision, revision, self.generation);
+        window_limits(&mut request);
+        let start = ENGINE_UPDATE_REQUEST_HEADER_SIZE;
+        if !edits.is_empty() {
+            request.text_mutations =
+                parse_text_mutations(&bytes, start, edits.len() as u32).unwrap();
+            request.style_mutations = parse_style_mutations(&style, start, 1).unwrap();
+        }
+        if self.root.paragraph().text().is_empty() && !edits.is_empty() {
+            request.geometry = parse_root_geometry(&geometry, request.limits);
+        }
+        change(&mut request);
+        self.generation += 1;
+        self.root
+            .update(engine, shaper, request, self.generation)?;
+        let draws = self.root.plan().draws.len();
+        Ok((self.root.commit(4).checkpoint, draws))
+    }
+}
+
+/// The reader hands on the range the wire says, and what comes out is a fresh root's.
+#[cfg(feature = "flat")]
+#[test]
+fn a_flat_root_follows_the_wire() {
+    let (engine, mut shaper) = single_font_engine(KERNED_SFNT, &[0x61], false);
+    let mut host = FlatHost::default();
+    let mut text: Vec<u16> = Vec::new();
+    let same = |host: &FlatHost, shaper: &mut ShaperRegistry, text: &[u16]| {
+        let mut fresh = FlatHost::default();
+        fresh.send((&engine, shaper), &[(0, 0, text)], text.len(), |_| ()).unwrap();
+        let (own, new) = (host.root.paragraph(), fresh.root.paragraph());
+        assert_eq!((own.text(), own.lines()), (text, new.lines()));
+    };
+    let units = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+    let steps: [&[(u32, u32, &str)]; 6] = [
+        &[(0, 0, "after it all came down")],
+        &[(6, 2, "them")],
+        &[(0, 0, "AB "), (3, 5, "x")],
+        &[(4, 0, "\u{1f600}")],
+        &[(4, 2, "")],
+        &[(0, 19, "new")],
+    ];
+    for (step, edits) in steps.iter().enumerate() {
+        let edits: Vec<_> = edits.iter().map(|(at, out, new)| (*at, *out, units(new))).collect();
+        for (at, out, new) in &edits {
+            text.splice(*at as usize..(at + out) as usize, new.iter().copied());
+        }
+        let edits: Vec<_> = edits.iter().map(|(at, out, new)| (*at, *out, &new[..])).collect();
+        let sent = host.send((&engine, &mut shaper), &edits, text.len(), |_| ()).unwrap();
+        assert_eq!(sent.0, step == 0);
+        same(&host, &mut shaper, &text);
+    }
+
+    // Nothing new says nothing; a transform that changed says the draws again.
+    for says in [false, true] {
+        let sent = host.send((&engine, &mut shaper), &[], 0, |own| own.publish_bindings = says);
+        assert_eq!(sent.map(|(whole, draws)| (whole, draws > 0)), Ok((false, says)));
+    }
+
+    // A measurement is refused and changes nothing.
+    let mut request = update(0, 0, 0);
+    window_limits(&mut request);
+    request.semantic_view_mask = super::super::frame::SEMANTIC_VIEW_MEASUREMENT;
+    assert!(host.root.prepare(&engine, &mut shaper, request).is_err());
+    assert_eq!(host.root.refused(), None);
+
+    // An edit past the end empties the paragraph; the renderer is told, and the host starts over.
+    let bytes = text_mutation_bytes(&[(90, 1, &[])]);
+    request.semantic_view_mask = 0;
+    request.text_mutations =
+        parse_text_mutations(&bytes, ENGINE_UPDATE_REQUEST_HEADER_SIZE, 1).unwrap();
+    assert!(host.root.prepare(&engine, &mut shaper, request).is_err());
+    assert_eq!(host.root.refused(), Some(1));
+    let sent = host.send((&engine, &mut shaper), &[], 0, |_| ()).unwrap();
+    assert!(sent == (false, 0));
+    let sent = host.send((&engine, &mut shaper), &[(0, 0, &text)], text.len(), |_| ()).unwrap();
+    assert!(!sent.0 && sent.1 > 0);
+    same(&host, &mut shaper, &text);
+
+    // A failed update loses the root until its host resets it.
+    let lost = host.send((&engine, &mut shaper), &[(90, 1, &[])], text.len(), |_| ());
+    assert!(lost.is_err() && host.root.revision().is_err());
+    host.root.reset();
+    let sent = host.send((&engine, &mut shaper), &[(0, 0, &text)], text.len(), |_| ()).unwrap();
+    assert!(sent.0);
+    same(&host, &mut shaper, &text);
 }

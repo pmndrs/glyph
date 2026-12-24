@@ -64,7 +64,7 @@ mod islands;
 mod levels;
 mod names;
 mod publisher;
-mod stand_in;
+mod root;
 mod styles;
 pub use decorations::DecorationRow;
 use decorations::Decorations;
@@ -75,7 +75,7 @@ use levels::{Levels, VisualRun};
 use names::{Kept, Names};
 pub use publisher::FlatPublisher;
 #[cfg_attr(not(target_arch = "wasm32"), expect(unused_imports))]
-pub(crate) use stand_in::StandIn;
+pub(crate) use root::FlatRoot;
 pub use styles::{FlatStyle, FlatStyles};
 use styles::{Restyle, Styles, join};
 
@@ -661,13 +661,18 @@ impl FlatParagraph {
 
     /// A failed update leaves nothing drawn: the paragraph stays empty until its text is set.
     fn settle(&mut self, result: Flat<()>) -> Flat<()> {
-        self.valid = result.is_ok();
-        if !self.valid {
-            self.clear();
-            self.decorations.forget();
-            self.names = Names::default();
+        self.valid = true;
+        if result.is_err() {
+            self.empty();
         }
         result
+    }
+
+    fn empty(&mut self) {
+        self.valid = false;
+        self.clear();
+        self.decorations.forget();
+        self.names = Names::default();
     }
 
     /// Fits every line again, after other settings.

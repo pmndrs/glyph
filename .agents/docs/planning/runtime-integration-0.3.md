@@ -10,9 +10,9 @@ sources:
   - id: flat-engine
     resource: ../../../packages/glyph/rust/shaper/src/engine/state/flat.rs
     title: The flat paragraph engine
-  - id: stand-in
-    resource: ../../../packages/glyph/rust/shaper/src/engine/state/flat/stand_in.rs
-    title: Where the flat engine answers a root's updates today
+  - id: flat-root
+    resource: ../../../packages/glyph/rust/shaper/src/engine/state/flat/root.rs
+    title: How a root of the flat engine reads its updates
   - id: font-baker
     resource: ../../../packages/glyph/rust/font-baker/src/sfnt.rs
     title: What a baked font carries
@@ -92,9 +92,12 @@ dev-dependency for one test of language tags.
    Proof: raster bytes unchanged in every fixture; Node suites.
 3. **Difficult fonts.** A variable font at its default position, a font with Apple tables, Noto Sans CJK, a colour font's
    outlines, a stack of fallback fonts. Proof: drawn, and each line against HarfBuzz 15.2.0.
-4. **Flat answers alone.** The engine's update hands text, styles and constraints to the flat paragraph, and the retained
-   pipeline does not run for that root. What flat lacks is an error. Proof: the retained engine's work counters stay
-   at zero; pictures as in step 1. From here on speed can be measured, native and Wasm.
+4. **Flat answers alone.** `flat/root.rs` reads a root's updates and preparations off the wire and applies them to its flat
+   paragraph; the retained engine does not know that root. The edited range is the one the host states, no text is compared,
+   and there is one copy of the text and of the styles. The host moves the ranges of spans, so every edit resolves the
+   styles again. What flat lacks is an error. After an error in a preparation the paragraph is empty and draws nothing until
+   its host states it anew; a failed update loses the root until its reset, as before. Proof:
+   `a_flat_root_follows_the_wire`; pictures as in step 1. From here on speed can be measured, native and Wasm.
 5. **Several texts in a root.** Shared lanes in the publisher. Nearly every scene needs it.
 6. **`measure()` and the width modes**, then glyph reads, caret, hit test and ranges; with the flat agent, who builds the
    layout features. React, Vue and bounding boxes wait for `measure()`.

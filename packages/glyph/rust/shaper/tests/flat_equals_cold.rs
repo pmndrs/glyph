@@ -1338,12 +1338,12 @@ impl Renderer {
         let context = own.flat_context().unwrap();
         let mut first = FlatPublisher::default();
         first
-            .publish(&context, flat, true)
+            .publish(&context, flat, true, false)
             .map_err(|error| format!("checkpoint: {error:?}"))?;
         let mut fresh = HostBuffers::default();
         fresh.receive(&first)?;
         self.publisher
-            .publish(&context, flat, step % 40 == 39)
+            .publish(&context, flat, step % 40 == 39, false)
             .map_err(|error| format!("publish: {error:?}"))?;
         self.host.receive(&self.publisher)?;
         self.publisher.published(flat);
@@ -2087,7 +2087,7 @@ fn a_lost_publication_is_followed_by_a_checkpoint() {
     paragraph.replace(context, 5, 0, &text).unwrap();
     renderer
         .publisher
-        .publish(context, &paragraph, false)
+        .publish(context, &paragraph, false, false)
         .unwrap();
     renderer.read(&mut paragraph, &mut own, 1).unwrap();
     assert!(renderer.publisher.is_checkpoint());
