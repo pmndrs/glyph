@@ -65,4 +65,5 @@ production build, and one Vitexec browser probe. The probe clicks each format bu
 commit with ten Latin glyphs and one icon across two resource-partitioned draws, next to the label group's single
 batched draw. It requires all three label paragraphs to commit and the three draws to contain 1, 10 and 14 records,
 then requires the `backdrop` group to be mounted. Backdrop meshes carry no glyph run metadata, so they
-never count toward those draws.
+never count toward those draws. For each format it also renders each glyph draw's frame with and without that draw and
+requires the pixels to differ. CI runs `live:check` in the Applications job, on WebGPU over SwiftShader.
