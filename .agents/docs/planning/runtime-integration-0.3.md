@@ -101,7 +101,7 @@ dev-dependency for one test of language tags.
 7. **TypeGPU and PixiJS 3D** read flat's records, as the record contract lists.
 8. **Delete**, each part once its last users have something else:
    - The adapter's lanes (`shaping::Lanes`, `join_graphemes`): when the core takes the starts of graphemes and
-     `ShapeArena` can read `Run`. `Font.bytes`: when registration compares fingerprints.
+     `ShapeArena` can read `Run`.
    - `vendor/harfrust` (37,890 lines) and `vendor/harfrust-parity`. Users: the shaper's tests of language tags and
      `resized_window_tests.rs`; `scripts/generate-language-tag-data.mjs`, which reads its tag table; font-baker's
      `oracle` feature with `generate-shaping-oracle.rs`, for the end-to-end tests of the baker; the VM crate's
@@ -112,6 +112,63 @@ dev-dependency for one test of language tags.
      differential tests. The tables the compiler needs move first.
    - The retained engine, part by part as the table above empties.
    Proof: the suites, the size of the module, net lines.
+
+## Baked files against original fonts
+
+`font-baker/tests/shaping.rs` bakes the 17 test fonts, whole with every feature and as a subset with the usual ones, and
+compares the program in the file with HarfBuzz 15.2.0 on the original font (frozen results, no library needed). It is red
+in two places:
+
+- Noto Sans CJK: skera 0.5.1 drops a single substitution whose delta wraps at 65,536 (`gsub/single_subst.rs`, line 65:
+  the sum is not cut to 16 bits), so `calt` loses the wide Korean space.
+- Inter, one request in Arabic, which the font does not have: the direction fault of the VM.
+
+It leaves out what files do not promise: characters the font lacks, features that are not kept, and in a subset the
+figure and punctuation spaces (U+2007, U+2008). Those are as wide as a digit and a point, and a subset without these has
+the wrong width, whichever subsetter makes it.
+
+## A question: the compiler in place of the subsetter
+
+Could the compiler take the original font, the wanted characters and features, and write only the rules they reach, with
+the new glyph numbers? Yes. Nothing is decided and nothing is written.
+
+**What the compiler has.** Every lookup as sets and maps of glyphs, and `follow`, which finds the glyphs substitutions
+lead to. `follow` serves boxes for marks and takes too many: it ignores context, and the features asked for. Ligatures
+count as reached by their first glyph alone. The characters and features a bake keeps are not inputs yet.
+
+**What it needs.**
+
+| Part                                                                                            | Lines, about |
+| ----------------------------------------------------------------------------------------------- | -----------: |
+| Characters and features as inputs                                                               |           40 |
+| A closure that asks for all glyphs of a ligature and follows the lookups of kept features only    |           80 |
+| Leaving out and renumbering in lookups, kerning, attachment, classes, metrics, boxes and carets  |      200–300 |
+| The same for Apple's tables, with their state machines                                          |       80–150 |
+| The list from new to old glyph numbers as an output, and its use by the baker                   |           60 |
+| Gone from `source_font.rs`                                                                      |   about −200 |
+
+So 260 to 430 more lines on balance, as long as raster bakers go on reading a prepared font.
+
+**What skera would still do.** Cut out `glyf`, `loca`, `hmtx`, `cmap` and `post` for the raster bakers and for files that
+carry outlines. It would no longer see `GSUB`, `GPOS`, `GDEF`, `kern`, or Apple's tables. If raster bakers read the
+original font by the list of glyphs, skera is left with outlines carried in the file, for which a `glyf` cutter with
+composites is about 150 lines; skera, its 21,900 lines and its part of `font-baker.wasm` could then go.
+
+**Which workarounds go.** In `source_font.rs`: the copy of `kern`, keeping glyph numbers because of it, finding the kept
+glyphs from a first subset (`reachable_glyphs`), and the second subset that is checked against it (`renumbers_to`).
+`postscript_outlines.rs` (1,525 lines without tests) stays: skera cannot cut `CFF `, and neither would the compiler. Its
+renumbering of subroutines only saves bytes. It goes when raster bakers read the original and files carry no `CFF `.
+
+**What it gains.** No second library's faults in shaping; widths of U+2007 and U+2008 that are right without digits; one
+answer to which glyphs are reached; variable fonts and Apple's tables, which skera drops, in subsets.
+
+**Risk: medium.** A closure that is too small loses a glyph, which is worse than a lost rule, and context makes this easy
+to get wrong. Taking too many is safe and costs atlas space. Numbers may differ from skera's, so rasters of subset
+fonts would change once; whole fonts keep theirs. The check above covers it, at every step.
+
+**Advice.** Take the newer skera for 0.3 if the owner allows it, since it is one version number. Do this after the old
+port is deleted, when the compiler has one output and not two; first with the numbers skera gives, which moves
+shaping to the original font alone, then with our own.
 
 ## Rules while both engines are here
 
