@@ -582,6 +582,7 @@ test('the engine takes every damaged descriptor that the compiler lets through',
     const descriptor = fullDescriptor();
     for (let left = 1 + random(3); left > 0; left -= 1) {
       const all = places(descriptor);
+      if (all.length === 0) break;
       const [holder, key] = all[random(all.length)];
       if (Array.isArray(holder) && random(3) === 0) {
         if (random(2) === 0) holder.splice(key, 1);
