@@ -44,6 +44,10 @@ export const KNOWN_FAULTS = {
     renderers: EVERY,
     avoids: 'a line limit left out an empty last line, and the layout did not count it',
   },
+  'flow-without-width': {
+    renderers: EVERY,
+    avoids: 'lines in regions were not aligned to their region, because the text has no width',
+  },
   'gap-under-box': {
     renderers: EVERY,
     avoids: 'a line under a box as wide as its column stood lower than the first place it fits',

@@ -50,7 +50,8 @@ export type Avoids = (
     | 'space-starts-line'
     | 'justified-end-at-left'
     | 'ellipsis-ignores-indent'
-    | 'empty-line-left-out',
+    | 'empty-line-left-out'
+    | 'flow-without-width',
 ) => boolean;
 export interface Lines {
   /** How many lines, letters or words a question looked at. */
@@ -161,6 +162,9 @@ function lineWidth({ columns, model }: Lines): number | undefined {
   return widths[0]! - (model.layout.firstLineIndent ?? 0);
 }
 
+/** Known fault `flow-without-width`: without a width, lines are aligned to the widest place of all regions, not to theirs. */
+const freeFlow = ({ model }: Lines): boolean => model.flow !== undefined && model.width === null;
+
 /** Where a line may break whatever the text around: after spaces between two words, and between two Han letters. */
 const SPACE_BREAK = /(?<=[\p{L}\p{N}]\p{M}* +)(?=(?![\p{sc=Han}])[\p{L}\p{N}])|(?<=\p{sc=Han})(?=\p{sc=Han})/gu;
 const breaksIn = (text: string): number[] => Array.from(text.matchAll(SPACE_BREAK), ({ index }) => index);
@@ -236,8 +240,10 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
       left - Math.min(...seen.map((one) => one.left)),
       Math.max(...seen.map((one) => one.right)) - right,
     );
-    // Closer letters move the last edge, once more for each letter without a glyph of its own.
-    const closer = Math.max(0, -(model.style.letterSpacing ?? 0)) * (1 + line.end - line.start - seen.length);
+    // Closer letters move the last edge, once more for each letter without a glyph of its own and each invisible one.
+    const own = text.slice(line.start, line.end).replaceAll(/\p{Default_Ignorable_Code_Point}/gu, '').length;
+    const closer =
+      Math.max(0, -(model.style.letterSpacing ?? 0)) * (1 + 2 * (line.end - line.start) - own - seen.length);
     if (outside <= ROUNDING + closer) continue;
     // Known fault `marked-space-hangs`: a space with a mark on it, which draws, hangs like one without.
     if (MARKED_SPACE.test(text.slice(line.start, inked)) && avoids('marked-space-hangs')) continue;
@@ -246,10 +252,12 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
         ? seen.slice(1).flatMap(({ start, safe }) => (safe ? [start] : []))
         : breaksIn(text.slice(line.start, inked)).map((place) => line.start + place);
     if (places.length === 0) continue;
-    // Known fault `rtl-space-break`: a line of a right-to-left paragraph does not break at a space when shaping reaches
+    // Known fault `rtl-space-break`: a paragraph with right-to-left letters does not break at a space when shaping reaches
     // across it.
     const unsafe = places.every((place) => seen.some(({ start, safe }) => start === place && !safe));
-    if (unsafe && model.style.direction !== 'ltr' && avoids('rtl-space-break')) continue;
+    const mixed = model.style.direction === 'rtl' || lines.layout.glyphBidiLevels.some((level) => level % 2 === 1);
+    if (unsafe && mixed && avoids('rtl-space-break')) continue;
+    if (freeFlow(lines) && avoids('flow-without-width')) continue;
     return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is ${outside.toFixed(2)} px wider than its column`;
   }
   return null;
@@ -388,6 +396,7 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
     if (before + after < ROUNDING) continue;
     if (MARKED_SPACE.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs')) continue;
     all.checked += 1;
+    if (freeFlow(all) && avoids('flow-without-width')) continue;
     const next = lines[index + 1];
     const last = next === undefined || HARD_BREAK.test(text.slice(line.start, next.start));
     const align = model.layout.align ?? 'start';

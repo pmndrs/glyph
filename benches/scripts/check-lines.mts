@@ -21,7 +21,7 @@ const { values: options } = parseArgs({
     known: {
       type: 'string',
       default:
-        'rtl-space-break,gap-under-box,marked-space-hangs,invisible-hides-break,space-starts-line,justified-end-at-left,ellipsis-ignores-indent,empty-line-left-out',
+        'rtl-space-break,gap-under-box,marked-space-hangs,invisible-hides-break,space-starts-line,justified-end-at-left,ellipsis-ignores-indent,empty-line-left-out,flow-without-width',
     },
     strict: { type: 'boolean', default: false },
     plant: { type: 'string' },
@@ -132,7 +132,9 @@ function shrink(question: Question, model: TextModel): TextModel {
 for (let id = 1; id <= Number(options.texts); id += 1) {
   const made = textModel(choose, id, ['bitmap']);
   const change = choose.pick([undefined, flowing, flowing, column, (one: typeof choose) => sizes(one, 'bitmap')]);
-  const model: TextModel = { ...made, ...change?.(choose, made) };
+  const changed: TextModel = { ...made, ...change?.(choose, made) };
+  // Regions have a width of their own, so a flow needs none.
+  const model = changed.flow !== undefined && choose.chance(0.2) ? { ...changed, width: null } : changed;
   const read = withLines(model, (own, layout) => {
     lines += layout.lineCount;
     if (own === undefined) return true;
