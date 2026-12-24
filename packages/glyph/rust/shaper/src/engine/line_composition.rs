@@ -71,6 +71,10 @@ pub(crate) trait BreakCorrections {
     /// The total for the line `[start, end)` when its head and tail islands overlap, so
     /// `R(start) + L(end)` is not additive (rule 6); `None` when they are independent.
     fn whole_line(&mut self, start: usize, end: usize) -> Result<Option<Correction>, EngineError>;
+    /// Whether a line may end inside a word at `boundary`, which the font shapes across, with both edges shaped anew.
+    fn parts_word(&self, _boundary: usize) -> bool {
+        false
+    }
     /// Whether the corrected `boundary`, already priced by `left`, is no break opportunity: the font shapes it as
     /// one unit, so a line ended there would draw other glyphs than the paragraph (Glyph does not split a ligature).
     fn refused(&self, _boundary: usize) -> bool {
@@ -140,7 +144,7 @@ impl LineCursor {
     ) -> Result<(), EngineError> {
         self.cluster = end;
         self.trailing_empty = end == clusters.starts.len() && hard_break;
-        self.start_correction = if is_corrected(clusters, end) {
+        self.start_correction = if is_corrected(clusters.flags, corrections, end) {
             corrections.right(end)?
         } else {
             Correction::ZERO
@@ -318,9 +322,14 @@ fn add(sum: i64, term: i32) -> i64 {
 }
 
 /// A boundary the fitter may break at only by charging its correction.
-fn is_corrected(clusters: &ClusterLineFacts<'_>, boundary: usize) -> bool {
+pub(crate) fn is_corrected(
+    flags: &[u8],
+    corrections: &impl BreakCorrections,
+    boundary: usize,
+) -> bool {
     const CORRECTED: u8 = CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION;
-    boundary > 0 && clusters.flags[boundary - 1] & CORRECTED == CORRECTED
+    boundary > 0
+        && (flags[boundary - 1] & CORRECTED == CORRECTED || corrections.parts_word(boundary))
 }
 
 /// The charge for a line `[start, end)` ending at a corrected boundary: its whole-line total
@@ -335,7 +344,7 @@ fn end_charge(
     if corrections.refused(end) {
         return Ok(None);
     }
-    if is_corrected(clusters, start)
+    if is_corrected(clusters.flags, corrections, start)
         && let Some(whole) = corrections.whole_line(start, end)?
     {
         return Ok(Some(EndCharge::Whole(whole)));
@@ -366,7 +375,7 @@ struct LineFit<'a, C> {
 
 impl<C: BreakCorrections> LineFit<'_, C> {
     fn corrected(&self, boundary: usize) -> bool {
-        is_corrected(self.clusters, boundary)
+        is_corrected(self.clusters.flags, self.corrections, boundary)
     }
 
     /// Whether `width` is inside the measure. Every read of the measure goes through here,
@@ -379,6 +388,24 @@ impl<C: BreakCorrections> LineFit<'_, C> {
             self.refused.set(self.refused.get().min(width));
         }
         fits
+    }
+
+    /// Whether the line may break after the cluster at `index`.
+    #[inline(always)]
+    fn allows_break_after(&self, index: usize) -> bool {
+        let flags = self.clusters.flags;
+        let allowed = flags[index] & CLUSTER_ALLOWED_BREAK != 0;
+        match self.wrap {
+            WRAP_WORD => allowed,
+            WRAP_CHARACTER => {
+                allowed
+                    || index + 1 == flags.len()
+                    || starts_line(flags[index + 1])
+                    || self.corrections.parts_word(index + 1)
+            }
+            WRAP_NONE => false,
+            _ => unreachable!(),
+        }
     }
 
     fn charged(&self, charge: EndCharge) -> Charged {
@@ -431,7 +458,7 @@ impl<C: BreakCorrections> LineFit<'_, C> {
     fn settle(
         &mut self,
         first: (usize, Base),
-        mut step_back: impl FnMut((usize, Base)) -> Option<(usize, Base)>,
+        mut step_back: impl FnMut(&Self, (usize, Base)) -> Option<(usize, Base)>,
     ) -> Result<Option<(usize, i64, EndCharge, bool)>, EngineError> {
         let (mut end, mut base) = first;
         loop {
@@ -444,7 +471,7 @@ impl<C: BreakCorrections> LineFit<'_, C> {
             let fits = charge.is_some_and(|charge| {
                 !corrected || self.fits(base.minus(self.hanging(end)), charge)
             });
-            match (!fits).then(|| step_back((end, base))).flatten() {
+            match (!fits).then(|| step_back(self, (end, base))).flatten() {
                 Some(previous) => (end, base) = previous,
                 None => return Ok(charge.map(|charge| (end, base.advance, charge, fits))),
             }
@@ -1005,7 +1032,7 @@ impl ScalarScan {
         if hard_break {
             return Ok(Some((index + 1, base.advance, EndCharge::NONE)));
         }
-        if break_allowed_after(clusters, index, fit.wrap) {
+        if fit.allows_break_after(index) {
             // This supersedes any deferred chunk candidate.
             self.last_allowed = Some((index + 1, base));
             self.pending_allowed = None;
@@ -1026,11 +1053,11 @@ impl ScalarScan {
         let clusters = fit.clusters;
         let (line_start, wrap) = (fit.line_start, fit.wrap);
         // Rule 3 retracts a selection cluster by cluster to the previous allowed boundary.
-        let step_back = |(mut end, mut base): (usize, Base)| {
+        let step_back = |fit: &LineFit<'_, C>, (mut end, mut base): (usize, Base)| {
             while end > line_start + 1 {
                 end -= 1;
                 base = base.minus(clusters.sums(end));
-                if break_allowed_after(clusters, end - 1, wrap) {
+                if fit.allows_break_after(end - 1) {
                     return Some((end, base));
                 }
             }
@@ -1063,24 +1090,10 @@ impl ScalarScan {
         let (end, advance, charge, _) = match settled {
             Some(settled) => settled,
             None => fit
-                .settle((index + 1, base), |_| None)?
+                .settle((index + 1, base), |_, _| None)?
                 .ok_or(EngineError::InvalidRequest)?,
         };
         Ok(Some((end, advance, charge)))
-    }
-}
-
-/// Whether a line may break after the cluster at `index` under `wrap`.
-#[inline(always)]
-fn break_allowed_after(clusters: &ClusterLineFacts<'_>, index: usize, wrap: u8) -> bool {
-    let allowed = clusters.flags[index] & CLUSTER_ALLOWED_BREAK != 0;
-    match wrap {
-        WRAP_WORD => allowed,
-        WRAP_CHARACTER => {
-            allowed || index + 1 == clusters.starts.len() || starts_line(clusters.flags[index + 1])
-        }
-        WRAP_NONE => false,
-        _ => unreachable!(),
     }
 }
 
@@ -1120,7 +1133,7 @@ fn layout_next_word_line_indexed<C: BreakCorrections>(
                 return Ok(None);
             };
             // Rule 3 retracts a selection one record at a time.
-            let Some((end, advance, charge, true)) = fit.settle((end, base), |(_, base)| {
+            let Some((end, advance, charge, true)) = fit.settle((end, base), |_, (_, base)| {
                 (index > first_break).then(|| {
                     let record = clusters.word_breaks[index];
                     index -= 1;

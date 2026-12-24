@@ -525,7 +525,7 @@ impl ClusterArena {
         Ok(())
     }
 
-    fn same_owner(&self, a: usize, b: usize) -> bool {
+    pub(super) fn same_owner(&self, a: usize, b: usize) -> bool {
         [&self.source_runs, &self.binding_handles, &self.font_handles]
             .iter()
             .all(|lane| lane[a] == lane[b])
@@ -619,6 +619,7 @@ impl ClusterArena {
         }
         self.rebuild_layout_runs_for_shaping(runs)?;
         self.apply_break_flags(unicode)?;
+        self.break_corrections.resize_with(count, Default::default);
         self.refresh_layout_units()?;
         #[cfg(test)]
         super::work_attribution::record(|work| work.cluster_full_builds += 1);

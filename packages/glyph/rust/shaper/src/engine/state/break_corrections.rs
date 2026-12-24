@@ -1,6 +1,7 @@
 //! Break corrections from shaping each line edge alone and comparing it with the paragraph.
 
 use super::*;
+use crate::engine::line_composition::is_corrected;
 
 pub(in crate::engine) struct ShapedBreakCorrections<'a, 'b> {
     pub(super) shaper: &'a RefCell<&'b mut ShaperRegistry>,
@@ -17,12 +18,8 @@ impl ShapedBreakCorrections<'_, '_> {
         boundary: usize,
         side: usize,
     ) -> Result<Correction, EngineError> {
-        const CORRECTED: u8 = CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION;
         let c = self.clusters;
-        if boundary == 0
-            || c.flags[boundary - 1] & CORRECTED != CORRECTED
-            || (side == 0 && self.keeps_end(boundary))
-        {
+        if !is_corrected(&c.flags, self, boundary) || (side == 0 && self.keeps_end(boundary)) {
             return Ok(Correction::ZERO);
         }
         let slots = &c.break_corrections[boundary - 1];
@@ -163,7 +160,6 @@ impl ShapedBreakCorrections<'_, '_> {
         (out, previous): (&mut BoundaryShapeArena, &[EdgeId]),
         next_glyph_id: &mut u32,
     ) -> Result<(u32, u32), EngineError> {
-        const CORRECTED: u8 = CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION;
         let c = self.clusters;
         let index =
             |cluster: u32| usize::try_from(cluster).map_err(|_| EngineError::InvalidRequest);
@@ -173,7 +169,7 @@ impl ShapedBreakCorrections<'_, '_> {
         );
         // The island a line edge at `boundary` reshapes, when that boundary is a corrected break.
         let island = |boundary: usize| {
-            let corrected = boundary > 0 && c.flags[boundary - 1] & CORRECTED == CORRECTED;
+            let corrected = is_corrected(&c.flags, self, boundary);
             corrected.then(|| self.island(boundary)).flatten()
         };
         if line_start >= c.starts.len() {
@@ -348,6 +344,16 @@ impl BreakCorrections for ShapedBreakCorrections<'_, '_> {
                 .map(|(whole, _)| Some(whole)),
             _ => Ok(None),
         }
+    }
+
+    /// Left to right only: joined letters keep their forms where a line parts them.
+    fn parts_word(&self, boundary: usize) -> bool {
+        let c = self.clusters;
+        (1..c.starts.len()).contains(&boundary)
+            && c.flags[boundary] & (CLUSTER_SAFE_BEFORE | CLUSTER_HANGS) == 0
+            && c.flags[boundary - 1] & CLUSTER_HARD_BREAK == 0
+            && c.same_owner(boundary - 1, boundary)
+            && self.runs[c.source_runs[boundary] as usize].bidi_level & 1 == 0
     }
 
     /// A corrected break that the font shapes as one unit, or whose island is too long to tell: `left` found the

@@ -195,8 +195,6 @@ pub(super) fn attach_line_edges(
     next_glyph_id: &mut u32,
 ) -> Result<(), EngineError> {
     let (out, previous) = out;
-    // A paragraph with no correctable boundary has no edge to shape.
-    let corrected = !corrections.clusters.break_corrections.is_empty();
     let mut fragment_lines = flow
         .lines
         .iter()
@@ -206,16 +204,12 @@ pub(super) fn attach_line_edges(
     flow.fragments
         .update_ordered(0..fragment_count, |_, current| {
             let line = fragment_lines.next().ok_or(EngineError::InvalidRequest)?;
-            let edges = if corrected {
-                corrections.line_edge_records(
-                    *current,
-                    line.flow_thread_id,
-                    (out, previous),
-                    next_glyph_id,
-                )?
-            } else {
-                (NO_BOUNDARY, NO_BOUNDARY)
-            };
+            let edges = corrections.line_edge_records(
+                *current,
+                line.flow_thread_id,
+                (out, previous),
+                next_glyph_id,
+            )?;
             if (current.lead_index, current.tail_index) == edges {
                 return Ok(crate::engine::retained_rope::RopeUpdate::Keep);
             }

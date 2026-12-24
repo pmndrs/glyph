@@ -8,7 +8,9 @@
 use alloc::{format, string::String, vec::Vec};
 
 use crate::engine::{
-    cluster_state::{BoundaryRunRole, ClusterArena, LayoutRun, LayoutRunSourceKind},
+    cluster_state::{
+        BoundaryRunRole, CLUSTER_BREAK_CORRECTION, ClusterArena, LayoutRun, LayoutRunSourceKind,
+    },
     flow_composition::{FlowFragment, FlowLayoutArena, FlowLine},
     inline_leaf::InlineLeaf,
     placement_state::{GlyphSource, LayoutRunOwner, PlacementSegment},
@@ -333,8 +335,23 @@ fn cluster_lanes(capture: &mut Capture, clusters: &ClusterArena) {
 /// Line-edge break corrections `[L, R, S]` and the island shapes behind them. Both fill lazily
 /// as the fitter asks, so each is a cache lane: four rows per boundary side, the first "present".
 fn break_caches(capture: &mut Capture, clusters: &ClusterArena) {
+    // Every text has the slots; the lane is empty until one can be filled.
+    let priced = clusters
+        .flags
+        .iter()
+        .any(|flags| flags & CLUSTER_BREAK_CORRECTION != 0)
+        || clusters
+            .break_corrections
+            .iter()
+            .flatten()
+            .any(|slot| slot.get().is_some());
+    let slots = if priced {
+        &clusters.break_corrections[..]
+    } else {
+        &[]
+    };
     for (slot, lane) in ["left", "right", "whole"].into_iter().enumerate() {
-        let rows = clusters.break_corrections.iter().flat_map(|entry| {
+        let rows = slots.iter().flat_map(|entry| {
             entry[slot].get().map_or([0; 4], |correction| {
                 [1, correction.advance, correction.space, 0]
             })
