@@ -566,6 +566,37 @@ An edit of the flat engine must cost the same in a short and in a long text. It 
 takes 0.32 million instructions at 1,000 glyphs, 1.30 at 22,000 and 6.40 at 200,000. Every lane moves what stands behind
 the edit (`regap`, `splice`), and a loop in `publish` grows too.
 
+### The bar for edits at random places
+
+The public `replace` at random places, then one frame: 200 edits, million instructions, median / 95 %, Inter MSDF in Three.
+0.2.0 reached 94 edits at 200,000 in the time given.
+
+| Letters | Edit           | 0.2.0         | Flat at 0734f9f8d |
+| ------: | -------------- | ------------- | ----------------- |
+|   1,000 | a letter in    | 10.94 / 23.2  | 0.97 / 4.3        |
+|   1,000 | 500 letters in | 16.42 / 31.2  | 3.86 / 13.0       |
+|  22,000 | a letter in    | 116.9 / 128.8 | 2.03 / 11.6       |
+|  22,000 | 500 letters in | 123.8 / 203.8 | 10.3 / 22.7       |
+| 200,000 | a letter in    | 1,132 / 1,158 | 7.4 / 28.1        |
+| 200,000 | 500 letters in | 1,159 / 1,283 | 20.3 / 68.1       |
+
+- **The dearest edits** are the few that shape the whole text again, 870 to 1,060 at 200,000 against 1,336 in 0.2.0. They are up
+  to a tenth dearer than before the renderer read only written records, not because of garbage collection: the numbers are
+  the same with room for all garbage. A frame that writes every record costs 264 instead of 245, since each record's
+  effects are kept, and more until its loops are compiled.
+- **Culling is not in these rows.** Three asks each draw for its bounds, and a draw whose records changed measures all of them: 0.6
+  more at 1,000 letters, 6 at 22,000 and 45 at 200,000, where it is most of a frame. 0.2.0 pays about the same at 1,000 and 22,000.
+  Open: ink boxes per line from flat.
+
+### In what order draws paint
+
+Layer by layer, and in a layer in the order of the first text of each draw, as in 0.2.0. Flat painted program by program in the
+order the buffers were first made, which was wrong where texts of two fonts or two techniques overlap. The scene page `overlap` holds the
+cases. Texts of one font, material and clip are one draw, so all of them paint with the first; 0.2.0 does that too.
+
+**New buffers begin as zeros by the contract with the renderer, not by the device's.** Each host makes a zeroed array and
+uploads the whole of it: Three on WebGL2 and WebGPU, TypeGPU and PixiJS 3D. `BufferUpdate` says so for renderers written elsewhere.
+
 ### Moving by word: what is open
 
 - **Flat has no movement by word yet.** It answers like the retained engine once it implements `LayoutSource`, the source that
