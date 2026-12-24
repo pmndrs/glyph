@@ -27,7 +27,7 @@ class RuntimeRasterBakeError extends GlyphError<'bake-failed'> {
 export function createRasterBakeWorkerHost<Kind extends string, Options>(options: {
   readonly kind: Kind;
   readonly name: string;
-  readonly workerUrl: URL;
+  readonly createWorker: () => Worker;
 }): RuntimeRasterBakerModule<Kind, Options> {
   const host = new SerialWorkerHost<
     RuntimeRasterBakeRequest<Options>,
@@ -37,7 +37,7 @@ export function createRasterBakeWorkerHost<Kind extends string, Options>(options
     BakeProgressMessage
   >({
     name: options.name,
-    workerUrl: options.workerUrl,
+    createWorker: options.createWorker,
     prepare(request, id) {
       const source = copyToOwnedArrayBuffer(request.source);
       return {
