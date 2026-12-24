@@ -146,19 +146,15 @@ test('3b. the same mark after a base the two standards agree on is accepted', { 
   }
 });
 
-test(
-  '4. texts that trade glyphs while their total stays the same keep their draw',
-  { timeout, todo: 'open: the draw is dropped, so nothing of the group is drawn until the total changes' },
-  async () => {
-    const font = await fonts.load('cjk');
-    const small = { fontSize: 6, lineHeight: 1 };
-    const paragraphs = (texts) => texts.map((text) => authored(text, small));
-    const mounted = mount(font, paragraphs(['あいうえおか', 'かきくけ', 'さしすせそ']));
-    try {
-      edit(mounted, font, paragraphs(['あいかえおか', 'かかかくけ', 'さしすせ']));
-      assert.deepEqual(drawn(mounted), { byParagraph: [6, 5, 4], byDraw: [15], glyphs: 15, instances: 15 });
-    } finally {
-      unmount(mounted);
-    }
-  },
-);
+test('4. texts that trade glyphs while their total stays the same keep their draw', { timeout }, async () => {
+  const font = await fonts.load('cjk');
+  const small = { fontSize: 6, lineHeight: 1 };
+  const paragraphs = (texts) => texts.map((text) => authored(text, small));
+  const mounted = mount(font, paragraphs(['あいうえおか', 'かきくけ', 'さしすせそ']));
+  try {
+    edit(mounted, font, paragraphs(['あいかえおか', 'かかかくけ', 'さしすせ']));
+    assert.deepEqual(drawn(mounted), { byParagraph: [6, 5, 4], byDraw: [15], glyphs: 15, instances: 15 });
+  } finally {
+    unmount(mounted);
+  }
+});
