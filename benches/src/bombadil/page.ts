@@ -15,7 +15,7 @@ import {
   trapEngineAfter,
 } from './instrument';
 
-import { glyph, GlyphInputError, TextOffsetError, type TextPosition } from '@pmndrs/glyph';
+import { glyph, GlyphInputError, TextOffsetError, type GlyphLayoutInspection, type TextPosition } from '@pmndrs/glyph';
 
 import { ACTIONS, type World } from './actions';
 import {
@@ -128,6 +128,7 @@ let state: PageState = {
   known: {},
   formats,
   engines: 1,
+  leftOut: { compared: 0, drawn: 0, texts: 0, faults: {}, frames: 0, empty: 0 },
   flat: null,
   ops: 0,
   texts: 0,
@@ -511,24 +512,44 @@ function checkFonts(): void {
   publishState({ fonts: { checked, problem } });
 }
 
+/** The known faults of the retained engine that show in a text, which the two engines then lay out in different ways. */
+function faultsIn(model: TextModel, object: { glyphs(): GlyphLayoutInspection; rangeRects: Select }): Set<KnownFault> {
+  const met = new Set<KnownFault>();
+  const note = (name: KnownFault): boolean => avoids(name) && met.add(name).size > 0;
+  if (marksSpace(model.text)) note('marked-space-hangs');
+  if (turnsTab(model)) note('rtl-space-side');
+  // The flat engine lays these texts out without regions, indents and drop caps, so that is what is asked about.
+  const { flow: _, ...rest } = model;
+  const wide = { ...rest, layout: { wrap: model.layout.wrap ?? 'word' }, width: model.width ?? FLAT_WIDTH };
+  const read = linesOf(wide, object.glyphs(), (start, end) => object.rangeRects(start, end));
+  if (read === undefined) return met;
+  if (leavesOutBreak(read)) note('kerned-word-never-breaks');
+  if (underlinesTurnedSpace(read)) note('rtl-space-side');
+  for (const question of QUESTIONS) ask(question, read, note);
+  return met;
+}
+
 /** The texts that both engines lay out alike: those without a known fault of the retained one. */
 function comparable(): TextModel[] {
-  return Array.from(texts.values())
-    .filter(({ model, text }) => {
-      if (marksSpace(model.text) && avoids('marked-space-hangs')) return false;
-      if (turnsTab(model) && avoids('rtl-space-side')) return false;
-      // The flat engine lays these texts out without regions, indents and drop caps, so that is what is asked about.
-      const { flow: _, ...rest } = model;
-      const wide = { ...rest, layout: { wrap: model.layout.wrap ?? 'word' }, width: model.width ?? FLAT_WIDTH };
-      const read = linesOf(wide, text.object.glyphs(), (start, end) => text.object.rangeRects(start, end));
-      if (read === undefined) return true;
-      if (leavesOutBreak(read) && avoids('kerned-word-never-breaks')) return false;
-      if (underlinesTurnedSpace(read) && avoids('rtl-space-side')) return false;
-      let met = false;
-      for (const question of QUESTIONS) ask(question, read, (name) => avoids(name) && (met = true));
-      return !met;
-    })
-    .map(({ model }) => model);
+  const alike: TextModel[] = [];
+  const faults: Record<string, number> = { ...state.leftOut.faults };
+  for (const { model, text } of texts.values()) {
+    const met = faultsIn(model, text.object);
+    if (met.size === 0) alike.push(model);
+    for (const name of met) faults[name] = (faults[name] ?? 0) + 1;
+  }
+  const left = texts.size - alike.length;
+  publishState({
+    leftOut: {
+      compared: state.leftOut.compared + 1,
+      drawn: state.leftOut.drawn + texts.size,
+      texts: state.leftOut.texts + left,
+      faults,
+      frames: state.leftOut.frames + (left === 0 ? 0 : 1),
+      empty: state.leftOut.empty + (left > 0 && alike.length === 0 ? 1 : 0),
+    },
+  });
+  return alike;
 }
 
 /** What one layout shows without a fresh one, which finds the faults that both share. */

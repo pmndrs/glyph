@@ -242,9 +242,11 @@ Missing before flat can pass the whole suite:
 
 - Renderers: only Three.js draws it. TypeGPU and PixiJS 3D do not.
 - A text is left out of the comparison with today's engine where a known fault of that engine shows in it.
+  Each run prints how many texts and frames that is, by fault. `--engine=flat` alone leaves nothing out: it compares every
+  edited flat text with a fresh flat one.
   Two such differences were checked against Chromium 149. Under a space kept at the end of a right-to-left line, the
-  underline of flat is at the left, as in Chromium with `white-space: pre-wrap`; that of today's engine is at the right. And
-  flat breaks a word inside a ligature, which today's engine moves as a whole.
+  underline of flat is at the left, as in Chromium with `white-space: pre-wrap`; that of today's engine is at the right. In
+  "l Mon tw" flat breaks between "t" and "w", as Chromium does, where today's engine moves "tw". And flat breaks a word inside a ligature, which today's engine moves as a whole.
 - Layout: one text in a root, always with a width. Alignment, line and height limits, columns, boxes, drop caps, indents
   and extra spacing are refused, so the page leaves them out.
 - Answers: `measure()`, `glyphs()` and the caret still come from today's engine. On flat only drawing, errors, uploads

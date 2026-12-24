@@ -80,6 +80,18 @@ export interface PageState {
   readonly formats: readonly Format[];
   /** Publications the flat engine drew instead of the retained one, or null when it was not asked to. */
   readonly flat: number | null;
+  /**
+   * What the comparison of two engines leaves out, because a known fault of the retained one shows in it: texts drawn and
+   * left out, once for each frame, by fault too; frames compared, those without some of their texts, and those without any text left.
+   */
+  readonly leftOut: {
+    readonly compared: number;
+    readonly drawn: number;
+    readonly texts: number;
+    readonly faults: Readonly<Record<string, number>>;
+    readonly frames: number;
+    readonly empty: number;
+  };
   /** 2 when the fresh copies are drawn by another engine than the scene. */
   readonly engines: 1 | 2;
   readonly ops: number;

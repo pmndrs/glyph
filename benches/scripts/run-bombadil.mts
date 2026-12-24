@@ -226,6 +226,16 @@ try {
       `     ${String(state?.pixels.inexact ?? 0)} frames were not equal to the fresh one, by at most ${String(state?.pixels.largest ?? 0)} of 255; allowed: ${JSON.stringify(PIXEL_ROUNDING)}`,
     );
     if (engine !== undefined) print(`     ${String(state?.flat ?? 0)} publications drawn by the ${engine} engine`);
+    if (fresh === 'retained' && state !== undefined) {
+      const { compared, drawn, texts, faults, frames, empty } = state.leftOut;
+      const share = (part: number, whole: number): string =>
+        `${String(part)} of ${String(whole)} (${((100 * part) / Math.max(1, whole)).toFixed(1)}%)`;
+      print(
+        `     left out of the comparison: ${share(texts, drawn)} texts, counted in each frame; ${share(frames, compared)} frames lack some text, and ${String(empty)} have none left`,
+      );
+      for (const [name, times] of Object.entries(faults).toSorted((one, other) => other[1] - one[1]))
+        print(`       for ${name}: ${share(times, drawn)}`);
+    }
     for (const [name, times] of Object.entries(state?.known ?? {})) {
       print(`     known fault ${name}, ${String(times)} times: ${KNOWN_FAULTS[name as KnownFault].avoids}`);
     }
