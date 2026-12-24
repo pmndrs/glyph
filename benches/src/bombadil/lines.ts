@@ -350,8 +350,8 @@ function lettersOutsideBoxes(all: Lines, avoids: Avoids): string | null {
         // Known fault `marked-space-hangs`: what follows such a space has no room of its own.
         if (/\s[\p{M}\u200d]/u.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs')) continue;
         if (!touches) {
-          // A piece that no place beside the box holds goes below it, where the column has room for its line.
-          if (rect[3] + line.bottom - line.top > columns[line.column]!.bounds[3]) continue;
+          // A piece that no place beside the box holds goes below it, or is left out where the column ends there. Browsers
+          // put it below the end of the column.
           // Known fault `indent-past-place`: the first letter after an indent begins in a box.
           const begins = line.index === 0 && (all.model.layout.firstLineIndent ?? 0) > 0;
           if (avoids(begins ? 'indent-past-place' : 'word-over-box')) continue;
@@ -555,13 +555,50 @@ function rightToLeft({ text, model, layout }: Lines, line: Line): boolean | unde
   return /^(?:(?![A-Za-z])[\p{ASCII}\s])*(?=[\p{sc=Arab}\p{sc=Hebr}])\p{L}/u.test(text.slice(start)) ? true : undefined;
 }
 
+/**
+ * A line that does not wrap stays beside a box, starts behind one that lies at the start of its column, and runs out of the
+ * column or over a box that lies further on, as beside a CSS float. Only where it starts at that edge is this one place.
+ */
+function unwrappedLines(all: Lines, avoids: Avoids): string | null {
+  const { text, model, columns, lines } = all;
+  if ((model.layout.align ?? 'start') !== 'start') return null;
+  for (const line of lines) {
+    const seen = drawn(all, line);
+    const rtl = rightToLeft(all, line);
+    if (seen.length === 0 || line.column === -1 || rtl === undefined || line.clusters.at(-1)!.start >= line.end)
+      continue;
+    const { bounds, boxes } = columns[line.column]!;
+    const beside = boxes.filter(({ rect }) => rect[3] > line.top + ROUNDING && rect[1] < line.bottom - ROUNDING);
+    if (beside.length !== 1) continue;
+    const [{ rect, wide, side }] = beside as [Column['boxes'][number]];
+    if (wide)
+      return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} stands in a box as wide as its column`;
+    // Known fault `marked-space-hangs`: such a space hangs outside, and the line starts behind it.
+    if (MARKED_SPACE.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs')) continue;
+    // A box that leaves a narrow place before it, or lets text stand at one side only, has no float to compare with.
+    const before = rtl ? bounds[2] - rect[2] : rect[0] - bounds[0];
+    if (side !== 'both' || (before > 0 && before < 24)) continue;
+    const start = before > 0 ? (rtl ? bounds[2] : bounds[0]) : rtl ? rect[0] : rect[2];
+    const edge = rtl ? rightOf(seen) : leftOf(seen);
+    const near = ROUNDING + spacingOf(all) * (1 + line.end - line.start - seen.length) + offsets(all, seen);
+    all.checked += 1;
+    if (Math.abs(edge - start) > near)
+      return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} does not wrap and starts at ${edge.toFixed(2)}, not at ${start.toFixed(2)}`;
+  }
+  return null;
+}
+
 /** 5. Lines stand where their alignment puts them, and a justified line reaches both edges with equal spaces. */
 function alignedLines(all: Lines, avoids: Avoids): string | null {
   const { text, model, columns, lines } = all;
   const width = lineWidth(all);
   if ((width === undefined && model.layout.wrap !== 'none') || (model.layout.firstLineIndent ?? 0) !== 0) return null;
+  if (model.layout.wrap === 'none') {
+    const problem = unwrappedLines(all, avoids);
+    if (problem !== null) return problem;
+  }
   for (const [index, line] of lines.entries()) {
-    // Where a line that does not wrap stands beside a box is written nowhere.
+    // `unwrappedLines` asks for these.
     const beside = columns[line.column]?.boxes.some(({ rect }) => rect[3] > line.top && rect[1] < line.bottom);
     if (width === undefined && beside === true) continue;
     const seen = drawn(all, line);
@@ -593,7 +630,9 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
     const align = model.layout.align ?? 'start';
     const what = `line ${String(line.index)} ${quote(text.slice(line.start, line.end))}, ${align}, ${rtl ? 'right to left' : 'left to right'}, leaves ${before.toFixed(2)} px before and ${after.toFixed(2)} px after it`;
     // A justified line may widen a space at its edge, which shows no width of its own.
-    if (align === 'justify' && rtl && /^[ \t\u00a0]/u.test(text.slice(line.start))) continue;
+    const outer = [leftOf(seen), rightOf(seen)];
+    const atEdge = seen.filter(({ left, right }) => left === outer[0] || right === outer[1]);
+    if (align === 'justify' && atEdge.some(({ start }) => /[ \t\u00a0]/u.test(text[start] ?? ''))) continue;
     if (align === 'justify' && /\u00a0[ \t\u3000]*$/u.test(text.slice(line.start, line.end))) continue;
     if (align === 'justify' && !last) {
       // With an upper limit for its spaces a line may end early.
@@ -648,9 +687,11 @@ function trueSizes(all: Lines, avoids: Avoids): string | null {
   return (
     differ('firstBaseline', layout.firstBaseline, layout.lines[0]!.baseline) ??
     differ('lastBaseline', layout.lastBaseline, layout.lines.at(-1)!.baseline) ??
-    // With an ellipsis it is the width of the whole text.
+    // Of a text that is cut it is the width of the whole, which is not less than what is seen.
     (cut
-      ? null
+      ? layout.contentWidth < Math.max(...layout.lines.map(({ advance }) => advance)) - ROUNDING
+        ? `contentWidth is ${layout.contentWidth.toFixed(2)}, less than a line that is seen`
+        : null
       : differ('contentWidth', layout.contentWidth, Math.max(...layout.lines.map(({ advance }) => advance)))) ??
     (model.flow === undefined && model.layout.columns === undefined && !cut
       ? differ('contentHeight', layout.contentHeight, lines.at(-1)!.bottom)

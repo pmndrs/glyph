@@ -227,15 +227,26 @@ export function flowing(
   const count = 1 + choose.below(2);
   const inline = 60 + 10 * choose.below(8);
   const block = choose.pick([150, 400]);
+  const unwrapped = !plain && choose.chance(0.2);
   const regions = Array.from({ length: count }, (_, index) => {
     const left = index * (inline + 8);
     let last: number | undefined;
     const box = (key: string) => {
-      const inset = plain ? 0 : choose.pick([0, 0, 20]);
+      // As wide as the column, in its middle, or at one side like a float.
+      const [before, after] = plain
+        ? [0, 0]
+        : choose.pick([
+            [0, 0],
+            [0, 0],
+            [20, 20],
+            [0, 30],
+            [30, 0],
+            [24, 0],
+          ] as const);
       // The second box may leave room for about one line under the first.
       const top: number = plain && last !== undefined ? last + choose.pick([19, 19.2, 20]) : 8 * choose.below(12);
       const bottom = top + 10 + 30 * choose.below(3);
-      const bounds = [left + inset, top, left + inline - inset, bottom] as const;
+      const bounds = [left + before, top, left + inline - after, bottom] as const;
       const marginBlock = plain ? choose.pick([0, 0, 6]) : 0;
       last = bottom + 2 * marginBlock;
       const wrapSide = choose.pick(['both', 'both', 'inline-start', 'inline-end', 'largest'] as const);
@@ -253,7 +264,8 @@ export function flowing(
     width: count * (inline + 8) - 8,
     layout: {
       ...(choose.chance(0.1) ? { firstLineIndent: choose.pick([12, 40]) } : {}),
-      ...(!plain && choose.chance(0.4)
+      ...(unwrapped ? { wrap: 'none' as const } : {}),
+      ...(!plain && !unwrapped && choose.chance(0.4)
         ? {
             dropCap: {
               lines: 2 + choose.below(2),
