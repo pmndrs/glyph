@@ -419,7 +419,7 @@ const LETTER_BEFORE = new RegExp(`(?=${LETTER})\\p{L}\\p{M}*$`, 'u');
 const UNBROKEN = '(?:\\S|[\u00a0\u2007\u202f])*';
 /** No line starts with these, also not after a space (LB13, LB15d), or, for a mark, because it is one with the space. */
 const STAYS = '[\\p{M}\\p{Pe}\\p{Pf}!?,.:;/،؛؟、。]';
-/** Where two words are one piece in spite of the space between them. An opening bracket keeps what follows (LB14). */
+/** Where two words are one piece in spite of the space between them. An opening bracket or quote keeps what follows (LB14, LB15a). */
 const JOINED = new RegExp(`^\\s+${STAYS}`, 'u');
 const LETTER_AFTER = new RegExp(`^(?=${LETTER})\\p{L}`, 'u');
 
@@ -439,7 +439,8 @@ function wholeWords(lines: Lines): string | null {
     const left = width - sum(word) - slack(word);
     // Such words are one piece with their neighbour. For a mark after a space browsers break there, the engine does not.
     const space = start - /\s*$/u.exec(text.slice(0, start))![0].length;
-    if ([space, end].some((place) => JOINED.test(text.slice(place)) || /\p{Ps}$/u.test(text.slice(0, place)))) continue;
+    if ([space, end].some((place) => JOINED.test(text.slice(place)) || /[\p{Ps}\p{Pi}]$/u.test(text.slice(0, place))))
+      continue;
     if (model.layout.wrap === 'none' || left > 0)
       return `${quote(text.slice(start, end))} is broken before line ${String(line.index)} and would fit on one line, with ${left.toFixed(2)} px more`;
   }
@@ -488,7 +489,10 @@ function tornWords(all: Lines, avoids: Avoids): string | null {
     const piece = total(following.slice(0, parts === -1 ? undefined : parts));
     const whole = parts !== -1 || (lines[index + 2]?.start ?? text.length) === text.length;
     all.checked += 1;
-    if (forward && whole && used + piece <= width - ROUNDING)
+    // The next letter has the width it has at the start of a line, which is another one where shaping reaches across: "ba"
+    // is 0.2 px wider in Inter than its two letters. The layout no longer says that shaping did.
+    const kerned = slack([last, first]);
+    if (forward && whole && used + piece + kerned <= width - ROUNDING)
       return `${what} is torn ${(width - used).toFixed(2)} px before its end, and ${piece.toFixed(2)} px come next`;
     if (
       used > width + ROUNDING &&
@@ -496,7 +500,6 @@ function tornWords(all: Lines, avoids: Avoids): string | null {
     )
       return `${what} is ${(used - width).toFixed(2)} px too wide, and could be torn before`;
     // The same where shaping reaches across the place, which moves letters by a little.
-    const kerned = slack([last, first]);
     const letter = forward && following.length > 1 && used + following[0]! + kerned <= width;
     const sooner = used > width + ROUNDING && taken.length > 1 && taken[0]! + kerned <= width;
     if ((letter || sooner) && !avoids('kerned-word-never-breaks'))
@@ -506,12 +509,13 @@ function tornWords(all: Lines, avoids: Avoids): string | null {
     const start = next.start - /[A-Za-z]*$/u.exec(text.slice(0, next.start))![0].length;
     const end = next.start + /^[A-Za-z]*/u.exec(text.slice(next.start))![0].length;
     // Only between spaces is it sure that nothing else belongs to the word.
-    if (/[^ ]$/u.test(text.slice(0, start)) || /^[^ ]/u.test(text.slice(end))) continue;
+    // An opening bracket or quote is one piece with the word behind its space.
+    if (/(?:[^ ]|[\p{Ps}\p{Pi}] +)$/u.test(text.slice(0, start)) || /^[^ ]/u.test(text.slice(end))) continue;
     const word = lines.flatMap((one) => {
       const own = steps(one);
       return one.clusters.flatMap((cluster, at) => (cluster.start >= start && cluster.start < end ? [own[at]!] : []));
     });
-    if (word.length === end - start && total(word) <= width - ROUNDING)
+    if (word.length === end - start && total(word) + kerned <= width - ROUNDING)
       return `${quote(text.slice(start, end))} is torn after line ${String(line.index)} and is ${total(word).toFixed(2)} px wide, which fits`;
   }
   return null;

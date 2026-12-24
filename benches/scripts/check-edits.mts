@@ -10,7 +10,7 @@ import * as THREE from 'three/webgpu';
 import { ACTIONS } from '../src/bombadil/actions.ts';
 import { compareLayouts, onlyInvisibleBetween } from '../src/bombadil/checks.ts';
 import type { FontOrder, Op, TextModel } from '../src/bombadil/contract.ts';
-import { editSpans, random, textModel } from '../src/bombadil/model.ts';
+import { editSpans, isLinked, random, textModel } from '../src/bombadil/model.ts';
 import { patchedProperties, properties, type Stacks } from '../src/bombadil/stage.ts';
 import { loadNodeStack, loadNodeStacks } from './support/bombadil-node.mts';
 import { requireKnownFaults } from './support/known-faults.mts';
@@ -28,7 +28,7 @@ const { values: options } = parseArgs({
   },
 });
 const EDITS = [
-  'insert delete paste replace breaks strays sizes sizes flowing flowing column tight tight retext style span font',
+  'insert delete paste replace breaks strays sizes sizes flowing flowing column tight tight linked linked linked retext style span font',
   'direction width align nudge nudge nudge nudge nudge',
 ].flatMap((names) => names.split(' '));
 /** What rounding may move a glyph, as in the browser suite. */
@@ -146,7 +146,8 @@ for (let id = 1; id <= Number(options.texts); id += 1) {
   }
   for (let edit = 0; edit < Number(options.edits); edit += 1) {
     const world = { choose, formats: ['bitmap'] as const, models: [model], nextId: () => id };
-    const [op] = ACTIONS[choose.pick(EDITS)]!(world);
+    // Such a text is edited again and again, because one letter in many is the one that decides a line far from it.
+    const [op] = ACTIONS[isLinked(model) && choose.chance(0.8) ? 'linked' : choose.pick(EDITS)]!(world);
     frames.push(op!);
     const before = text.glyphs();
     const was = model;

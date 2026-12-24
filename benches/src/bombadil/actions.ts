@@ -6,7 +6,10 @@ import {
   flowing,
   moveBoxes,
   hasSizes,
+  editLinked,
+  isLinked,
   isTight,
+  linked,
   tight,
   hasStrays,
   isColumn,
@@ -140,6 +143,11 @@ const ON_TEXT = {
     isTight(model) && model.text.length <= LONGEST_TEXT
       ? editWord(world, model)
       : { op: 'set', id: model.id, patch: tight(world.choose) },
+  /** Edits words whose letters the font shapes together, mostly without a change of their number, or makes a text of them. */
+  linked: (world: World, model: TextModel): Op =>
+    isLinked(model) && /^[\x20-\x7e\u2013-\u201d]+$/u.test(model.text) && model.text.length <= LONGEST_TEXT
+      ? { op: 'replace', id: model.id, ...editLinked(world.choose, model.text) }
+      : { op: 'set', id: model.id, patch: linked(world.choose) },
   retext: set((choose) => ({ text: paste(choose), spans: [] })),
   style: set((choose, model) => ({ style: textStyle(choose, model.format) })),
   span: set((choose, model) => {
@@ -180,6 +188,7 @@ const PLAIN = [
   'flowing',
   'column',
   'tight',
+  'linked',
   'retext',
   'style',
   'span',
@@ -196,6 +205,7 @@ const OWN: Partial<Record<string, (model: TextModel) => boolean>> = {
   flowing: ({ flow }) => flow !== undefined,
   column: isColumn,
   tight: isTight,
+  linked: isLinked,
 };
 const onText =
   (action: (world: World, model: TextModel) => Op, isOwn?: (model: TextModel) => boolean): Action =>

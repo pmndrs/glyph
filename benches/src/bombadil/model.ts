@@ -377,6 +377,45 @@ export function tight(choose: Random): Pick<TextModel, 'text' | 'spans' | 'width
   };
 }
 
+const LINKED_PAIRS = ['AV', 'AV', 'To', 'xo', 'xo', 'Ty', 'WA', 'yo', 'kv', 'LT'];
+const LINKED_LETTERS = [...'AaVvWTYyoxkLen'];
+/** Brackets, digits, quotes and dashes: Inter gives them another form or place beside letters. */
+const SIGNS = [...'()[]{}0147/-\u2013\u2014\u2019\u201c\u201d"\'.,:+*'];
+const linkedLetter = (choose: Random): string => choose.pick(choose.chance(0.3) ? SIGNS : LINKED_LETTERS);
+
+/** Whether a text is one that `linked` makes, or was one before an edit. */
+export const isLinked = (model: TextModel): boolean =>
+  model.width !== null &&
+  model.width <= 150 &&
+  (/[^\sA-Za-z]\S{8}|\S{8}[^\sA-Za-z]/u.test(model.text) || /(\S\S)\1{3}/u.test(model.text));
+
+/**
+ * Long words in a narrow column whose letters the font shapes together, also across brackets, digits, quotes and dashes:
+ * kerned pairs again and again, up to three times as long as the 32 letters the engine shapes anew at most.
+ */
+export function linked(choose: Random): Pick<TextModel, 'text' | 'spans' | 'width' | 'layout' | 'order' | 'style'> {
+  const part = (): string => choose.pick(LINKED_PAIRS).repeat(1 + choose.below(choose.chance(0.3) ? 40 : 8));
+  const sign = (): string =>
+    choose.chance(0.3) ? '' : Array.from({ length: 1 + choose.below(3) }, () => choose.pick(SIGNS)).join('');
+  const word = (): string => Array.from({ length: 1 + choose.below(3) }, () => part() + sign()).join('');
+  return {
+    text: Array.from({ length: 1 + choose.below(3) }, word).join(' '),
+    spans: [],
+    order: 'latin',
+    style: { fontSize: choose.pick([16, 16, 27.5]) },
+    width: choose.chance(0.7) ? 16 + choose.below(40) : 16 + choose.below(134),
+    layout: { wrap: choose.pick(['word', 'word', 'character']) },
+  };
+}
+
+/** Mostly puts as many letters in the place of some, which is all that lets the engine keep the lines below. */
+export function editLinked(choose: Random, text: string): { start: number; end: number; insert: string } {
+  const start = choose.below(text.length);
+  const end = Math.min(text.length, start + choose.pick([1, 1, 1, 2, 3]));
+  const length = choose.chance(0.8) ? end - start : choose.below(4);
+  return { start, end, insert: Array.from({ length }, () => linkedLetter(choose)).join('') };
+}
+
 export function paste(choose: Random): string {
   // A paste of one script is one long run for the shaper, where an edit can reach far.
   const script = choose.chance(0.4) ? choose.pick(SCRIPTS) : undefined;
