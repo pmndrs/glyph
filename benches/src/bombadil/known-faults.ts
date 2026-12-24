@@ -81,6 +81,16 @@ export const KNOWN_FAULTS = {
     avoids:
       'the first letter after an indent stood in a box, because the indent is wider than the place before the box',
   },
+  'word-over-box': {
+    renderers: EVERY,
+    test: 'word-over-box',
+    avoids: 'a word wider than every place beside a box ran over the box, and did not go below it',
+  },
+  'wide-space-takes-room': {
+    renderers: EVERY,
+    test: 'wide-space-takes-room',
+    avoids: 'a word went to the next line because the ideographic, em or other wide space after it did not fit',
+  },
   'exact-gap': {
     renderers: EVERY,
     test: 'exact-gap',

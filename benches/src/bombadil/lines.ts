@@ -53,8 +53,10 @@ export type Avoids = (
     | 'flow-without-width'
     | 'invisible-takes-spacing'
     | 'exact-gap'
+    | 'wide-space-takes-room'
     | 'mixed-beside-box'
     | 'indent-past-place'
+    | 'word-over-box'
     | 'wide-line-start',
 ) => boolean;
 export interface Lines {
@@ -229,6 +231,8 @@ function fullLines(lines: Lines, avoids: Avoids): string | null {
         space !== undefined &&
         next.clusters.some(({ start, safe }) => start >= space.start && start <= space.start + 1 && !safe);
       if (mixed && unsafe && avoids('rtl-space-break')) continue;
+      // Known fault `wide-space-takes-room`: with that space at the end of the line, the word did not fit.
+      if (after !== undefined && WIDE_SPACE.test(text[after.start]!) && avoids('wide-space-takes-room')) continue;
       const word = quote(text.slice(next.start, hung(text, next.start, (piece.at(-1)?.start ?? next.start) + 1)));
       return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} has room for ${word} and ${left.toFixed(2)} px more`;
     }
@@ -276,7 +280,7 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
   return null;
 }
 
-/** 3. No letter lies in a box or its margin, unless it is alone in its piece of the line, where nothing can break. */
+/** 3. No letter lies in a box or its margin. */
 function lettersOutsideBoxes(all: Lines, avoids: Avoids): string | null {
   const { text, lines, columns } = all;
   // Nothing breaks there, so no letter can go past a box.
@@ -295,14 +299,11 @@ function lettersOutsideBoxes(all: Lines, avoids: Avoids): string | null {
           before !== undefined &&
           (Math.abs(before.right - cluster.left) < ROUNDING || Math.abs(before.left - cluster.right) < ROUNDING);
         if (!touches) {
-          // The first letter of a place may reach into a box, and never begins there. In
-          // a text of both directions the first is not always the one at the left. Known fault `indent-past-place`.
-          const alone =
-            before === undefined ||
-            Math.min(Math.abs(before.right - cluster.left), Math.abs(before.left - cluster.right)) > slack(seen);
-          const begins = cluster.left;
-          if (turned(all) || !alone || begins < rect[0] + ROUNDING || begins > rect[2] - ROUNDING) continue;
-          if (line.index === 0 && (all.model.layout.firstLineIndent ?? 0) > 0 && avoids('indent-past-place')) continue;
+          // A piece that no place beside the box holds goes below it, where the column has room for its line.
+          if (rect[3] + line.bottom - line.top > columns[line.column]!.bounds[3]) continue;
+          // Known fault `indent-past-place`: the first letter after an indent begins in a box.
+          const begins = line.index === 0 && (all.model.layout.firstLineIndent ?? 0) > 0;
+          if (avoids(begins ? 'indent-past-place' : 'word-over-box')) continue;
         }
         // Known fault `mixed-beside-box`: in such a line a space at the end moves the word before it.
         if (turned(all) && /[ \t]$/u.test(text.slice(line.start, line.end)) && avoids('mixed-beside-box')) continue;
@@ -402,7 +403,10 @@ const drawn = ({ text }: Lines, line: Line): readonly Cluster[] => {
   const inked = line.start + text.slice(line.start, line.end).replace(HANGING, '').length;
   return line.clusters.filter(({ start }) => start < inked);
 };
-const HANGING = /[ \t\p{Default_Ignorable_Code_Point}]+$/u;
+/** Spaces of other widths, but for those that join words. CSS Text 3 lets them hang like an ordinary space. */
+const WIDE_SPACE = /[\u2000-\u2006\u2008-\u200a\u205f\u3000]/u;
+const HANGING = /[ \t\u2000-\u2006\u2008-\u200a\u205f\u3000\p{Default_Ignorable_Code_Point}]+$/u;
+const endsWide = (text: string): boolean => WIDE_SPACE.test(HANGING.exec(text)?.[0] ?? '');
 /** The text after the last line, but for spaces that hang there; an empty last line is a line too. */
 const leftOut = ({ text, lines }: Lines): string => text.slice(lines.at(-1)?.end).replace(/^[ \t]+$/u, '');
 const leftOf = (clusters: readonly Cluster[]): number => Math.min(...clusters.map(({ left }) => left));
@@ -458,6 +462,8 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
       return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is too wide, and starts ${start.toFixed(2)} px inside its column`;
     }
     if (MARKED_SPACE.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs')) continue;
+    // Known fault `wide-space-takes-room`: at the end of a line that space takes part in its width.
+    if (endsWide(text.slice(line.start, line.end)) && avoids('wide-space-takes-room')) continue;
     // Whether a space hangs before an invisible character is written nowhere.
     if (/[ \t]\p{Default_Ignorable_Code_Point}+[ \t]*$/u.test(text.slice(line.start, line.end))) continue;
     // Letter spacing is counted for each letter of a cluster.
@@ -537,6 +543,7 @@ function trueSizes(all: Lines, avoids: Avoids): string | null {
       if (problem !== null) return problem;
       const seen = drawn(all, lines[index]!);
       if (MARKED_SPACE.test(all.text.slice(line.textStart, line.textEnd)) && avoids('marked-space-hangs')) return null;
+      if (endsWide(all.text.slice(line.textStart, line.textEnd)) && avoids('wide-space-takes-room')) return null;
       // Known fault `justified-end-at-left`: a line without a space to widen has its text at the left, and the full width.
       if (
         model.layout.align === 'justify' &&
@@ -673,10 +680,11 @@ function lineStarts(all: Lines, avoids: Avoids): string | null {
 
 /** Whether some of a text may run against its paragraph. */
 const turned = ({ text, model }: Lines): boolean => model.style.direction === 'rtl' || RIGHT_TO_LEFT.test(text);
-/** Letters of scripts that run left to right, and of those that run right to left, but for their digits. */
+/** Letters of scripts that run left to right, and of those that run right to left, but for their digits. A
+    mark without a letter takes its direction from what stands before it. */
 const FORWARD =
-  /^[\p{sc=Latn}\p{sc=Grek}\p{sc=Cyrl}\p{sc=Deva}\p{sc=Beng}\p{sc=Hang}\p{sc=Hani}\p{sc=Hira}\p{sc=Kana}]+$/u;
-const BACKWARD = /^(?:(?!\p{N})[\p{sc=Arab}\p{sc=Hebr}\p{Mn}])+$/u;
+  /^(?=\p{L})[\p{sc=Latn}\p{sc=Grek}\p{sc=Cyrl}\p{sc=Deva}\p{sc=Beng}\p{sc=Hang}\p{sc=Hani}\p{sc=Hira}\p{sc=Kana}]+$/u;
+const BACKWARD = /^(?=\p{L})(?:(?!\p{N})[\p{sc=Arab}\p{sc=Hebr}\p{Mn}])+$/u;
 
 /** 10. The letters of a word stand in the order in which they are read. */
 function lettersInOrder(all: Lines, avoids: Avoids): string | null {
@@ -698,13 +706,13 @@ function lettersInOrder(all: Lines, avoids: Avoids): string | null {
       const [left, right] = one.left < next.left ? [one, next] : [next, one];
       // A word may be broken at a box, and goes on at the other side; there letters in the wrong order touch.
       if (boxes.length > 0 && Math.abs(right.left - left.right) > slack([one, next]) / 2) continue;
-      // One that no place beside the box can hold leaves its place, and reaches over the start of the next.
+      // Known fault `word-over-box`: a word that no place holds reaches over the start of the next.
       const starts = boxes.some(
         ({ rect }) => Math.min(Math.abs(next.left - rect[2]), Math.abs(next.right - rect[0])) < 1,
       );
       all.checked += 1;
       if (forward === (left === one)) continue;
-      if (starts && !turned(all)) continue;
+      if (starts && !turned(all) && avoids('word-over-box')) continue;
       // Known fault `mixed-beside-box`: beside a box a word that runs against its paragraph is drawn from its end.
       if (turned(all) && boxes.length > 0 && avoids('mixed-beside-box')) continue;
       return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} has ${quote(pair[0]!)} at ${one.left.toFixed(2)} and the next letter, ${quote(pair[1]!)}, at ${next.left.toFixed(2)}`;
