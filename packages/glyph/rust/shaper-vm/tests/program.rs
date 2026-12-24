@@ -1353,6 +1353,93 @@ fn turned_joiners_join_their_neighbors() {
     }
 }
 
+/// Forms that a font has no rules for are made up, and go by the lowest bit of a feature's value.
+/// Rules of a font go by all of it.
+#[test]
+fn forms_go_by_the_value_of_their_feature() {
+    let path = repository("benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf");
+    let amiri = fs::read(path).unwrap();
+    let font = FontRef::new(&amiri).unwrap();
+    let forms = [b"isol", b"init", b"medi", b"fina", b"rlig"];
+    let gsub = font.table_data(Tag::new(b"GSUB")).unwrap();
+    let lacking = |tags: &[&[u8; 4]]| {
+        let mut gsub = gsub.as_bytes().to_vec();
+        for tag in tags {
+            while let Some(at) = gsub.windows(4).position(|there| there == *tag) {
+                gsub[at + 3] = b'~';
+            }
+        }
+        with_tables(&font, &[(*b"GSUB", &gsub)])
+    };
+    // Kashmiri with nothing but its own letters: script, language and feature lists by offset.
+    let kashmiri = {
+        let mut gsub = gsub.as_bytes().to_vec();
+        let word =
+            |gsub: &[u8], at: usize| usize::from(u16::from_be_bytes([gsub[at], gsub[at + 1]]));
+        let after = |gsub: &[u8], tag: &[u8; 4], from: usize| {
+            from + gsub[from..]
+                .windows(4)
+                .position(|there| there == tag)
+                .unwrap()
+                + 4
+        };
+        let scripts = word(&gsub, 4);
+        let script = scripts + word(&gsub, after(&gsub, b"arab", scripts));
+        let language = script + word(&gsub, after(&gsub, b"KSH ", script));
+        let features = word(&gsub, 6);
+        let count = word(&gsub, language + 4);
+        let is_own = |at: &usize| {
+            let feature = features + 2 + 6 * word(&gsub, *at);
+            &gsub[feature..feature + 4] == b"locl"
+        };
+        let mut places = (0..count).map(|i| language + 6 + 2 * i);
+        let own = places.find(is_own).unwrap();
+        gsub.copy_within(own..own + 2, language + 6);
+        gsub[language + 4..language + 6].copy_from_slice(&[0, 1]);
+        with_tables(&font, &[(*b"GSUB", &gsub)])
+    };
+    let fonts = [
+        ("as it is", amiri.clone()),
+        ("Kashmiri", kashmiri),
+        ("no rules", with_tables(&font, &[(*b"GSUB", &[])])),
+        ("no medial forms", lacking(&[b"medi"])),
+        ("no forms", lacking(&forms[..4])),
+        ("no forms or ligatures", lacking(&forms)),
+    ];
+    let others = [b"calt", b"liga", b"ccmp", b"kern", b"mark"];
+    let mut wrong = Vec::new();
+    for (what, font) in &fonts {
+        let program = load_program(&FontRef::new(font).unwrap()).unwrap();
+        let reference = oracle::Font::new(font, 0).unwrap();
+        for tag in forms.iter().chain(&others) {
+            for value in 0..=4 {
+                for range in [(0, u32::MAX), (1, 3)] {
+                    for text in [
+                        "\u{646}",
+                        "\u{628}\u{646}\u{628}",
+                        "\u{633}\u{644}\u{627}\u{645} \u{643}",
+                    ] {
+                        let mut r = Request::new(text, 1, b"Arab");
+                        r.features = vec![(**tag, value, range.0, range.1)];
+                        r.language = (*what == "Kashmiri").then_some(Tag::new(b"KSH "));
+                        let plan = program_plan(&program, &r).unwrap();
+                        let mut run = program::Run::default();
+                        let ranges = ranges(&r);
+                        let text = program_text(&r, &ranges, 0);
+                        program::shape(&program, &plan, &text, &mut run).unwrap();
+                        let actual = plain(&program_shaped(&run));
+                        if let Err(error) = reference.check(&judge::asked(&r), &actual) {
+                            let tag = String::from_utf8_lossy(*tag);
+                            wrong.push(format!("{what} {tag}={value} {range:?}: {error}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
 /// Text asked for against the direction of its script is shaped from its end, and what is around
 /// it goes with it.
 #[test]

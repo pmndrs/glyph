@@ -233,11 +233,17 @@ fn way(script: u32) -> u32 {
     place.map_or(FORWARD, |place| if place < 4 { EITHER } else { BACKWARD })
 }
 
+/// The bit scripts switch glyphs on by, the lowest of a feature's value. The font's own rules go by
+/// all of them.
+fn lowest((mask, shift): (u32, u32)) -> u32 {
+    mask & 1 << shift
+}
+
 impl Plan {
     /// The lowest mask bit of a feature, given one more than its place, or zero.
     pub(super) fn lowest(&self, slot: u32) -> u32 {
         let slot = (slot as usize).checked_sub(1);
-        slot.map_or(0, |slot| self.masks[slot].0 & 1 << self.masks[slot].1)
+        slot.map_or(0, |slot| lowest(self.masks[slot]))
     }
 
     /// Whether the plan holds where the program is now: other features can apply after
@@ -405,10 +411,7 @@ impl Plan {
             let slot = names.binary_search(&tag).ok();
             slot.map_or((0, 0), |slot| masks[slot])
         };
-        let first = |tag: &[u8; 4]| {
-            let (mask, shift) = named(tag);
-            mask & 1 << shift
-        };
+        let first = |tag: &[u8; 4]| lowest(named(tag));
 
         // Joined forms are made up only when all of them may be used.
         let made_up = made_up(names.len()) as u32;
@@ -447,7 +450,8 @@ impl Plan {
                         .filter(|s| masks[*s].0 != 0)
                 };
                 let says = |slot: usize| said.get(slot).copied().unwrap_or(ALWAYS);
-                let mask = on().fold(0, |mask, slot| mask | masks[slot].0);
+                let of = if is_made_up { lowest } else { |(mask, _)| mask };
+                let mask = on().fold(0, |mask, slot| mask | of(masks[slot]));
                 let mut stops = 0;
                 for (says_so, joiner) in [(MANUAL, JOINER), (APART, NON_JOINER)] {
                     stops |= if !is_made_up && on().any(|slot| says(slot) & says_so != 0) {
