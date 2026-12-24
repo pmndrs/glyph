@@ -33,7 +33,7 @@ use crate::{
         layout_units::layout_units_from_scaled,
         line_composition::{ClusterLineFacts, LineCursor, layout_next_line_integer_facts},
         positioning::apply_opacity,
-        shaping_state::{GLYPH_FLAG_UNSAFE_TO_BREAK, forced_level},
+        shaping_state::forced_level,
         style_state::ResolvedStyle,
     },
     unicode::ScriptItem,
@@ -475,7 +475,6 @@ fn reverse_glyphs(shape: &mut ShapeArena, from: usize) {
     shape.x_offsets[from..].reverse();
     shape.y_offsets[from..].reverse();
     shape.glyph_flags[from..].reverse();
-    shape.beyond_pairs[from..].reverse();
 }
 
 fn is_hard_unit(unit: u16) -> bool {
@@ -1060,7 +1059,6 @@ impl FlatParagraph {
                 && bound(end)
                 && self.shaped_level(run.text_start) == run.bidi_level
                 && self.shaped_level(end - 1) == run.bidi_level
-                && self.runs_natively(run.text_start, end, run.direction)
         };
         let whole = match run {
             Some(run)
@@ -1099,8 +1097,7 @@ impl FlatParagraph {
             y_advances,
             x_offsets,
             y_offsets,
-            glyph_flags,
-            beyond_pairs
+            glyph_flags
         );
         let glyph_end = glyph_start + new_glyph_count;
         shift(&mut shape.clusters[glyph_end..], text_shift);
@@ -1209,22 +1206,6 @@ impl FlatParagraph {
             old_glyph_end: glyph_end.wrapping_sub(glyph_shift),
         };
         Ok((change, painted))
-    }
-
-    /// Whether a run has the direction its letters have by nature. The shaper turns any other run
-    /// around, and then reads the text before a window at its end and the text after it at its
-    /// start, so letters join otherwise than in the whole run.
-    fn runs_natively(&self, start: u32, end: u32, direction: u8) -> bool {
-        let text = &self.text[..end as usize];
-        let mut at = start as usize;
-        while at < text.len() {
-            let (reach, length) = crate::bidi::reach(text, at);
-            if let crate::bidi::Reach::Strong(natural) = reach {
-                return natural == direction;
-            }
-            at += length;
-        }
-        true
     }
 
     /// The level a unit is shaped at.
@@ -1438,14 +1419,13 @@ impl FlatParagraph {
                     features: self.styles.arena.resolved_features(run.style),
                     direction: run.direction,
                     graphemes: &self.bounds,
-                    flags: SHAPE_FLAGS,
                 },
                 ShapeRangeRef {
                     item_start: item.start,
                     item_end: item.end,
                     context_start: run.text_start,
                     context_end: run.text_end,
-                    flags: SHAPE_FLAGS,
+                    edges: 0,
                 },
                 |shaped| {
                     flagged = shaped.kern_table;

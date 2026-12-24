@@ -104,14 +104,13 @@ impl ParagraphState {
                         features: styles.resolved_features(new_run.style),
                         direction: new_run.direction,
                         graphemes: self.unicode.active().grapheme_boundaries(),
-                        flags: SHAPE_FLAGS,
                     },
                     ShapeRangeRef {
                         item_start: window.probe_start,
                         item_end: window.probe_end,
                         context_start: new_run.text_start,
                         context_end: new_run.text_end,
-                        flags: SHAPE_FLAGS,
+                        edges: 0,
                     },
                     |shaped| {
                         kern_table_flagged = shaped.kern_table;
@@ -668,10 +667,9 @@ impl<'a> RunClusters<'a> {
         position == 0
             || position == self.len
             || (position..self.after(position)).all(|position| {
-                let glyph = self.glyph(position);
-                !self.shape.beyond_pairs[glyph]
-                    && (of_more_than_pairs
-                        || self.shape.glyph_flags[glyph] & GLYPH_FLAG_UNSAFE_TO_CONCAT == 0)
+                let flags = self.shape.glyph_flags[self.glyph(position)];
+                flags & GLYPH_FLAG_BEYOND_PAIRS == 0
+                    && (of_more_than_pairs || flags & GLYPH_FLAG_UNSAFE_TO_CONCAT == 0)
             })
     }
 
@@ -882,7 +880,7 @@ pub(super) fn edit_window_ends_hold(
 }
 
 /// Whether a window of a run that kerns through a legacy `kern` table keeps the flags a cold
-/// shape has. HarfRust flags every glyph of a buffer unsafe to concatenate when a subtable of
+/// shape has. The shaper flags every glyph of a buffer unsafe to concatenate when a subtable of
 /// that table can match one of its glyphs, so the flag of a retained glyph depends on glyphs
 /// anywhere in the run. `probe` is what the fresh probe reported (`None` without such a table).
 ///
@@ -906,7 +904,7 @@ pub(super) fn kern_table_flags_hold(
 }
 
 /// Whether a glyph is neither unsafe to concatenate nor marked beyond pairs, which a stage
-/// HarfRust leaves unflagged (a `kern` state machine) sets alone.
+/// the shaper leaves unflagged (a `kern` state machine) sets alone.
 fn unflagged(shape: &ShapeArena, glyph: usize) -> bool {
-    shape.glyph_flags[glyph] & GLYPH_FLAG_UNSAFE_TO_CONCAT == 0 && !shape.beyond_pairs[glyph]
+    shape.glyph_flags[glyph] & (GLYPH_FLAG_UNSAFE_TO_CONCAT | GLYPH_FLAG_BEYOND_PAIRS) == 0
 }

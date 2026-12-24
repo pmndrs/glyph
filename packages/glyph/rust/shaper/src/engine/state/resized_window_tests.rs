@@ -93,7 +93,6 @@ fn cold_shape(shaper: &mut ShaperRegistry, text: &[u16]) -> ShapeArena {
         features: &[],
         direction: 0,
         graphemes: &graphemes,
-        flags: SHAPE_FLAGS,
     };
     shaper
         .with_shaped_run(1, text, run, |glyphs| {
@@ -118,11 +117,11 @@ fn a_shape_tells_pairs_from_rules_that_see_farther() {
     assert_eq!(registered, crate::STATUS_OK);
     let mut second = |text: &str| {
         let shape = cold_shape(&mut shaper, &utf16(text));
-        (shape.glyph_flags[1] & GLYPH_FLAG_UNSAFE_TO_CONCAT != 0, shape.beyond_pairs[1])
+        shape.glyph_flags[1] & !GLYPH_FLAG_UNSAFE_TO_BREAK
     };
-    assert_eq!(second("AV"), (true, false), "a kerned pair");
-    assert_eq!(second("fa"), (true, true), "the start of a ligature");
-    assert_eq!(second("ab"), (false, false), "letters of no rule");
+    assert_eq!(second("AV"), GLYPH_FLAG_UNSAFE_TO_CONCAT, "a kerned pair");
+    assert_eq!(second("fa"), GLYPH_FLAG_UNSAFE_TO_CONCAT | GLYPH_FLAG_BEYOND_PAIRS, "the start of a ligature");
+    assert_eq!(second("ab"), 0, "letters of no rule");
 }
 
 fn assert_shapes_equal(actual: &ShapeArena, expected: &ShapeArena, label: &str) {
@@ -142,10 +141,6 @@ fn assert_shapes_equal(actual: &ShapeArena, expected: &ShapeArena, label: &str) 
     assert_eq!(
         actual.glyph_flags, expected.glyph_flags,
         "{label}: glyph flags"
-    );
-    assert_eq!(
-        actual.beyond_pairs, expected.beyond_pairs,
-        "{label}: beyond pairs"
     );
 }
 

@@ -456,11 +456,13 @@ pub(super) fn project_occurrence_source<'a>(
                     .get(source_index)
                     .ok_or(EngineError::InvalidRequest)?,
             ),
-            *boundary
-                .shape
-                .glyph_flags
-                .get(source_index)
-                .ok_or(EngineError::InvalidRequest)?,
+            crate::engine::shaping_state::published(
+                *boundary
+                    .shape
+                    .glyph_flags
+                    .get(source_index)
+                    .ok_or(EngineError::InvalidRequest)?,
+            ),
             positioned
                 .replacement_run_local
                 .row_for_source_glyph(source_glyph)

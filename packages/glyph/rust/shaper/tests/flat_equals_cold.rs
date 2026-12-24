@@ -193,6 +193,41 @@ const ARABIC: &[&str] = &[
     "\n",
 ];
 
+/// Text the shaper turns around: signs and digits in a right-to-left line, and letters under an
+/// override.
+const TURNED: &[Case] = &[
+    Case {
+        fonts: &["inter"],
+        pieces: SIGNS,
+    },
+    Case {
+        fonts: &["amiri"],
+        pieces: &[
+            "\u{202d}\u{643}\u{62a}\u{628}",
+            "\u{202d}\u{627}\u{644}\u{644}\u{647}",
+            "\u{628}",
+            "\u{64a}\u{645}\u{643}\u{646}",
+            "\u{202c}",
+            "(",
+            " ",
+        ],
+    },
+];
+
+const SIGNS: &[&str] = &[
+    "(",
+    ")",
+    "->",
+    "<-",
+    "--",
+    ": ",
+    "=",
+    "1",
+    "2",
+    " ",
+    "\u{202e}To->\u{202c}",
+];
+
 /// Fonts that kern through a legacy `kern` table alone.
 const KERN_TABLE: &[Case] = &[
     Case {
@@ -1437,6 +1472,13 @@ fn seeded_kern_table_edits_equal_a_cold_layout() {
     edits_equal_a_cold_layout(KERN_TABLE, true, 0);
 }
 
+/// The same where the shaper turns runs around, and so reads the text beside a window elsewhere.
+#[test]
+fn seeded_edits_of_turned_text_equal_a_cold_layout() {
+    edits_equal_a_cold_layout(TURNED, false, 0);
+    edits_equal_a_cold_layout(TURNED, true, 0);
+}
+
 /// Text that needs several fonts, whose glyphs read several resources through two programs.
 #[test]
 fn seeded_fallback_edits_equal_a_cold_layout() {
@@ -2163,12 +2205,15 @@ fn a_line_is_drawn_as_its_text_alone() {
         "\u{915}",
         " ",
     ];
+    // A line cut from an override is not under it when it is alone.
+    let signs = &SIGNS[..SIGNS.len() - 1];
     let mut corrected = 0;
     for (font, pieces, direction) in [
         ("fredoka", KERNED, 1),
         ("fredoka", KERNED, 2),
         ("source-serif", KERNED, 1),
         ("inter", KERNED, 1),
+        ("inter", signs, 2),
         ("amiri", JOINED, 2),
         ("amiri", JOINED, 1),
         ("amiri", LOOKING_AHEAD, 2),
@@ -2193,7 +2238,13 @@ fn a_line_is_drawn_as_its_text_alone() {
                 text.retain(|unit| !(0x28..0x40).contains(unit));
             }
             let config = FlatConfig {
-                wrap: [2, 3][rng.below(2)],
+                // A word too long for its line is only broken where that is safe, which its arrows
+                // decide by the text around it.
+                wrap: if pieces == signs {
+                    3
+                } else {
+                    [2, 3][rng.below(2)]
+                },
                 direction,
                 ..plain_config([30.0, 47.0, 80.0, 200.0][rng.below(4)])
             };

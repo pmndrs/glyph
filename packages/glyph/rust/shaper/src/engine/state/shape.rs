@@ -99,7 +99,7 @@ impl ParagraphState {
     /// Whether the committed shape still holds for the pending stages.
     ///
     /// Metric-only styles must refresh the retained run values consumed by cluster aggregation, but the underlying
-    /// HarfRust result remains valid. Keeping those two invalidations distinct avoids reshaping on size, tracking,
+    /// shaper result remains valid. Keeping those two invalidations distinct avoids reshaping on size, tracking,
     /// word-spacing, line-height, or baseline changes while still rebuilding advances from the new run styles.
     /// One exception: a metric change can MERGE adjacent runs whose layout styles became identical, and the
     /// retained shaped runs then index a run list that no longer exists — the shape must re-run whenever the
@@ -411,14 +411,13 @@ impl ParagraphState {
                     features: styles.resolved_features(run.style),
                     direction: run.direction,
                     graphemes: self.unicode.active().grapheme_boundaries(),
-                    flags: SHAPE_FLAGS,
                 },
                 ShapeRangeRef {
                     item_start: run.text_start,
                     item_end: run.text_end,
                     context_start: run.text_start,
                     context_end: run.text_end,
-                    flags: SHAPE_FLAGS,
+                    edges: 0,
                 },
                 |shaped| {
                     scratch.append(
@@ -745,7 +744,6 @@ fn shape_fallback_spans(
                     features: styles.resolved_features(run.style),
                     direction: run.direction,
                     graphemes,
-                    flags: SHAPE_FLAGS,
                 },
                 |shaped| {
                     output.append(

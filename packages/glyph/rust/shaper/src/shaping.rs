@@ -16,6 +16,8 @@ use crate::{
 };
 
 const MAX_CACHED_PLANS_PER_FONT: usize = 64;
+/// Whether a glyph is unsafe to concatenate, and whether for more than a pair.
+const REPORTED_FLAGS: u32 = 0x40 | 0x100;
 /// The core joins no graphemes of its own: `Window::graphemes` are the clusters.
 const MONOTONE_CHARACTERS: u8 = 1;
 
@@ -43,8 +45,8 @@ pub(crate) struct Window<'a> {
     pub graphemes: &'a [u32],
     /// The text before and after, which letters can join; the core reads five characters of it.
     pub around: [&'a [u16]; 2],
-    /// Starts text 1, ends text 2, report unsafe to concatenate 0x40, and beyond pairs 0x100.
-    pub flags: u32,
+    /// Whether it starts the text, 1, and ends it, 2.
+    pub edges: u32,
 }
 
 /// One entry per glyph in each lane, in font units.
@@ -222,7 +224,7 @@ impl Core {
             starts: &window.graphemes[window.graphemes.partition_point(|at| *at < start)..],
             around: window.around,
             ranges: &self.ranges,
-            flags: window.flags,
+            flags: REPORTED_FLAGS | window.edges,
             level: MONOTONE_CHARACTERS,
         };
         #[cfg(test)]

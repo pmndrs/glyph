@@ -1,6 +1,6 @@
 //! Bounded shape facts retained by an inline prepared paragraph.
 //!
-//! Local placed rows cannot reconstruct HarfRust's integer positions or full glyph flags. An
+//! Local placed rows cannot reconstruct the shaper's integer positions or full glyph flags. An
 //! inline owner therefore stores each original shaped glyph exactly once beside its local row.
 
 use crate::cold_growth::ColdGrowth as _;
@@ -121,7 +121,7 @@ pub(crate) struct InlineGlyphMeta {
     pub font_handle: u32,
     pub cluster: u32,
     pub glyph_id: u16,
-    pub flags: u16,
+    pub flags: u8,
     pub bidi_level: u8,
     pub font_size: f32,
 }
@@ -134,7 +134,7 @@ impl InlineRow {
                 font_handle: meta.font_handle,
                 cluster: meta.cluster,
                 glyph_id: meta.glyph_id,
-                flags: meta.flags,
+                flags: super::shaping_state::published(meta.flags),
                 bidi_level: meta.bidi_level,
                 font_size: meta.font_size,
                 inline_origin: local.inline_origin,
@@ -990,7 +990,7 @@ impl CanonicalClusterView for InlineLeaf {
             x_advance: raw.x_advance,
             x_offset: raw.x_offset,
             y_offset: raw.y_offset,
-            flags: raw.flags,
+            flags: super::shaping_state::published(raw.flags),
         })
     }
 
@@ -1058,7 +1058,7 @@ pub(crate) struct RawShapedGlyph {
     pub y_advance: i32,
     pub x_offset: i32,
     pub y_offset: i32,
-    pub flags: u16,
+    pub flags: u8,
 }
 
 /// One complete source run. The shaping result is captured while the lanes are borrowed;
@@ -1076,7 +1076,7 @@ impl InlineShape {
     }
 
     /// Retains the candidate's recycled allocation while copying the complete shaped carrier.
-    /// A width-only Inline update can rebuild numeric and flow facts without HarfRust.
+    /// A width-only Inline update can rebuild numeric and flow facts without shaping.
     pub(crate) fn copy_from(&mut self, other: &Self) -> Result<(), EngineError> {
         self.glyphs.clear();
         self.glyphs
@@ -1115,7 +1115,7 @@ impl InlineShape {
                 y_advance: 0,
                 x_offset: shaped.x_offsets[glyph],
                 y_offset: shaped.y_offsets[glyph],
-                flags: u16::from(shaped.flags[glyph]),
+                flags: shaped.flags[glyph],
             });
         }
         self.run = Some(ShapedRun {
@@ -1157,10 +1157,6 @@ impl InlineShape {
             target.x_offsets.push(glyph.x_offset);
             target.y_offsets.push(glyph.y_offset);
             target.glyph_flags.push(glyph.flags);
-            // The inline shape does not record why a glyph is unsafe to concatenate.
-            target
-                .beyond_pairs
-                .push(glyph.flags & super::shaping_state::GLYPH_FLAG_UNSAFE_TO_CONCAT != 0);
         }
         Ok(())
     }

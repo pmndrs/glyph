@@ -412,8 +412,11 @@ impl ClusterArena {
                 .extend_from_slice(&shape.x_offsets[glyphs.clone()]);
             self.glyph_y_offsets
                 .extend_from_slice(&shape.y_offsets[glyphs.clone()]);
-            self.glyph_shape_flags
-                .extend_from_slice(&shape.glyph_flags[glyphs]);
+            self.glyph_shape_flags.extend(
+                shape.glyph_flags[glyphs]
+                    .iter()
+                    .map(|flags| crate::engine::shaping_state::published(*flags)),
+            );
             return Ok(());
         }
         self.glyph_ids.resize(end, 0);
@@ -437,7 +440,8 @@ impl ClusterArena {
                 self.glyph_x_advances[slot] = shape.x_advances[glyph];
                 self.glyph_x_offsets[slot] = shape.x_offsets[glyph];
                 self.glyph_y_offsets[slot] = shape.y_offsets[glyph];
-                self.glyph_shape_flags[slot] = shape.glyph_flags[glyph];
+                self.glyph_shape_flags[slot] =
+                    crate::engine::shaping_state::published(shape.glyph_flags[glyph]);
             }
         }
         for (start, count) in self.glyph_starts[scope.clusters.clone()]

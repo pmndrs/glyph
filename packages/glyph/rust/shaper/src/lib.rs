@@ -178,7 +178,8 @@ pub(crate) struct ShapeRangeRef {
     pub item_end: u32,
     pub context_start: u32,
     pub context_end: u32,
-    pub flags: u32,
+    /// Whether it starts the text, 1, and ends it, 2.
+    pub edges: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -191,7 +192,6 @@ pub(crate) struct ShapeRunRef<'a> {
     pub direction: u8,
     /// Where the text's graphemes start. Each is one cluster.
     pub graphemes: &'a [u32],
-    pub flags: u32,
 }
 
 impl ShaperRegistry {
@@ -299,7 +299,7 @@ impl ShaperRegistry {
             item_end: run.text_end,
             context_start: run.text_start,
             context_end: run.text_end,
-            flags: run.flags,
+            edges: 0,
         };
         self.with_shaped_range(font_handle, text, run, range, consume)
     }
@@ -337,7 +337,7 @@ impl ShaperRegistry {
                 context(range.context_start, range.item_start)?,
                 context(range.item_end, range.context_end)?,
             ],
-            flags: range.flags,
+            edges: range.edges,
         };
         let plan = shaping::Plan {
             direction: run.direction,
@@ -639,7 +639,6 @@ mod tests {
             features: &[],
             direction: 0,
             graphemes: &[0, 1, 2, 3],
-            flags: 0x40,
         };
         let text = [0x54, 0x65, 0x78, 0x74];
         let mut shape = |item_end, context_end| {
@@ -648,7 +647,7 @@ mod tests {
                 item_end,
                 context_start: 0,
                 context_end,
-                flags: 0x40,
+                edges: 0,
             };
             registry.with_shaped_range(1, &text, run, range, |lanes| Ok(lanes.clusters.clone()))
         };
@@ -707,7 +706,6 @@ mod tests {
                 features: &[],
                 direction: 1,
                 graphemes: analysis.grapheme_boundaries(),
-                flags: 0x40,
             };
             let glyphs = registry.with_shaped_run(1, &units, run, |lanes| {
                 assert!(

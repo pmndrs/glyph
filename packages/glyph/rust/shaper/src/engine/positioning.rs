@@ -612,7 +612,7 @@ struct BoundaryShapeSpan<'a> {
     y_advances: &'a [i32],
     x_offsets: &'a [i32],
     y_offsets: &'a [i32],
-    glyph_flags: &'a [u16],
+    glyph_flags: &'a [u8],
     stable_ids: &'a [u32],
 }
 
@@ -919,7 +919,6 @@ mod tests {
                 x_offsets: vec![0; count],
                 y_offsets: vec![0; count],
                 glyph_flags: vec![0; count],
-                beyond_pairs: Vec::new(),
             },
             stable_ids: vec![11; count],
         }
@@ -1276,7 +1275,6 @@ mod tests {
             x_offsets: vec![-17, 33, -9, 11, -13, 5, -7, 0, 19, -23, 7],
             y_offsets: vec![5, -7, 3, 9, -11, 1, -3, 0, 4, -6, 2],
             glyph_flags: vec![0; 11],
-            beyond_pairs: Vec::new(),
         };
         let metrics = |_| {
             Some(FontMetrics {
@@ -2490,7 +2488,6 @@ mod tests {
                 x_offsets: vec![0; count + 1],
                 y_offsets: vec![0; count + 1],
                 glyph_flags: vec![0; count + 1],
-                beyond_pairs: Vec::new(),
             },
             stable_ids: (2_001..=2_001 + ISLAND).collect(),
         };
@@ -2698,7 +2695,6 @@ mod tests {
             x_offsets: vec![0; count],
             y_offsets: vec![0; count],
             glyph_flags: vec![0; count],
-            beyond_pairs: Vec::new(),
         };
         let metrics = |_| {
             Some(FontMetrics {
@@ -2789,7 +2785,6 @@ mod tests {
                 x_offsets: vec![0; glyphs],
                 y_offsets: vec![0; glyphs],
                 glyph_flags: vec![0; glyphs],
-                beyond_pairs: Vec::new(),
             },
             stable_ids: (2_001..=2_000 + u32::try_from(glyphs).unwrap()).collect(),
         };
@@ -3047,7 +3042,6 @@ mod tests {
                 x_offsets: vec![0],
                 y_offsets: vec![0],
                 glyph_flags: vec![0],
-                beyond_pairs: Vec::new(),
             },
             stable_ids: vec![777],
         };

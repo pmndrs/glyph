@@ -8,8 +8,9 @@ const completeRustTargets = [
   { manifest: 'rust/font-baker/Cargo.toml', features: 'subsetting' },
   // The oracle feature enables the integration tests that hold incremental layout, caret and hit testing, font
   // fallback and ellipsis width against a cold layout.
-  { manifest: 'rust/shaper/Cargo.toml', features: 'std,oracle' },
-  { manifest: 'rust/slug-baker/Cargo.toml' },
+  { manifest: 'rust/shaper/Cargo.toml', features: 'std,oracle,flat' },
+  { manifest: 'rust/shaper-vm/Cargo.toml', features: 'oracle-aat' },
+  { manifest: 'rust/shaper-vm/oracle/Cargo.toml' },
 ] as const;
 
 const libraryRustManifests = [
@@ -21,6 +22,8 @@ const libraryRustManifests = [
   'rust/mtsdf-core/Cargo.toml',
   'rust/mtsdf-baker/Cargo.toml',
   'rust/mtsdf-admission/Cargo.toml',
+  'rust/mtsdf-fontations/Cargo.toml',
+  'rust/slug-baker/Cargo.toml',
   'rust/slug-core/Cargo.toml',
   'rust/slug-fontations/Cargo.toml',
   'rust/wasm-abi/Cargo.toml',
@@ -60,6 +63,8 @@ async function runGlyphRustTests(): Promise<void> {
       target.manifest,
       '--locked',
       ...('features' in target ? ['--features', target.features] : []),
+      // Cargo leaves out a target whose features are missing without a word, unless a pattern names it.
+      ...['--lib', '--bins', '--test', '*'],
     ]);
   }
   for (const manifest of libraryRustManifests) {

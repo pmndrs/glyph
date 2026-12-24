@@ -41,8 +41,8 @@ use super::{
     semantic_wire::RecordSpan,
     session_placement::{SessionPlacementInput, SessionPlacementRow},
     shaping_state::{
-        BoundaryShape, BoundaryShapeArena, GLYPH_FLAG_UNSAFE_TO_CONCAT, ShapeArena, ShapedRun,
-        ShapingRun, ShapingRunArena,
+        BoundaryShape, BoundaryShapeArena, GLYPH_FLAG_BEYOND_PAIRS, GLYPH_FLAG_UNSAFE_TO_BREAK,
+        GLYPH_FLAG_UNSAFE_TO_CONCAT, ShapeArena, ShapedRun, ShapingRun, ShapingRunArena,
     },
     sort,
     staged::{Staged, StyleStage, TextStage},
@@ -200,7 +200,7 @@ enum InlineAttempt {
     Skipped,
     Prepared,
     Unchanged,
-    /// The same captured HarfRust result has been staged as General's shape input.
+    /// The same captured shaper result has been staged as General's shape input.
     GeneralShape,
 }
 
@@ -259,10 +259,6 @@ enum VerifyWindows {
     /// One edit's window.
     Edit,
 }
-
-/// HarfRust buffer flags of every shaping whose glyphs the paragraph's shape retains:
-/// `PRODUCE_UNSAFE_TO_CONCAT` and the fork's `PRODUCE_UNSAFE_TO_CONCAT_BEYOND_PAIRS`.
-const SHAPE_FLAGS: u32 = 0x140;
 
 impl TextEdit {
     fn is_same_length(self) -> bool {
@@ -1213,7 +1209,6 @@ mod tests {
             x_offsets: vec![],
             y_offsets: vec![],
             glyph_flags: vec![],
-            beyond_pairs: Vec::new(),
         };
         let mut records = Vec::new();
         collect_cluster_records(&shape, &mut records, &mut Vec::new()).unwrap();
@@ -2938,7 +2933,6 @@ mod tests {
                 x_offsets: vec![0; UNIT_COUNT],
                 y_offsets: vec![0; UNIT_COUNT],
                 glyph_flags: vec![0; UNIT_COUNT],
-                beyond_pairs: vec![false; UNIT_COUNT],
             };
             let before = crate::SPARSE_BOUNDARY_VISITS.with(core::cell::Cell::get);
             let mut windows = Vec::new();

@@ -974,7 +974,6 @@ mod tests {
             x_offsets: vec![0; 3],
             y_offsets: vec![0; 3],
             glyph_flags: vec![0; 3],
-            beyond_pairs: Vec::new(),
         };
         let metrics = |_| {
             Some(FontMetrics {
@@ -1133,7 +1132,6 @@ mod tests {
             x_offsets: vec![0; 3],
             y_offsets: vec![0; 3],
             glyph_flags: vec![0; 3],
-            beyond_pairs: Vec::new(),
         };
         let metrics = |_| {
             Some(FontMetrics {
@@ -1186,7 +1184,6 @@ mod tests {
             x_offsets: vec![0; 3],
             y_offsets: vec![0; 3],
             glyph_flags: vec![0; 3],
-            beyond_pairs: Vec::new(),
         };
         assert!(scatter_is_identity(&shape(0, vec![0, 1, 2])));
         assert!(scatter_is_identity(&shape(0, vec![0, 0, 2])));
@@ -1236,7 +1233,6 @@ mod tests {
             x_offsets: vec![0; 3],
             y_offsets: vec![0; 3],
             glyph_flags: vec![0; 3],
-            beyond_pairs: Vec::new(),
         };
         let metrics = |_| {
             Some(FontMetrics {
