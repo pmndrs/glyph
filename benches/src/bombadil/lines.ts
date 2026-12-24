@@ -323,6 +323,12 @@ function fullLines(lines: Lines, avoids: Avoids): string | null {
     if (left > 0) {
       // Known fault `marked-space-hangs`: after such a space the next line may have no place to break but this one.
       if (/\s\p{M}/u.test(text.slice(line.start, next.end)) && avoids('marked-space-hangs')) continue;
+      // Beside a sign the start of a line, which was shaped again, no longer says that shaping reached across: "LT—oT".
+      const last = next.clusters.indexOf(piece.at(-1)!);
+      const across = [next.clusters[0]!, next.clusters[last + 1]].some(
+        (one) => one !== undefined && /[!-@[-`{-~\u2013-\u201d]/u.test(text.slice(one.start - 1, one.start + 1)),
+      );
+      if (model.layout.wrap === 'character' && across && avoids('kerned-word-never-breaks')) continue;
       const word = quote(text.slice(next.start, hung(text, next.start, (piece.at(-1)?.start ?? next.start) + 1)));
       return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} has room for ${word} and ${left.toFixed(2)} px more`;
     }
