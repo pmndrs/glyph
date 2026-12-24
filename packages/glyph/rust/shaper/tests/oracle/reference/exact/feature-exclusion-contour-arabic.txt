@@ -9,35 +9,39 @@ stage bidi value 8 af0e549dc355ed1f
 stage style value 26 97310a081f23d310
 stage shaping_run value 5 2a2ab56d69b0ec95
 stage shape value 14 ccc84c9d892ecf3f
-stage cluster value 29 c2edf279e64c9970
-stage cluster identity 4 f9f8257276357680
-stage cluster repr 11 a1380a68830d7541
+stage cluster value 29 25880d4848c0f476
+stage cluster identity 4 09178f29e74ac809
+stage cluster repr 11 1c783fa393fde75a
+stage cluster cache 3 d6afe9aee46bd2c8
 stage run_local repr 16 01f1c13c9fd9e69e
 stage flow value 35 99df7dfb77a31d48
-stage positioned identity 3 42c04215e91dad10
+stage positioned identity 3 55593efe59fd0e0f
 stage positioned value 13 c5f6098fbfc2849e
-stage positioned repr 16 9dce8e0e5d2215a6
+stage positioned repr 16 20b79ad40141384c
 stage public value 13 112f89b155d0132e
 stage public identity 1 9000b3a3cd003100
 stage view identity 4 e5f34963b2e718c9
 stage view value 40 07a5bc5716b4ee72
-stage wire wire 1 30770c2367351a94
-stage gather identity 7 57c51575e2689ec3
+stage wire wire 1 ab061a51546ad08c
+stage gather identity 7 94dfc28bd3c4f8a1
 stage gather value 36 4c2adcfba23f7c38
-stage gpu identity 2 f4001d91c751c7a7
+stage gpu identity 2 a26159363dbea33a
 stage gpu value 3 c5345808f7fca503
 step 01 width 600.0156
-class value 230 08b07aa6817f04e6
-class identity 22 f483da81bb0f985d
-class repr 43 f865dc574d5496d0
-class wire 1 c318e026bf16a521
+class value 230 1fa0a7bd1eac4d37
+class identity 22 78cb76624c063d8b
+class repr 43 16cab43f51d52b12
+class cache 3 d6afe9aee46bd2c8
+class wire 1 8eb07f263394fb71
 step 02 delete 951 at 1736
-class value 230 503b271c1b8665a3
-class identity 22 c35e6d10ca3bf9c1
-class repr 43 af5263214528cd25
-class wire 1 0aaf8eadedba3c58
+class value 230 9bd3e9b0ec904b62
+class identity 22 e338275ad8efa0b3
+class repr 43 7ba19302c5477236
+class cache 3 d2eb4125f3ecd985
+class wire 1 2e8c38891cdf2c57
 step 03 add span 1672..1696
-class value 230 fa20094ec14d5269
-class identity 22 7898837627e02c4c
-class repr 43 4ccea8997e492026
-class wire 1 f076075308964c54
+class value 230 0a5074a0cc51dff8
+class identity 22 57c3cb6c73275218
+class repr 43 d853c8248ef6e549
+class cache 3 d2eb4125f3ecd985
+class wire 1 a78922e1af772446

@@ -8,9 +8,9 @@ import { bitmap, createFontStack } from '@pmndrs/glyph';
 import { loadFont } from '../../dist/loader.js';
 import { createThreeTestHandle } from '../support/three-handle.mjs';
 
-async function layout(t) {
+async function layout(t, name = 'amiri') {
   const three = await createThreeTestHandle(t);
-  const url = new URL('../../../../benches/fixtures/rendering/amiri-bitmap-16-32.font.glb', import.meta.url);
+  const url = new URL(`../../../../benches/fixtures/rendering/${name}-bitmap-16-32.font.glb`, import.meta.url);
   const font = await loadFont({ baked: { bytes: await readFile(url) } }, bitmap({ strikes: [16, 32] }));
   t.after(() => font.dispose());
   return (text, properties) => {
@@ -83,6 +83,19 @@ test('a justified right-to-left line that is not stretched to its column starts 
       `${JSON.stringify(justify)}: ${from}`,
     );
   }
+});
+
+// Inter shapes ": p" as one unit, so a line that ends between them is shaped again. That was left
+// out for a text with both directions: it had no break there and gave up the word before.
+test('a kerned place breaks a line in a text with both directions too', async (t) => {
+  const lay = await layout(t, 'inter');
+  const ends = (text, size) =>
+    lay(text, { style: { direction: 'ltr', fontSize: 16 }, constraints: { width: { mode: 'exact', size } } })
+      .glyphs()
+      .lines.map(({ textEnd }) => textEnd);
+  const text = 'A text is a Container3D: position and more';
+  for (const size of [100, 150, 200, 225])
+    assert.deepEqual(ends(`${text}\u200f`, size).slice(0, -1), ends(text, size).slice(0, -1));
 });
 
 // The first font has no space, so it draws nothing for the two direction marks, and they are in no block of glyphs.

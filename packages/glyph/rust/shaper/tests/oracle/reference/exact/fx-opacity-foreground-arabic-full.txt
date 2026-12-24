@@ -49,12 +49,14 @@ class identity 29 2b727f4e8d26e56c
 class repr 43 bf1c24ec65f87419
 class wire 1 f5c861b17464585b
 step 05 insert Mark (174 units) at 32
-class value 265 7fdbcdda2e888e99
-class identity 29 d54f4fd964ebf6b6
-class repr 43 49974d5f42bd5952
-class wire 1 aa35348a1d9cfd87
+class value 265 865145a123730f5a
+class identity 29 09b20f16fdfe4d11
+class repr 43 2aa056104e72c72e
+class cache 3 de43321cb68f7604
+class wire 1 01f5cd3ff7b2c617
 step 06 insert Word (4 units) at 1
-class value 265 5962671175deef3c
-class identity 29 e999e4da23db512b
-class repr 43 15db0baf1337cad6
-class wire 1 979aa96db6f08909
+class value 265 e7bba3d509f9c61a
+class identity 29 457167c769ed5b20
+class repr 43 6d580e237efddfa0
+class cache 3 89e85c9223ee59d6
+class wire 1 74622ccccf5c16c8

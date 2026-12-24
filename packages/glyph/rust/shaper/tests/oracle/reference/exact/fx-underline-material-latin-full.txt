@@ -68,17 +68,20 @@ class repr 63 8c3d52422cb410e5
 class cache 5 8939a825104bb0bb
 class wire 1 cc4516373fcb49f9
 step 07 insert Bidi (1 units) at 87 + add span 218..231 + delete 2 at 231 + material of the root
-class value 265 9cb3c0fbaa4714d9
-class identity 29 b03af3c745add53f
-class repr 43 674bd0b38cbec680
-class wire 1 889ca4a1741b8262
+class value 300 fbcfb3ca57d61027
+class identity 31 3f570e422bfe8a39
+class repr 63 d5f40d0fa8f0ff18
+class cache 5 0365f3ff8cf6c2c4
+class wire 1 21b5a93bdc6a3cc1
 step 08 material of span 2
-class value 265 9cb3c0fbaa4714d9
-class identity 29 b03af3c745add53f
-class repr 43 674bd0b38cbec680
-class wire 1 56e5fde1d1c01334
+class value 300 fbcfb3ca57d61027
+class identity 31 3f570e422bfe8a39
+class repr 63 d5f40d0fa8f0ff18
+class cache 5 0365f3ff8cf6c2c4
+class wire 1 806f8935b9e6689c
 step 09 insert HardBreak (1 units) at 0 + width 300.01563 + insert SpacedWord (6 units) at 232
-class value 265 07eef055e8a67281
-class identity 29 564e62ebf2101787
-class repr 43 57916cdea56be0e3
-class wire 1 7a7e36267d5e6b3d
+class value 300 7fc15161dabe5f57
+class identity 31 57ee5e5d767bfd17
+class repr 63 1efd71264761c58b
+class cache 5 d3182c0bdee93692
+class wire 1 b37aa7db5cf6a8cf

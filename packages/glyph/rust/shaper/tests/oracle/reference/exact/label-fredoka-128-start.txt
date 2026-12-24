@@ -30,17 +30,20 @@ stage gather value 36 58b1befb8a28375e
 stage gpu identity 2 46a64bf96d9d34e6
 stage gpu value 3 1d491dbc12551f3e
 step 01 align 4 + insert Mark (205 units) at 85 + width 249 + width 256
-class value 230 d81a3da64772d5d6
-class identity 22 d1789d56c95abffd
-class repr 43 989d9c408dbd8b27
-class wire 1 62cf0f729190c17d
+class value 265 04da3a9c08c54b40
+class identity 24 cee55c075796d7d4
+class repr 63 f2d9b16355ad58c6
+class cache 5 72f57b70cd854e63
+class wire 1 8b779146a561c732
 step 02 width 263 + insert Space (1 units) at 225 + insert Space (1 units) at 56
-class value 230 19c8405afcf19acf
-class identity 22 c5ea17308c3781f1
-class repr 43 7cf4a50f4a74cac7
-class wire 1 cb42de8b73e8098f
+class value 265 99540cee778b4e2c
+class identity 24 f592ecdcdb0e39e3
+class repr 63 e9f0d5e6fb35d3e3
+class cache 5 dcb23d8ceba24485
+class wire 1 f39c8f7a342d1ca2
 step 03 insert HardBreak (1 units) at 73 + metrics size 16 spacing 2 line 1.2 word 0 + replace 3 at 269 + delete 5 at 1
-class value 230 b5867dc285ff4b61
-class identity 22 03367ceb7af548b6
-class repr 43 87e955de8bd35f20
-class wire 1 df39f2b4ba7649f2
+class value 265 8a0a14bc3d533b7f
+class identity 24 7e9b76d9f8b19772
+class repr 63 abb392341d0088c2
+class cache 5 364a7fb786c34c71
+class wire 1 43366ba5a02c6a1c

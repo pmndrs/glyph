@@ -74,17 +74,20 @@ class repr 63 ed61543988c52862
 class cache 5 0f4bb9d81a500ee9
 class wire 1 164a76c4df3ceccb
 step 08 direction 2
-class value 265 e549a936e69e6214
-class identity 29 4eead0c119308396
-class repr 43 e966314e11f547eb
-class wire 1 704d01672ab62e71
+class value 300 742e58d505e2f6bc
+class identity 31 cd4c687a3fe1713d
+class repr 63 0157f95cd964983a
+class cache 5 0f4bb9d81a500ee9
+class wire 1 ce3ad8ff5d26b6e5
 step 09 insert Bidi (1 units) at 224
-class value 265 15dd258a8779327d
-class identity 29 4dc7096d4e6e833d
-class repr 43 c27e2d675643ea69
-class wire 1 fd48234d0fe22c8c
+class value 300 6f156e2edf52b27c
+class identity 31 cee4b059bc75a7df
+class repr 63 e8c222b7351bfdf3
+class cache 5 b4031c181ed6c036
+class wire 1 2d7d9c8b82f979a6
 step 10 insert Word (228 units) at 192
-class value 265 9867c0986aa61705
-class identity 29 d14b8058dbda97f3
-class repr 43 4a92c9f118b2c153
-class wire 1 86ea6c107ad0f2ab
+class value 300 e2551f9a2203ef6a
+class identity 31 533eceeeadc34882
+class repr 63 cfa29a98f4d65d25
+class cache 5 fa2fd612cb2d0193
+class wire 1 7dcd33c5fff38f94

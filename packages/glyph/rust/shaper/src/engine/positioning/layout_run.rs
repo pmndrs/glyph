@@ -9,19 +9,16 @@ impl CutUnit {
     /// paragraph cannot hold this many clusters: its text offsets are `u32` too.
     pub(super) const fn sentinel(self) -> u32 {
         match self {
+            Self::Lead => u32::MAX - 2,
             Self::Island => u32::MAX - 1,
             Self::Marker => u32::MAX,
         }
     }
 
-    pub(super) const fn from_sentinel(cluster: u32) -> Option<Self> {
-        if cluster == Self::Island.sentinel() {
-            Some(Self::Island)
-        } else if cluster == Self::Marker.sentinel() {
-            Some(Self::Marker)
-        } else {
-            None
-        }
+    pub(super) fn from_sentinel(cluster: u32) -> Option<Self> {
+        [Self::Lead, Self::Island, Self::Marker]
+            .into_iter()
+            .find(|unit| unit.sentinel() == cluster)
     }
 }
 
@@ -54,14 +51,16 @@ impl CutStops {
     /// right-to-left one -- whatever the direction of the text it follows.
     pub(super) fn logical(has_cut: bool, paragraph_level: u8) -> Self {
         let stops = match (has_cut, paragraph_level & 1 == 0) {
-            (false, _) => [None; 2],
+            (false, _) => [None; 3],
             (true, true) => [
                 Some((usize::MAX, CutUnit::Island)),
                 Some((usize::MAX, CutUnit::Marker)),
+                None,
             ],
             (true, false) => [
                 Some((0, CutUnit::Marker)),
                 Some((usize::MAX, CutUnit::Island)),
+                None,
             ],
         };
         Self { stops, next: 0 }
@@ -498,14 +497,14 @@ impl PositionedGlyphArena {
         Ok(())
     }
 
-    /// Removes the cut's two units from the visual order [`reorder_l2`] gave the line from
+    /// Removes the line's units from the visual order [`reorder_l2`] gave the line from
     /// `visual_start` and returns them in drawing order, each with the number of retained
     /// clusters drawn before it.
     pub(super) fn take_cut_stops(
         &mut self,
         visual_start: usize,
-    ) -> Result<[Option<(usize, CutUnit)>; 2], EngineError> {
-        let mut stops = [None; 2];
+    ) -> Result<[Option<(usize, CutUnit)>; 3], EngineError> {
+        let mut stops = [None; 3];
         let mut found = 0;
         let mut kept = visual_start;
         for index in visual_start..self.visual_clusters.len() {
@@ -523,9 +522,6 @@ impl PositionedGlyphArena {
                 }
             }
         }
-        if found != stops.len() {
-            return Err(EngineError::InvalidRequest);
-        }
         self.visual_clusters.truncate(kept);
         self.visual_levels.truncate(kept);
         Ok(stops)
@@ -540,7 +536,7 @@ impl PositionedGlyphArena {
         metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
     ) -> Result<(), EngineError> {
         state.cursor = match unit {
-            CutUnit::Island => self.position_boundary_source(
+            CutUnit::Lead | CutUnit::Island => self.position_boundary_source(
                 cut.line,
                 cut.index,
                 cut.boundary,
