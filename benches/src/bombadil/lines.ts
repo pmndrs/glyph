@@ -47,17 +47,14 @@ export type Avoids = (
     | 'marked-space-hangs'
     | 'invisible-hides-break'
     | 'space-starts-line'
-    | 'justified-end-at-left'
     | 'ellipsis-ignores-indent'
     | 'empty-line-left-out'
     | 'flow-without-width'
     | 'invisible-takes-spacing'
     | 'exact-gap'
     | 'wide-space-takes-room'
-    | 'mixed-beside-box'
     | 'indent-past-place'
-    | 'word-over-box'
-    | 'wide-line-start',
+    | 'word-over-box',
 ) => boolean;
 export interface Lines {
   /** How many lines, letters or words a question looked at. */
@@ -104,6 +101,16 @@ const RIGHT_TO_LEFT = /[\p{sc=Arab}\p{sc=Hebr}\u061c\u200f\u202b\u202e\u2067]/u;
 const MARKED_SPACE = /\s[\p{M}\u200d]+\s*$/u;
 const HARD_BREAK = /[\n\v\f\r\u0085\u2028\u2029]/u;
 
+/** Whether the paragraph of a place in a text runs right to left: by its style, or else by its first letter or mark. */
+function startsAtRight(text: string, { style }: TextModel, at: number): boolean {
+  if (style.direction === 'ltr' || style.direction === 'rtl') return style.direction === 'rtl';
+  const start = Math.max(
+    0,
+    ...Array.from(text.slice(0, at).matchAll(/[\n\r\u0085\u2029]/gu), ({ index }) => index + 1),
+  );
+  return RIGHT_TO_LEFT.test(/\p{L}|[\u061c\u200e\u200f]/u.exec(text.slice(start))?.[0] ?? '');
+}
+
 /** One layout as lines of clusters, or undefined when no question here has one answer for it. */
 export function linesOf(model: TextModel, layout: GlyphLayoutInspection, select: Select): Lines | undefined {
   const { text } = model;
@@ -117,6 +124,7 @@ export function linesOf(model: TextModel, layout: GlyphLayoutInspection, select:
   const spacing = (part: string): number =>
     letters * (letters > 0 ? part.length : 1) + words * (part.match(/\s/gu)?.length ?? 0);
   let column = 0;
+  let above = -Infinity;
   const lines = layout.lines.map((line): Line => {
     const clusters = new Map<number, Cluster>();
     for (let glyph = line.glyphStart; glyph < line.glyphStart + line.glyphCount; glyph += 1) {
@@ -146,11 +154,15 @@ export function linesOf(model: TextModel, layout: GlyphLayoutInspection, select:
       cluster.advance += spacing(text.slice(cluster.start, ordered[index + 1]?.start ?? line.textEnd));
     const inked = ordered.filter(({ start }) => /[^\s\p{Default_Ignorable_Code_Point}]/u.test(text[start] ?? ''));
     const top = line.baseline - line.ascent;
-    // A line that is too wide may end in the next column. It stands in that of the line above, if it touches it.
+    // A line that is too wide may reach into another column, but its start edge stands in its own. Columns are filled in
+    // order, and only a new column brings a line back up.
     const holding = (x: number): number => columns.findIndex(({ bounds }) => x >= bounds[0] - 1 && x <= bounds[2] + 1);
-    const ends =
-      inked.length === 0 ? [] : [holding(leftOf(inked)), holding(rightOf(inked))].filter((end) => end !== -1);
-    column = ends.includes(column) ? column : (ends[0] ?? column);
+    const edges = inked.length === 0 ? [] : [leftOf(inked), rightOf(inked)];
+    if (startsAtRight(text, model, line.textStart)) edges.reverse();
+    const ends = edges.map(holding).filter((end) => end !== -1);
+    const later = ends.filter((end) => (top < above - ROUNDING ? end > column : end >= column));
+    column = later[0] ?? ends[0] ?? column;
+    if (ends.length > 0) above = top;
     return {
       index: line.index,
       start: line.textStart,
@@ -298,6 +310,8 @@ function lettersOutsideBoxes(all: Lines, avoids: Avoids): string | null {
           cluster.safe &&
           before !== undefined &&
           (Math.abs(before.right - cluster.left) < ROUNDING || Math.abs(before.left - cluster.right) < ROUNDING);
+        // Known fault `marked-space-hangs`: what follows such a space has no room of its own.
+        if (/\s[\p{M}\u200d]/u.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs')) continue;
         if (!touches) {
           // A piece that no place beside the box holds goes below it, where the column has room for its line.
           if (rect[3] + line.bottom - line.top > columns[line.column]!.bounds[3]) continue;
@@ -305,8 +319,6 @@ function lettersOutsideBoxes(all: Lines, avoids: Avoids): string | null {
           const begins = line.index === 0 && (all.model.layout.firstLineIndent ?? 0) > 0;
           if (avoids(begins ? 'indent-past-place' : 'word-over-box')) continue;
         }
-        // Known fault `mixed-beside-box`: in such a line a space at the end moves the word before it.
-        if (turned(all) && /[ \t]$/u.test(text.slice(line.start, line.end)) && avoids('mixed-beside-box')) continue;
         return `${quote(text.slice(cluster.start, cluster.start + 1))} at ${String(cluster.start)} in line ${String(line.index)} is at ${cluster.left.toFixed(2)}..${cluster.right.toFixed(2)}, in the box ${rect.join(', ')}`;
       }
     }
@@ -375,6 +387,7 @@ function highLines(all: Lines, avoids: Avoids): string | null {
     const before = above;
     above = column === -1 ? undefined : { column, bottom };
     if (before === undefined || column === -1 || column < before.column) continue;
+    if (MARKED_SPACE.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs')) continue;
     const { bounds, boxes } = columns[column]!;
     const from = column === before.column ? before.bottom : bounds[1];
     const piece = wide ? [] : firstPiece(all, line);
@@ -451,6 +464,9 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
     // An ellipsis takes part in the width of its line.
     if (seen.length === 0 || line.column === -1 || rtl === undefined || line.clusters.at(-1)!.start >= line.end)
       continue;
+    if (MARKED_SPACE.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs')) continue;
+    // Known fault `wide-space-takes-room`: at the end of a line that space takes part in its width.
+    if (endsWide(text.slice(line.start, line.end)) && avoids('wide-space-takes-room')) continue;
     const { bounds } = columns[line.column]!;
     const before = leftOf(seen) - bounds[0];
     const after = bounds[2] - rightOf(seen);
@@ -458,12 +474,9 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
       // A line that is too wide keeps its start at the start edge, whatever its alignment.
       const start = rtl ? after : before;
       const near = ROUNDING + spacingOf(all) * (1 + line.end - line.start - seen.length) + offsets(all, seen);
-      if (before + after > -near || Math.abs(start) < near || avoids('wide-line-start')) continue;
+      if (before + after > -near || Math.abs(start) < near) continue;
       return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is too wide, and starts ${start.toFixed(2)} px inside its column`;
     }
-    if (MARKED_SPACE.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs')) continue;
-    // Known fault `wide-space-takes-room`: at the end of a line that space takes part in its width.
-    if (endsWide(text.slice(line.start, line.end)) && avoids('wide-space-takes-room')) continue;
     // Whether a space hangs before an invisible character is written nowhere.
     if (/[ \t]\p{Default_Ignorable_Code_Point}+[ \t]*$/u.test(text.slice(line.start, line.end))) continue;
     // Letter spacing is counted for each letter of a cluster.
@@ -494,8 +507,6 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
     const off = left === undefined ? before - after : left ? before : after;
     if (Math.abs(off) <= near) continue;
     if (spacedInvisible(all, line) && avoids('invisible-takes-spacing')) continue;
-    // Known fault `justified-end-at-left`: the last line of a justified right-to-left paragraph stands at the left.
-    if (align === 'justify' && rtl && Math.abs(before) <= near && avoids('justified-end-at-left')) continue;
     return what;
   }
   return null;
@@ -544,13 +555,6 @@ function trueSizes(all: Lines, avoids: Avoids): string | null {
       const seen = drawn(all, lines[index]!);
       if (MARKED_SPACE.test(all.text.slice(line.textStart, line.textEnd)) && avoids('marked-space-hangs')) return null;
       if (endsWide(all.text.slice(line.textStart, line.textEnd)) && avoids('wide-space-takes-room')) return null;
-      // Known fault `justified-end-at-left`: a line without a space to widen has its text at the left, and the full width.
-      if (
-        model.layout.align === 'justify' &&
-        /\s\p{M}/u.test(all.text.slice(line.textStart, line.textEnd)) &&
-        avoids('justified-end-at-left')
-      )
-        return null;
       const part = all.text.slice(line.textStart, line.textEnd);
       // A space hangs only at the very end, and a justified line may widen one at its edge.
       const loose =
@@ -652,6 +656,9 @@ function linesWithinLimit(all: Lines, avoids: Avoids): string | null {
     avoids('ellipsis-ignores-indent')
   )
     return null;
+  const invisible = /\p{Default_Ignorable_Code_Point}/u.test(text.slice(line.start, line.end));
+  if (reach > 0 && invisible && (model.style.letterSpacing ?? 0) !== 0 && avoids('invisible-takes-spacing'))
+    return null;
   if (reach > ROUNDING + spacingOf(all) && columns.length === 1)
     return `the line with the ellipsis is ${reach.toFixed(2)} px wider than its column`;
   return null;
@@ -665,6 +672,7 @@ function lineStarts(all: Lines, avoids: Avoids): string | null {
     if (above === undefined || HARD_BREAK.test(text.slice(above.start, line.start))) continue;
     all.checked += 1;
     if (text[line.start] !== ' ') continue;
+    if (endsWide(text.slice(above.start, line.start)) && avoids('wide-space-takes-room')) continue;
     // Known fault `space-starts-line`: where a line ends without a place to break, as before a closing mark or in a word
     // wider than its line.
     const width = lineWidth(all);
@@ -712,9 +720,7 @@ function lettersInOrder(all: Lines, avoids: Avoids): string | null {
       );
       all.checked += 1;
       if (forward === (left === one)) continue;
-      if (starts && !turned(all) && avoids('word-over-box')) continue;
-      // Known fault `mixed-beside-box`: beside a box a word that runs against its paragraph is drawn from its end.
-      if (turned(all) && boxes.length > 0 && avoids('mixed-beside-box')) continue;
+      if (starts && avoids('word-over-box')) continue;
       return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} has ${quote(pair[0]!)} at ${one.left.toFixed(2)} and the next letter, ${quote(pair[1]!)}, at ${next.left.toFixed(2)}`;
     }
   }

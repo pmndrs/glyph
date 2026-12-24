@@ -39,11 +39,6 @@ export const KNOWN_FAULTS = {
     test: 'space-starts-line',
     avoids: 'a line started with a space, after a line that ended where no break is allowed',
   },
-  'justified-end-at-left': {
-    renderers: EVERY,
-    test: 'justified-end',
-    avoids: 'the last line of a justified right-to-left paragraph stood at the left',
-  },
   'ellipsis-ignores-indent': {
     renderers: EVERY,
     test: 'ellipsis-indent',
@@ -63,17 +58,6 @@ export const KNOWN_FAULTS = {
     renderers: EVERY,
     test: 'invisible-spacing',
     avoids: 'an invisible character took letter spacing',
-  },
-  'mixed-beside-box': {
-    renderers: EVERY,
-    test: 'mixed-beside-box',
-    avoids:
-      'a left-to-right word that follows a box in a right-to-left line had its letters in reverse order or in the box',
-  },
-  'wide-line-start': {
-    renderers: EVERY,
-    test: 'wide-line-start',
-    avoids: 'a line that is too wide left its column at the edge where it starts',
   },
   'indent-past-place': {
     renderers: EVERY,
