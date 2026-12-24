@@ -103,7 +103,7 @@ impl ParagraphState {
                         language: styles.resolved_language(new_run.style),
                         features: styles.resolved_features(new_run.style),
                         direction: new_run.direction,
-                        cluster_level: 0,
+                        graphemes: self.unicode.active().grapheme_boundaries(),
                         flags: SHAPE_FLAGS,
                     },
                     ShapeRangeRef {

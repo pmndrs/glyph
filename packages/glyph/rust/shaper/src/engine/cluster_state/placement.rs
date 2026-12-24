@@ -7,9 +7,6 @@ impl ClusterArena {
         if self.placement_segment_anchors.len() == self.starts.len() {
             return Ok(());
         }
-        if self.word_sidecar_mode == WordSidecarMode::Unbuilt {
-            return Err(EngineError::InvalidRequest);
-        }
         self.placement_segment_anchors.clear();
         reserve(&mut self.placement_segment_anchors, self.starts.len())?;
         let mut covered = 0usize;
@@ -26,14 +23,16 @@ impl ClusterArena {
                 .get(run_start)
                 .filter(|anchor| **anchor != 0)
                 .ok_or(EngineError::InvalidRequest)?;
+            // Where most clusters end a word, a segment per word would be one per glyph. Decided
+            // per run, so an unchanged run keeps its anchors whatever the rest of the text does.
+            let dense =
+                sparse_break_count(self.flags[run_start..run_end].iter().copied()).is_none();
             let mut word_anchor = run_anchor;
             for cluster in run_start..run_end {
                 let hard_break = self.flags[cluster] & CLUSTER_HARD_BREAK != 0
                     && self.glyph_counts[cluster] == 0;
                 let anchor = if hard_break {
                     self.stable_ids[cluster]
-                } else if self.word_sidecar_mode == WordSidecarMode::Dense {
-                    run_anchor
                 } else {
                     word_anchor
                 };
@@ -41,10 +40,8 @@ impl ClusterArena {
                     return Err(EngineError::InvalidRequest);
                 }
                 self.placement_segment_anchors.push(anchor);
-                if self.word_sidecar_mode != WordSidecarMode::Dense
-                    && self.flags[cluster]
-                        & (CLUSTER_ALLOWED_BREAK | CLUSTER_REQUIRED_BREAK | CLUSTER_HARD_BREAK)
-                        != 0
+                if !dense
+                    && self.flags[cluster] & (CLUSTER_ALLOWED_BREAK | CLUSTER_HARD_BREAK) != 0
                     && cluster + 1 < run_end
                 {
                     word_anchor = self.stable_ids[cluster + 1];
@@ -66,10 +63,7 @@ impl ClusterArena {
         limit: usize,
     ) -> Result<(PlacementCluster, usize), EngineError> {
         let placement = self.placement_cluster_at(run, direction, cluster)?;
-        if direction & 1 != 0
-            || self.flags[cluster] & CLUSTER_HARD_BREAK != 0
-            || placement.numeric_block_ordinal == u32::MAX
-        {
+        if direction & 1 != 0 || self.flags[cluster] & CLUSTER_HARD_BREAK != 0 {
             return Ok((placement, cluster + 1));
         }
         let run_end = usize::try_from(run.cluster_end)
@@ -85,20 +79,13 @@ impl ClusterArena {
         let block_lane = block_lane_start
             .checked_add(cluster - run_start)
             .ok_or(EngineError::ResultTooLarge)?;
-        let block = *self
-            .run_local
-            .cluster_blocks()
-            .get(block_lane)
-            .ok_or(EngineError::InvalidRequest)?;
         let mut block_end = cluster + 1;
         while block_end < run_end
             && self.placement_segment_anchors[block_end] == placement.segment_anchor
             && (!stop_after_space || self.flags[block_end - 1] & CLUSTER_SPACE == 0)
             && self
                 .run_local
-                .cluster_blocks()
-                .get(block_lane_start + (block_end - run_start))
-                == Some(&block)
+                .share_block(block_lane, block_lane_start + (block_end - run_start))
         {
             #[cfg(test)]
             crate::engine::work_attribution::record(|work| {
@@ -118,10 +105,7 @@ impl ClusterArena {
         let run_start =
             usize::try_from(run.cluster_start).map_err(|_| EngineError::InvalidRequest)?;
         let run_end = usize::try_from(run.cluster_end).map_err(|_| EngineError::InvalidRequest)?;
-        if cluster < run_start
-            || cluster >= run_end
-            || self.word_sidecar_mode == WordSidecarMode::Unbuilt
-        {
+        if cluster < run_start || cluster >= run_end {
             return Err(EngineError::InvalidRequest);
         }
         let run_offset = if direction & 1 == 0 {
@@ -132,7 +116,6 @@ impl ClusterArena {
         // A cluster in no block has no rows, so it is placed by its own identity alone.
         let detached = PlacementCluster {
             segment_anchor: self.stable_ids[cluster],
-            dense: false,
             numeric_block_ordinal: u32::MAX,
             block_local_prefix: 0.0,
             block_anchor_inline: 0.0,
@@ -171,7 +154,6 @@ impl ClusterArena {
             .ok_or(EngineError::InvalidRequest)?;
         Ok(PlacementCluster {
             segment_anchor,
-            dense: self.word_sidecar_mode == WordSidecarMode::Dense,
             numeric_block_ordinal,
             block_local_prefix: *self
                 .run_local

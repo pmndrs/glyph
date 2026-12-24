@@ -9,57 +9,65 @@ stage bidi value 8 f5bebd44f3835d1f
 stage style value 26 afd5fdd4c91fd1f9
 stage shaping_run value 5 b75f795d82bb296b
 stage shape value 14 0e7bf7a1802a58bf
-stage cluster value 29 3cb95fee3b9129e5
-stage cluster identity 4 eabab20c66f361fe
-stage cluster repr 11 0fa53c3ee0b33eb2
+stage cluster value 29 9773cc646554f8be
+stage cluster identity 4 dfe4cf6b9003b4f9
+stage cluster repr 11 3fb54080f404be75
+stage cluster cache 3 f58cdf4dfc5e43dd
 stage run_local repr 16 1ae63d169649b93f
 stage flow value 35 ed12a342e6a28924
-stage positioned identity 3 ca71fcdf9a7497c8
+stage positioned identity 3 7a6f19affa2787d7
 stage positioned value 13 f7de929913ed2ede
-stage positioned repr 17 790e7c621ac795af
-stage public value 13 50cae7ecf1bb004c
+stage positioned repr 16 5945c69f1e19d6e7
+stage public value 13 f5a809aac52d8099
 stage public identity 1 1fad0102e39db296
 stage view identity 4 b39d7b4fb7706c47
-stage view value 40 2f489394d84a8288
-stage wire wire 1 63c7c713dc689654
-stage gather identity 7 13ece63ec8b67fe5
-stage gather value 36 dac5ec3f564dc64d
-stage gpu identity 2 115853c363c27978
-stage gpu value 3 34f62e6d415983ba
+stage view value 40 e49a3a3614b3753a
+stage wire wire 1 334955645c8d75a6
+stage gather identity 7 4a783c682300baf2
+stage gather value 36 ba92ffe74ecee2f6
+stage gpu identity 2 828314f384698df1
+stage gpu value 3 875798a946743360
 stage plan value 23 08d3ad7d1ae4c8ae
 stage plan identity 7 60695f8fc0477fed
 step 01 insert in the first region
-class value 233 e228ffd09b39d6dc
-class identity 27 7341952754854fbd
-class repr 44 36fd5f32065e1f30
-class wire 1 8cbd8ff9655cbd67
+class value 233 d1cf7b74a5f5e146
+class identity 27 550423f7c63dc9ff
+class repr 43 22697df8b0231e37
+class cache 3 65a2d2da21a0d53a
+class wire 1 362da6ea86de2e89
 step 02 delete in a later region
-class value 233 e0128f5d99279d01
-class identity 27 1f862794a17e313d
-class repr 44 b7c4f93e84845980
-class wire 1 fef99613b161972a
+class value 233 50b331ca6e5ca33d
+class identity 27 b6ace1082a811c9a
+class repr 43 55dcb5ca4df291bc
+class cache 3 133c644581582f7f
+class wire 1 a000550667ead914
 step 03 narrower measure
-class value 233 27704f9760266fe9
-class identity 27 1f862794a17e313d
-class repr 44 b7c4f93e84845980
+class value 233 416a5fdf6620320e
+class identity 27 b6ace1082a811c9a
+class repr 43 55dcb5ca4df291bc
+class cache 3 133c644581582f7f
 class wire 1 d1584aacf6bcb96c
 step 04 shorter regions
-class value 233 8c7af3374afd4f29
-class identity 27 1f862794a17e313d
-class repr 44 b7c4f93e84845980
+class value 233 f8f9338cde305df2
+class identity 27 b6ace1082a811c9a
+class repr 43 55dcb5ca4df291bc
+class cache 3 133c644581582f7f
 class wire 1 52d8fd3e7cbf69ca
 step 05 three columns, wider gap
-class value 233 fd5b3e657159f42f
-class identity 27 009e6578746e68f3
-class repr 44 04b85d767a78b811
-class wire 1 9837e8d36bbf402c
+class value 233 b3a5576fd2ce77d0
+class identity 27 c749949073833f0a
+class repr 43 3fd9fbe130f9586f
+class cache 3 133c644581582f7f
+class wire 1 761246fe735ade01
 step 06 one region
-class value 233 371d152529b9216c
-class identity 27 95ea5d7bc56b0904
-class repr 44 26d6ff327eb94353
-class wire 1 e7637f6aa0a760c3
+class value 233 d870465191f2f917
+class identity 27 50b6f6d0923ff3c5
+class repr 43 9c6fdd66936bcd0a
+class cache 3 133c644581582f7f
+class wire 1 fb52151b843857b4
 step 07 the starting regions
-class value 233 e0128f5d99279d01
-class identity 27 74957435423d1804
-class repr 44 b7c4f93e84845980
-class wire 1 c232a6438c9744d5
+class value 233 50b331ca6e5ca33d
+class identity 27 a63f8da016418d2b
+class repr 43 55dcb5ca4df291bc
+class cache 3 133c644581582f7f
+class wire 1 584480e0f18d3a59

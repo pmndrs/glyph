@@ -83,7 +83,7 @@ fn a_chain_of_unsafe_boundaries_longer_than_the_cap_is_never_shaped() {
     let shaper = RefCell::new(&mut registry);
     let mut corrections = ShapedBreakCorrections {
         shaper: &shaper,
-        text: &[],
+        text: &[u16::from(b'n'); 10 * ISLAND_CAP],
         runs: &[],
         styles: &styles,
         clusters: &clusters,
@@ -117,13 +117,14 @@ fn text_arena(text: &[u16]) -> ClusterArena {
     let mut c = corrected_arena(text.len());
     for (i, unit) in text.iter().enumerate() {
         c.units_per_em.push(1000.0);
+        c.index_at.push(i as u32);
         c.glyph_starts.push(i as u32);
         c.glyph_counts.push(1);
         c.glyph_ids.push(0);
         c.stable_ids.push(i as u32 + 1);
         // Words break after a space, and only there.
         if *unit == 0x20 {
-            c.flags[i] |= CLUSTER_SPACE;
+            c.flags[i] |= CLUSTER_SPACE | CLUSTER_HANGS;
         } else {
             c.flags[i] &= !(CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION);
         }
@@ -176,6 +177,7 @@ fn lay_out(
             line,
             slot_start: 0.0,
             slot_end: 0.0,
+            indent: 0.0,
             flexible_end: false,
             boundary_index: NO_BOUNDARY,
             lead_index: NO_BOUNDARY,

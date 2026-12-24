@@ -127,7 +127,7 @@ impl ParagraphState {
                         language: styles.resolved_language(run.style),
                         features: styles.resolved_features(run.style),
                         direction: run.direction,
-                        cluster_level: 0,
+                        graphemes: self.unicode.active().grapheme_boundaries(),
                         flags: 0x40,
                     },
                     |shaped| {
@@ -245,11 +245,7 @@ impl ParagraphState {
                         .map(|binding| binding.shaping_handle)
                 },
             );
-            if matches!(fit, Ok(true))
-                && leaf
-                    .build_one_line_placement(self.geometry.active())
-                    .is_ok()
-            {
+            if matches!(fit, Ok(true)) && leaf.build_one_line_placement().is_ok() {
                 *next_glyph_id = candidate_next_glyph_id;
                 self.pending_source_run_canonical_revision = revision;
                 self.pending_next_run_canonical_revision = revision;

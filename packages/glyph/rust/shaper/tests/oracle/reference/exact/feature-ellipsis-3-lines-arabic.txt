@@ -9,37 +9,41 @@ stage bidi value 8 af0e549dc355ed1f
 stage style value 26 97310a081f23d310
 stage shaping_run value 5 2a2ab56d69b0ec95
 stage shape value 14 ccc84c9d892ecf3f
-stage cluster value 29 05e90e5e3e7fcd97
-stage cluster identity 4 4a4d1c81be2f2d3b
-stage cluster repr 11 335a15ce5aa3ef4d
+stage cluster value 29 25880d4848c0f476
+stage cluster identity 4 09178f29e74ac809
+stage cluster repr 11 1c783fa393fde75a
+stage cluster cache 3 d6afe9aee46bd2c8
 stage run_local repr 16 01f1c13c9fd9e69e
 stage flow value 36 721d03b659f950f5
 stage boundary value 28 91ac508c3627920a
 stage boundary identity 1 2b10b8e08cf24c5c
-stage positioned identity 4 4ca3e4768f7f5f9d
+stage positioned identity 4 b5abb32b607d253b
 stage positioned value 20 44e28c0d6eb4f7b1
-stage positioned repr 37 3e7677a29420b4d2
+stage positioned repr 36 b5e0ecf1b4d4da42
 stage public value 13 ac13dd82fd8a29f8
 stage public identity 1 d82b93833a60c211
 stage view identity 4 06b2546cc3c8e83e
 stage view value 40 41034e205d3ebee5
-stage wire wire 1 abbc0785d68402ca
-stage gather identity 7 5e5596def4c2cc26
+stage wire wire 1 2c8e5fe8e88d78d0
+stage gather identity 7 cd8ceaa8da63d8cb
 stage gather value 36 113bb362e810e9b8
-stage gpu identity 2 6c51211ce1109553
+stage gpu identity 2 6c3f228ecca1949b
 stage gpu value 3 49ab2d105a1c906e
 step 01 delete 8 at 719 + insert SpacedWord (6 units) at 2679
-class value 266 920892f5d1c8527e
-class identity 24 5e885862366446ff
-class repr 64 299aabc46b1227cc
+class value 266 e933fb581f990f8b
+class identity 24 18aa5f923ebaf15c
+class repr 63 840e92fcfb377c78
+class cache 3 2fd3c5343449b396
 class wire 1 a1b28989c6038e5f
 step 02 insert HardBreak (1 units) at 539 + max lines 12 + width 865 + width 694.5
-class value 266 8458369418c78fc2
-class identity 24 77533438d170ad31
-class repr 64 429d3283344602c3
-class wire 1 d56c35d2d1d7f0c9
+class value 266 1db0abe3c3ca5104
+class identity 24 f80ad2581db301d9
+class repr 63 df0e97b9c4f3c45a
+class cache 3 d6afe9aee46bd2c8
+class wire 1 abdab2b4bd1e865b
 step 03 add span 1953..1964
-class value 266 fbb88b14efa03926
-class identity 24 77533438d170ad31
-class repr 64 429d3283344602c3
+class value 266 fb07d32128d918ed
+class identity 24 f80ad2581db301d9
+class repr 63 df0e97b9c4f3c45a
+class cache 3 d6afe9aee46bd2c8
 class wire 1 a487774742b01126

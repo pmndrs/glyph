@@ -12,7 +12,6 @@ impl PositionedGlyphArena {
         boundary: BoundaryShape,
         mut cursor: f64,
         baseline: f64,
-        text: &[u16],
         clusters: &ClusterArena,
         runs: &[ShapingRun],
         styles: &[StyleSegment],
@@ -20,10 +19,9 @@ impl PositionedGlyphArena {
         metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
         (justify, state): (JustifyDistribution, &mut FragmentPositionState),
     ) -> Result<f64, EngineError> {
-        let bidi_level = runs
+        let run = runs
             .get(usize::try_from(boundary.source_run).map_err(|_| EngineError::InvalidRequest)?)
-            .ok_or(EngineError::InvalidRequest)?
-            .bidi_level;
+            .ok_or(EngineError::InvalidRequest)?;
         let source_cluster =
             usize::try_from(boundary.cluster_start).map_err(|_| EngineError::InvalidRequest)?;
         let source_end = boundary
@@ -39,7 +37,13 @@ impl PositionedGlyphArena {
         };
         let mut pieces = 0;
         let mut glyph = boundary.source_glyph_start;
-        for cluster in source_cluster..last {
+        for offset in 0..last - source_cluster {
+            // The glyphs run from left to right, so right-to-left clusters come last first.
+            let cluster = if run.direction & 1 == 0 {
+                source_cluster + offset
+            } else {
+                last - 1 - offset
+            };
             let (piece_start, piece_origin) = (glyph, cursor);
             if split {
                 let start = clusters.starts[cluster];
@@ -57,10 +61,7 @@ impl PositionedGlyphArena {
                 let owner = if block_glyph == piece_start {
                     cluster
                 } else {
-                    clusters
-                        .starts
-                        .binary_search(&arena.shape.clusters[block_glyph as usize])
-                        .unwrap_or(cluster)
+                    clusters.index_at[arena.shape.clusters[block_glyph as usize] as usize] as usize
                 };
                 let slice = self.record_boundary_slice(
                     _boundary_index,
@@ -79,11 +80,10 @@ impl PositionedGlyphArena {
                     slice.glyph_count,
                     boundary.source_binding_handle,
                     boundary.source_font_handle,
-                    bidi_level,
+                    run.bidi_level,
                     None,
                     cluster,
                     arena,
-                    text,
                     clusters,
                     styles,
                     metrics_for,
@@ -131,7 +131,6 @@ impl PositionedGlyphArena {
         boundary: BoundaryShape,
         cursor: f64,
         baseline: f64,
-        text: &[u16],
         clusters: &ClusterArena,
         runs: &[ShapingRun],
         styles: &[StyleSegment],
@@ -180,7 +179,6 @@ impl PositionedGlyphArena {
             Some(boundary.text_end),
             ellipsis_cluster,
             arena,
-            text,
             clusters,
             styles,
             metrics_for,
@@ -284,7 +282,6 @@ impl PositionedGlyphArena {
                 layout_run_index: run_index,
                 placement_handle: None,
                 canonical_revision: run.canonical_revision,
-                identity: PlacementIdentity::StableSource,
                 segment_anchor: clusters.stable_ids[owner_cluster],
                 source_anchor: clusters.stable_ids[owner_cluster],
                 numeric_block_ordinal: block_index
@@ -324,7 +321,6 @@ impl PositionedGlyphArena {
         cluster_override: Option<u32>,
         fallback_cluster: usize,
         arena: &BoundaryShapeArena,
-        text: &[u16],
         clusters: &ClusterArena,
         styles: &[StyleSegment],
         metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
@@ -352,10 +348,7 @@ impl PositionedGlyphArena {
             let cluster_index = if cluster_override.is_some() {
                 fallback_cluster
             } else {
-                clusters
-                    .starts
-                    .binary_search(&shaped_cluster)
-                    .unwrap_or(fallback_cluster)
+                clusters.index_at[shaped_cluster as usize] as usize
             };
             let style_index = usize::try_from(
                 *clusters
@@ -429,16 +422,7 @@ impl PositionedGlyphArena {
                     .then(|| arena.shape.clusters.get(glyph + 1).copied())
                     .flatten();
                 if next_cluster != Some(shaped_cluster) {
-                    cursor += f64::from(style.letter_spacing);
-                    if clusters
-                        .starts
-                        .get(cluster_index)
-                        .and_then(|start| usize::try_from(*start).ok())
-                        .and_then(|start| text.get(start))
-                        == Some(&0x20)
-                    {
-                        cursor += f64::from(style.word_spacing);
-                    }
+                    cursor += style.spacing(clusters.flags[cluster_index]);
                 }
             }
         }

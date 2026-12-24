@@ -105,7 +105,7 @@ impl<S: LayoutSource> Editing<S> {
         let offset = position.offset;
         let length = self.text_length();
         let target = match unit {
-            TextUnit::Grapheme => self.next_stop(cache, offset, forward)?,
+            TextUnit::Grapheme => self.next_stop(offset, forward),
             TextUnit::Word | TextUnit::Sentence if length == 0 => 0,
             TextUnit::Word | TextUnit::Sentence => {
                 let kind = lane_kind(unit);
@@ -115,7 +115,7 @@ impl<S: LayoutSource> Editing<S> {
                     .ok_or(EditingError::BoundariesNotPrepared(unit))?;
                 let words = unit == TextUnit::Word;
                 let mut cursor = offset;
-                let found = if forward {
+                if forward {
                     loop {
                         if cursor >= length {
                             break length;
@@ -139,8 +139,7 @@ impl<S: LayoutSource> Editing<S> {
                         }
                         cursor = start;
                     }
-                };
-                self.snap_to_stop(cache, found, forward)?
+                }
             }
             TextUnit::Line => {
                 if place.line >= self.source.line_count() {
@@ -164,53 +163,13 @@ impl<S: LayoutSource> Editing<S> {
 
     /// The nearest caret stop strictly after or before `offset`; the text end or start when
     /// there is none.
-    fn next_stop(
-        &self,
-        cache: &mut LineCache,
-        offset: u32,
-        forward: bool,
-    ) -> Result<u32, EditingError> {
+    fn next_stop(&self, offset: u32, forward: bool) -> u32 {
         let boundaries = self.boundaries();
-        let mut index = self.grapheme_index(offset);
-        loop {
-            if forward {
-                if index + 1 >= boundaries.len() {
-                    return Ok(self.text_length());
-                }
-                index += 1;
-            } else {
-                if index == 0 {
-                    return Ok(0);
-                }
-                index -= 1;
-            }
-            if self.is_stop(cache, boundaries[index])? {
-                return Ok(boundaries[index]);
-            }
-        }
-    }
-
-    /// `offset` if it is a caret stop, else the next one in the direction of travel.
-    fn snap_to_stop(
-        &self,
-        cache: &mut LineCache,
-        offset: u32,
-        forward: bool,
-    ) -> Result<u32, EditingError> {
-        let boundaries = self.boundaries();
-        if boundaries.binary_search(&offset).is_ok() && self.is_stop(cache, offset)? {
-            return Ok(offset);
-        }
+        let index = self.grapheme_index(offset);
         if forward {
-            // The grapheme holding the offset ends after it.
-            self.next_stop(cache, boundaries[self.grapheme_index(offset)], true)
+            boundaries[(index + 1).min(boundaries.len() - 1)]
         } else {
-            let start = boundaries[self.grapheme_index(offset)];
-            if self.is_stop(cache, start)? {
-                Ok(start)
-            } else {
-                self.next_stop(cache, start, false)
-            }
+            boundaries[index.saturating_sub(1)]
         }
     }
 
@@ -237,7 +196,7 @@ impl<S: LayoutSource> Editing<S> {
         if place.clipped || place.line >= count {
             // No drawn grapheme to step across: the logical step the base direction gives.
             let forward = right != (place.level & 1 != 0);
-            let target = self.next_stop(cache, position.offset, forward)?;
+            let target = self.next_stop(position.offset, forward);
             return self.normalized(cache, TextPosition::downstream(target));
         }
         let (mut line, mut box_index, mut edge) = (place.line, place.box_index, place.edge);
@@ -251,8 +210,7 @@ impl<S: LayoutSource> Editing<S> {
             // The next stop that is somewhere else: a zero-width grapheme (a bidi control, a
             // zero-width space) takes no room, so a visual step passes it.
             let here = line_box.edge_x(edge);
-            let elsewhere =
-                |edge: &usize| line_box.edge_is_stop(*edge) && line_box.edge_x(*edge) != here;
+            let elsewhere = |edge: &usize| line_box.edge_x(*edge) != here;
             let next = if right {
                 (edge + 1..=cells).find(elsewhere)
             } else {
@@ -296,7 +254,7 @@ impl<S: LayoutSource> Editing<S> {
                 None => {
                     let Some((neighbour_line, neighbour_index, entry_edge, entered)) = entry else {
                         // The visual end of the paragraph: text may continue unseen.
-                        let target = self.next_stop(cache, offset, toward_end)?;
+                        let target = self.next_stop(offset, toward_end);
                         let hidden = if toward_end {
                             target > line_box.content_end
                         } else {

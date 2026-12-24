@@ -9,14 +9,14 @@ stage bidi value 8 7062e55c691117db
 stage style value 26 57dd8e5a7d04299d
 stage shaping_run value 5 548cbad69f4d75d4
 stage shape value 14 524f4878ce8290dc
-stage cluster value 29 83ee154f0a65e30f
+stage cluster value 29 347cc42a53f54fb1
 stage cluster identity 4 9521491d47855fc2
-stage cluster repr 11 56e0b8c20a6026eb
+stage cluster repr 11 b8c8b876a04c9330
 stage run_local repr 16 1aeae5d9ecb56704
 stage flow value 35 32b2df711a465ad2
 stage positioned identity 3 ab8768dc8a592bcc
 stage positioned value 13 d04a7f8ba8c663d2
-stage positioned repr 17 44500bbeff5ab7f0
+stage positioned repr 16 d4511529630df956
 stage public value 13 72b1fe6badcf894c
 stage public identity 1 6398ac29306462c3
 stage view identity 4 fe17e91cb2da7ace
@@ -27,37 +27,37 @@ stage gather value 36 e4031e39974dea88
 stage gpu identity 2 6e4d1386daa91285
 stage gpu value 3 2e8710f8e72b7301
 step 01 width 417
-class value 230 d735125c47d09836
+class value 230 7cafedce1614855d
 class identity 22 935fb79c8eed80ca
-class repr 44 563bd3ab39c3697a
+class repr 43 b4cc2dffb9649598
 class wire 1 0e0dac74483dab0a
 step 02 width 418
-class value 230 75bed18879973076
+class value 230 3636ebd65fb7e6e5
 class identity 22 1f3a4105e716c896
-class repr 44 7738710dfdee7093
+class repr 43 cdc81d78401444bf
 class wire 1 cda51a15963670b2
 step 03 width 233.5
-class value 230 e0fe281811cc6abc
+class value 230 b069127833d706d5
 class identity 22 75142352d2ce0ff3
-class repr 44 e4dc6a9510a5c832
+class repr 43 778778daf2fe76a0
 class wire 1 c7b01bc2dd3fe5a1
 step 04 width 600
-class value 230 609f758dba1e9696
+class value 230 e29ef196aa58bcf6
 class identity 22 203d779b3d27980e
-class repr 44 5eda2909d5de0a84
+class repr 43 93d77d61c548a23e
 class wire 1 a3a613a7c943604e
 step 05 insert SpacedWord (5 units) at 1431 + replace 6 at 363 + delete 200 at 2 + max lines 3
-class value 230 980a616e2e7713b5
+class value 230 7788f2979724fa7b
 class identity 22 b8f7b921721f5759
-class repr 44 5e46149a7c870d55
+class repr 43 31c64b000a2e085a
 class wire 1 d76a30af601f124d
 step 06 width 138
-class value 230 74c91353f16bce6e
+class value 230 8617aaaf6000137c
 class identity 22 80a11e1925ca55af
-class repr 44 8f1d63ca3fe4cbce
+class repr 43 4c63df9a9dc76ee0
 class wire 1 f54c25813213e72e
 step 07 replace 1 at 15
-class value 230 74c91353f16bce6e
+class value 230 8617aaaf6000137c
 class identity 22 80a11e1925ca55af
-class repr 44 8f1d63ca3fe4cbce
+class repr 43 4c63df9a9dc76ee0
 class wire 1 5a9235794a8c8994

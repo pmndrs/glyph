@@ -9,14 +9,14 @@ stage bidi value 8 a7e9f1055db59fb7
 stage style value 26 e9191fa676d71f81
 stage shaping_run value 5 31477ea3d3df3570
 stage shape value 14 f0eb794aad841f69
-stage cluster value 29 649c36ab02e57867
+stage cluster value 29 6531be727aa7b9f2
 stage cluster identity 4 f59f266359f8fdd5
 stage cluster repr 8 e7b54e0d26a23871
 stage run_local repr 16 49dfa0de8634ec3b
 stage flow value 35 089cf87053fd061c
 stage positioned identity 3 4534caadac20b9e0
 stage positioned value 25 906be9be9ea8c3f4
-stage positioned repr 17 3ddec720486957dd
+stage positioned repr 16 37a9df2f5b970abd
 stage public value 13 0073e209450629ad
 stage public identity 1 a7565d089b77c68d
 stage view identity 4 1214032c5184c4a2
@@ -29,42 +29,42 @@ stage gpu value 3 078907d31cb5d992
 stage plan value 23 84d23bc5caf17d6e
 stage plan identity 7 b65a14036160df65
 step 01 material swapped
-class value 265 e2e993686279dca7
+class value 265 45b0a6b43b2a73f5
 class identity 29 12da22ea20f067fb
-class repr 41 b6b254b9129b61de
+class repr 40 57ff61d7f928762f
 class wire 1 e203a62551c39c48
 step 02 recolour
-class value 265 9a311cb883d35d8f
+class value 265 d01735fbb32cc029
 class identity 29 22e11050c9216f33
-class repr 41 b6b254b9129b61de
+class repr 40 57ff61d7f928762f
 class wire 1 e8ac74045acd3482
 step 03 material and edit
-class value 265 194ff6e86e691daf
+class value 265 90566f893d94cee4
 class identity 29 c7ef288f4e2829f6
-class repr 41 6a1504d257109642
+class repr 40 688c9e99944c4cdb
 class wire 1 5b1474200460d7ff
 step 04 material and same-length edit
-class value 265 2ac56756b860d8a5
+class value 265 76d95dca90defb66
 class identity 29 e907307345f90d3a
-class repr 41 569e89e05002d736
+class repr 40 73ac892adf7c14a0
 class wire 1 876797db6a54e869
 step 05 material and width
-class value 265 59c00a34f7528baa
+class value 265 bb81dc23232a4a85
 class identity 29 0f834e73d68da595
-class repr 41 569e89e05002d736
+class repr 40 73ac892adf7c14a0
 class wire 1 c55344ea3c1cade1
 step 06 align 1 + width 279 + flip case at 15 + insert HardBreak (1 units) at 0
-class value 265 88f9d45ec65f5fb6
+class value 265 949b7fcc4a465392
 class identity 29 674402cddb185217
-class repr 41 16efd8b7406b51f6
+class repr 40 5d01147eb1f3b0be
 class wire 1 68ddc8b9e958dbbf
 step 07 shadow of span 2 + delete 1 at 0
-class value 265 43016d04b526320f
+class value 265 8bce638c965a69a0
 class identity 29 15aa8cb1b96e9271
-class repr 41 4f95d458d8783531
+class repr 40 c911564022467771
 class wire 1 ae697e99ec475214
 step 08 replace 3 at 15 + direction 0 + replace 3 at 26
-class value 265 889618bc13209f84
+class value 265 818e527a1ee13bf1
 class identity 29 f6781d80eaa83dc7
-class repr 41 aad43099f9811bcb
+class repr 40 5f0db5dc49ef053f
 class wire 1 38109306955445d5

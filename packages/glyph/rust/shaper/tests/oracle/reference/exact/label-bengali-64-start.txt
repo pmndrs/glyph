@@ -8,40 +8,36 @@ stage unicode value 6 cd4b12139b8048af
 stage bidi value 8 1103a072485ef704
 stage style value 26 02eed4cefae6485a
 stage shaping_run value 5 a67490ff2f6fdd97
-stage shape value 14 12b2f6dd83f75b29
-stage cluster value 29 3a8a9207ea8b255c
-stage cluster identity 4 3533e529b9b34ec5
-stage cluster repr 8 f1f4b5def3e6ca58
-stage cluster cache 3 a236df757f679353
-stage run_local repr 16 c7d06fb6d0055f5f
-stage flow value 35 56fff869f4747b18
-stage positioned identity 3 74c5b091af1a078d
-stage positioned value 13 b2a9291a8db14188
-stage positioned repr 17 8f8c020a78bdd8b3
-stage public value 13 8b21c2ad0515c966
-stage public identity 1 df8bda0aa07eaa91
-stage view identity 4 e91aeab516b7acac
-stage view value 40 7bd643f54860b9c8
-stage wire wire 1 4a5eec0a0f1dbba2
-stage gather identity 7 c2abee1ae7ab827b
-stage gather value 36 36b7f7387d0d64db
-stage gpu identity 2 0f7014bc4438e29f
-stage gpu value 3 bcfa7a226a30656f
+stage shape value 14 ca112de1dc2d79b3
+stage cluster value 29 618a72bfb781557f
+stage cluster identity 4 d11e99cc78c9804a
+stage cluster repr 8 2d8c3957f18fd5df
+stage run_local repr 16 dca0f059ed4b2a60
+stage flow value 35 9f48fe730bb2a36b
+stage positioned identity 3 ed64d9e183701430
+stage positioned value 13 dc4ad9e4c6559be8
+stage positioned repr 16 6b8219ac40cff695
+stage public value 13 3722324fc0fa5774
+stage public identity 1 272aaa09e3e67315
+stage view identity 4 3df421b031d18594
+stage view value 40 2af6c38366842a78
+stage wire wire 1 2365522064e80312
+stage gather identity 7 0424a69b4229fa5a
+stage gather value 36 05ad4e78a3ba6311
+stage gpu identity 2 ff9b53f6236f9a8b
+stage gpu value 3 444bb6b6a3d362b3
 step 01 metrics size 24 spacing 0 line 1.2 word 0 + add span 26..54 + delete 7 at 52
-class value 230 8273d47d39a12997
-class identity 22 fcd64a83b5f90eae
-class repr 41 7cb5bab5380e5fa6
-class cache 5 e1d4a4327e5446e3
-class wire 1 9d43411e1ca3b9e9
+class value 230 9773a04a4abe438c
+class identity 22 9cb07b91c7bbd359
+class repr 40 91c4017ef17a8b76
+class wire 1 20eb1539c33ade4b
 step 02 insert Bidi (1 units) at 53
-class value 230 a13cb608644dc697
-class identity 22 29a94233c4a38370
-class repr 41 8ea59c71dce9cd6a
-class cache 5 7b3bac5182e8b576
-class wire 1 81884743336651ff
+class value 230 1c65623fd0d85661
+class identity 22 67c11720456da0dd
+class repr 40 0cd0a4cf4e6c2087
+class wire 1 32d6787dd7723243
 step 03 insert Space (1 units) at 54
-class value 230 77573652500938e2
-class identity 22 52baeabaf671caca
-class repr 41 1446423b757bed5e
-class cache 5 e4c293d1bb334ea7
-class wire 1 ee5f0748c3ad4ef5
+class value 230 6dca438fb29f32bb
+class identity 22 a03acde75e0a3f23
+class repr 40 f6905dde25ae8658
+class wire 1 963f1e2af87d6d1a

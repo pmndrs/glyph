@@ -127,6 +127,7 @@ impl OrderedPlanCompiler {
                 } == *next
             });
         self.retained_host_topology = !context.checkpoint
+            && !context.publish_bindings
             && retained_draws
             && self.primitives.len() == self.live_primitives.len()
             && self

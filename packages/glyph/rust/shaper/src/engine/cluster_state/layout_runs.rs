@@ -87,14 +87,7 @@ pub(crate) fn intrinsic_widths_from_facts(
     for index in 0..count {
         let (units, flags) = at(index);
         let advance = crate::engine::layout_units::scaled_from_layout_units(units);
-        if flags & (CLUSTER_REQUIRED_BREAK | CLUSTER_HARD_BREAK) != 0 {
-            if flags & CLUSTER_REQUIRED_BREAK != 0 {
-                min_run += advance;
-                max_run += advance;
-                if flags & CLUSTER_SPACE != 0 {
-                    space_tail += advance;
-                }
-            }
+        if flags & CLUSTER_HARD_BREAK != 0 {
             min_content = min_content.max(min_run - space_tail);
             max_content = max_content.max(max_run - space_tail);
             min_run = 0.0;
@@ -104,25 +97,22 @@ pub(crate) fn intrinsic_widths_from_facts(
         }
         min_run += advance;
         max_run += advance;
-        space_tail = if flags & CLUSTER_SPACE != 0 {
+        space_tail = if flags & CLUSTER_HANGS != 0 {
             space_tail + advance
         } else {
             0.0
         };
+        let allowed = flags & CLUSTER_ALLOWED_BREAK != 0
+            && flags & (CLUSTER_BREAK_CORRECTION | CLUSTER_HANGS) != CLUSTER_BREAK_CORRECTION;
         let can_break_after = match wrap {
-            WRAP_WORD => {
-                flags & CLUSTER_ALLOWED_BREAK != 0
-                    && flags & (CLUSTER_BREAK_CORRECTION | CLUSTER_SPACE)
-                        != CLUSTER_BREAK_CORRECTION
-            }
-            WRAP_CHARACTER => index + 1 == count || at(index + 1).1 & CLUSTER_SAFE_BEFORE != 0,
+            WRAP_WORD => allowed,
+            WRAP_CHARACTER => allowed || index + 1 == count || starts_line(at(index + 1).1),
             WRAP_NONE => false,
             _ => false,
         };
         if can_break_after {
             min_content = min_content.max(min_run - space_tail);
             min_run = 0.0;
-            space_tail = 0.0;
         }
     }
     min_content = min_content.max(min_run - space_tail);
@@ -138,11 +128,11 @@ impl ClusterArena {
     /// published intrinsics agree with what a zero-width and an unconstrained probe
     /// would measure — without paying either probe.
     ///
-    /// - `max_content_width`: the widest run between forced breaks (`REQUIRED_BREAK`
-    ///   or `HARD_BREAK`), with trailing spaces trimmed the way line ends trim them.
+    /// - `max_content_width`: the widest run between forced breaks (`HARD_BREAK`), with
+    ///   trailing spaces trimmed the way line ends trim them.
     /// - `min_content_width`: the widest run that remains when soft breaks are also
     ///   taken under `wrap`: after clusters flagged `ALLOWED_BREAK` for word wrap,
-    ///   before every `SAFE_BEFORE` boundary for character wrap, never under none.
+    ///   and before every `SAFE_BEFORE` boundary for character wrap, never under none.
     ///
     /// Widths come from the paragraph shaping, uncorrected at unsafe-to-break
     /// boundaries, like Blink's fast min-content path; line layout is exact at the

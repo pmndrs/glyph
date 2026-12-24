@@ -54,6 +54,7 @@ pub(super) fn prepare_boundary_candidate(
         if clusters.source_runs.get(previous) != Some(&(source_run as u32))
             || clusters.binding_handles.get(previous) != Some(&source_binding_handle)
             || clusters.font_handles.get(previous) != Some(&source_font_handle)
+            || clusters.is_tab(text, previous)
         {
             break;
         }
@@ -78,7 +79,7 @@ pub(super) fn prepare_boundary_candidate(
                     language: styles.resolved_language(run.style),
                     features: styles.resolved_features(run.style),
                     direction: run.direction,
-                    cluster_level: 0,
+                    graphemes: &clusters.starts,
                     flags: 0x40,
                 },
                 ShapeRangeRef {
@@ -116,17 +117,9 @@ pub(super) fn prepare_boundary_candidate(
                     .then_some(next)
                     .ok_or(EngineError::InvalidRequest)
             })?;
-        for cluster in cluster_start..cluster_end {
-            source_advance += f64::from(run.style.letter_spacing);
-            if clusters
-                .starts
-                .get(cluster)
-                .and_then(|start| usize::try_from(*start).ok())
-                .and_then(|start| text.get(start))
-                == Some(&0x20)
-            {
-                source_advance += f64::from(run.style.word_spacing);
-            }
+        for glyphs in source_shape.clusters.chunk_by(|a, b| a == b) {
+            let cluster = clusters.index_at[glyphs[0] as usize] as usize;
+            source_advance += run.style.spacing(clusters.flags[cluster]);
         }
     }
 
@@ -148,7 +141,7 @@ pub(super) fn prepare_boundary_candidate(
                     language: styles.resolved_language(run.style),
                     features: &[],
                     direction: run.direction,
-                    cluster_level: 0,
+                    graphemes: &[0],
                     flags: 0x40,
                 },
                 |shaped| {
@@ -193,20 +186,10 @@ pub(super) fn prepare_boundary_candidate(
     })
 }
 
-/// Whether the glyphs `alone` draws are the `paragraph` ones, in order: a ligature or a contextual form
-/// changes the ids, and a reorder or a repeat changes the sequence while keeping every id present.
-pub(super) fn same_glyphs(alone: impl ExactSizeIterator<Item = u32>, paragraph: &[u16]) -> bool {
-    alone.len() == paragraph.len()
-        && alone
-            .zip(paragraph)
-            .all(|(id, &drawn)| id == u32::from(drawn))
-}
-
 /// Gives every fragment of `flow` the records shaping its corrected line start and end alone (or none),
 /// so the ordinary and the intrinsic flow draw the same edge glyphs.
 pub(super) fn attach_line_edges(
     corrections: &mut ShapedBreakCorrections<'_, '_>,
-    geometry: &FlowGeometryArena,
     flow: &mut FlowLayoutArena,
     out: (&mut BoundaryShapeArena, &[EdgeId]),
     next_glyph_id: &mut u32,
@@ -223,11 +206,7 @@ pub(super) fn attach_line_edges(
     flow.fragments
         .update_ordered(0..fragment_count, |_, current| {
             let line = fragment_lines.next().ok_or(EngineError::InvalidRequest)?;
-            let words = corrected
-                && geometry.constraints.iter().any(|constraint| {
-                    constraint.flow_thread_id == line.flow_thread_id && constraint.wrap == WRAP_WORD
-                });
-            let edges = if words {
+            let edges = if corrected {
                 corrections.line_edge_records(
                     *current,
                     line.flow_thread_id,
@@ -273,53 +252,49 @@ pub(super) fn previous_edge_ids(
         let glyphs =
             record.source_glyph_start..record.source_glyph_start + record.source_glyph_count;
         for glyph in glyphs {
-            let offset = previous.shape.clusters[glyph as usize];
-            if let Ok(cluster) = clusters.starts.binary_search(&offset) {
-                let key = sort::pack2(clusters.stable_ids[cluster], glyph);
-                ids.push((key, previous.stable_ids[glyph as usize]));
-            }
+            let cluster = clusters.index_at[previous.shape.clusters[glyph as usize] as usize];
+            let key = sort::pack2(clusters.stable_ids[cluster as usize], glyph);
+            ids.push((key, previous.stable_ids[glyph as usize]));
         }
     }
     sort::sort_pairs(ids);
 }
 
+/// Gives the glyphs `output` holds without an id their ids.
 pub(super) fn append_boundary_source_ids(
-    output: &mut Vec<u32>,
-    source_clusters: &[u32],
+    output: &mut BoundaryShapeArena,
     (clusters, previous): (&ClusterArena, &[EdgeId]),
     next_glyph_id: &mut u32,
 ) -> Result<(), EngineError> {
     let mut previous_cluster = None;
     let mut ordinal = 0u32;
-    for &text_cluster in source_clusters {
-        if previous_cluster == Some(text_cluster) {
+    for text_unit in &output.shape.clusters[output.stable_ids.len()..] {
+        let cluster = clusters.index_at[*text_unit as usize] as usize;
+        if previous_cluster == Some(cluster) {
             ordinal += 1;
         } else {
-            previous_cluster = Some(text_cluster);
+            previous_cluster = Some(cluster);
             ordinal = 0;
         }
-        let stable_id = clusters
-            .starts
-            .binary_search(&text_cluster)
-            .ok()
-            .and_then(|cluster| {
-                let (start, count) = (
-                    clusters.glyph_starts[cluster],
-                    clusters.glyph_counts[cluster],
-                );
-                let own = (ordinal < count)
-                    .then(|| clusters.glyph_stable_ids.get((start + ordinal) as usize))
-                    .flatten();
-                own.copied().filter(|id| *id != 0).or_else(|| {
-                    let unit = clusters.stable_ids[cluster];
-                    let at = previous.partition_point(|id| id.0 < sort::pack2(unit, 0));
-                    let id = previous.get(at + ordinal as usize)?;
-                    (id.0 >> 32 == u64::from(unit)).then_some(id.1)
-                })
+        let (start, count) = (
+            clusters.glyph_starts[cluster],
+            clusters.glyph_counts[cluster],
+        );
+        let own = (ordinal < count)
+            .then(|| clusters.glyph_stable_ids.get((start + ordinal) as usize))
+            .flatten();
+        let stable_id = own
+            .copied()
+            .filter(|id| *id != 0)
+            .or_else(|| {
+                let unit = clusters.stable_ids[cluster];
+                let at = previous.partition_point(|id| id.0 < sort::pack2(unit, 0));
+                let id = previous.get(at + ordinal as usize)?;
+                (id.0 >> 32 == u64::from(unit)).then_some(id.1)
             })
             .filter(|id| *id != 0)
             .map_or_else(|| allocate_glyph_id(next_glyph_id), Ok)?;
-        output.push(stable_id);
+        output.stable_ids.push(stable_id);
     }
     Ok(())
 }

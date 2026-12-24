@@ -79,7 +79,7 @@ pub(super) fn prepare_drop_cap(
         || constraint.resume_cluster != 0
         || constraint.resume_region != 0
         || clusters.starts.len() < 2
-        || clusters.flags[0] & (CLUSTER_HARD_BREAK | CLUSTER_SPACE) != 0
+        || clusters.flags[0] & (CLUSTER_HARD_BREAK | CLUSTER_SPACE | CLUSTER_HANGS) != 0
         || region.writing_mode != WRITING_HORIZONTAL_TB
     {
         return Ok(None);
@@ -94,9 +94,13 @@ pub(super) fn prepare_drop_cap(
     else {
         return Ok(None);
     };
+    // A first character that draws nothing is the first letter, as for `::first-letter`: nothing is set apart.
     if clusters.flags[..cluster_end]
         .iter()
         .any(|flags| flags & CLUSTER_HARD_BREAK != 0)
+        || clusters.glyph_counts[..cluster_end]
+            .iter()
+            .all(|count| *count == 0)
     {
         return Ok(None);
     }
@@ -104,14 +108,9 @@ pub(super) fn prepare_drop_cap(
     if envelope.advance <= 0.0 {
         return Ok(None);
     }
-    let body_metrics = line_metrics_for_cluster(
-        clusters,
-        styles,
-        cluster_end,
-        metrics_for,
-        first_font_for_stack,
-    )?;
-    let body_extents = positive_extents(body_metrics.extents, styles, clusters, cluster_end)?;
+    let body_style = line_style(clusters, styles, cluster_end)?;
+    let body_metrics = line_metrics_for_style(body_style, metrics_for, first_font_for_stack)?;
+    let body_extents = positive_extents_for_style(body_metrics.extents, body_style)?;
     let cap_over = cap_over_alignment_for_cluster(clusters, styles, 0, metrics_for)?;
     let inline_start = f64::from(region.inline_start);
     let inline_end = f64::from(region.inline_end);
@@ -177,6 +176,7 @@ pub(super) fn prepare_drop_cap(
         )?
         .extents
         .typography,
+        read_end: cluster_end as u32,
     };
     let fragment = FlowFragment {
         line: ComposedLine {
@@ -192,6 +192,7 @@ pub(super) fn prepare_drop_cap(
         },
         slot_start: pen,
         slot_end: pen + envelope.advance,
+        indent: 0.0,
         flexible_end: false,
         boundary_index: NO_BOUNDARY,
         lead_index: NO_BOUNDARY,

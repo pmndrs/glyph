@@ -101,8 +101,8 @@ impl PositionedGlyphArena {
             retained_cursor,
             src.clusters,
             src.bidi,
-            (src.typography_for)(line.flow_thread_id),
-            (src.retained_typography_for)(line.flow_thread_id),
+            (src.justify_for)(line.flow_thread_id),
+            (src.retained_justify_for)(line.flow_thread_id),
             (
                 src.boundary_shape,
                 src.previous_boundary_shape,
@@ -402,8 +402,8 @@ pub(super) fn matching_retained_line(
     cursor: &mut RetainedFlowLineCursor<'_>,
     clusters: &ClusterArena,
     bidi: &BidiAnalysis,
-    typography: ThreadTypography,
-    previous_typography: ThreadTypography,
+    justify: JustifyControls,
+    previous_justify: JustifyControls,
     (boundary, previous_boundary, edge_pairs): (
         &BoundaryShapeArena,
         &BoundaryShapeArena,
@@ -499,13 +499,8 @@ pub(super) fn matching_retained_line(
         // one predicate compares the two pens soundly; visual levels are not needed here.
         let inputs = |source_line: FlowLine,
                       fragment: &FlowFragment,
-                      typography: ThreadTypography,
+                      justify: JustifyControls,
                       final_line: bool| {
-            let indent = if fragment.line.cluster_start == 0 {
-                typography.first_line_indent
-            } else {
-                0.0
-            };
             let (distribution, origin) = fragment_pen(
                 source_line,
                 *fragment,
@@ -513,12 +508,11 @@ pub(super) fn matching_retained_line(
                 clusters,
                 usize::try_from(fragment.line.cluster_start).unwrap_or(0),
                 usize::try_from(fragment.line.cluster_end).unwrap_or(0),
-                indent,
-                typography.justify,
+                justify,
                 paragraph_level_at(bidi, fragment.line.text_start),
                 false,
             );
-            (distribution, origin.to_bits(), indent.to_bits())
+            (distribution, origin.to_bits(), fragment.indent.to_bits())
         };
         let exact = previous_line.region_id == line.region_id
             && previous_line.transform_index == line.transform_index
@@ -533,8 +527,8 @@ pub(super) fn matching_retained_line(
                 .zip(previous_fragments.iter())
                 .all(|(next, old)| {
                     next.slot_start.to_bits() == old.slot_start.to_bits()
-                        && inputs(line, next, typography, final_line)
-                            == inputs(previous_line, old, previous_typography, previous_final_line)
+                        && inputs(line, next, justify, final_line)
+                            == inputs(previous_line, old, previous_justify, previous_final_line)
                 });
         let edges = !edge_pairs.is_empty();
         if edges {
@@ -630,8 +624,8 @@ pub(crate) fn flow_positioning_equivalent(
     committed: &FlowLayoutArena,
     clusters: &ClusterArena,
     bidi: &BidiAnalysis,
-    pending_typography: impl Fn(u32) -> ThreadTypography + Copy,
-    committed_typography: impl Fn(u32) -> ThreadTypography + Copy,
+    pending_justify: impl Fn(u32) -> JustifyControls + Copy,
+    committed_justify: impl Fn(u32) -> JustifyControls + Copy,
     (pending_boundary, committed_boundary): (&BoundaryShapeArena, &BoundaryShapeArena),
 ) -> Result<bool, EngineError> {
     if pending.lines.len() != committed.lines.len()
@@ -703,12 +697,7 @@ pub(crate) fn flow_positioning_equivalent(
             {
                 return Ok(false);
             }
-            let inputs = |fragment: &FlowFragment, typography: ThreadTypography| {
-                let indent = if fragment.line.cluster_start == 0 {
-                    typography.first_line_indent
-                } else {
-                    0.0
-                };
+            let inputs = |fragment: &FlowFragment, justify: JustifyControls| {
                 let (distribution, origin) = fragment_pen(
                     *line,
                     *fragment,
@@ -716,8 +705,7 @@ pub(crate) fn flow_positioning_equivalent(
                     clusters,
                     usize::try_from(fragment.line.cluster_start).unwrap_or(0),
                     usize::try_from(fragment.line.cluster_end).unwrap_or(0),
-                    indent,
-                    typography.justify,
+                    justify,
                     paragraph_level_at(bidi, fragment.line.text_start),
                     // This compares two pens rather than placing glyphs, and the caller's
                     // precondition is that text, styles, clusters, and bidi are unchanged --
@@ -726,12 +714,12 @@ pub(crate) fn flow_positioning_equivalent(
                     // runs are not in scope here to resolve the true one.
                     paragraph_level_at(bidi, fragment.line.text_start) & 1 != 0,
                 );
-                (distribution, origin.to_bits(), indent.to_bits())
+                (distribution, origin.to_bits(), fragment.indent.to_bits())
             };
-            let next = inputs(fragment, pending_typography(line.flow_thread_id));
+            let next = inputs(fragment, pending_justify(line.flow_thread_id));
             let prior = inputs(
                 previous_fragment,
-                committed_typography(previous.flow_thread_id),
+                committed_justify(previous.flow_thread_id),
             );
             if next != prior {
                 return Ok(false);

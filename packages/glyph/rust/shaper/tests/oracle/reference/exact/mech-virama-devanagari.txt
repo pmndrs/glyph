@@ -9,14 +9,14 @@ stage bidi value 8 e90190e773a7f4b2
 stage style value 26 1b65b189943b5279
 stage shaping_run value 5 5c500e72f4af8595
 stage shape value 14 64a57fd10ce90cdc
-stage cluster value 29 3f425be7682bf90b
+stage cluster value 29 66f004846f1601ca
 stage cluster identity 4 00fc2af545aa2799
-stage cluster repr 11 b12c7562356ee0fe
+stage cluster repr 11 f7f7180a52ee4837
 stage run_local repr 16 2a242f30fc12c6dc
 stage flow value 35 ebdbbc34c0a6e15f
 stage positioned identity 3 04bc1acdd0eb204a
 stage positioned value 13 69449429683d0598
-stage positioned repr 17 d8fe8c5927bc6e66
+stage positioned repr 16 57efc3accd46a70a
 stage public value 13 943c859d73ff34c2
 stage public identity 1 8db892aa8a87db79
 stage view identity 4 f809f631f9577d9f
@@ -27,27 +27,27 @@ stage gather value 36 02eba1d53a33b351
 stage gpu identity 2 0dd20fdbfa99e34f
 stage gpu value 3 6bc16d80e972a704
 step 01 join a conjunct
-class value 230 0c01c8ff9a89e966
+class value 230 3f0218e1f0e21677
 class identity 22 87edc03722cf0260
-class repr 44 c6b7c852a349a6e1
+class repr 43 76460e9bbb76c3fb
 class wire 1 3461d61935ce4528
 step 02 restore
-class value 230 bd57f20791b31801
+class value 230 dc7e532279f92a93
 class identity 22 95c624bf2bd8a510
-class repr 44 bda88cdfb04d6cfd
+class repr 43 d8e47a5c88489cb8
 class wire 1 a5884167877071cc
 step 03 max lines 3
-class value 266 5b9bf988b3a761b0
+class value 266 1652369eb0ab0d7d
 class identity 24 ab8487457159450f
-class repr 64 c6b27d044964b1c3
+class repr 63 b0110a8913cc9a69
 class wire 1 7b4a07fd8e40f38e
 step 04 delete 4 at 383 + width 382.75 + insert HardBreak (1 units) at 205
-class value 266 1d5c3cdec9feb2f2
+class value 266 a68983b8390fd703
 class identity 24 af430e3a6bcb5587
-class repr 64 0326fd83a73a4d21
+class repr 63 d3c2eceefc6142e6
 class wire 1 c1b3e5b94e26161c
 step 05 width 349.75
-class value 266 a74ba73dd0b3c688
+class value 266 92d24dcee7e326fa
 class identity 24 76f8d92dcfc8811d
-class repr 64 81baf3c1811ac0b7
+class repr 63 27931a6ecc3b6c3e
 class wire 1 26a934edc8584a17

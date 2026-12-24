@@ -134,6 +134,8 @@ pub struct Layout {
     pub first_line_indent: f32,
     pub drop_cap_lines: u8,
     pub exclusion: Option<Exclusion>,
+    /// Another one, in the last region.
+    pub last_exclusion: Option<Exclusion>,
     /// The regions the paragraph flows through, in order.
     pub regions: Regions,
 }
@@ -223,6 +225,7 @@ impl Default for Layout {
             first_line_indent: 0.0,
             drop_cap_lines: 0,
             exclusion: None,
+            last_exclusion: None,
             regions: Regions::Single,
         }
     }
@@ -375,7 +378,8 @@ impl Limits {
             ),
             exclusions: count(
                 models()
-                    .filter(|model| model.layout.exclusion.is_some())
+                    .flat_map(|model| [model.layout.exclusion, model.layout.last_exclusion])
+                    .flatten()
                     .count(),
             ),
             inline_objects: count(models().map(|model| model.inline_objects.len()).sum()),
@@ -876,7 +880,7 @@ impl RequestWriter {
             region_count,
         );
         let mut region_index = 0;
-        // `(exclusion, its region record, its region id, its paragraph, revision)`.
+        // `(exclusion, its id and its region's, revision)`.
         let mut exclusions = Vec::new();
         for (index, (change, boxes)) in changes.iter().zip(&boxes).enumerate() {
             let layout = &change.next.layout;
@@ -891,14 +895,25 @@ impl RequestWriter {
                     change.geometry_revision,
                     *region_box,
                 );
-                // An exclusion belongs to the first region.
-                if let (0, Some(exclusion)) = (column, layout.exclusion) {
-                    self.u16(region + abi::ENGINE_REGION_EXCLUSION_COUNT, 1);
+                let start = exclusions.len();
+                for (slot, exclusion) in [
+                    layout.exclusion.filter(|_| column == 0),
+                    layout.last_exclusion.filter(|_| column + 1 == boxes.len()),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if let Some(exclusion) = exclusion {
+                        let ids = (exclusion_id(change.id) + slot as u32, id);
+                        exclusions.push((exclusion, ids, change.geometry_revision));
+                    }
+                }
+                if exclusions.len() > start {
                     self.u16(
-                        region + abi::ENGINE_REGION_EXCLUSION_START,
-                        exclusions.len() as u16,
+                        region + abi::ENGINE_REGION_EXCLUSION_COUNT,
+                        (exclusions.len() - start) as u16,
                     );
-                    exclusions.push((exclusion, id, change.id, change.geometry_revision));
+                    self.u16(region + abi::ENGINE_REGION_EXCLUSION_START, start as u16);
                 }
                 region_index += 1;
             }
@@ -918,15 +933,9 @@ impl RequestWriter {
             table,
             exclusions.len(),
         );
-        for (index, (exclusion, region, paragraph, revision)) in exclusions.into_iter().enumerate()
-        {
+        for (index, (exclusion, ids, revision)) in exclusions.into_iter().enumerate() {
             let record = table + index * stride as usize;
-            self.exclusion(
-                record,
-                exclusion,
-                (exclusion_id(paragraph), region),
-                revision,
-            );
+            self.exclusion(record, exclusion, ids, revision);
         }
     }
 

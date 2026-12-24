@@ -1,0 +1,38 @@
+# glyph layout oracle reference v1
+case mech-turned-leaf-justify
+step cold
+stage owner value 1 c7f92b4235467a6a
+stage text value 1 e6f04f83b81e3b2f
+stage text identity 1 6fce622021e0710b
+stage unicode value 6 04327b690e82ab2c
+stage bidi value 8 124378ee75efdcd5
+stage style value 26 8062b4b31c30fc9f
+stage shaping_run value 5 9db1ef1d63b5602a
+stage shape value 14 53707775cbb81024
+stage cluster value 29 8ac1a52e57c6470e
+stage cluster identity 4 e56e8592ff4a4f1b
+stage cluster repr 8 6918967bdc673822
+stage run_local repr 16 6ed8a5243b1b8797
+stage flow value 35 1abe96db278aee8f
+stage positioned identity 3 260215378fb67e8a
+stage positioned value 13 fb63b6aaf6329ea6
+stage positioned repr 16 cb65c6843f42a29f
+stage public value 13 777afb1974f19c9f
+stage public identity 1 99169b7d132d8907
+stage view identity 4 42976b7d995fd255
+stage view value 40 0f57e1f594227a3f
+stage wire wire 1 e1c42793c5fcd6fe
+stage gather identity 7 eefb19a526dd0140
+stage gather value 36 0f2057a210912999
+stage gpu identity 2 6bb3548d83f09d8a
+stage gpu value 3 9a08229832e0caee
+step 01 delete the letter
+class value 230 7768b7f3770420c3
+class identity 22 0c2f35bb1e97c781
+class repr 40 e45ea4b9de9dd8ad
+class wire 1 f5fa4177b1c819db
+step 02 restore
+class value 230 5a7d5af241d11d79
+class identity 22 8715b6e26cde5969
+class repr 40 1e7f451e073a8725
+class wire 1 fefc9edb22f2fcfd

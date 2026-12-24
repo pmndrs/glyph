@@ -2746,14 +2746,14 @@ test('moving Text keeps indexed-transform upload ranges bounded while no host up
   );
 
   // The WebGL2 fallback samples the table through this texture and never reads or clears update ranges.
-  const texture = { needsUpdate: false };
+  const texture = new THREE.DataTexture();
   transforms.pbo = texture;
   for (let frame = 0; frame < 4 * rows; frame += 1) moveEveryLabel();
-  assert.equal(texture.needsUpdate, true, 'moved transforms dirty the WebGL2 texture');
+  assert.ok(texture.version > 0, 'moved transforms dirty the WebGL2 texture');
   assert.equal(transforms.updateRanges.length, 0, 'a texture-backed table keeps no update ranges');
-  texture.needsUpdate = false;
+  const { version } = texture;
   scene.updateMatrixWorld();
-  assert.equal(texture.needsUpdate, false, 'an unchanged frame leaves the WebGL2 texture clean');
+  assert.equal(texture.version, version, 'an unchanged frame leaves the WebGL2 texture clean');
 
   root.dispose();
   for (const label of labels) label.dispose();

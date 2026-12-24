@@ -9,55 +9,65 @@ stage bidi value 8 59757ab16976f5de
 stage style value 26 059a2838df0c01a5
 stage shaping_run value 5 cec9f8a8c8db940a
 stage shape value 14 f11c55b9781c1967
-stage cluster value 29 17fa4b5a9652e0b1
-stage cluster identity 4 cb45846a9315820c
-stage cluster repr 11 26a26fcc4192dd46
+stage cluster value 29 adb7fcb806f83774
+stage cluster identity 4 cd945b1c630d9ea7
+stage cluster repr 11 1e126dd49cb732be
+stage cluster cache 5 11269fab0a8dbca6
 stage run_local repr 16 ad97798dd341638b
-stage flow value 35 260eb5545ad0f7ca
-stage positioned identity 3 34b9ade12aab2410
-stage positioned value 13 93612cb199b42fe4
-stage positioned repr 17 f6fb1b6ab9952f5b
-stage public value 13 626c4326164e99e4
-stage public identity 1 ce085dbd5b591f7e
-stage view identity 4 7d7eae477bbf5f3e
-stage view value 40 fbfe73797ec535f6
-stage wire wire 1 3827a41e108c5bc8
-stage gather identity 7 eb1afbecfec56dbb
-stage gather value 36 f82ad0ba9f39fe84
-stage gpu identity 2 056179072907177f
-stage gpu value 3 ff67d800a7dabcfb
+stage flow value 35 0b8d5f7ba006fd57
+stage boundary value 28 8078d3a8c15bf90e
+stage boundary identity 1 83395de1fd554ba2
+stage positioned identity 4 3ff120b0bf73046d
+stage positioned value 20 a301789f5d9c4a48
+stage positioned repr 36 6e35171da590896f
+stage public value 13 3c3532accacd65c2
+stage public identity 1 12149de89122504c
+stage view identity 4 bc959db5615da8aa
+stage view value 40 b17947539b645d3b
+stage wire wire 1 6e0d2d0da05a5851
+stage gather identity 7 3c52d3ae396662e0
+stage gather value 36 8a56c2d58cab7235
+stage gpu identity 2 bccf9bfcc8f9aa04
+stage gpu value 3 c61d2b4349dfe7ce
 step 01 width 417
-class value 230 3622524da53e5dfd
-class identity 22 f393b181348f47b2
-class repr 44 46f70dee6db779b4
-class wire 1 1b7b7e765c8c569f
+class value 265 bd849039043dcc29
+class identity 24 b288ef8270235485
+class repr 63 65efb06b550083a2
+class cache 5 f42699087f3522cc
+class wire 1 c1ed0588f1863f21
 step 02 width 418
-class value 230 a8a117377b0eca93
-class identity 22 4a0cbd3a373244c7
-class repr 44 c6f1140d86f2da15
-class wire 1 9a6ae04c2ddf119e
+class value 265 41f59fe6c5708718
+class identity 24 23efaee4e725948b
+class repr 63 7f6ec269372da36c
+class cache 5 d57c5fc4e5c327c2
+class wire 1 da67b64671a377f2
 step 03 width 233.5
-class value 230 65c7a37ead275503
-class identity 22 a127694aa04af4ef
-class repr 44 dd1e283c2b7d34f1
-class wire 1 2ae6a948951510eb
+class value 265 adaffb80baf9f7b0
+class identity 24 36bdbba808bf4924
+class repr 63 942583ac14711040
+class cache 5 e1d9012bb95221e7
+class wire 1 cdd3094dbf90f8dc
 step 04 width 600
-class value 230 1da48e04b8970249
-class identity 22 7216c2ebe89aad6d
-class repr 44 c2063d009f2c5613
-class wire 1 a9c86f9ebb19d969
+class value 265 810245aff2d923e5
+class identity 24 a09143f21cda5d0c
+class repr 63 cc982120312b496d
+class cache 5 e1d9012bb95221e7
+class wire 1 4b6fc97019447b0a
 step 05 delete 1 at 1434
-class value 230 199c882fffdcdb71
-class identity 22 d969a7ecf3beaead
-class repr 44 927fd0941ea48712
-class wire 1 e408aa1b84c92143
+class value 265 9b911264480477ab
+class identity 24 2e13d005c6bd0639
+class repr 63 194b2e1609d642da
+class cache 5 c6e666e6b0f7cb0b
+class wire 1 d34fb4c814b9e0d0
 step 06 width 634.75 + insert Mark (1 units) at 2286
-class value 230 dc54d1ba0882f55f
-class identity 22 75d7ad0cb8415639
-class repr 44 89da544e1678eb82
-class wire 1 23e9828191126ae8
+class value 265 90ebbc5071943652
+class identity 24 daa03bfb530843ce
+class repr 63 9038679b7d833379
+class cache 5 6f46e5fbcc55d6ec
+class wire 1 439254dec1a2bc76
 step 07 insert HardBreak (1 units) at 846
-class value 230 0490fdc8d1650ca3
-class identity 22 21d4ed5bd957048e
-class repr 44 458891c32828738c
-class wire 1 25190d3581fbf01a
+class value 265 d7f11f959ca6654e
+class identity 24 42f1fea056df1be1
+class repr 63 0632d20d7db24408
+class cache 5 07f8d1e4db65f532
+class wire 1 0d3f03f88eab0e40

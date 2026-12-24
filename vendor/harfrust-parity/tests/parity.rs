@@ -8,12 +8,20 @@
 //! - a font carrying a GSUB `rand` feature shapes as upstream does with `rand=0`;
 //! - a font carrying `morx`, `kerx` or `trak` is not comparable (pmndrs/glyph's baker rejects
 //!   those fonts before they reach the shaper), so none may be in the fixture set.
+//!
+//! One difference in shaping is deliberate: the fork keeps the dotted circle of a mark a multiple of 15
+//! syllables after another one, and the release, like HarfBuzz, drops it. A request may differ only if the
+//! fork has more glyphs, and must not differ when neither engine inserts circles.
+//!
+//! The fork also applies `calt` to Hangul as HarfBuzz does. A request with Hangul may differ, and must not when
+//! both have `calt` off.
 
 use harfrust_fork_parity::{Glyph, Request, Segment, fork_engine, upstream_engine};
 use read_fonts::{FontRef, TableProvider, types::Tag};
 use serde_json::Value;
 use std::{env, fs, path::PathBuf};
 
+const DO_NOT_INSERT_DOTTED_CIRCLE: u32 = 0x10;
 const PRODUCE_UNSAFE_TO_CONCAT: u32 = 0x40;
 const BEGINNING_AND_END_OF_TEXT: u32 = 0x3;
 
@@ -285,7 +293,20 @@ fn assert_same(
         upstream.shape(request)
     };
     let actual = fork.shape(request);
-    if expected != actual {
+    if actual.len() > expected.len() && request.buffer_flags & DO_NOT_INSERT_DOTTED_CIRCLE == 0 {
+        let request = Request {
+            buffer_flags: request.buffer_flags | DO_NOT_INSERT_DOTTED_CIRCLE,
+            ..request.clone()
+        };
+        assert_same(label, upstream, fork, &request, upstream_disables_rand);
+    } else if expected != actual
+        && request.text.contains(is_hangul)
+        && !request.features.iter().any(|feature| feature == "calt=0")
+    {
+        // The release switches `calt` off for Hangul, and the fork off the jamo only.
+        let request = with_feature(request, "calt=0");
+        assert_same(label, upstream, fork, &request, upstream_disables_rand);
+    } else if expected != actual {
         let index = expected
             .iter()
             .zip(&actual)
@@ -339,6 +360,10 @@ fn requests_for(font: &FontRef<'_>, exhaustive_pairs: bool, corpus: Option<&str>
         );
     }
     requests
+}
+
+fn is_hangul(character: char) -> bool {
+    matches!(character, '\u{1100}'..='\u{11ff}' | '\u{ac00}'..='\u{d7ff}')
 }
 
 fn with_feature(request: &Request, feature: &str) -> Request {
