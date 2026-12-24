@@ -1097,13 +1097,15 @@ manifest version. A macOS build differs from them in the Wasm, so a local plan o
 module loaded through a computed specifier; the one shipped loads a caller's raster module. Parts of `full` skip its
 identity count, so a bench missing from a baseline shows only as skipped. A slowdown is a warning, never a failure: pull requests and releases pass `--warn-slower-percent 10`, each bench
 significantly slower by more than that gets one `::warning::` and a line in the report, and the run stays green. What was
-not measured never reads as no slowdown. A case Labs could not judge is warned about by name; a comparison with nothing
-in it or a case the candidate failed is an `::error::` and a non-zero exit. The reusable workflow's `report` job names
-every planned shard without a comparison, including one that crashed or timed out, ahead of the slowdowns; the
-pull-request comment carries that report, or says that none was collected. A pull request's performance jobs are
-`continue-on-error`, so they do not block merging; a release run turns red, and publishing does not wait for it either
-way. Inconclusive cases are listed in the summary and do not warn. Each shard's baseline and candidate share a runner.
-Record the release report with the release notes, with its source commit and artifact identities. For local reuse of a candidate's timings, add
+not measured never reads as no slowdown. A bench that is inconclusive, skipped, missing, changed or failed on the
+baseline has no answer: each is named above the shard summary and the joined report, and in one `::notice::`. It never
+warns as a slowdown, and the report calls every bench neutral only when all have a verdict. A comparison with nothing in
+it or a case the candidate failed is an `::error::` and a non-zero exit. The reusable workflow's `report` job names every
+planned shard without a comparison, including one that crashed or timed out, and what a finished shard could not measure,
+ahead of the slowdowns; the pull-request comment carries that report, or says that none was collected. A run that a newer
+push cancels leaves the comment alone. A pull request's performance jobs are `continue-on-error` and `Check` does not
+need them, so they do not block merging; a release run turns red, and publishing does not wait for it either way. Each
+shard's baseline and candidate share a runner. Record the release report with the release notes, with its source commit and artifact identities. For local reuse of a candidate's timings, add
 `--saved-candidate <saved-report-directory>` with that report's exact candidate archive.
 
 Saved results from another Labs version are rejected, because its sampling rules differ: time the candidate again.

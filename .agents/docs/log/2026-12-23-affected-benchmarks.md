@@ -19,3 +19,6 @@ of canaries across commits without source changes. Replaying eight such commits 
 A slowdown beyond 10% warns and leaves the run green, on pull requests and releases alike; only something that was not
 measured fails a run or a shard. The package ships without waiting for the report, so a red run there could only report,
 not protect.
+
+The first report on Labs 0.16 ended `incomplete`, with nothing slower and two of six benches unable to resolve less than
+±5.5%. A bench without an answer is therefore named, and neither warns as a slowdown nor counts as neutral.
