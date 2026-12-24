@@ -15,7 +15,7 @@ use crate::engine::{
 impl FlatParagraph {
     /// Appends the records of its size. `glyph_info` adds what takes a look at each glyph: how many
     /// there are, how many the fonts lack, and the ink.
-    pub fn measure(&self, target: &mut Vec<SemanticRecord>, glyph_info: bool) -> Flat<()> {
+    pub fn measure(&mut self, target: &mut Vec<SemanticRecord>, glyph_info: bool) -> Flat<()> {
         if !self.valid {
             return Err(EngineError::InvalidRequest);
         }
@@ -68,7 +68,16 @@ impl FlatParagraph {
             totals.paragraph_ink.join(ink);
         }
         let axes = [(AXIS_EXACT, self.settings.width), (AXIS_UNCONSTRAINED, 0.0)];
-        let fact = |at: usize| (self.advance_units[at], self.flags[at]);
+        let wrap = self.settings.wrap;
+        let kept = self.intrinsics.filter(|(own, _)| *own == wrap);
+        let (_, intrinsics) = kept.unwrap_or_else(|| {
+            let fact = |at: usize| (self.advance_units[at], self.flags[at]);
+            (
+                wrap,
+                intrinsic_widths_from_facts(self.flags.len(), wrap, fact),
+            )
+        });
+        self.intrinsics = Some((wrap, intrinsics));
         let own = MeasurementSummary {
             paragraph_id: self.owner.paragraph_id,
             text_length: self.text.len(),
@@ -79,7 +88,7 @@ impl FlatParagraph {
             ink_measured: glyph_info,
             glyphs_deferred: !glyph_info,
             intrinsic_extents: None,
-            intrinsics: intrinsic_widths_from_facts(self.flags.len(), self.settings.wrap, fact),
+            intrinsics,
         };
         let record = &mut target[summary];
         *record = paragraph_measurement_record(axes, &totals, own)?;

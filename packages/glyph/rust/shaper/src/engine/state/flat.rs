@@ -24,7 +24,8 @@ use crate::engine::shaping_state::GLYPH_FLAG_UNSAFE_TO_BREAK;
 use crate::{
     engine::{
         cluster_state::{
-            CLUSTER_BREAK_OFFERED, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, ISLAND_CAP, text_flags,
+            CLUSTER_BREAK_OFFERED, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, ISLAND_CAP,
+            IntrinsicWidths, text_flags,
         },
         codec::{
             InputScope, InputSource, PhysicalBufferMut, ProgramDescriptor, SemanticInputBatch,
@@ -381,6 +382,8 @@ pub struct FlatParagraph {
     flags: Vec<u8>,
     advances: Vec<f64>,
     advance_units: Vec<i64>,
+    /// Its smallest and largest width in a wrap mode, if asked for since the clusters changed.
+    intrinsics: Option<(u8, IntrinsicWidths)>,
     glyph_starts: Vec<u32>,
     glyph_counts: Vec<u32>,
     names: Names,
@@ -946,6 +949,7 @@ impl FlatParagraph {
         styles: Option<FlatStyles>,
         restyled: Range<u32>,
     ) -> Flat<(ClusterChange, Range<u32>)> {
+        self.intrinsics = None;
         let hard_lines = inserted.iter().any(|unit| is_hard_break_unit(*unit))
             || self.text[start..start + removed]
                 .iter()
