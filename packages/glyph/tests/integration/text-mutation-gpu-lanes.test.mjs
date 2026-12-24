@@ -1,12 +1,14 @@
 /** Verifies edits reach the GPU-sampled packed instanced attributes, not just engine state (`layout`/`glyphs`/counts) — an edit can pass those while rendering the wrong glyph. Shared oracle lives in `../support/text-mutation-lanes.mjs`; sequences are seeded and deterministic. */
 import test, { after } from 'node:test';
+import * as fc from 'fast-check';
 import { bitmap, msdf, slug } from '@pmndrs/glyph';
 import {
   assertMatchesFreshBuild,
   createFontCache,
   edit,
   mount,
-  seededRandom,
+  spliced,
+  spliceHistories,
   timeout,
   unmount,
 } from '../support/text-mutation-lanes.mjs';
@@ -118,41 +120,24 @@ for (const technique of Object.keys(TECHNIQUES)) {
     // A small alphabet with real kern pairs and repeated letters, so edits land on shared
     // prefixes and suffixes far more often than random text would.
     const alphabet = 'ACEIRTVX';
-    for (const seed of [1, 7, 13, 29]) {
-      const random = seededRandom(seed);
-      // This higher-order sequence owns the styled multi-node invariant for every technique: every
-      // edit has to keep the untouched nodes' colour, size, transform, and ratio lanes intact.
-      let texts = ['ACTIVATE', 'ACTIVATE', 'ACTIVATE'];
-      const mounted = mount(font, styledScene(texts));
-      try {
-        for (let step = 0; step < 12; step += 1) {
-          texts = texts.map((text) => chaoticEdit(text, alphabet, random));
-          const authored = styledScene(texts);
-          edit(mounted, font, authored);
-          assertMatchesFreshBuild(
-            font,
-            mounted,
-            authored,
-            `${technique} seed ${seed} step ${step} -> ${JSON.stringify(texts)}`,
-          );
+    await fc.assert(
+      fc.asyncProperty(spliceHistories([...alphabet], 3), async (history) => {
+        // This higher-order sequence owns the styled multi-node invariant for every technique: every
+        // edit has to keep the untouched nodes' colour, size, transform, and ratio lanes intact.
+        let texts = ['ACTIVATE', 'ACTIVATE', 'ACTIVATE'];
+        const mounted = mount(font, styledScene(texts));
+        try {
+          for (const [step, splices] of history.entries()) {
+            texts = texts.map((text, index) => spliced(text, [...Array(text.length + 1).keys()], splices[index]));
+            const authored = styledScene(texts);
+            edit(mounted, font, authored);
+            assertMatchesFreshBuild(font, mounted, authored, `${technique} step ${step} -> ${JSON.stringify(texts)}`);
+          }
+        } finally {
+          unmount(mounted);
         }
-      } finally {
-        unmount(mounted);
-      }
-    }
+      }),
+      { seed: 0x504d4e44, numRuns: 5 },
+    );
   });
-}
-
-/** Splice a random range and insert a random run, so deletions, insertions, and replacements mix. */
-function chaoticEdit(text, alphabet, random) {
-  const start = Math.floor(random() * (text.length + 1));
-  const end = start + Math.floor(random() * Math.max(1, text.length - start + 1));
-  const insertLength = Math.floor(random() * 4);
-  let insert = '';
-  for (let index = 0; index < insertLength; index += 1) {
-    insert += alphabet[Math.floor(random() * alphabet.length)];
-  }
-  const next = text.slice(0, start) + insert + text.slice(Math.min(end, text.length));
-  // An edit that changes nothing exercises no path; nudge it into one that does.
-  return next === text ? text.slice(0, Math.max(0, text.length - 1)) : next;
 }

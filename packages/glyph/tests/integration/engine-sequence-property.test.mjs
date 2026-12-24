@@ -1,13 +1,15 @@
-/** Property gate: seeded PRNG drives randomized interactive sequences through Three's public surface and asserts every step publishes valid, self-consistent metrics. Deterministic — fixed seed list, no Math.random, no retry. */
+/** Property gate: fixed-seed `fast-check` histories drive randomized interactive sequences through Three's public surface and asserts every step publishes valid, self-consistent metrics. Deterministic: fixed seed, no Math.random, no retry. */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import * as fc from 'fast-check';
 
 import { loadFont } from '../../dist/loader.js';
 import { bitmap, createFontStack } from '@pmndrs/glyph';
 import * as THREE from 'three/webgpu';
 
 import { createThreeTestHandle } from '../support/three-handle.mjs';
+import { chooser, choiceHistory } from '../support/choices.mjs';
 import { assertCommitted } from '../support/three-render.mjs';
 
 const fixtures = new URL('../../../../benches/fixtures/rendering/', import.meta.url);
@@ -60,17 +62,6 @@ const SEEDED_CASES = [
     text: '文字組版では、空白なしでも自然に改行します。新しい文字が一つずつ現れるたびに、禁則処理と句読点の位置を保ちながら段落が伸びていきます。',
   },
 ];
-
-/** mulberry32: small, deterministic, and dependency-free. */
-function seededRandom(seed) {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let value = Math.imul(state ^ (state >>> 15), 1 | state);
-    value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
-    return ((value ^ (value >>> 14)) >>> 0) / 4_294_967_296;
-  };
-}
 
 function pick(random, values) {
   return values[Math.min(values.length - 1, Math.floor(random() * values.length))];
@@ -259,8 +250,8 @@ function checkSubject(subject, context) {
   assert.ok(measured.contentWidth >= 0, `${context}: content width was negative`);
 }
 
-async function runSequence({ seed, steps, paragraphs, fonts, root }) {
-  const random = seededRandom(seed);
+async function runSequence({ setup, sequence, paragraphs, fonts, root }) {
+  let random = chooser(setup);
   const scene = new THREE.Scene();
   const group = root.createTextGroup();
   scene.add(group);
@@ -275,9 +266,10 @@ async function runSequence({ seed, steps, paragraphs, fonts, root }) {
   try {
     for (const subject of subjects) subject.create(root, group);
     sync('create');
-    for (const [index, subject] of subjects.entries()) checkSubject(subject, `seed ${seed} create p${index}`);
+    for (const [index, subject] of subjects.entries()) checkSubject(subject, `create p${index}`);
 
-    for (let step = 0; step < steps; step += 1) {
+    for (const [step, choices] of sequence.filter(Boolean).entries()) {
+      random = chooser(choices);
       const index = integer(random, 0, subjects.length - 1);
       const subject = subjects[index];
 
@@ -320,11 +312,11 @@ async function runSequence({ seed, steps, paragraphs, fonts, root }) {
 
       sync(`step ${step}`);
       for (const [subjectIndex, candidate] of subjects.entries()) {
-        checkSubject(candidate, `seed ${seed} step ${step} (${journal.slice(-3).join(' -> ')}) p${subjectIndex}`);
+        checkSubject(candidate, `step ${step} (${journal.slice(-3).join(' -> ')}) p${subjectIndex}`);
       }
     }
   } catch (error) {
-    error.message = `${error.message}\n  seed=${seed} paragraphs=${paragraphs}\n  journal: ${journal.join(', ')}`;
+    error.message = `${error.message}\n  paragraphs=${paragraphs}\n  journal: ${journal.join(', ')}`;
     throw error;
   } finally {
     for (const subject of subjects) subject.node?.dispose();
@@ -337,11 +329,15 @@ test('randomized interactive sequences never fail to publish valid input', async
   const loaded = await loadFonts();
   const { fonts } = loaded;
   try {
-    // A fixed seed list keeps the gate deterministic. Widen it deliberately when a new
-    // defect class appears, and add the reproducing seed here rather than re-rolling.
-    for (const seed of [1, 2, 3, 5, 8, 13, 21, 34]) {
-      await runSequence({ seed, steps: 24, paragraphs: 3, fonts, root: three(`seed:${String(seed)}`) });
-    }
+    // A fixed seed keeps the gate deterministic. Name a reproducing history as an example rather than re-rolling.
+    let run = 0;
+    await fc.assert(
+      fc.asyncProperty(choiceHistory({ setup: 32, steps: 24 }), async ({ setup, steps }) => {
+        run += 1;
+        await runSequence({ setup, sequence: steps, paragraphs: 3, fonts, root: three(`run:${String(run)}`) });
+      }),
+      { seed: 0x5345_5155, numRuns: 8 },
+    );
   } finally {
     loaded.dispose();
   }

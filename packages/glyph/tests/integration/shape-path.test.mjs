@@ -308,8 +308,9 @@ test('the atlas gives back space whichever of its grids runs out', () => {
 
 test('a path with a part that cannot be encoded holds nothing', () => {
   const atlas = new ShapeAtlas();
+  // Past 4,095 curves in one band the fill refuses, after the stroke of the same path was already held.
   const dense = path((pen) => {
-    for (let index = 0; index < 70_000; index += 1)
+    for (let index = 0; index < 2_048; index += 1)
       pen
         .moveTo(0, 0)
         .lineTo(1, index % 7)

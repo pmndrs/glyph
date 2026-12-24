@@ -132,13 +132,14 @@ function churnUnpublished(root, generations, labelsPerGeneration) {
   for (const label of labels) label.dispose();
 }
 
-test('100k text create and dispose cycles keep the glyph ID registry bounded', () => {
+test('text create and dispose cycles keep the glyph ID registry bounded', () => {
   const root = handle('lifecycle-churn:ids');
   try {
     churnUnpublished(root, 2, MAX_PARAGRAPHS);
     glyph.shape();
     const settled = registeredGlyphIdCount();
-    const cycles = 100_000;
+    // A missed retirement or ID release shows within 40 cycles; this spans several publications.
+    const cycles = 1_000;
     const labelsPerGeneration = MAX_PARAGRAPHS / 2;
     let peak = settled;
     for (let generation = 0; generation < cycles / labelsPerGeneration; generation++) {

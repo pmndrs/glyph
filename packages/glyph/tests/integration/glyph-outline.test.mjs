@@ -22,10 +22,13 @@ const bakes = {};
 before(async () => {
   root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-outline-'));
   const bitmapPlan = { baker: bitmapBaker, packaging: { artifact: 'embedded' }, options: { strikes: [16] } };
-  const bake = async (name, font, outlines, rasters = [bitmapPlan]) => {
+  // The cases name printable ASCII and one icon, so the fonts hold only those.
+  const ascii = [{ start: 0x20, end: 0x7e }];
+  const globe = [{ start: 0xf0ac, end: 0xf0ac }];
+  const bake = async (name, font, outlines, rasters = [bitmapPlan], unicodeRanges = ascii) => {
     const output = join(root, `${name}.font.glb`);
     const input = new URL(`../../../../benches/fixtures/fonts/${font}`, import.meta.url);
-    await bakeFont({ input, output, font: { fontFaceIndex: 0, outlines }, rasters });
+    await bakeFont({ input, output, font: { fontFaceIndex: 0, outlines }, rasters, unicodeRanges });
     bakes[name] = await readFile(output);
   };
   await Promise.all([
@@ -35,7 +38,7 @@ before(async () => {
     ]),
     bake('interPlain', 'inter-v4.1/Inter-Regular.ttf', false),
     bake('dancingScript', 'dancing-script-3.000/DancingScript-Regular.otf', true),
-    bake('icons', 'font-awesome-free-6.7.2/fa-solid-900.ttf', true),
+    bake('icons', 'font-awesome-free-6.7.2/fa-solid-900.ttf', true, [bitmapPlan], globe),
   ]);
 });
 
@@ -136,7 +139,7 @@ function assertNear(actual, expected, tolerance, label) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: ${actual} vs ${expected}`);
 }
 
-test('every TrueType glyph, placed at its pen position and size, outlines exactly its ink box', async (t) => {
+test('each drawn glyph of a mixed Latin string, placed at its pen position and size, outlines its ink box', async (t) => {
   const three = await createHandle(t);
   const font = await load(bakes.inter);
   const text = three.createText({ font, text: 'Outlines Oxfij 1234, quick & bold!' });

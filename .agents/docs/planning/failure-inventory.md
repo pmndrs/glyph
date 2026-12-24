@@ -61,8 +61,8 @@ them.
 mounts and unmounts, reparenting, layout callbacks and fonts disposed right after their setter. It asserts that no
 batch crossing returns a status other than OK (the call's own status and every root's entry), no read or frame
 throws, no text reports an error, the engine is never replaced, and every frame leaves every text committed with
-the glyphs of a cold text of the same value. It runs 64 seeds of 200 steps by default;
-`GLYPH_INTERLEAVING_SEEDS` and `GLYPH_INTERLEAVING_STEPS` scale it.
+the glyphs of a cold text of the same value. It runs 64 `fast-check` histories of 200 steps
+from a fixed seed and shrinks a failure; `GLYPH_INTERLEAVING_RUNS` and `GLYPH_INTERLEAVING_STEPS` scale it.
 
 ## Known limits
 
