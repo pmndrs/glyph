@@ -41,7 +41,7 @@ interface FlatExports {
   pmndrs_glyph_flat_stand_in_count(): number;
 }
 
-type Change = Partial<Pick<Parameters<ThreeRoot['createText']>[0], 'text' | 'style' | 'constraints'>>;
+type Change = Partial<Pick<Parameters<ThreeRoot['createText']>[0], 'text' | 'style' | 'constraints' | 'layout'>>;
 
 interface Scene {
   readonly name: string;
@@ -74,6 +74,9 @@ const SCENES: readonly Scene[] = [
       { text: LATIN.repeat(3).replace('several', 'a great many') },
       { text: LATIN.repeat(12) },
       { text: LATIN },
+      { layout: { wrap: 'none' } },
+      { text: `y${LATIN}` },
+      { layout: { wrap: 'word' } },
       { constraints: { width: { mode: 'exact', size: 260 } } },
       { style: { fontSize: SIZE, color: '#ff8040' } },
       { style: { fontSize: 32, color: '#ffffff', letterSpacing: 2 } },

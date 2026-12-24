@@ -65,7 +65,7 @@ the flat engine's own:
 | `style.color`, `opacity`, `outline`, `shadow`                                                    | done                                          |
 | `style.decoration`: lines, colour, style, thickness, offset                                      | done                                          |
 | `rasterPixelRatio`                                                                               | done                                          |
-| `layout.wrap`: `none`, `word`, `character`                                                       | done; changing it makes the paragraph anew    |
+| `layout.wrap`: `none`, `word`, `character`                                                       | done                                          |
 | `layout.maxLines`                                                                                | refused                                       |
 | `layout.overflow`: `clip`, `ellipsis`                                                            | refused                                       |
 | `layout.align`: `center`, `end`, `justify`, with `justify` ratios and `lastLine`                 | refused                                       |
