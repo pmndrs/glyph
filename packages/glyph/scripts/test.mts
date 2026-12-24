@@ -35,13 +35,27 @@ const libraryRustManifests = [
 
 /**
  * The package gates in three lanes. `rust` needs only the checkout and `node` needs the `dist` that `build` writes, so
- * CI runs `rust` beside `build` and hands `dist` to `node`; a local run takes them in this order.
+ * CI runs `rust` beside `build` and hands `dist` to `node`; a local run takes them in this order. A failed
+ * build ends the run, since `node` would test an older `dist`.
  */
 export const glyphLanes = ['build', 'rust', 'node'] as const;
 export type GlyphLane = (typeof glyphLanes)[number];
 
 function isGlyphLane(value: string): value is GlyphLane {
   return (glyphLanes as readonly string[]).includes(value);
+}
+
+const failures: string[] = [];
+
+/** Notes a failure, so that the tests after it still run. The process then fails, and ends with the list. */
+async function attempt(name: string, test: Promise<void>): Promise<void> {
+  try {
+    await test;
+  } catch (error) {
+    process.exitCode = 2;
+    if (failures.length === 0) process.once('exit', () => process.stderr.write(`Failed:\n${failures.join('\n')}\n`));
+    failures.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 /** Builds `dist` and runs the gates that read only the source and that build. */
@@ -64,19 +78,21 @@ async function runGlyphRustTests(): Promise<void> {
     const files = readdirSync(join(dirname(target.manifest), 'tests'), { withFileTypes: true });
     const names = files.filter((file) => file.isFile()).map((file) => file.name.replace(/\.rs$/u, ''));
     const tests = names.filter((name) => !('leftOut' in target) || name !== target.leftOut);
-    await runNativeCargo([
+    const test = runNativeCargo([
       'test',
+      '--no-fail-fast',
       '--manifest-path',
       target.manifest,
       '--locked',
       ...('features' in target ? ['--features', target.features] : []),
       ...['--lib', '--bins', ...tests.flatMap((name) => ['--test', name])],
     ]);
+    await attempt(target.manifest, test);
   }
   for (const manifest of libraryRustManifests) {
-    await runNativeCargo(['test', '--manifest-path', manifest, '--lib', '--locked']);
+    await attempt(manifest, runNativeCargo(['test', '--manifest-path', manifest, '--lib', '--locked']));
   }
-  await runHarfrustForkTests();
+  await attempt('HarfRust fork', runHarfrustForkTests());
 }
 
 /**
@@ -84,12 +100,12 @@ async function runGlyphRustTests(): Promise<void> {
  * the MTSDF kernel check builds its own Wasm.
  */
 async function runGlyphNodeTests(): Promise<void> {
-  await runNode('scripts/repin-font-manifests.mjs', ['--check']);
+  await attempt('font manifests', runNode('scripts/repin-font-manifests.mjs', ['--check']));
   // Builds the kernel-only MTSDF module and compares it with the generator in `dist`.
-  await runNode('scripts/test-mtsdf-core-wasm.mjs');
+  await attempt('MTSDF kernel', runNode('scripts/test-mtsdf-core-wasm.mjs'));
   // One run, so the short suites overlap the long package suite instead of queueing behind it. Every file is its own
   // process either way.
-  await runNodeTests([
+  const suites = runNodeTests([
     'tests/package/*.test.mjs',
     'tests/integration/*.test.mjs',
     'tests/fuzz/*.test.mjs',
@@ -97,6 +113,7 @@ async function runGlyphNodeTests(): Promise<void> {
     'tests/font-baker/fuzz/*.test.mjs',
     'tests/font-baker/e2e/*.test.mjs',
   ]);
+  await attempt('Node suites', suites);
 }
 
 export function runGlyphTestLane(lane: GlyphLane): Promise<void> {
