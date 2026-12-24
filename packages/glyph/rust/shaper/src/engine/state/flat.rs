@@ -737,6 +737,7 @@ impl FlatParagraph {
 
     fn refit(&mut self, context: &mut FlatContext<'_>) -> Flat<()> {
         self.lines.clear();
+        self.islands.compact();
         self.fit_lines(context, 0, usize::MAX, 0)?;
         let lines = self.lines.len();
         self.stack_lines(0, lines)?;
@@ -2435,6 +2436,12 @@ impl FlatParagraph {
             self.boxes[segment.slot as usize] = ink;
         }
         encoder.flush()
+    }
+
+    /// How many clusters the shaped line edges hold, for bounding what resizes and edits keep.
+    #[cfg(feature = "oracle")]
+    pub fn edge_clusters(&self) -> usize {
+        self.islands.advances.len()
     }
 
     /// Every record drawn, in drawing order.

@@ -53,8 +53,8 @@ pub(super) struct Islands {
     pub advances: Vec<f64>,
     pub glyph_starts: Vec<u32>,
     pub glyph_counts: Vec<u32>,
-    /// How many clusters of the lanes no island names.
-    dropped: usize,
+    /// How many clusters the lanes held after the first layout they are of.
+    first: usize,
 }
 
 pub(super) struct Pricing<'a, 'b, 'c> {
@@ -147,7 +147,6 @@ impl Islands {
         for at in first..self.islands.len() {
             let mut island = self.islands[at];
             if island.end + margin > start && island.start < end + margin {
-                self.dropped += (island.end - island.start) as usize;
                 continue;
             }
             if island.start >= end {
@@ -166,14 +165,18 @@ impl Islands {
         self.islands.truncate(keep);
     }
 
-    /// Forgets every island once most of the lanes are of dropped ones. The caller then places
-    /// every line again.
+    /// Forgets every island once the lanes hold twice what one layout needed: the rest is of
+    /// widths and texts that are gone. The caller then places every line again.
     pub fn compact(&mut self) -> bool {
-        let most = self.dropped >= 2048 && self.dropped * 2 >= self.advances.len();
-        if most {
+        let held = self.advances.len();
+        if self.first == 0 {
+            self.first = held;
+        }
+        let is_full = held >= 2048.max(self.first * 2);
+        if is_full {
             self.clear();
         }
-        most
+        is_full
     }
 
     fn shaped(
