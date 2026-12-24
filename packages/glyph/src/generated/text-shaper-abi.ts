@@ -996,6 +996,7 @@ export const textShaperAbi = {
     "exclusions",
     "columns",
     "flow",
+    "inlineObjects",
     "measure()",
     "glyph and caret queries",
     "cluster order"

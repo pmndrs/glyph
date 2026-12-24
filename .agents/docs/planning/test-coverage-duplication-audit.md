@@ -234,6 +234,11 @@ must remain independent of the production compiler; sharing production serializa
 generate both the value and its expected result. The authenticated hand-numbered policy fixture and equivalence tests are
 the correct additional authority.
 
+**Changed for 0.3.0.** The engine no longer checks a codec: `compileCodec` is the one check, so bytes that did not pass it
+are no input the engine has to take. The support encoder for codecs is gone and `codecBytes` calls `compileCodec`. What
+is left against a shared offset bug: the engine reads the bytes with its own Rust layout and the tests check what it
+draws. The encoders for updates and font bindings stay independent, since the engine still checks those.
+
 ## Keep, consolidate, and remove decisions
 
 | Surface                                                            | Decision                                             | Reason                                                                                                                                     |
