@@ -142,12 +142,20 @@ written down before their code; then columns, flow, drop caps and inline objects
 
 ## Tests that are red on purpose
 
-| Test                                                                                     | Cause                                             | Green with                    |
-| ---------------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------- |
-| `layout_oracle`, 110 of 164 cases                                                        | flags at glyphs, nearly all; the causes are below | new references, recorded once |
-| VM crate: `differential::other_fonts` (23 texts of Noto Sans CJK, one of Dancing Script) | the old port against the fork                     | goes with the old port        |
+| Test                                                                                     | Cause                                                      | Green with                                         |
+| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------- |
+| `layout_oracle`, 163 of 164 quick cases, 610 of 611 in full                              | mostly flags at glyphs, see below; 54 not in the table yet | new references, recorded once every cause is known |
+| VM crate: `differential::other_fonts` (23 texts of Noto Sans CJK, one of Dancing Script) | the old port against the fork                              | goes with the old port                             |
 
-The 110 cases, by cause:
+At 7622ac513, 163 of the 164 quick cases differ, and 610 of all 611. The flat branch had 109 before it took that merge, so 54
+are new. Their causes are being named on `spike/named` and are not in the table yet. Between the two builds these lanes differ:
+the smallest and largest width (one float step in the cases looked at), words of `wire.publication`, and
+`gpu.session_placement` with `placement_slot`. No references are recorded until each has a cause.
+
+Not run on ba9660376, because that red test ended the script: the VM crate and its oracle, the 11 small crates, the HarfRust
+fork, the MTSDF kernel check and the baker's end-to-end tests. They run first, before the next change of code.
+
+The 110 cases counted before that merge, by cause:
 
 | Cases | Cause                                                                                                                                  |
 | ----: | -------------------------------------------------------------------------------------------------------------------------------------- |

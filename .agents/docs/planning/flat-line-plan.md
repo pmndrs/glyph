@@ -120,9 +120,9 @@ From counts taken on the engine as it is, in million instructions in Node:
 
 - A new width costs everything after shaping: 8.8 (Inter), 21.4 (Amiri) and 16.1 (Japanese) for about 2,500 words; 0.2.0 needs
   22.8, 66.5 and 19.1. Changing `align`, `justify`, `maxLines` or a height must stay below this, since it fits nothing or little.
-- Measuring a new width at 200,000 characters costs 79.6 against 21.3 in 0.2.0, because flat also places and writes. With the
-  frame it is 132 against 825. **How the 79.6 divide into the four steps is not counted.** It must be before measuring is
-  promised to be cheaper; the gate is ten widths measured and then one frame.
+- Measuring a new width in English at 200,000 characters costs 67.8 against 18.7 in 0.2.0, because flat also places and
+  writes. With the frame it is 96 against 705. Both engines ran in the same harness in Node 26.5; an earlier 79.6 against 21.3
+  came from another harness. "A new width, divided" says where it goes. The gate is ten widths measured and then one frame.
 - A letter in a text of 200,000 characters costs 7.65 today. The fold for the widest line reads one number for each of about 4,400
   lines and is far below 1% of that. It is done only for boxes without an exact width.
 - Justifying an edit counts the spaces of 2 lines in the median and 7 at 95% (English, 45 characters a line). 0.2.0 needs 124 for
@@ -172,7 +172,7 @@ Two rules for whoever reads them:
 Each is a commit with its count before and after. Every test compares an edited text with a new one, and the lines with 0.2.0.
 
 1. Divide a new width into fit, stack, place and records by count. Nothing changes. Done, see below.
-2. Placing and writing wait for the frame. Gate: ten widths, then a frame, at 1,000, 22,000 and 200,000 characters.
+2. Placing and writing wait for the frame, and the fit takes 16 clusters at once. Gate: ten widths, then a frame, at 1,000, 22,000 and 200,000 characters.
 3. `line_start` with alignment, at-most and unconstrained widths, `firstLineIndent`, `spaceBefore`, `spaceAfter`.
 4. The cut without a marker: `maxLines`, height, `visible` and `clip`; edits that make the text shorter than the box.
 5. Justify. 6. Columns. 7. The marker, with `minWordSpaceRatio` and in lines of mixed direction.
@@ -181,7 +181,7 @@ A setting that is not used may cost an existing row at most 0.5%.
 
 ### A new width, divided
 
-Million instructions in Node 26.5 for a new width, `measure()` and a frame, by marks between the steps. Culling runs in
+Million instructions in Node 24.18 for a new width, `measure()` and a frame, by marks between the steps. Culling runs in
 TypeScript; the rest is in Wasm. What the marks do not cover is not listed, so a row does not add up to its total.
 
 | Text             | Before the frame | Frame | Fit  | Stack | Place | Records | Measured lines | Published rows | Culling |
@@ -192,26 +192,60 @@ TypeScript; the rest is in Wasm. What the marks do not cover is not listed, so a
 | Arabic, 22,000   | 36.01            | 8.24  | 3.43 | 0.01  | 10.2  | 21.6    | 0.73           | 0.85           | 5.74    |
 | Japanese, 22,000 | 25.04            | 3.44  | 6.18 | 0.02  | 5.08  | 12.6    | 0.95           | 0.95           | 5.60    |
 
-- Placing and writing wait for the frame in step 2. In English at 200,000 characters that takes 44.8 of the 79.1 million away
-  from a measured width and leaves about 34, against 21.3 in 0.2.0. Step 2 alone does not meet its gate there.
-- The rest is the fit. A second fit with every line edge already known costs the same (31.7 against 31.9), so it is the scan
-  over the clusters, not the shaping of edges. 0.2.0 skips whole chunks of 64 clusters by their sums; flat hands the fitter
-  empty sums. Whether sums that follow an edit in place cost less than they save has to be counted before they are built.
+Placing and writing wait for the frame in step 2. That alone leaves English at 200,000 characters above 0.2.0. The rest is the
+fit, and in the fit it is the scan over the clusters: without any line edges it costs the same.
+
+### Fitting without reading every cluster by itself
+
+One new width at 200,000 characters, in million instructions in Node 26.5. All ways but the last gave the same lines as today,
+compared at every width. "End known" jumps to the end of each line from sums made beforehand, so nothing can save more than that.
+
+| Way to fit                      | English | Arabic | Japanese | An edit pays, English       | Stored                 | Brotli    |
+| ------------------------------- | ------- | ------ | -------- | --------------------------- | ---------------------- | --------- |
+| Now                             | 32.0    | 31.4   | 52.7     | nothing                     | nothing                | -         |
+| Sums per 64 clusters            | 14.9    | 11.1   | 41.7     | 3.3, of 5.5 for a letter in | 17 bytes for each 64   | + 227 B   |
+| Sums per word                   | 10.0    | 10.0   | 38.3     | not built                   | 12 bytes for each word | not built |
+| 16 clusters at once, not stored | 6.3     | 5.2    | 10.0     | nothing                     | nothing                | + 520 B   |
+| End known                       | 5.6     | 4.0    | 12.9     | -                           | -                      | -         |
+
+- **Chosen: 16 clusters at once.** A SIMD sum over the next 16 advances is taken if it still fits and there is no hard break
+  and no negative advance among them; else those 16 go one by one, as today. It needs word wrap and spaces that keep their
+  width: with `minWordSpaceRatio` the fit stays as it is until the spaces are summed as well, which justify has to count.
+- **Sums per 64** follow the cluster's index, so an edit moves every chunk behind it and they are summed again to the end of the
+  text: half of it for an edit at a random place. The edit goes from 5.5 to 8.8 million. A line of about 170 clusters holds one or
+  two whole chunks, so a good third of it is still read one by one. The Brotli cost is low only because today's engine has the
+  same code in the module.
+- **The old line edges** could bound the first jump, but at best that is "end known": 0.7 million less in English, 1.2 in Arabic
+  and nothing in Japanese, for the old lines kept through the fit. Not worth it.
+- 0.2.0 reads a text with spaces through its word index, one record a word, and a text without them through sums of 64 clusters.
+
+What a measured width then costs before the frame, with placing and writing left to the frame. The last column is worked out
+from the counts, not run.
+
+| 200,000 characters | Now   | 0.2.0 | Step 2 alone | Step 2 and 16 at once |
+| ------------------ | ----- | ----- | ------------ | --------------------- |
+| English            | 67.8  | 18.7  | 29           | 8                     |
+| Arabic             | 305.9 | 18.3  | 28           | 7                     |
+| Japanese           | 199.2 | 57.0  | 55           | 17                    |
 
 ### Pastes that send more than 0.2.0
 
 Median kB for an edit at a random place in 22,000 characters, flat / 0.2.0.
 
-| Text     | 500 in    | 500 out   | Step that brings it under               | Expected |
-| -------- | --------- | --------- | --------------------------------------- | -------- |
-| Arabic   | 808 / 460 | 875 / 459 | words in text order                     | 222, 73  |
-| Japanese | 666 / 505 | 590 / 539 | none yet; the cause is known, see below | open     |
+| Text     | 500 in    | 500 out   | Step that brings it under              | Expected |
+| -------- | --------- | --------- | -------------------------------------- | -------- |
+| Arabic   | 808 / 460 | 875 / 459 | words in text order                    | 222, 73  |
+| Japanese | 666 / 505 | 590 / 539 | the measurement of 8, 16 and 32 ranges | open     |
 
 - Arabic: most of it is records written again with the values they had, because a line's segments change their order. The
   expected numbers were counted with a trial of that order.
 - Japanese: text order changes nothing. Of a mean of 762 kB in and 767 kB out, 349 and 441 are unchanged rows between two
-  changed ones, sent along to keep the number of ranges at eight; 171 and 169 are segments cut anew at the new line ends.
-  Fewer separate places, or more ranges, would lower it. Neither is measured, so no number is promised.
+  changed ones, sent along to keep the number of ranges at eight. Eight was never measured: the frame time with 8, 16 and 32
+  ranges on WebGPU and WebGL2 decides first.
+- Another 171 and 169 kB are segments cut anew. Japanese has no spaces at which lines settle again, so a paste moves the end of
+  every line up to the next hard break: 125 and 120 lines of 243 on average. A line's end always cuts a segment, so at each one
+  the segment that was cut there joins again and another one is cut: about 21 records a line. One segment may hold one line's
+  glyphs only, since each has one placement.
 
 ### Room between ideographs
 

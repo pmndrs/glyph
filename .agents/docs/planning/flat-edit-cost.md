@@ -173,3 +173,17 @@ page says. Wrong complexity then shows in a unit test, not in a benchmark.
 5. Boxes and drop caps last: they alone make breaks depend on rows.
 
 Unproven: what the unassigned part at 200,000 is. The rest follows from the code and the counts. Checked against the code by the author of the flat engine, whose corrections are in this version.
+
+## Later: place only the lines that show
+
+Counted for a new width at 200,000 characters. Placing depends on its line alone: its order, its edges, its segments and their slots. Per line it is 28,000 instructions in
+English, 99,000 in Arabic and 19,000 in Japanese. A frame that shows 100 lines needs 2.8, 9.9 and 1.9 of the 32.2, 84.2 and 41.0
+million, and of the records 0.5, 22.8 and 4.8 of 6.4, 193 and 103.
+
+- Fit and stack stay for the whole text: they give the height, and which lines are in view.
+- The engine does not know today which lines a frame shows, and a draw holds the records of the whole text. The host has to say
+  so, and ask again when the text or the camera moves. That is a change of the contract with the renderers.
+- Lines number their segments in one table without gaps. A line that is not placed has none, so that numbering has to go.
+- A caret or `glyphs()` places the lines it asks about. A host that does not cull, or a detached `Glyphs`, needs all lines.
+
+This belongs to the renderer refactor, since the host has to say what shows. No gate above needs it.
