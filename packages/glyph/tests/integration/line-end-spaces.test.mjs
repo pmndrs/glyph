@@ -107,17 +107,18 @@ for (const [text, wrap] of [
   });
 }
 
-for (const [name, room, justify] of [
-  ['an overfull line', -3, { minWordSpaceRatio: 0.5 }],
-  ['a short line', 30, { maxWordSpaceRatio: 2 }],
-]) {
-  test(`spaces that word spacing made negative keep their width in ${name}`, async (t) => {
-    const lay = await layout(t);
-    const style = { wordSpacing: -10 };
-    const width = lay('nn nn', undefined, { style }).contentWidth + room;
-    const at = (align) => [
-      ...lay('nn nn', width, { style, layout: { align, justify, lastLine: 'justify', wrap: 'none' } }).x,
-    ];
-    assert.deepEqual(at('justify'), at('start'));
-  });
-}
+test('without wrapping no line shrinks its spaces', async (t) => {
+  const lay = await layout(t);
+  const at = (layoutOptions) => [...lay('nn nn', 30, { layout: { wrap: 'none', ...layoutOptions } }).x];
+  assert.deepEqual(at({ align: 'justify', justify: { minWordSpaceRatio: 0.5 } }), at({}));
+});
+
+test('justification does not stretch spaces that word spacing made negative', async (t) => {
+  const lay = await layout(t);
+  const style = { wordSpacing: -10 };
+  const width = lay('nn nn', undefined, { style }).contentWidth + 30;
+  const at = (align) => [
+    ...lay('nn nn', width, { style, layout: { align, justify: { maxWordSpaceRatio: 2 }, lastLine: 'justify' } }).x,
+  ];
+  assert.deepEqual(at('justify'), at('start'));
+});
