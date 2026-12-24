@@ -59,7 +59,6 @@ step indic_arrange {
     before = mask(half)
     if old == 0 && traits & BELOW_BEFORE { before |= mask(blwf) }
     insert_circles(BROKEN, Repha, DOTTEDCIRCLE, END, 0)
-    unjoined = first(0, count, category == ZWNJ)
     visited = VISITED
     if old == 0 && (forms | before | prefs | mask(rphf) | mask(vatu)) == 0 { visited = MOVING }
     split = first(0, count, props & MULTIPLIED)
@@ -95,7 +94,7 @@ step indic_arrange {
             find_base(start, end, base)
             place_all(start, end, base, old)
             sort_syllable(start, end, base, old)
-            pick_forms(start, end, base, old, before, prefs, unjoined)
+            pick_forms(start, end, base, old, before, prefs)
             start = base
         }
         if forms { each(start + 1, end, mask, OR, forms) }
@@ -262,7 +261,7 @@ fn sort_syllable(start, end, base, old) {
     }
 }
 
-fn pick_forms(start, end, base, old, before, prefs, unjoined) {
+fn pick_forms(start, end, base, old, before, prefs) {
     i = start
     while i < end && g[i].position == REPH {
         g[i].mask |= mask(rphf)
@@ -289,7 +288,6 @@ fn pick_forms(start, end, base, old, before, prefs, unjoined) {
         }
     }
     # A non-joiner turns half forms before it off.
-    if unjoined >= count { return }
     i = first(start + 1, end, still == ZWNJ)
     while i < end {
         j = i
