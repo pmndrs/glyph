@@ -4,7 +4,7 @@ use super::lookups::{Anchors, LookupSource};
 use super::out::{push_d, Out};
 use super::program::cases::gained;
 use super::variations::Deltas;
-use super::{OrRefuse, Result};
+use super::{search, OrRefuse, Result};
 use crate::format::NEVER;
 use read_fonts::tables::gpos::Gpos;
 use read_fonts::tables::gsub::Gsub;
@@ -80,7 +80,7 @@ impl<'a> Table<'a> {
 
     /// `n (tag d, script d)…`; a script is `default language d, n (tag d, language d)…`.
     ///
-    /// Only the records HarfRust's binary searches find are written, at most one per tag.
+    /// Only the records a search finds are written, at most one per tag.
     fn scripts(&self, out: &mut Out) -> Result<u32> {
         let mut scripts = Vec::new();
         if let Some(list) = &self.scripts {
@@ -92,10 +92,15 @@ impl<'a> Table<'a> {
             tags.sort();
             tags.dedup();
             for tag in tags {
-                let Some(index) = list.index_for_tag(tag) else {
+                let records = list.script_records();
+                let found = search(records.len(), |at| tag.cmp(&records[at].script_tag()));
+                let Some(index) = found else {
                     continue;
                 };
-                let script = list.get(index).or_refuse("an unreadable script")?.element;
+                let script = list
+                    .get(index as u16)
+                    .or_refuse("an unreadable script")?
+                    .element;
                 let default = match script.default_lang_sys() {
                     Some(Ok(language)) => out.blob(language_words(&language)),
                     _ => 0,
@@ -109,8 +114,10 @@ impl<'a> Table<'a> {
                 tags.dedup();
                 let mut languages = Vec::new();
                 for tag in tags {
-                    if let Some(index) = script.lang_sys_index_for_tag(tag) {
-                        let language = script.lang_sys(index).ok();
+                    let records = script.lang_sys_records();
+                    let found = search(records.len(), |at| tag.cmp(&records[at].lang_sys_tag()));
+                    if let Some(index) = found {
+                        let language = script.lang_sys(index as u16).ok();
                         let at = language.map_or(0, |l| out.blob(language_words(&l.element)));
                         languages.push((tag, at));
                     }

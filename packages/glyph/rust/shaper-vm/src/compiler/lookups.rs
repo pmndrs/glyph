@@ -2,7 +2,7 @@
 
 use super::out::{push_d, Map, Out};
 use super::variations::Deltas;
-use super::{classes, coverage, OrRefuse, Refused, Result};
+use super::{classes, coverage, search, OrRefuse, Refused, Result};
 use crate::format::*;
 use crate::vm::set_digest::hb_set_digest_t;
 use read_fonts::tables::gpos::{
@@ -859,20 +859,10 @@ impl Compiler<'_, '_> {
             let first_record = firsts.len();
             let mut found = Vec::new();
             for glyph in glyphs.iter().copied().collect::<BTreeSet<u16>>() {
-                // The record HarfRust's search lands on, should a set be unsorted or repeat.
-                let (mut lo, mut hi) = (0, glyphs.len());
-                while lo < hi {
-                    let mid = (lo + hi) / 2;
-                    match glyphs[mid].cmp(&glyph) {
-                        std::cmp::Ordering::Less => lo = mid + 1,
-                        std::cmp::Ordering::Greater => hi = mid,
-                        std::cmp::Ordering::Equal => {
-                            found.push(glyph);
-                            firsts.push((data, 4 + mid * size));
-                            seconds.push((data, 4 + mid * size + size1));
-                            break;
-                        }
-                    }
+                if let Some(at) = search(glyphs.len(), |at| glyph.cmp(&glyphs[at])) {
+                    found.push(glyph);
+                    firsts.push((data, 4 + at * size));
+                    seconds.push((data, 4 + at * size + size1));
                 }
             }
             sets.insert(index, (found, first_record));

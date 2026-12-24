@@ -1,7 +1,7 @@
 //! What hosts ask of a font besides glyphs: its line metrics, and where carets go in ligatures.
 
 use super::{metrics::line, Out};
-use crate::compiler::{base, definitions};
+use crate::compiler::{base, coverage, definitions};
 use read_fonts::tables::gdef::CaretValue;
 use read_fonts::tables::glyf::Glyph;
 use read_fonts::tables::layout::DeviceOrVariationIndex;
@@ -57,13 +57,13 @@ type Caret<'a> = (i32, Option<DeviceOrVariationIndex<'a>>);
 /// Ligatures whose carets are all known, with their places in ascending order.
 pub fn carets<'a>(font: &FontRef<'a>) -> Option<Vec<(u32, Vec<Caret<'a>>)>> {
     let list = definitions(font)?.lig_caret_list()?.ok()?;
-    let coverage = list.coverage().ok()?;
+    let covered = coverage(&list.coverage().ok()?);
     let mut all = Vec::new();
-    for glyph in 0..base::glyph_count(font) {
-        let glyph = GlyphId::new(glyph);
-        let Some(index) = coverage.get(glyph) else {
-            continue;
-        };
+    for (glyph, index) in covered {
+        let glyph = GlyphId::from(glyph);
+        if glyph.to_u32() >= base::glyph_count(font) {
+            break;
+        }
         let Ok(ligature) = list.lig_glyphs().get(index as usize) else {
             continue;
         };

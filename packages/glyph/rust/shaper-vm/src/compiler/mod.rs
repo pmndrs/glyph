@@ -23,10 +23,11 @@ use crate::format::*;
 use out::{Map, Out};
 use read_fonts::tables::gdef::Gdef;
 use read_fonts::tables::layout::{ClassDef, CoverageTable};
-use read_fonts::types::{GlyphId, Tag};
+use read_fonts::types::Tag;
 pub use read_fonts::FontRef;
 use read_fonts::{ReadError, TableProvider};
 use std::borrow::Cow;
+use std::cmp::Ordering;
 
 /// Why a font was refused.
 #[derive(Debug, Clone)]
@@ -198,37 +199,92 @@ fn front(font: &FontRef, options: Options, with_metrics: bool) -> Result<(Vec<u1
     Ok((out.words, sizes))
 }
 
+/// Where HarfBuzz's search of a list lands, which counts where a font repeats an entry or has them
+/// out of order. `order` tells on which side of an entry the search goes on.
+fn search(count: usize, order: impl Fn(usize) -> Ordering) -> Option<usize> {
+    let (mut from, mut to) = (0, count);
+    while from < to {
+        let at = (from + to - 1) / 2;
+        match order(at) {
+            Ordering::Less => to = at,
+            Ordering::Greater => from = at + 1,
+            Ordering::Equal => return Some(at),
+        }
+    }
+    None
+}
+
+/// On which side of a range, given with its last, a key is.
+fn side<T: Ord>(key: T, [first, last]: [T; 2]) -> Ordering {
+    match key < first {
+        true => Ordering::Less,
+        false => key.cmp(&last).max(Ordering::Equal),
+    }
+}
+
+/// What ranges of glyphs, each with its last and a number, say of all they hold. From one glyph of a
+/// range to the next the number grows by `step`.
+fn numbered(ranges: impl Iterator<Item = [u16; 3]>, step: u16) -> Map {
+    let all: Vec<_> = ranges.collect();
+    let find = |g| {
+        let at = search(all.len(), |at| side(g, [all[at][0], all[at][1]]))?;
+        all[at][2].checked_add((g - all[at][0]) * step)
+    };
+    let glyphs = all.iter().flat_map(|[first, last, _]| *first..=*last);
+    glyphs.filter_map(|g| Some((g, find(g)?))).collect()
+}
+
 /// Glyphs of a coverage table with the index its lookup returns.
 fn coverage(table: &CoverageTable) -> Map {
-    table
-        .iter()
-        .filter_map(|g| Some((g.to_u16(), table.get(g)?)))
-        .collect()
+    match table {
+        CoverageTable::Format1(t) => {
+            let all = t.glyph_array().iter().map(|g| g.get().to_u16());
+            numbered(all.zip(0..).map(|(g, i)| [g, g, i]), 0)
+        }
+        CoverageTable::Format2(t) => {
+            let all = t.range_records().iter();
+            numbered(
+                all.map(|r| {
+                    let [first, last] = [r.start_glyph_id(), r.end_glyph_id()].map(|g| g.to_u16());
+                    [first, last, r.start_coverage_index()]
+                }),
+                1,
+            )
+        }
+    }
 }
 
 /// Glyphs of a class definition whose lookup returns a class other than zero.
 fn classes(table: &ClassDef) -> Map {
-    table
-        .iter()
-        .map(|(g, _)| (g.to_u16(), table.get(g)))
-        .filter(|(_, class)| *class != 0)
-        .collect()
+    let mut classes: Map = match table {
+        ClassDef::Format1(t) => t.iter().map(|(g, class)| (g.to_u16(), class)).collect(),
+        ClassDef::Format2(t) => {
+            let all = t.class_range_records().iter();
+            numbered(
+                all.map(|r| {
+                    let [first, last] = [r.start_glyph_id(), r.end_glyph_id()].map(|g| g.to_u16());
+                    [first, last, r.class()]
+                }),
+                0,
+            )
+        }
+    };
+    classes.retain(|_, class| *class != 0);
+    classes
 }
 
 /// `glyph properties map d, mark sets d, property values…`
 fn glyph_definitions(out: &mut Out, gdef: Option<&Gdef>) -> Result<(u32, bool)> {
     let class_def = gdef.and_then(|g| g.glyph_class_def()?.ok());
     let attach = gdef.and_then(|g| g.mark_attach_class_def()?.ok());
+    let attach = attach.as_ref().map(classes).unwrap_or_default();
     let mut palette = Vec::new();
     let mut props = Map::new();
     for (g, class) in class_def.as_ref().map(classes).unwrap_or_default() {
         let value = match class {
             1 => 2,
             2 => 4,
-            3 => {
-                let class = attach.as_ref().map_or(0, |a| a.get(GlyphId::from(g)));
-                class << 8 | 8
-            }
+            3 => attach.get(&g).map_or(0, |class| class << 8) | 8,
             _ => continue,
         };
         let index = palette.iter().position(|p| *p == value).unwrap_or_else(|| {

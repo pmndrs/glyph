@@ -988,6 +988,79 @@ fn the_last_glyph_there_can_be_is_empty() {
     assert_eq!(named(&[]), None);
 }
 
+/// Which entry counts in a list that repeats some, or has them out of order, is up to how it is
+/// searched.
+#[test]
+fn lists_out_of_order_are_searched_as_in_the_reference() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let charmap = font.cmap().unwrap();
+    let glyph = |c| charmap.map_codepoint(c).unwrap().to_u32() as u16;
+    let letters = ['a', 'b', 'c', 'd', 'e', 'f'].map(glyph);
+    let r = Request::new("abcdefabcdefacebdf", 0, b"Latn");
+    let mut rng = Rng(1);
+    let mut wrong = Vec::new();
+    for seed in 0..80 {
+        let count = 1 + rng.below(8);
+        let mut some = || *rng.pick(&letters);
+        let listed: Vec<u16> = (0..count).map(|_| some()).collect();
+        let ranges: Vec<[u16; 2]> = (0..count).map(|_| [some(), some()]).collect();
+        let n = count as u16;
+        // Entries of three words, the last of them a number of their own.
+        let numbered = |by: u16| {
+            let all = ranges.iter().zip(0..).map(|(r, i)| [r[0], r[1], i * by]);
+            [&[2, n][..], &all.flatten().collect::<Vec<_>>()].concat()
+        };
+        let (tag, lookup) = match seed % 4 {
+            0 => {
+                let to = (0..n).map(|i| letters[i as usize % 6]).collect::<Vec<_>>();
+                (
+                    *b"GSUB",
+                    [&[1, 0, 1, 8, 2, 6 + n * 2, n], &to[..], &[1, n], &listed].concat(),
+                )
+            }
+            1 => {
+                let to = (0..n).map(|i| letters[i as usize % 6]).collect::<Vec<_>>();
+                (
+                    *b"GSUB",
+                    [&[1, 0, 1, 8, 2, 6 + n * 2, n], &to[..], &numbered(1)].concat(),
+                )
+            }
+            2 => {
+                let pairs = listed.iter().zip(1..).flat_map(|(g, i)| [*g, i * 10]);
+                let pairs: Vec<_> = pairs.collect();
+                let head = [2, 0, 1, 8, 1, 14 + n * 4, 4, 0, 1, 12, n];
+                (*b"GPOS", [&head[..], &pairs, &[1, 1, letters[0]]].concat())
+            }
+            _ => {
+                let classes = numbered(1);
+                let values: Vec<u16> = (0..n).map(|i| i * 10).collect();
+                let at = 16 + n * 2;
+                let end = at + classes.len() as u16 * 2;
+                let head = [2, 0, 1, 8, 2, end, 4, 0, end + 6, at, 1, n];
+                let rest = [&[1, 1, letters[0]][..], &[2, 0]].concat();
+                (*b"GPOS", [&head[..], &values, &classes, &rest].concat())
+            }
+        };
+        let lookups = [&HEAD[..], &[1, 4], &lookup].concat();
+        let changed = with_tables(&font, &[(tag, &big_endian(&lookups))]);
+        let compiled = load_program(&FontRef::new(&changed).unwrap()).unwrap();
+        let reference = oracle::Font::new(&changed, 0).unwrap();
+        let plan = program_plan(&compiled, &r).unwrap();
+        let mut run = program::Run::default();
+        program::shape(&compiled, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+        let actual = plain(&program_shaped(&run));
+        if let Err(error) = reference.check(&judge::asked(&r), &actual) {
+            wrong.push(format!("{seed} {listed:?} {ranges:?}: {error}"));
+        }
+    }
+    let kinds = [0, 1, 2, 3].map(|kind| {
+        let of = |w: &&String| w.split(' ').next().unwrap().parse::<usize>().unwrap() % 4 == kind;
+        wrong.iter().filter(of).count()
+    });
+    assert!(wrong.is_empty(), "{kinds:?} {}", wrong[0]);
+}
+
 /// Rules and ligatures of 64 glyphs apply, and those of more never do.
 #[test]
 fn rules_of_more_than_64_glyphs_never_apply() {

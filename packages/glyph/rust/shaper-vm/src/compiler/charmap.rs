@@ -4,7 +4,7 @@ use super::arabic_symbols::{Run, SIMPLIFIED, TRADITIONAL};
 use super::lookups::nameable;
 use super::macroman::UNICODE_TO_MACROMAN;
 use super::out::{push_d, Out};
-use super::{refuse, Result};
+use super::{refuse, search, side, Result};
 use crate::format::*;
 use read_fonts::tables::cmap::{Cmap, Cmap4, CmapSubtable, MapVariant, PlatformId};
 use read_fonts::{FontRef, TableProvider};
@@ -128,28 +128,18 @@ impl<'a> Charmap<'a> {
 /// Some fonts have segments that overlap, and which one is found depends on how they are searched.
 fn segment_glyph(table: &Cmap4, c: u32) -> Option<u32> {
     let c = u16::try_from(c).ok()?;
+    let (starts, ends) = (table.start_code(), table.end_code());
     let count = usize::from(table.seg_count_x2() / 2);
-    let (mut from, mut to) = (0, count);
-    while from < to {
-        // The middle of the segments left, and the earlier of two.
-        let at = from + (to - from - 1) / 2;
-        let start = table.start_code().get(at)?.get();
-        if c > table.end_code().get(at)?.get() {
-            from = at + 1;
-        } else if c < start {
-            to = at;
-        } else {
-            let delta = table.id_delta().get(at)?.get() as u16;
-            let offset = usize::from(table.id_range_offsets().get(at)?.get());
-            if offset == 0 {
-                return Some(c.wrapping_add(delta).into());
-            }
-            let index = (offset / 2 + usize::from(c - start) + at).checked_sub(count)?;
-            let glyph = table.glyph_id_array().get(index)?.get();
-            return (glyph != 0).then_some(glyph.wrapping_add(delta).into());
-        }
+    let known = count.min(starts.len()).min(ends.len());
+    let at = search(known, |at| side(c, [starts[at].get(), ends[at].get()]))?;
+    let delta = table.id_delta().get(at)?.get() as u16;
+    let offset = usize::from(table.id_range_offsets().get(at)?.get());
+    if offset == 0 {
+        return Some(c.wrapping_add(delta).into());
     }
-    None
+    let index = (offset / 2 + usize::from(c - starts[at].get()) + at).checked_sub(count)?;
+    let glyph = table.glyph_id_array().get(index)?.get();
+    (glyph != 0).then_some(glyph.wrapping_add(delta).into())
 }
 
 /// Writes the character map section and the variation sequence section.

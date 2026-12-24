@@ -1,12 +1,11 @@
 //! Legacy `kern` subtables, as HarfRust's `kerning.rs` evaluates them.
 
 use super::out::{push_d, Map, Out};
-use super::{refuse, OrRefuse, Result};
+use super::{refuse, search, OrRefuse, Result};
 use crate::format::*;
 use read_fonts::tables::aat::StateTable;
 use read_fonts::tables::kern::{Kern, SubtableKind};
 use read_fonts::types::{GlyphId, GlyphId16};
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// `n subtable d…`. Where the font `deletes` glyphs, some can be left when it kerns.
@@ -52,22 +51,13 @@ pub(super) fn write(
                     let seconds = rows.entry(pair.left.get().to_u16()).or_default();
                     seconds.insert(pair.right.get().to_u16());
                 }
-                // A pair can be there more than once, and lists can be out of order. Which one
-                // counts, or none, is up to where the search goes.
                 let search = |left: GlyphId, right: GlyphId| {
                     let key = (left.to_u32(), right.to_u32());
-                    let (mut low, mut high) = (0, t.pairs().len());
-                    while low < high {
-                        let at = (low + high - 1) / 2;
+                    let at = search(t.pairs().len(), |at| {
                         let pair = &t.pairs()[at];
-                        let found = (pair.left.get().to_u32(), pair.right.get().to_u32());
-                        match key.cmp(&found) {
-                            Ordering::Less => high = at,
-                            Ordering::Greater => low = at + 1,
-                            Ordering::Equal => return Some(pair.value.get() as i32),
-                        }
-                    }
-                    None
+                        key.cmp(&(pair.left.get().to_u32(), pair.right.get().to_u32()))
+                    })?;
+                    Some(t.pairs()[at].value.get() as i32)
                 };
                 pairs(out, head, &rows, search)?
             }
