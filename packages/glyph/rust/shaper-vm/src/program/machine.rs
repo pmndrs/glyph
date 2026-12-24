@@ -1511,7 +1511,6 @@ impl<'a> Machine<'a> {
                     continue;
                 }
             };
-            let is_simple = !marks_all && !crosses && second == at + 1;
             let other = self.run.glyphs[second].id & 0xFFFF;
             let is_gone = glyph.id & 0xFFFF == GONE || other == GONE;
             let entry = (!is_gone).then(|| self.entry(op, glyph.id & 0xFFFF));
@@ -1527,11 +1526,8 @@ impl<'a> Machine<'a> {
                     positions[at].space(self.horizontal, half, 0);
                     positions[second].space(self.horizontal, kern - half, kern - half);
                 }
-                if is_simple {
-                    self.run.mark_inside(at, second + 1, BREAK | CONCAT);
-                } else {
-                    self.run.unsafe_to_break(at, second + 1);
-                }
+                // Where a pair shares its value, no side of a break there is as it was.
+                self.run.unsafe_to_break(at, second + 1);
             }
             at = second;
         }
