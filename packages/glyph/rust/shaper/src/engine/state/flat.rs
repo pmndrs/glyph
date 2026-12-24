@@ -549,6 +549,10 @@ impl FlatParagraph {
     pub fn tables(&self) -> &[FlatTable] {
         &self.tables
     }
+    /// In text order.
+    pub fn glyph_ids(&self) -> &[u16] {
+        &self.shape.glyph_ids
+    }
     pub fn cluster_starts(&self) -> &[u32] {
         &self.bounds[..self.flags.len()]
     }

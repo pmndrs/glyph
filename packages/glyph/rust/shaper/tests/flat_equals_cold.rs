@@ -2118,6 +2118,99 @@ fn a_word_moves_few_records() {
     assert!(written < 100 * edits, "{} records an edit", written / edits);
 }
 
+/// Every edit of one piece in every short text. The first font was made for this: in it a letter
+/// with its tone mark and a sara am, shaped apart and put together, are not the two shaped as one,
+/// and no flag says so (harfbuzz/harfbuzz#7041). In the second a virama ends a grapheme, and the
+/// letter after it still changes the one before.
+#[test]
+fn signs_and_letters_after_a_virama_are_shaped_as_in_a_new_text() {
+    let cases: [(&[u8], &[&str], &str); 3] = [
+        (
+            include_bytes!("fonts/SaraAm.ttf"),
+            &["\u{e01}", "\u{e48}", "\u{e33}", "\u{e32}"],
+            "\u{e01}\u{e48}\u{e33}",
+        ),
+        (
+            include_bytes!("fonts/NotoSansTamil-Conjuncts.ttf"),
+            &["\u{b95}", "\u{bcd}", "\u{bb7}", "\u{bbf}"],
+            "\u{b95}\u{bcd}\u{bb7}",
+        ),
+        (
+            include_bytes!("fonts/NotoSansTamil-Conjuncts.ttf"),
+            &["\u{b95}\u{bcd}", "\u{bb7}", "\u{baa}", " "],
+            "\u{baa}\u{b95}\u{bcd}\u{bb7}",
+        ),
+    ];
+    for (font, pieces, whole) in cases {
+        let mut library = FontLibrary::default();
+        library.insert("made", font.to_vec()).unwrap();
+        let mut own = Session::with_pages(&library, &[&["made"]], 1).expect("session");
+        let context = &mut own.flat_context().unwrap();
+        let set = |context: &mut FlatContext<'_>, text: &[u16], width: f32| {
+            let config = FlatConfig {
+                wrap: 3,
+                ..plain_config(width)
+            };
+            let mut flat = FlatParagraph::new(context, config).unwrap();
+            flat.set_text(context, text).unwrap();
+            flat
+        };
+        let shape = |flat: &FlatParagraph| {
+            (
+                flat.glyph_ids().to_vec(),
+                flat.cluster_starts().to_vec(),
+                flat.cluster_advances().to_vec(),
+            )
+        };
+        // The parts are not the whole, so a wrong seam shows.
+        let whole = utf16(whole);
+        let last = whole.len() - 1;
+        let (all, first, sign) = (
+            shape(&set(context, &whole, 2000.0)),
+            shape(&set(context, &whole[..last], 2000.0)),
+            shape(&set(context, &whole[last..], 2000.0)),
+        );
+        let sum = |advances: &[f64]| advances.iter().sum::<f64>();
+        assert!(
+            all.0 != [&first.0[..], &sign.0].concat()
+                || sum(&all.2) != sum(&first.2) + sum(&sign.2),
+            "{all:?}, {first:?} and {sign:?}"
+        );
+
+        let pieces: Vec<Vec<u16>> = pieces.iter().map(|piece| utf16(piece)).collect();
+        for number in 0..pieces.len().pow(4) {
+            let text: Vec<&[u16]> = (0..4)
+                .map(|at| &pieces[number / pieces.len().pow(at) % pieces.len()][..])
+                .collect();
+            let width = [2000.0, 20.0][number % 2];
+            for at in 0..=text.len() {
+                // Put a piece in, or change one for another or for nothing.
+                for (removed, inserted) in (0..2)
+                    .flat_map(|removed| pieces.iter().map(move |piece| (removed, &piece[..])))
+                    .chain([(1, &[][..])])
+                    .filter(|(removed, _)| at + removed <= text.len())
+                {
+                    let mut flat = set(context, &text.concat(), width);
+                    let (before, after) = (text[..at].concat(), text[at + removed..].concat());
+                    let out = text[at..at + removed].concat().len();
+                    let edited = [&before[..], inserted, &after[..]].concat();
+                    let new = set(context, &edited, width);
+                    flat.replace(context, before.len(), out, inserted).unwrap();
+                    assert!(
+                        shape(&flat) == shape(&new)
+                            && flat.lines() == new.lines()
+                            && Drawn::of(&flat).unwrap() == Drawn::of(&new).unwrap(),
+                        "{text:x?}, {out} from {} to {inserted:x?}: {:?}, new {:?}",
+                        before.len(),
+                        shape(&flat),
+                        shape(&new)
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn a_letter_keeps_its_id_when_it_gains_a_mark() {
     for (font, letter, mark) in [("amiri", "\u{628}", "\u{64e}"), ("inter", "x", "\u{301}")] {
