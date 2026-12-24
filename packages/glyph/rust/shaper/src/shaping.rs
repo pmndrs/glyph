@@ -2,7 +2,7 @@
 //! UTF-16, a plan and output lanes go in, glyphs and their flags come out. A font is the program
 //! the baker compiled it to; nothing here reads a font file.
 //!
-//! Clusters are UTF-16 offsets, and right-to-left glyphs come out in visual order. All text is
+//! Clusters are graphemes, named by their UTF-16 offsets, and right-to-left glyphs come out in visual order. All text is
 //! horizontal, so no lane holds a vertical advance.
 
 use alloc::vec::Vec;
@@ -16,7 +16,7 @@ use crate::{
 };
 
 const MAX_CACHED_PLANS_PER_FONT: usize = 64;
-/// Clusters are the finest the core has; `Lanes::join_graphemes` makes graphemes of them.
+/// The core joins no graphemes of its own: `Window::graphemes` are the clusters.
 const MONOTONE_CHARACTERS: u8 = 1;
 
 /// How to shape: what a cached plan is chosen by.
@@ -39,6 +39,8 @@ pub(crate) struct Window<'a> {
     pub units: &'a [u16],
     /// The cluster of the first unit; the others count from it.
     pub first_cluster: u32,
+    /// Where the text's graphemes start: each is one cluster.
+    pub graphemes: &'a [u32],
     /// The text before and after, which letters can join; the core reads five characters of it.
     pub around: [&'a [u16]; 2],
     /// Starts text 1, ends text 2, report unsafe to concatenate 0x40, and beyond pairs 0x100.
@@ -85,32 +87,6 @@ impl Lanes {
             self.y_offsets.push(position.y_offset);
         }
         Ok(())
-    }
-
-    /// Turns the core's clusters, the finest it has, into the graphemes that start at `starts`.
-    /// A grapheme has the flags of the glyphs at its start: no line ends inside it and no text is
-    /// joined there. One that starts inside a cluster has all three.
-    pub(crate) fn join_graphemes(&mut self, starts: &[u32]) {
-        // Clusters rise or fall steadily, so one walk from the first finds every grapheme.
-        let first = self.clusters.first().copied().unwrap_or(0);
-        let mut at = starts.partition_point(|start| *start <= first) - 1;
-        let mut from = 0;
-        while let Some(&cluster) = self.clusters.get(from) {
-            while starts.get(at + 1).is_some_and(|next| *next <= cluster) {
-                at += 1;
-            }
-            while starts[at] > cluster {
-                at -= 1;
-            }
-            let own = starts[at]..starts.get(at + 1).copied().unwrap_or(u32::MAX);
-            let glyphs = self.clusters[from..].iter();
-            let to = from + glyphs.take_while(|cluster| own.contains(cluster)).count();
-            let leading = (from..to).filter(|glyph| self.clusters[*glyph] == own.start);
-            let flags = leading.map(|glyph| self.flags[glyph]).reduce(|a, b| a | b);
-            self.clusters[from..to].fill(own.start);
-            self.flags[from..to].fill(flags.unwrap_or(7));
-            from = to;
-        }
     }
 
     fn reserve(&mut self, count: usize) -> Option<()> {
@@ -239,7 +215,7 @@ impl Core {
         let text = Text {
             units: [window.units, &[]],
             first_cluster: start,
-            starts: &[],
+            starts: &window.graphemes[window.graphemes.partition_point(|at| *at < start)..],
             around: window.around,
             ranges: &self.ranges,
             flags: window.flags,

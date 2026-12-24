@@ -1351,14 +1351,6 @@ impl FlatParagraph {
         let delta = i64::from(new_run.text_end) - i64::from(old_run.text_end);
         let shaped = self.shape.runs[run];
         let (first, last) = shaped_run_glyph_range(&self.shape, shaped)?;
-        // HarfBuzz compares a broken syllable with the last one before it by a serial that repeats
-        // every 15 syllables, and puts no circle before it when they are equal. So a window with
-        // one, and an edit between two, depend on the whole run. The first always has its circle.
-        let circle = self.dotted_circle(context, old_run.font)?;
-        let broken = |glyphs: &[u16]| circle != 0 && glyphs.contains(&circle);
-        if broken(&self.shape.glyph_ids[first..last]) {
-            return Ok(None);
-        }
         let mut widen = (0, 0);
         loop {
             if !build_edit_shape_window(
@@ -1388,7 +1380,6 @@ impl FlatParagraph {
             let flagged = self.shape_range(context, run, new_run, probed, true)?;
             // A missing glyph belongs to a later font.
             if self.probe.glyph_ids.contains(&0)
-                || broken(&self.probe.glyph_ids)
                 || !kern_table_flags_hold(&self.shape, first..last, flagged)
             {
                 return Ok(None);
