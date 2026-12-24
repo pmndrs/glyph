@@ -1,7 +1,7 @@
 //! Legacy `kern` subtables, as HarfRust's `kerning.rs` evaluates them.
 
 use super::out::{push_d, Map, Out};
-use super::{refuse, search, OrRefuse, Result};
+use super::{found, refuse, OrRefuse, Result};
 use crate::format::*;
 use read_fonts::tables::aat::StateTable;
 use read_fonts::tables::kern::{Kern, SubtableKind};
@@ -51,15 +51,16 @@ pub(super) fn write(
                     let seconds = rows.entry(pair.left.get().to_u16()).or_default();
                     seconds.insert(pair.right.get().to_u16());
                 }
-                let search = |left: GlyphId, right: GlyphId| {
-                    let key = (left.to_u32(), right.to_u32());
-                    let at = search(t.pairs().len(), |at| {
-                        let pair = &t.pairs()[at];
-                        key.cmp(&(pair.left.get().to_u32(), pair.right.get().to_u32()))
-                    })?;
-                    Some(t.pairs()[at].value.get() as i32)
+                let keys = t
+                    .pairs()
+                    .iter()
+                    .map(|p| (p.left.get().into(), p.right.get().into()));
+                let places = found(keys);
+                let value = |left: GlyphId, right: GlyphId| {
+                    let at = places.get(&(left, right))?;
+                    Some(t.pairs()[*at].value.get() as i32)
                 };
-                pairs(out, head, &rows, search)?
+                pairs(out, head, &rows, value)?
             }
             SubtableKind::Format1(t) => {
                 let own = t.header.offset_data().as_bytes();

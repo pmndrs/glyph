@@ -28,6 +28,7 @@ pub use read_fonts::FontRef;
 use read_fonts::{ReadError, TableProvider};
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 /// Why a font was refused.
 #[derive(Debug, Clone)]
@@ -222,6 +223,13 @@ fn search(count: usize, order: impl Fn(usize) -> Ordering) -> Option<usize> {
     None
 }
 
+/// The keys of a list that a search finds, with their places.
+fn found<K: Ord + Copy>(keys: impl Iterator<Item = K>) -> BTreeMap<K, usize> {
+    let keys: Vec<K> = keys.collect();
+    let place = |key: &K| Some((*key, search(keys.len(), |at| key.cmp(&keys[at]))?));
+    keys.iter().filter_map(place).collect()
+}
+
 /// On which side of a range, given with its last, a key is.
 fn side<T: Ord>(key: T, [first, last]: [T; 2]) -> Ordering {
     match key < first {
@@ -250,14 +258,11 @@ fn coverage(table: &CoverageTable) -> Map {
             numbered(all.zip(0..).map(|(g, i)| [g, g, i]), 0)
         }
         CoverageTable::Format2(t) => {
-            let all = t.range_records().iter();
-            numbered(
-                all.map(|r| {
-                    let [first, last] = [r.start_glyph_id(), r.end_glyph_id()].map(|g| g.to_u16());
-                    [first, last, r.start_coverage_index()]
-                }),
-                1,
-            )
+            let all = t.range_records().iter().map(|r| {
+                let [first, last] = [r.start_glyph_id(), r.end_glyph_id()].map(|g| g.to_u16());
+                [first, last, r.start_coverage_index()]
+            });
+            numbered(all, 1)
         }
     }
 }
@@ -267,14 +272,11 @@ fn classes(table: &ClassDef) -> Map {
     let mut classes: Map = match table {
         ClassDef::Format1(t) => t.iter().map(|(g, class)| (g.to_u16(), class)).collect(),
         ClassDef::Format2(t) => {
-            let all = t.class_range_records().iter();
-            numbered(
-                all.map(|r| {
-                    let [first, last] = [r.start_glyph_id(), r.end_glyph_id()].map(|g| g.to_u16());
-                    [first, last, r.class()]
-                }),
-                0,
-            )
+            let all = t.class_range_records().iter().map(|r| {
+                let [first, last] = [r.start_glyph_id(), r.end_glyph_id()].map(|g| g.to_u16());
+                [first, last, r.class()]
+            });
+            numbered(all, 0)
         }
     };
     classes.retain(|_, class| *class != 0);

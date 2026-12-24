@@ -2,7 +2,7 @@
 
 use super::out::{push_d, Map, Out};
 use super::variations::Deltas;
-use super::{classes, coverage, search, OrRefuse, Refused, Result};
+use super::{classes, coverage, found, OrRefuse, Refused, Result};
 use crate::format::*;
 use crate::vm::set_digest::hb_set_digest_t;
 use read_fonts::tables::gpos::{
@@ -870,15 +870,12 @@ impl Compiler<'_, '_> {
                 glyphs.push(glyph);
             }
             let first_record = firsts.len();
-            let mut found = Vec::new();
-            for glyph in glyphs.iter().copied().collect::<BTreeSet<u16>>() {
-                if let Some(at) = search(glyphs.len(), |at| glyph.cmp(&glyphs[at])) {
-                    found.push(glyph);
-                    firsts.push((data, 4 + at * size));
-                    seconds.push((data, 4 + at * size + size1));
-                }
+            let places = found(glyphs.iter().copied());
+            for at in places.values() {
+                firsts.push((data, 4 + at * size));
+                seconds.push((data, 4 + at * size + size1));
             }
-            sets.insert(index, (found, first_record));
+            sets.insert(index, (places.into_keys().collect(), first_record));
         }
         let has2 = !format2.is_empty();
         let (format1, rows1) = self.values(&firsts, format1)?;

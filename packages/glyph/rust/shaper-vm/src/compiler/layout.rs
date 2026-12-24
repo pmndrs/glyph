@@ -4,7 +4,7 @@ use super::lookups::{Anchors, LookupSource};
 use super::out::{push_d, Out};
 use super::program::cases::gained;
 use super::variations::Deltas;
-use super::{search, OrRefuse, Result};
+use super::{found, OrRefuse, Result};
 use crate::format::NEVER;
 use read_fonts::tables::gpos::Gpos;
 use read_fonts::tables::gsub::Gsub;
@@ -84,19 +84,7 @@ impl<'a> Table<'a> {
     fn scripts(&self, out: &mut Out) -> Result<u32> {
         let mut scripts = Vec::new();
         if let Some(list) = &self.scripts {
-            let mut tags: Vec<Tag> = list
-                .script_records()
-                .iter()
-                .map(|r| r.script_tag())
-                .collect();
-            tags.sort();
-            tags.dedup();
-            for tag in tags {
-                let records = list.script_records();
-                let found = search(records.len(), |at| tag.cmp(&records[at].script_tag()));
-                let Some(index) = found else {
-                    continue;
-                };
+            for (tag, index) in found(list.script_records().iter().map(|r| r.script_tag())) {
                 let script = list
                     .get(index as u16)
                     .or_refuse("an unreadable script")?
@@ -105,22 +93,13 @@ impl<'a> Table<'a> {
                     Some(Ok(language)) => out.blob(language_words(&language)),
                     _ => 0,
                 };
-                let mut tags: Vec<Tag> = script
-                    .lang_sys_records()
-                    .iter()
-                    .map(|r| r.lang_sys_tag())
-                    .collect();
-                tags.sort();
-                tags.dedup();
                 let mut languages = Vec::new();
-                for tag in tags {
-                    let records = script.lang_sys_records();
-                    let found = search(records.len(), |at| tag.cmp(&records[at].lang_sys_tag()));
-                    if let Some(index) = found {
-                        let language = script.lang_sys(index as u16).ok();
-                        let at = language.map_or(0, |l| out.blob(language_words(&l.element)));
-                        languages.push((tag, at));
-                    }
+                for (tag, index) in
+                    found(script.lang_sys_records().iter().map(|r| r.lang_sys_tag()))
+                {
+                    let language = script.lang_sys(index as u16).ok();
+                    let at = language.map_or(0, |l| out.blob(language_words(&l.element)));
+                    languages.push((tag, at));
                 }
                 let mut words = Vec::new();
                 push_d(&mut words, default);

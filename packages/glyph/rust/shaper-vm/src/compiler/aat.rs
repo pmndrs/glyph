@@ -9,7 +9,7 @@
 //! that can be reached, so a malformed table means here what it means there. States nothing leads
 //! to, classes that act alike and states that act alike are gone from the result.
 
-use super::{base, refuse, search, sound, OrRefuse, Result};
+use super::{base, found, refuse, sound, OrRefuse, Result};
 use crate::program::wire::PLACES;
 use read_fonts::tables::aat::{ExtendedStateTable, Lookup, LookupU16, LookupValue, StateEntry};
 use read_fonts::tables::ankr::Ankr;
@@ -1055,15 +1055,11 @@ fn kerning(
                 [&key, &key],
                 &|_, _| None,
             );
-            for pair in table.pairs() {
-                let (left, right) = (pair.left(), pair.right());
-                let at = search(table.pairs().len(), |at| {
-                    let pair = &table.pairs()[at];
-                    (left, right).cmp(&(pair.left(), pair.right()))
-                });
-                let value = settled(0, at.map_or(0, |at| table.pairs()[at].value() as i32));
+            let keys = table.pairs().iter().map(|p| (p.left(), p.right()));
+            for ((left, right), at) in found(keys) {
                 let row = pairs.rows[&left.to_u16()] as usize;
-                pairs.cells[row][pairs.columns[&right.to_u16()] as usize] = value;
+                pairs.cells[row][pairs.columns[&right.to_u16()] as usize] =
+                    settled(0, table.pairs()[at].value() as i32);
             }
             Kerning::Pairs(pairs)
         }
