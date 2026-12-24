@@ -9,6 +9,7 @@
 import { glyphFlags, type GlyphLayoutInspection, type LayoutBox } from '@pmndrs/glyph';
 
 import type { TextModel } from './contract';
+import { boundaries } from './model.ts';
 
 /** More than the rounding of a place, a width or a height. */
 const ROUNDING = 0.05;
@@ -249,7 +250,12 @@ export function leavesOutBreak(all: Lines): boolean {
   const width = hidden ? undefined : lineWidth(all);
   // Also after a joiner, where a word that is too long may break.
   const left = ({ start, safe }: Cluster): boolean => !safe && !/^[\s\p{M}]/u.test(text.slice(start));
-  const inside = ({ clusters }: Line): Cluster | undefined => clusters.slice(1).find(left);
+  // A ligature is one cluster of several characters, and has no place to break inside.
+  const ligates = ({ clusters, end }: Line, at: number): boolean =>
+    /^\p{L}/u.test(text.slice(clusters[at]!.start)) &&
+    boundaries(text.slice(clusters[at]!.start, clusters[at + 1]?.start ?? hung(text, clusters[at]!.start, end)))
+      .length > 2;
+  const inside = (line: Line): boolean => line.clusters.some((one, at) => (at > 0 && left(one)) || ligates(line, at));
   // Between a letter and a sign a line may break before a word is torn.
   const sign = ({ start }: Cluster): boolean =>
     !/\p{L}\p{M}*$/u.test(text.slice(0, start)) || !/^\p{L}/u.test(text.slice(start));
@@ -257,13 +263,13 @@ export function leavesOutBreak(all: Lines): boolean {
     const own = line.clusters.filter(({ start }) => start < hung(text, line.start, line.end));
     const next = lines[index + 1];
     // Too wide, or in regions, where the width of the place is not known here.
-    if (inside({ ...line, clusters: own }) !== undefined && (width === undefined || sum(own) > width + ROUNDING))
-      return true;
+    if (inside({ ...line, clusters: own }) && (width === undefined || sum(own) > width + ROUNDING)) return true;
     if (next === undefined || HARD_BREAK.test(text.slice(line.start, next.start))) return false;
     // In `word` wrap a word goes to the next line whole, unless it is torn here already.
     const whole = /\s$/u.test(text.slice(0, next.start));
     if (!whole && own.slice(1).some((one) => left(one) && sign(one))) return true;
     if (model.layout.wrap !== 'character' && whole) return false;
+    if (next.clusters.length > 0 && ligates(next, 0)) return true;
     const second = next.clusters[1];
     if (second === undefined || !left(second)) return false;
     return width === undefined || sum(line.clusters) + next.clusters[0]!.advance <= width + slack([next.clusters[0]!]);
