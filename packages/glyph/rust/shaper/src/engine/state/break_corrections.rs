@@ -30,12 +30,8 @@ impl ShapedBreakCorrections<'_, '_> {
         } else {
             (boundary, end)
         };
-        let (correction, drawn_alone) =
-            self.delta(range, (side != 0, side == 0), Some((boundary, side)))?;
+        let correction = self.delta(range, (side != 0, side == 0), Some((boundary, side)))?;
         c.set_break_correction(boundary, side, correction);
-        if side == 0 && !drawn_alone {
-            c.set_break_correction(boundary, 2, Correction::ZERO);
-        }
         Ok(correction)
     }
 
@@ -276,14 +272,13 @@ impl ShapedBreakCorrections<'_, '_> {
         Ok((record(lead)?, record(tail)?))
     }
 
-    /// How far reshaping clusters `[start, end)` moves their base sums, and whether the paragraph's glyphs
-    /// there are the ones it draws.
+    /// How far reshaping clusters `[start, end)` moves their base sums.
     pub(super) fn delta(
         &mut self,
         (start, end): (usize, usize),
         edges: (bool, bool),
         slot: Option<(usize, usize)>,
-    ) -> Result<(Correction, bool), EngineError> {
+    ) -> Result<Correction, EngineError> {
         let trail = edges.1;
         let c = self.clusters;
         let (from, to) = self.shaped_whole((start, end), edges);
@@ -291,36 +286,28 @@ impl ShapedBreakCorrections<'_, '_> {
         let style = self.runs[c.source_runs[start] as usize].style;
         let scale = f64::from(style.font_size) / c.units_per_em[start];
         let mut advances = alloc::vec![0.0; end - start];
-        let (mut same, mut drawn, mut last, mut ordinal) = (true, 0, None, 0);
+        let mut last = None;
         self.with_island((start, end), edges, slot, &mut |shaped, run| {
             let run = shaped.runs[run];
             let glyphs = run.glyph_start as usize..(run.glyph_start + run.glyph_count) as usize;
-            for ((cluster, advance), id) in shaped.clusters[glyphs.clone()]
+            for (cluster, advance) in shaped.clusters[glyphs.clone()]
                 .iter()
-                .zip(&shaped.x_advances[glyphs.clone()])
-                .zip(&shaped.glyph_ids[glyphs])
+                .zip(&shaped.x_advances[glyphs])
             {
                 let owner = c.index_at[*cluster as usize] as usize;
                 if !kept.contains(&owner) {
                     continue;
                 }
-                drawn += 1;
                 // Spacing first, then glyphs in order, as the arena sums: unchanged shapes correct by zero. A
                 // character whose glyph another one draws takes no spacing, as positioning lays the edge.
                 if last != Some(owner) {
                     advances[owner - start] = style.spacing(c.flags[owner]);
-                    (last, ordinal) = (Some(owner), 0);
+                    last = Some(owner);
                 }
-                // The paragraph keeps the glyphs of a cluster together, whatever the direction.
-                same = same
-                    && ordinal < c.glyph_counts[owner]
-                    && c.glyph_ids[(c.glyph_starts[owner] + ordinal) as usize] == *id;
-                ordinal += 1;
                 advances[owner - start] += f64::from(advance.unsigned_abs()) * scale;
             }
             Ok(())
         })?;
-        same &= drawn == c.glyph_counts[kept.clone()].iter().sum::<u32>();
         // Terminating spaces hang, laid at base width until shaping substitutes glyphs: skipped.
         let (mut advance, mut space, mut hung) = (0_i64, 0_i64, trail);
         for i in kept.rev() {
@@ -332,11 +319,10 @@ impl ShapedBreakCorrections<'_, '_> {
             space += change * i64::from(!hung && is_space);
         }
         let unit = |value: i64| i32::try_from(value).map_err(|_| EngineError::ResultTooLarge);
-        let correction = Correction {
+        Ok(Correction {
             advance: unit(advance)?,
             space: unit(space)?,
-        };
-        Ok((correction, same))
+        })
     }
 }
 
@@ -360,20 +346,6 @@ impl BreakCorrections for ShapedBreakCorrections<'_, '_> {
         if self.island(start).1 <= tail.0 {
             return Ok(None);
         }
-        let (whole, _) = self.delta((start, end), (true, true), None)?;
-        Ok(Some(whole))
-    }
-
-    /// A corrected break that the font shapes as one unit: `left` found the
-    /// paragraph's glyphs there differ from those the island draws as a line end. UAX #14 allows a break
-    /// behind a space or an invisible character whatever the font does there, and no letters are parted.
-    fn refused(&self, boundary: usize) -> bool {
-        let (c, before) = (self.clusters, boundary - 1);
-        c.break_correction(boundary, 2).is_some()
-            && c.flags[before] & (CLUSTER_HANGS | CLUSTER_NO_LETTER_SPACING) == 0
-            && !matches!(
-                self.text[c.starts[before] as usize],
-                0x1680 | 0x2000..=0x200a | 0x205f
-            )
+        self.delta((start, end), (true, true), None).map(Some)
     }
 }

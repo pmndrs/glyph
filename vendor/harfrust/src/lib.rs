@@ -49,6 +49,7 @@ pub use hb::face::{
 };
 
 pub use hb::ot_shape_plan::{hb_ot_shape_plan_t as ShapePlan, ShapePlanKey};
+pub use hb::ot_shaper_arabic::joins;
 pub use hb::simple_text::SimpleTextPlan;
 pub use hb::unicode::is_default_ignorable;
 #[cfg(feature = "language-tags")]

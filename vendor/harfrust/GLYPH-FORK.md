@@ -92,6 +92,11 @@ stays one function in an optimized binary.
 `src/hb/unicode.rs` and `src/lib.rs` export this function, so that the shaper asks which characters HarfRust hides,
 and holds no second list.
 
+### `joins`
+
+`src/hb/ot_shaper_arabic.rs` and `src/lib.rs` export this function, so that the shaper asks which letters are drawn as
+one, and holds no second joining table.
+
 ### `SimpleTextPlan` (additive, not offered upstream)
 
 `src/hb/simple_text.rs` is new and nothing in the shaper calls it, so `shape` is unchanged. A

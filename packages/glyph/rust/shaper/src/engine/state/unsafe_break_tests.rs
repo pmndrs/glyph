@@ -37,7 +37,6 @@ fn corrected_arena(count: usize) -> ClusterArena {
 /// Answers every break as a plain corrected one and counts what the fitter asks.
 #[derive(Default)]
 struct Counting {
-    refused: Cell<usize>,
     priced: usize,
 }
 
@@ -53,10 +52,6 @@ impl BreakCorrections for Counting {
     fn whole_line(&mut self, _: usize, _: usize) -> Result<Option<Correction>, EngineError> {
         self.priced += 1;
         Ok(None)
-    }
-    fn refused(&self, _: usize) -> bool {
-        self.refused.set(self.refused.get() + 1);
-        false
     }
 }
 

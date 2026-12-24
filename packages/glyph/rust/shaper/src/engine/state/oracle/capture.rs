@@ -333,7 +333,7 @@ fn cluster_lanes(capture: &mut Capture, clusters: &ClusterArena) {
     });
 }
 
-/// Line-edge break corrections `[L, R, S]` and the island shapes behind them. Both fill lazily
+/// Line-edge break corrections `[L, R]` and the island shapes behind them. Both fill lazily
 /// as the fitter asks, so each is a cache lane: four rows per boundary side, the first "present".
 fn break_caches(capture: &mut Capture, clusters: &ClusterArena) {
     let mut slots = clusters.break_corrections.borrow().clone();
@@ -344,9 +344,9 @@ fn break_caches(capture: &mut Capture, clusters: &ClusterArena) {
         .iter()
         .any(|flags| flags & CORRECTED == CORRECTED)
     {
-        slots.resize(clusters.starts.len(), [None; 3]);
+        slots.resize(clusters.starts.len(), [None; 2]);
     }
-    for (slot, lane) in ["left", "right", "whole"].into_iter().enumerate() {
+    for (slot, lane) in ["left", "right"].into_iter().enumerate() {
         let rows = slots.iter().flat_map(|entry| {
             entry[slot].map_or([0; 4], |correction| {
                 [1, correction.advance, correction.space, 0]

@@ -33,6 +33,9 @@ test('a word of kerned letters breaks where it leaves its line', async (t) => {
     ['AVAVAV', 32, 50, both([0, 2, 4])],
     ['a WWne', 16, 33, { word: [0, 2, 4], character: [0, 3, 5] }],
     ['aa Tomorrow bb', 16, 45, { word: [0, 3, 7, 12] }],
+    ['+T', 17, 17, both([0, 1])],
+    ['A–v', 16, 16, both([0, 1, 2])],
+    [':7', 16, 13, both([0, 1])],
   ]) {
     for (const [wrap, starts] of Object.entries(wraps)) {
       const glyphs = lay(text, fontSize, width, wrap);

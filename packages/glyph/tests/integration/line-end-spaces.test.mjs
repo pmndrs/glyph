@@ -143,6 +143,7 @@ test('a line ends behind every character that allows a break and draws nothing',
     assert.deepEqual(starts(String.fromCharCode(code)), [0, 5], `U+${code.toString(16)}`);
   // Inter has no ogham space mark and draws a box for it, which needs its room.
   assert.deepEqual(starts('\u1680', 60), [0, 5]);
+  // Where no break is allowed, the word parts where it leaves its line: with this room behind its "a".
   for (const code of [0xa0, 0x2007, 0x202f, 0x2060])
-    assert.notDeepEqual(starts(String.fromCharCode(code)), [0, 5], `U+${code.toString(16)}`);
+    assert.notDeepEqual(starts(String.fromCharCode(code), 50), [0, 5], `U+${code.toString(16)}`);
 });

@@ -432,7 +432,7 @@ impl ClusterArena {
         }
 
         self.rebuild_layout_runs_for_shaping(runs)?;
-        let flagged = self.reflag_breaks(&plan, previous, unicode, &splice);
+        let flagged = self.reflag_breaks(&plan, previous, (text, unicode), &splice);
         // One run rebuilt with every cluster where it was and as many glyphs: the corrections
         // cached away from it still hold. A correction reshapes an island plus SHAPING_CONTEXT
         // clusters either side of its boundary.
@@ -645,7 +645,7 @@ impl ClusterArena {
         &mut self,
         plan: &Plan,
         previous: &Self,
-        unicode: &UnicodeAnalysis,
+        (text, unicode): (&[u16], &UnicodeAnalysis),
         splice: &SourceRunSplice<'_>,
     ) -> Vec<Range<usize>> {
         let new = unicode.line_breaks();
@@ -662,7 +662,7 @@ impl ClusterArena {
         }
         let merged = merged_cluster_ranges(&dirty);
         for range in &merged {
-            self.reflag_range(range.clone(), new);
+            self.reflag_range(text, range.clone(), new);
         }
         merged
     }
@@ -753,11 +753,11 @@ impl ClusterArena {
 
     /// Clears the break flags of `range` and sets them again from the new line breaks.
     #[inline(always)]
-    fn reflag_range(&mut self, range: Range<usize>, new: &[LineBreak]) {
+    fn reflag_range(&mut self, text: &[u16], range: Range<usize>, new: &[LineBreak]) {
         for flags in &mut self.flags[range.clone()] {
             *flags &= !BREAK_BITS;
         }
-        self.mark_corrected_boundaries(range.clone());
+        self.mark_corrected_boundaries(text, range.clone());
         let text_from = if range.start == 0 {
             0
         } else {

@@ -3014,7 +3014,7 @@ UAX #29 extended grapheme, and intersects the result with HarfRust unsafe-to-bre
 no dictionary segmentation, language-specific hyphenation, or locale tailoring. A Unicode-legal break that HarfRust
 marks unsafe stays allowed within one run, binding, and font, as in browser line breaking: the line fitter prices it
 from boundary-local shaping corrections, computed lazily per boundary and stored in a cluster lane, so line layout is
-exact at the breaks it takes (D-372). A break that is not behind a space or an invisible character is refused when its island shaped alone draws other glyph ids than the paragraph (a ligature or contextual unit), so Glyph never splits such a unit, unlike Chromium; a positioning-only difference keeps the break. The check is lazy: it rides the `L` pricing shaping at the breaks the fitter evaluates, and an island is cut `ISLAND_CAP` clusters to either side of its boundary. Breaks inside a word that is too wide, and under `wrap: 'character'`, follow the same rule. Min-content reads the paragraph shaping's word widths uncorrected, like Blink's fast
+exact at the breaks it takes (D-372). No line parts a ligature or letters drawn as one (joined Arabic letters, a consonant behind a virama); every other place the font shapes across is a break whose two edges are shaped anew. An island is cut `ISLAND_CAP` clusters to either side of its boundary. Breaks inside a word that is too wide, and under `wrap: 'character'`, follow the same rule. Min-content reads the paragraph shaping's word widths uncorrected, like Blink's fast
 min-content path, so it never prices every corrected boundary. A line that starts at such a corrected boundary draws the glyphs of the island it opens shaped alone, in
 the same pass that prices it (`line_edge_records`, boundary-shape records beside the ellipsis one), so it matches the
 line shaped by itself. A line that ends at one, unless a space ends it, draws the island it closes shaped alone too
@@ -3026,7 +3026,14 @@ witnesses to the new build, which reuses a fit whose start cursor matches and wh
 runs the fitter for every other line; output is unchanged by construction and proven against whole builds
 ([experiments-reflow-2026-11-22.md](../planning/experiments-reflow-2026-11-22.md)).
 Edge records lay out cluster by cluster, so spans that split only paint or decoration keep their own extents and
-justification. A paragraph with a right-to-left or overridden run marks no unsafe break as correctable, as on main, so its widths and drawn glyphs cannot disagree (known limitation until edge records follow visual order). Optional language-resource imports,
+justification. Right-to-left and overridden runs are corrected the same way.
+
+Two limits are known. `minContentWidth` under `character` wrap leaves out the breaks inside a word that need a
+correction, because their width is not known without shaping. It is then wider than the narrowest column the text needs,
+never narrower; CSS counts those breaks, as for `break-all`. And a line
+edge ends its island where the paragraph's shaping calls a boundary safe, which need not hold for the line alone: Inter
+gives a dash the form for capitals before a digit, so "—2/3" starts with that form, but in "AVA T—2/3" broken before the
+dash it starts with the plain one. English prose showed this at none of 568,530 line starts in six fonts. Optional language-resource imports,
 including a versioned linear-memory ABI that can move language tables out of the default Wasm payload, are tracked in
 [#163](https://github.com/pmndrs/glyph/issues/163); no renderer adapter may become a second layout implementation.
 

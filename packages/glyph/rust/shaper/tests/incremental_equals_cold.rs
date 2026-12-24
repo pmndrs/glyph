@@ -912,7 +912,10 @@ fn edits_in_columns_that_part_kerned_words_equal_a_cold_layout() {
         let library = library(&[font]);
         let mut rng = Rng::new(20);
         for run in 0..300 {
-            let kerned = ["A", "V", "T", "Y", "A", "V", "W", "a", "o", "-", ">", "n"];
+            let kerned = [
+                "A", "V", "T", "Y", "A", "V", "W", "a", "o", "x", "n", "-", ">", "(", ")", "[",
+                ":", "1", "7", "/", "\"", "\u{201c}", "\u{2019}", "\u{2014}",
+            ];
             let mut text = String::new();
             for _ in 0..4 + rng.below(20) {
                 let letters = [12, 90][rng.below(2)];
@@ -956,6 +959,38 @@ fn edits_in_columns_that_part_kerned_words_equal_a_cold_layout() {
                 );
                 model = next;
             }
+        }
+    }
+}
+
+/// The case, the form and the kerning of a sign can come from letters far before it. A break shapes the letters around
+/// it, so none of that may refuse it: here `xo` fits on every line, however many follow.
+#[test]
+fn a_far_letter_does_not_decide_where_a_line_breaks() {
+    let library = library(&["inter"]);
+    for start in ["AVAVAVA)-", "AVAVAVa)-", "AVAVAVA"] {
+        for (width, wrap) in [(25.0, WRAP_WORD), (30.0, WRAP_WORD), (25.0, WRAP_CHARACTER)] {
+            let model = Model {
+                text: utf16(&format!("{start}{}", "xo".repeat(60))),
+                layout: Layout {
+                    width,
+                    wrap,
+                    ..Layout::default()
+                },
+                ..Model::default()
+            };
+            let mut session = Session::new(&library, &[&["inter"]]).expect("session");
+            let output = session.step(&model, &[], Route::FULL).expect("layout");
+            let ends = capture(&session, &output)
+                .expect("capture")
+                .u32_rows("flow.fragment.cluster_end");
+            // The first lines hold the letters before; the last one what is left.
+            let lengths: Vec<_> = ends.windows(2).map(|pair| pair[1] - pair[0]).collect();
+            let repeated = &lengths[8..lengths.len() - 1];
+            assert!(
+                repeated.iter().all(|length| *length == repeated[0]),
+                "{start}, {width}: {lengths:?}"
+            );
         }
     }
 }

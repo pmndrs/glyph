@@ -66,6 +66,22 @@ fn get_joining_type(u: Codepoint, gc: GeneralCategory) -> hb_arabic_joining_type
     }
 }
 
+/// Whether the letters `before` and `after` a place in a text are drawn as one there: the first ends in a virama, or
+/// both join.
+pub fn joins(before: impl Iterator<Item = char>, after: impl Iterator<Item = char>) -> bool {
+    use hb_arabic_joining_type_t::{D, L, R, T};
+    let kind = |c: char| get_joining_type(c.into(), Codepoint::from(c).general_category());
+    let (mut virama, mut joining) = (false, T);
+    for c in before {
+        virama = Codepoint::from(c).combining_class() == combining_class::Virama;
+        if kind(c) != T {
+            joining = kind(c);
+        }
+    }
+    let next = after.map(kind).find(|kind| *kind != T);
+    virama || matches!(joining, L | D) && next.is_some_and(|kind| kind >= R)
+}
+
 fn feature_is_syriac(tag: hb_tag_t) -> bool {
     matches!(tag.to_be_bytes()[3], b'2' | b'3')
 }

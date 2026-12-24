@@ -79,9 +79,10 @@ impl ClusterArena {
 
     pub(super) fn apply_break_flags(
         &mut self,
+        text: &[u16],
         unicode: &UnicodeAnalysis,
     ) -> Result<(), EngineError> {
-        self.mark_corrected_boundaries(0..self.starts.len());
+        self.mark_corrected_boundaries(text, 0..self.starts.len());
         for line_break in unicode.line_breaks() {
             let Some(preceding) = self.break_target(line_break.position) else {
                 continue;
@@ -94,16 +95,31 @@ impl ClusterArena {
     }
 
     /// Flags the boundaries of `range` that one font shapes across and a line may stand at. What hangs stays with the
-    /// line before it.
-    pub(super) fn mark_corrected_boundaries(&mut self, range: core::ops::Range<usize>) {
+    /// line before it, and a line parts neither a ligature nor joined letters.
+    pub(super) fn mark_corrected_boundaries(
+        &mut self,
+        text: &[u16],
+        range: core::ops::Range<usize>,
+    ) {
         for index in range {
             if self.joined_before(index + 1)
                 && self.flags[index + 1] & CLUSTER_HANGS == 0
                 && self.flags[index] & CLUSTER_HARD_BREAK == 0
+                && self.glyph_counts[index + 1] != 0
+                && !self.joins_next(text, index)
             {
                 self.flags[index] |= CLUSTER_BREAK_CORRECTION;
             }
         }
+    }
+
+    /// Whether the letters on the two sides of the end of cluster `index` are drawn as one.
+    fn joins_next(&self, text: &[u16], index: usize) -> bool {
+        let of = |cluster: usize| {
+            let units = self.starts[cluster] as usize..self.ends[cluster] as usize;
+            char::decode_utf16(text[units].iter().copied()).filter_map(Result::ok)
+        };
+        harfrust::joins(of(index), of(index + 1))
     }
 
     /// Records a UAX #14 optional opportunity that ends cluster `preceding`. A shaping-safe

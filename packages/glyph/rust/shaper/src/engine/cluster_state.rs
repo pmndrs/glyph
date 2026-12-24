@@ -380,14 +380,13 @@ pub(crate) struct ClusterArena {
     pub index_at: Vec<u32>,
     pub(super) shaped: Vec<u8>,
     pub(super) unsafe_before: Vec<u8>,
-    /// `[L, R, S]` for the boundary after each cluster, filled lazily by the fitter: the corrections (#216), and `S`
-    /// set when L's shaping drew other glyphs than the paragraph, so the font shapes the break as one unit.
-    /// Empty until the first one is priced.
-    pub(super) break_corrections: RefCell<Vec<[Option<Correction>; 3]>>,
+    /// `[L, R]` for the boundary after each cluster, the corrections (#216) the fitter fills lazily. Empty until the
+    /// first one is priced.
+    pub(super) break_corrections: RefCell<Vec<[Option<Correction>; 2]>>,
     /// The glyphs the islands behind `break_corrections` shape alone, kept for the line edges that draw them. Like
     /// the corrections it is a cache, but only a build or a derived copy empties it, so a relayout shapes nothing.
     pub(super) islands: RefCell<IslandShapes>,
-    /// No run is right-to-left or overridden: only then do line edges shape alone, so only then are breaks corrected.
+    /// No run is right-to-left or overridden, so a line draws its clusters in the order of the text.
     pub(super) ltr: bool,
     pub(super) layout_runs: LayoutRunArena,
     pub(super) run_local: RunLocalArena,
@@ -564,14 +563,14 @@ impl ClusterArena {
 
     pub(super) fn set_break_correction(&self, boundary: usize, slot: usize, value: Correction) {
         let mut slots = self.break_corrections.borrow_mut();
-        slots.resize(self.starts.len(), [None; 3]);
+        slots.resize(self.starts.len(), [None; 2]);
         slots[boundary - 1][slot] = Some(value);
     }
 
     fn reset_break_corrections(&mut self, start: usize, end: usize) {
         let slots = self.break_corrections.get_mut();
         let end = end.min(slots.len());
-        slots[start.min(end)..end].fill([None; 3]);
+        slots[start.min(end)..end].fill([None; 2]);
     }
 
     /// Builds every lane from the shaped paragraph. Run-local ink is left to the next
@@ -626,7 +625,7 @@ impl ClusterArena {
             self.run_local.keep_ink();
         }
         self.rebuild_layout_runs_for_shaping(runs)?;
-        self.apply_break_flags(unicode)?;
+        self.apply_break_flags(text, unicode)?;
         self.refresh_layout_units()?;
         #[cfg(test)]
         super::work_attribution::record(|work| work.cluster_full_builds += 1);

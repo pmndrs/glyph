@@ -75,11 +75,6 @@ pub(crate) trait BreakCorrections {
     /// The total for the line `[start, end)` when its head and tail islands overlap, so
     /// `R(start) + L(end)` is not additive (rule 6); `None` when they are independent.
     fn whole_line(&mut self, start: usize, end: usize) -> Result<Option<Correction>, EngineError>;
-    /// Whether the corrected `boundary`, already priced by `left`, is no break opportunity: the font shapes it as
-    /// one unit, so a line ended there would draw other glyphs than the paragraph (Glyph does not split a ligature).
-    fn refused(&self, _boundary: usize) -> bool {
-        false
-    }
 }
 
 /// Every boundary keeps its base width, as on main.
@@ -327,23 +322,20 @@ pub(crate) fn is_corrected(flags: &[u8], boundary: usize) -> bool {
 }
 
 /// The charge for a line `[start, end)` ending at a corrected boundary: its whole-line total
-/// when the head and tail islands overlap, else `L(end)`; none when the font refuses the break.
+/// when the head and tail islands overlap, else `L(end)`.
 fn end_charge(
     clusters: &ClusterLineFacts<'_>,
     corrections: &mut impl BreakCorrections,
     start: usize,
     end: usize,
-) -> Result<Option<EndCharge>, EngineError> {
+) -> Result<EndCharge, EngineError> {
     let left = corrections.left(end)?;
-    if corrections.refused(end) {
-        return Ok(None);
-    }
     if is_corrected(clusters.flags, start)
         && let Some(whole) = corrections.whole_line(start, end)?
     {
-        return Ok(Some(EndCharge::Whole(whole)));
+        return Ok(EndCharge::Whole(whole));
     }
-    Ok(Some(EndCharge::Left(left)))
+    Ok(EndCharge::Left(left))
 }
 
 /// One line's fit, shared by the scalar, chunk-64, and indexed kernels, which differ only
@@ -405,7 +397,7 @@ impl<C: BreakCorrections> LineFit<'_, C> {
         self.within(charged.advance(base.advance).saturating_sub(credit))
     }
 
-    fn end_charge(&mut self, end: usize) -> Result<Option<EndCharge>, EngineError> {
+    fn end_charge(&mut self, end: usize) -> Result<EndCharge, EngineError> {
         end_charge(self.clusters, self.corrections, self.line_start, end)
     }
 
@@ -419,37 +411,31 @@ impl<C: BreakCorrections> LineFit<'_, C> {
         if self.rescued || !self.corrected(end) {
             return Ok(true);
         }
-        // A refused break is no candidate, so it neither overflows nor spends the rescue.
-        let Some(charge) = self.end_charge(end)? else {
-            return Ok(false);
-        };
+        let charge = self.end_charge(end)?;
         self.rescued = self.fits(base, charge);
         Ok(!self.rescued)
     }
 
     /// Rule 3: the selected candidate must fit with its end charged, else it steps back
     /// through the accepted candidates via `step_back` (an uncorrected one fits as it
-    /// stands; a refused one never does). Yields the end, base advance, charge, and fit; when none fit, the
-    /// earliest, and nothing when that is refused.
+    /// stands). Yields the end, base advance, charge, and fit; when none fit, the earliest.
     fn settle(
         &mut self,
         first: (usize, Base),
         mut step_back: impl FnMut((usize, Base)) -> Option<(usize, Base)>,
-    ) -> Result<Option<(usize, i64, EndCharge, bool)>, EngineError> {
+    ) -> Result<(usize, i64, EndCharge, bool), EngineError> {
         let (mut end, mut base) = first;
         loop {
             let corrected = self.corrected(end);
             let charge = if corrected {
                 self.end_charge(end)?
             } else {
-                Some(EndCharge::NONE)
+                EndCharge::NONE
             };
-            let fits = charge.is_some_and(|charge| {
-                !corrected || self.fits(base.minus(self.hanging(end)), charge)
-            });
+            let fits = !corrected || self.fits(base.minus(self.hanging(end)), charge);
             match (!fits).then(|| step_back((end, base))).flatten() {
                 Some(previous) => (end, base) = previous,
-                None => return Ok(charge.map(|charge| (end, base.advance, charge, fits))),
+                None => return Ok((end, base.advance, charge, fits)),
             }
         }
     }
@@ -1052,8 +1038,7 @@ impl ScalarScan {
             .and_then(|(chunk, entry)| last_allowed_in_chunk(clusters, chunk, entry))
             .or(self.last_allowed)
             .map(|first| fit.settle(first, step_back))
-            .transpose()?
-            .flatten();
+            .transpose()?;
         if let Some((end, advance, charge, true)) = settled {
             return Ok(Some((end, advance, charge)));
         }
@@ -1071,9 +1056,7 @@ impl ScalarScan {
         // With no legal fallback, keep the first complete cluster or ligature intact.
         let (end, advance, charge, _) = match settled {
             Some(settled) => settled,
-            None => fit
-                .settle((index + 1, base), |_| None)?
-                .ok_or(EngineError::InvalidRequest)?,
+            None => fit.settle((index + 1, base), |_| None)?,
         };
         Ok(Some((end, advance, charge)))
     }
@@ -1128,7 +1111,7 @@ fn layout_next_word_line_indexed<C: BreakCorrections>(
                 return Ok(None);
             };
             // Rule 3 retracts a selection one record at a time.
-            let Some((end, advance, charge, true)) = fit.settle((end, base), |(_, base)| {
+            let (end, advance, charge, true) = fit.settle((end, base), |(_, base)| {
                 (index > first_break).then(|| {
                     let record = clusters.word_breaks[index];
                     index -= 1;
