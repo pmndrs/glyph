@@ -83,14 +83,13 @@ pub struct PatchRecord {
 pub struct PrimitiveRecord {
     pub id: u32,
     pub kind: u16,
-    pub flags: u16,
+    pub program_variant: u16,
     pub technique_id: u32,
     pub resource_id: u32,
     pub resource_generation: u32,
     pub program_id: u32,
-    pub program_variant: u16,
     /// Number of consecutive physical records represented by this primitive span.
-    pub record_count: u16,
+    pub record_count: u32,
     pub buffer_id: u32,
     pub record_index: u32,
     pub logical_order: u32,

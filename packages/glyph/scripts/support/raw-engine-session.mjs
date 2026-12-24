@@ -322,7 +322,7 @@ export async function createRawEngineSession({
         primitiveLayout.size,
       );
       if (primitive.getUint8(primitiveLayout.kind) === abi.engine.primitiveKinds.glyph) {
-        glyphCount += primitive.getUint16(primitiveLayout.recordCount, true);
+        glyphCount += primitive.getUint32(primitiveLayout.recordCount, true);
       }
     }
     return {

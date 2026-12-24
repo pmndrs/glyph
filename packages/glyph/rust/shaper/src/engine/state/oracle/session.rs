@@ -700,7 +700,7 @@ impl HostBuffers {
                     .buffers
                     .get(&(binding.id, binding.generation))
                     .and_then(|bytes| {
-                        bytes.get(from..from + usize::from(primitive.record_count) * stride)
+                        bytes.get(from..from + primitive.record_count as usize * stride)
                     })
                     .ok_or("primitive reads outside its buffer")?;
                 drawn.extend_from_slice(records);

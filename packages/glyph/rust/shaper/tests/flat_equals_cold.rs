@@ -1382,7 +1382,7 @@ fn holds_decorations(host: &HostBuffers, flat: &FlatParagraph) -> Result<(), Str
                     draw.buffer_start,
                     draw.resource_count,
                 )
-                || (primitive.record_index, u32::from(primitive.record_count))
+                || (primitive.record_index, primitive.record_count)
                     != (own.record_start, own.record_count)
             {
                 return Err(format!("another decoration draw than {own:?}"));
@@ -1465,7 +1465,7 @@ fn holds(host: &HostBuffers, flat: &FlatParagraph) -> Result<(), String> {
     let glyphs = host.draws().iter().zip(host.primitives());
     for (draw, primitive) in glyphs.filter(|(draw, _)| draw.depth_key == 1) {
         let rows =
-            primitive.record_index..primitive.record_index + u32::from(primitive.record_count);
+            primitive.record_index..primitive.record_index + primitive.record_count;
         let of = flat
             .draws()
             .iter()
@@ -1880,9 +1880,9 @@ fn plain_config(width: f32) -> FlatConfig {
     }
 }
 
-/// A draw's length is 16 bits, so a long one goes out in parts that keep their ids.
+/// A draw is as long as its text, past what 16 bits count, and keeps its id.
 #[test]
-fn a_long_draw_goes_out_in_parts() {
+fn a_long_text_is_one_draw() {
     let library = library(&["inter"]);
     let mut own = Session::with_pages(&library, &[&["inter"]], 1).expect("session");
     let mut paragraph =
@@ -1894,11 +1894,13 @@ fn a_long_draw_goes_out_in_parts() {
         .unwrap();
     renderer.read(&mut paragraph, &mut own, 0).unwrap();
     assert_eq!(paragraph.draws().len(), 1);
-    let ids = |renderer: &Renderer| -> Vec<u32> {
-        renderer.host.draws().iter().map(|draw| draw.id).collect()
-    };
-    let before = ids(&renderer);
-    assert!(before.len() > 2, "{} parts", before.len());
+    let before = renderer.host.draws().to_vec();
+    assert_eq!(before.len(), 1);
+    assert_eq!(
+        renderer.host.primitives()[0].record_count,
+        paragraph.record_count()
+    );
+    assert!(paragraph.record_count() > 1 << 16);
     paragraph
         .replace(
             &mut own.flat_context().unwrap(),
@@ -1908,9 +1910,7 @@ fn a_long_draw_goes_out_in_parts() {
         )
         .unwrap();
     renderer.read(&mut paragraph, &mut own, 1).unwrap();
-    let after = ids(&renderer);
-    assert_eq!(before, after[..before.len()]);
-    assert_eq!(after.iter().collect::<BTreeSet<_>>().len(), after.len());
+    assert_eq!(before, renderer.host.draws());
 }
 
 /// The host's own words for a paragraph are in every record and draw, and change alone.

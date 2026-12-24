@@ -776,8 +776,7 @@ fn a_flat_root_follows_the_wire() {
 
     // What cannot be sent names the paragraph too: too large a result, and no ids left for it.
     assert_eq!(host.root.too_large().fault.paragraph_id, 1);
-    // The last id is for the second part of a draw, which only its publication cuts.
-    let long = units(&"a".repeat(40_000));
+    let long = units("after it all came down");
     let next = engine.next_flat_id.get();
     let mut send = || FlatHost::default().send((&engine, &mut shaper), &[(0, 0, &long)], long.len(), |_| ());
     send().unwrap();

@@ -1187,7 +1187,8 @@ fn plan_records(capture: &mut Capture, session: &Session) {
     let primitives = session.host_buffers.primitives();
     for (lane, class, column) in [
         ("kind", Value, column(primitives, |p| u32::from(p.kind))),
-        ("flags", Value, column(primitives, |p| u32::from(p.flags))),
+        // No field any more, but the recorded references hold it.
+        ("flags", Value, column(primitives, |_| 0)),
         (
             "technique_id",
             Value,
@@ -1208,7 +1209,7 @@ fn plan_records(capture: &mut Capture, session: &Session) {
         (
             "record_count",
             Value,
-            column(primitives, |p| u32::from(p.record_count)),
+            column(primitives, |p| p.record_count),
         ),
         ("clip_id", Value, column(primitives, |p| p.clip_id)),
         ("id", Identity, column(primitives, |p| p.id)),

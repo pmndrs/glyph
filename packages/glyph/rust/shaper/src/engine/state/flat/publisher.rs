@@ -18,9 +18,6 @@ use crate::engine::{
     },
 };
 
-/// The most rows of one draw. Its length is 16 bits on the wire.
-const DRAW_ROWS: u32 = 1 << 15;
-
 /// A buffer the renderer holds.
 #[derive(Clone, Copy, Default)]
 struct Held {
@@ -62,8 +59,6 @@ pub struct FlatPublisher {
     held_decorations: Vec<Held>,
     placements: Held,
     next_buffer: u32,
-    /// Ids of draws too long for one record: the draw's, the part's place, and the part's.
-    parts: Vec<(u32, u32, u32)>,
     /// The bindings the renderer has.
     live: Bindings,
     checkpoint: bool,
@@ -440,10 +435,6 @@ impl FlatPublisher {
             (PAINT_LAYER_GLYPH, &paragraph.draws),
             (PAINT_LAYER_OVER_DECORATION, over),
         ];
-        self.parts.retain(|(draw, _, _)| {
-            let mut draws = passes.iter().flat_map(|(_, draws)| *draws);
-            draws.any(|other| other.id == *draw && other.record_count > DRAW_ROWS)
-        });
         let mut segments = paragraph.segments.iter().peekable();
         for (layer, draws) in passes {
             for draw in draws {
@@ -482,76 +473,67 @@ impl FlatPublisher {
         } else {
             0
         };
-        let mut start = draw.record_start;
-        let mut part = 0;
-        while start < draw.record_end() {
-            let count = (draw.record_end() - start).min(DRAW_ROWS);
-            let id = self.part_id(context, draw.id, part)?;
-            part += 1;
-            let ink = if glyphs {
-                part_ink(paragraph, segments, start + count)
-            } else {
-                rows_ink(paragraph, start..start + count)
-            };
-            let record_index = start;
-            start += count;
-            if ink == NO_INK {
-                // Nothing but slack, where an edit removed much.
-                continue;
-            }
-            let order = u32::try_from(self.next.draws.len()).map_err(too_large)?;
-            grow(&mut self.next.primitives, 1)?;
-            self.next.primitives.push(PrimitiveRecord {
-                id,
-                kind: if glyphs {
-                    PRIMITIVE_GLYPH
-                } else {
-                    PRIMITIVE_DECORATION
-                },
-                technique_id: draw.technique,
-                resource_id: draw.resource.id,
-                resource_generation: draw.resource.generation,
-                program_id: program.id.0,
-                program_variant: draw.program_variant,
-                record_count: count as u16,
-                buffer_id: self
-                    .next
-                    .buffers
-                    .get(buffer_start as usize)
-                    .ok_or(EngineError::InvalidRequest)?
-                    .id,
-                record_index,
-                logical_order: order,
-                clip_id: paragraph.owner.clip_id,
-                inline_start: ink[0],
-                block_start: ink[1],
-                inline_extent: ink[2] - ink[0],
-                block_extent: ink[3] - ink[1],
-                ..PrimitiveRecord::default()
-            });
-            grow(&mut self.next.draws, 1)?;
-            self.next.draws.push(DrawRecord {
-                id,
-                program_id: program.id.0,
-                program_variant: draw.program_variant,
-                material_id: draw.material,
-                clip_id: paragraph.owner.clip_id,
-                depth_key: layer,
-                transform_id: if program.draw_key_mask & BATCH_TRANSFORM != 0 {
-                    paragraph.owner.paragraph_id
-                } else {
-                    0
-                },
-                primitive_start: order,
-                primitive_count: 1,
-                buffer_start,
-                buffer_count: table.buffers.len() as u32,
-                resource_start,
-                resource_count: u32::from(glyphs),
-                order_token: order,
-                ..DrawRecord::default()
-            });
+        let ink = if glyphs {
+            segments_ink(paragraph, segments, draw.record_end())
+        } else {
+            rows_ink(paragraph, draw.record_start..draw.record_end())
+        };
+        if ink == NO_INK {
+            // Nothing but slack, where an edit removed much.
+            return Ok(());
         }
+        let order = u32::try_from(self.next.draws.len()).map_err(too_large)?;
+        grow(&mut self.next.primitives, 1)?;
+        self.next.primitives.push(PrimitiveRecord {
+            id: draw.id,
+            kind: if glyphs {
+                PRIMITIVE_GLYPH
+            } else {
+                PRIMITIVE_DECORATION
+            },
+            technique_id: draw.technique,
+            resource_id: draw.resource.id,
+            resource_generation: draw.resource.generation,
+            program_id: program.id.0,
+            program_variant: draw.program_variant,
+            record_count: draw.record_count,
+            buffer_id: self
+                .next
+                .buffers
+                .get(buffer_start as usize)
+                .ok_or(EngineError::InvalidRequest)?
+                .id,
+            record_index: draw.record_start,
+            logical_order: order,
+            clip_id: paragraph.owner.clip_id,
+            inline_start: ink[0],
+            block_start: ink[1],
+            inline_extent: ink[2] - ink[0],
+            block_extent: ink[3] - ink[1],
+            ..PrimitiveRecord::default()
+        });
+        grow(&mut self.next.draws, 1)?;
+        self.next.draws.push(DrawRecord {
+            id: draw.id,
+            program_id: program.id.0,
+            program_variant: draw.program_variant,
+            material_id: draw.material,
+            clip_id: paragraph.owner.clip_id,
+            depth_key: layer,
+            transform_id: if program.draw_key_mask & BATCH_TRANSFORM != 0 {
+                paragraph.owner.paragraph_id
+            } else {
+                0
+            },
+            primitive_start: order,
+            primitive_count: 1,
+            buffer_start,
+            buffer_count: table.buffers.len() as u32,
+            resource_start,
+            resource_count: u32::from(glyphs),
+            order_token: order,
+            ..DrawRecord::default()
+        });
         Ok(())
     }
 
@@ -600,23 +582,6 @@ impl FlatPublisher {
             ..ResourceRecord::default()
         });
         Ok(self.next.resources.len() as u32 - 1)
-    }
-
-    fn part_id(&mut self, context: &FlatContext<'_>, draw: u32, part: u32) -> Flat<u32> {
-        if part == 0 {
-            return Ok(draw);
-        }
-        let known = self
-            .parts
-            .iter()
-            .find(|known| (known.0, known.1) == (draw, part));
-        if let Some((_, _, id)) = known {
-            return Ok(*id);
-        }
-        let id = names::mint(context.next_id, 1)?;
-        grow(&mut self.parts, 1)?;
-        self.parts.push((draw, part, id));
-        Ok(id)
     }
 
     /// Whether the publication names its bindings, and the renderer's are not the ones to use.
@@ -676,9 +641,9 @@ fn rows_ink(paragraph: &FlatParagraph, rows: Range<u32>) -> [f32; 4] {
     ink
 }
 
-/// The ink of the segments up to the record `end`, where a part of a draw ends. One that reaches
-/// past it stays the next of `segments`, for the part that follows.
-fn part_ink<'a>(
+/// The ink of the segments up to the record `end`. One that reaches past it stays the next of
+/// `segments`, for the draw that follows.
+fn segments_ink<'a>(
     paragraph: &FlatParagraph,
     segments: &mut core::iter::Peekable<impl Iterator<Item = &'a Segment>>,
     end: u32,

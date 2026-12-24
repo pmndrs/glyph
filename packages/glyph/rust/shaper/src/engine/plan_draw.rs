@@ -27,7 +27,7 @@ pub struct GlyphDraw {
     pub glyph: PlanGlyph,
     pub primitive_kind: u16,
     pub program_id: u32,
-    pub record_count: u16,
+    pub record_count: u32,
     pub buffer_id: u32,
     pub record_index: u32,
     pub logical_order: usize,

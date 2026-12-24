@@ -192,7 +192,7 @@ pub(super) struct DrawSpanHead {
 /// The extent and bounds of one emitted draw.
 pub(super) struct DrawSpanExtent {
     pub(super) end: usize,
-    pub(super) count: u16,
+    pub(super) count: u32,
     pub(super) semantic_id: u32,
     pub(super) inline_start: f32,
     pub(super) block_start: f32,
@@ -463,7 +463,7 @@ impl<'a> DrawSpanWalk<'a> {
             return None;
         }
         let old = self.tables.live_primitives.get(self.old_index)?;
-        let count = usize::from(old.record_count);
+        let count = old.record_count as usize;
         let end = head.start.checked_add(count)?;
         if count == 0
             || end > head.limit
@@ -539,7 +539,7 @@ impl<'a> DrawSpanWalk<'a> {
             }
         }
         if self.independent {
-            self.advance_physical(usize::from(old.record_count))?;
+            self.advance_physical(old.record_count as usize)?;
         }
         Ok(DrawSpanExtent {
             end,
@@ -651,7 +651,7 @@ impl<'a> DrawSpanWalk<'a> {
         if self.independent && summary.needs_sequential_replay() {
             summary = self.replay_summary(head, end, summary)?;
         }
-        let count = u16::try_from(end - start).map_err(|_| OrderedPlanError::ArithmeticOverflow)?;
+        let count = u32::try_from(end - start).map_err(|_| OrderedPlanError::ArithmeticOverflow)?;
         let (inline_start, block_start, inline_extent, block_extent) = summary.bounds()?;
         Ok(DrawSpanExtent {
             end,

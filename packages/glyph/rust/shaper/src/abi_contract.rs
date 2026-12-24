@@ -1987,7 +1987,6 @@ field_offset!(PATCH_SOURCE_OFFSET, PatchRecord, source_offset);
 field_offset!(PATCH_FILL_VALUE, PatchRecord, fill_value);
 field_offset!(PRIMITIVE_ID, PrimitiveRecord, id);
 field_offset!(PRIMITIVE_KIND, PrimitiveRecord, kind);
-field_offset!(PRIMITIVE_FLAGS, PrimitiveRecord, flags);
 field_offset!(PRIMITIVE_TECHNIQUE_ID, PrimitiveRecord, technique_id);
 field_offset!(PRIMITIVE_RESOURCE_ID, PrimitiveRecord, resource_id);
 field_offset!(
@@ -2636,7 +2635,6 @@ pub fn json() -> String {
                 "alignment": PRIMITIVE_RECORD_ALIGNMENT,
                 "id": PRIMITIVE_ID,
                 "kind": PRIMITIVE_KIND,
-                "flags": PRIMITIVE_FLAGS,
                 "techniqueId": PRIMITIVE_TECHNIQUE_ID,
                 "resourceId": PRIMITIVE_RESOURCE_ID,
                 "resourceGeneration": PRIMITIVE_RESOURCE_GENERATION,

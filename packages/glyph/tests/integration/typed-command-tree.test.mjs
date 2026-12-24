@@ -36,7 +36,7 @@ test('typed command trees project the trusted group hierarchy lazily', () => {
       recordCount: secondSpan.recordCount,
       logicalOrder: secondSpan.logicalOrder,
     },
-    { kind: 'decoration', recordIndex: 8, recordCount: 2, logicalOrder: 4 },
+    { kind: 'decoration', recordIndex: 8, recordCount: 70_000, logicalOrder: 4 },
   );
   const firstSpanIdentity = secondSpan.identity;
   assert.equal(mapper.instanceSpanDescriptor(first, firstSpanIdentity).offset, firstPlan.primitiveOffset(1));
@@ -159,7 +159,7 @@ function planFixture({ batchId = 7, rootTransformId = 19 } = {}) {
     id: 32,
     kind: textShaperAbi.engine.primitiveKinds.decoration,
     recordIndex: 8,
-    recordCount: 2,
+    recordCount: 70_000,
     logicalOrder: 4,
   });
   writePrimitive(data, primitiveOffset + primitiveLayout.size * 2, {
@@ -224,6 +224,6 @@ function writePrimitive(data, offset, values) {
   data.setUint32(offset + primitiveLayout.id, values.id, true);
   data.setUint16(offset + primitiveLayout.kind, values.kind, true);
   data.setUint32(offset + primitiveLayout.recordIndex, values.recordIndex, true);
-  data.setUint16(offset + primitiveLayout.recordCount, values.recordCount, true);
+  data.setUint32(offset + primitiveLayout.recordCount, values.recordCount, true);
   data.setUint32(offset + primitiveLayout.logicalOrder, values.logicalOrder, true);
 }

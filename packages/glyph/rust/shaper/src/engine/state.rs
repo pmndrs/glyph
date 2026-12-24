@@ -3134,7 +3134,7 @@ mod tests {
                 .unwrap();
             let plan = engine.prepared_plan(prepared).unwrap();
             let primitive_count = plan.primitives.len();
-            let changed_draw_glyphs = usize::from(plan.primitives.first().unwrap().record_count);
+            let changed_draw_glyphs = plan.primitives.first().unwrap().record_count as usize;
             let draw_count = plan.draws.len();
             let retained_host_topology = plan.retained_host_topology;
             let warm_host: Vec<_> = plan
@@ -3285,7 +3285,7 @@ mod tests {
                 cold_plan
                     .primitives
                     .iter()
-                    .map(|primitive| u32::from(primitive.record_count))
+                    .map(|primitive| primitive.record_count)
                     .sum::<u32>(),
                 after.len() as u32
             );
