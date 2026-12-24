@@ -458,3 +458,8 @@ for (const [url, bytes] of written) {
     throw new Error(`${url.pathname} is stale; run pnpm run unicode generate-data`);
 }
 console.log(`${shapes.map(([runs, rows]) => `${runs} runs of ${rows} rows`).join(', ')}, ${out.length} bytes`);
+if (harfbuzz === undefined) {
+  console.log(
+    'What shaping reads is what the file already had: nothing was compared with HarfBuzz, whose source was not given.',
+  );
+}
