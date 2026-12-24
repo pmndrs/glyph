@@ -199,6 +199,7 @@ fn an_edit_in_a_turned_run_equals_a_cold_layout() {
             "\u{202e}AV\t\u{301}\u{308}AVA",
             "\u{202e}VA\u{200d}\u{a9}b",
             "\u{202e}\u{301}\t\u{301}V",
+            "\u{644}\u{627} \u{202d}\u{628}\t\u{64e}\u{644}\u{627}\u{202c} \u{644}\u{627}",
         ] {
             let length = utf16(text).len() as u32;
             for at in 1..length {
@@ -222,4 +223,14 @@ fn a_kerned_letter_before_a_turned_group_is_unsafe_to_cut() {
         .zip(flags.chunks_exact(2))
         .any(|(cluster, flags)| *cluster == 2 && flags[0] & 1 != 0);
     assert!(unsafe_to_break);
+}
+
+/// The text beside the part that is reshaped is turned around with it.
+#[test]
+fn an_edit_in_turned_arabic_joins_the_letters_beside_it() {
+    lay_out(
+        "amiri",
+        "\u{202d}\u{64a}   \u{60c} \u{628}",
+        Some((2, 0, "\u{644}")),
+    );
 }
