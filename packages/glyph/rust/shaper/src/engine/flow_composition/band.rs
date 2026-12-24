@@ -102,20 +102,27 @@ impl FlowLayoutArena {
             // paragraph, from the right in a right-to-left one. The paragraph is the one
             // the line begins in; the direction of the text inside it does not matter.
             let from_right = paragraph_level_at(bidi, line_text_start(clusters, *cursor)) & 1 != 0;
+            // An indent takes its width from the start side of the line, whichever slots that is.
+            let first_indent = if cursor.cluster() == 0 {
+                first_line_indent
+            } else {
+                0.0
+            };
             for ordinal in 0..available.len() {
                 let slot = available[if from_right {
                     available.len() - 1 - ordinal
                 } else {
                     ordinal
                 }];
-                // The paragraph's first line composes against an indented width;
-                // positioning shifts the pen by the same amount on the
-                // paragraph-direction side.
-                let indent = if cursor.cluster() == 0 {
-                    first_line_indent
+                let before = if from_right {
+                    available[available.len() - 1].end - slot.end
                 } else {
-                    0.0
+                    slot.start - available[0].start
                 };
+                let indent = (first_indent - before).max(0.0);
+                if indent >= slot.end - slot.start && ordinal + 1 < available.len() {
+                    continue;
+                }
                 // Slice 2b of the integer-layout-units plan: the available width
                 // quantizes to F16.16 once at this boundary and the integer fit is
                 // authoritative; the f64 twin remains only as the parity reference.
@@ -158,6 +165,7 @@ impl FlowLayoutArena {
                         line,
                         slot_start: slot.start,
                         slot_end: slot.end,
+                        indent,
                         flexible_end: flexible_width && slot.end == region_inline_end,
                         boundary_index: NO_BOUNDARY,
                         lead_index: NO_BOUNDARY,

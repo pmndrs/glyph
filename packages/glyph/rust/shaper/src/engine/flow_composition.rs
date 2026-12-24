@@ -78,6 +78,8 @@ pub(crate) struct FlowFragment {
     pub line: ComposedLine,
     pub slot_start: f64,
     pub slot_end: f64,
+    /// How much of the paragraph's first-line indent reaches into the slot, from its start side.
+    pub indent: f64,
     /// This slot reached a flexible region end and is resolved to the
     /// thread's chosen inline end after every line has composed.
     pub flexible_end: bool,
@@ -86,6 +88,13 @@ pub(crate) struct FlowFragment {
     pub lead_index: u32,
     /// The record shaping the island this fragment ends, when a break correction moved its glyphs.
     pub tail_index: u32,
+}
+
+impl FlowFragment {
+    /// The width the slot leaves its line.
+    pub(crate) fn room(&self) -> f64 {
+        self.slot_end - self.slot_start - self.indent
+    }
 }
 
 impl RopeRecord for FlowFragment {
@@ -225,10 +234,12 @@ impl FlowLayoutArena {
 
     fn resolve_flexible_inline_end(
         &mut self,
-        flow_thread_id: u32,
-        first_line_indent: f64,
-        inline_limit: Option<f64>,
+        constraint: &FlowConstraint,
     ) -> Result<Option<f64>, EngineError> {
+        if constraint.width_mode == AXIS_EXACT {
+            return Ok(None);
+        }
+        let flow_thread_id = constraint.flow_thread_id;
         let mut content_end = f64::NEG_INFINITY;
         let mut found = false;
         let mut fragment_cursor = self
@@ -244,12 +255,8 @@ impl FlowLayoutArena {
             }
             for fragment in fragments.iter() {
                 found |= fragment.flexible_end;
-                let indent = if fragment.line.cluster_start == 0 {
-                    first_line_indent
-                } else {
-                    0.0
-                };
-                content_end = content_end.max(fragment.slot_start + indent + fragment.line.advance);
+                content_end =
+                    content_end.max(fragment.slot_start + fragment.indent + fragment.line.advance);
             }
         }
         if !fragment_cursor.is_empty() {
@@ -258,7 +265,11 @@ impl FlowLayoutArena {
         if !found || !content_end.is_finite() {
             return Ok(None);
         }
-        let resolved_end = inline_limit.map_or(content_end, |limit| content_end.min(limit));
+        let resolved_end = if constraint.width_mode == AXIS_AT_MOST {
+            content_end.min(f64::from(constraint.width))
+        } else {
+            content_end
+        };
         let mut fragment_lines = self.lines.iter().copied().flat_map(|line| {
             core::iter::repeat_n(line.flow_thread_id, usize::from(line.fragment_count))
         });
@@ -386,10 +397,6 @@ fn first_paragraph_level(bidi: &BidiAnalysis) -> u8 {
     bidi.paragraph_levels.first().copied().unwrap_or(0)
 }
 
-fn flexible_inline_limit(constraint: &FlowConstraint) -> Option<f64> {
-    (constraint.width_mode == AXIS_AT_MOST).then(|| f64::from(constraint.width))
-}
-
 /// Room for one more record, growing geometrically.
 fn reserve_amortized<T>(values: &mut Vec<T>) -> Result<(), EngineError> {
     values
@@ -414,9 +421,10 @@ mod tests {
         cluster_state::{CLUSTER_SAFE_BEFORE, ClusterBuildInput},
         flow_geometry::{LocalizedGeometryChange, RetainedExclusion, RetainedRegion},
         frame::{
-            ALIGN_START, AXIS_EXACT, BLOCK_ALIGN_START, DROP_CAP_ALIGN_TEXT_TOP,
-            DROP_CAP_SIDE_INLINE_START, EXCLUSION_WRAP_BOTH, LAST_LINE_AUTO, ORIENTATION_MIXED,
-            OVERFLOW_ELLIPSIS, OVERFLOW_VISIBLE, SHAPE_RECTANGLE, WRAP_CHARACTER, WRAP_NONE,
+            ALIGN_START, AXIS_EXACT, AXIS_UNCONSTRAINED, BLOCK_ALIGN_START,
+            DROP_CAP_ALIGN_TEXT_TOP, DROP_CAP_SIDE_INLINE_START, EXCLUSION_WRAP_BOTH,
+            LAST_LINE_AUTO, ORIENTATION_MIXED, OVERFLOW_ELLIPSIS, OVERFLOW_VISIBLE,
+            SHAPE_RECTANGLE, WRAP_CHARACTER, WRAP_NONE,
         },
         semantic_wire::{FlowConstraint, FlowExclusion, FlowRegion, FlowVertex},
         shaping_state::{ShapeArena, ShapedRun, ShapingRun},
@@ -852,6 +860,7 @@ mod tests {
                 },
                 slot_start: 0.0,
                 slot_end: 100.0,
+                indent: 0.0,
                 flexible_end: true,
                 boundary_index: NO_BOUNDARY,
                 lead_index: NO_BOUNDARY,
@@ -867,7 +876,10 @@ mod tests {
 
         crate::engine::retained_rope::reset_work_counters();
         assert_eq!(
-            layout.resolve_flexible_inline_end(1, 0.0, None),
+            layout.resolve_flexible_inline_end(&FlowConstraint {
+                width_mode: AXIS_UNCONSTRAINED,
+                ..constraint()
+            }),
             Ok(Some(11.0))
         );
         let (traversals, leaf_visits, record_visits) =

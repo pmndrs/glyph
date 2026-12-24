@@ -290,7 +290,7 @@ pub(super) fn append_paragraph_measurement(
                 flow_thread_id,
                 &state.intrinsic_flow_layout_scratch,
                 state.clusters.active(),
-                thread_typography(geometry, flow_thread_id),
+                thread_justify(geometry, flow_thread_id),
             )
         })
         .transpose()?;

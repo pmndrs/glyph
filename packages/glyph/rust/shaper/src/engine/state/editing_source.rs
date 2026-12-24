@@ -20,7 +20,7 @@ use crate::{
     unicode::{GRAPHEME_BOUNDARY, SENTENCE_BOUNDARY, WORD_BOUNDARY},
 };
 
-use super::{ParagraphState, TextEngine, thread_typography};
+use super::{ParagraphState, TextEngine};
 
 /// One prepared paragraph, borrowed for editing queries.
 pub struct ParagraphSource<'a> {
@@ -124,16 +124,10 @@ impl ParagraphSource<'_> {
 
     fn fragment_facts(&self, line: FlowLine, fragment: FlowFragment) -> FragmentFacts {
         let paragraph_level = self.paragraph_level(fragment.line.text_start);
-        let indent = if fragment.line.cluster_start == 0 {
-            thread_typography(self.paragraph.geometry.active(), line.flow_thread_id)
-                .first_line_indent
-        } else {
-            0.0
-        };
         FragmentFacts {
             text_start: fragment.line.text_start,
             text_end: fragment.line.text_end,
-            origin: fragment_pen_origin(line, fragment, indent, paragraph_level, 0.0, false),
+            origin: fragment_pen_origin(line, fragment, paragraph_level, 0.0, false),
             paragraph_level,
         }
     }

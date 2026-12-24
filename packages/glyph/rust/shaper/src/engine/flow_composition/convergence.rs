@@ -200,7 +200,7 @@ impl FlowLayoutArena {
             retained = converged + 1;
             self.mark_recomposed_lines(line_index..retained)?;
         }
-        self.finish_converged_thread(previous, geometry, flow_thread_id, drop_cap, retained)?;
+        self.finish_converged_thread(previous, geometry, &constraint, drop_cap, retained)?;
         Ok(true)
     }
 
@@ -290,22 +290,15 @@ impl FlowLayoutArena {
         &mut self,
         previous: &Self,
         geometry: &FlowGeometryArena,
-        flow_thread_id: u32,
+        constraint: &FlowConstraint,
         drop_cap: Option<FlowDropCap>,
         retained_line_cursor: usize,
     ) -> Result<(), EngineError> {
+        let flow_thread_id = constraint.flow_thread_id;
         self.append_retained_range(previous, retained_line_cursor..previous.lines.len())?;
         self.append_reconciled_drop_caps(previous, geometry, flow_thread_id, drop_cap)?;
         let previous_flexible_end = previous.flexible_inline_end(flow_thread_id);
-        let next_flexible_end = if flexible_for_flow_thread(geometry, flow_thread_id)? {
-            self.resolve_flexible_inline_end(
-                flow_thread_id,
-                indent_for_flow_thread(geometry, flow_thread_id)?,
-                inline_limit_for_flow_thread(geometry, flow_thread_id)?,
-            )?
-        } else {
-            None
-        };
+        let next_flexible_end = self.resolve_flexible_inline_end(constraint)?;
         if previous_flexible_end.map(f64::to_bits) != next_flexible_end.map(f64::to_bits) {
             self.recomposed_lines.clear();
             self.recomposed_lines_retained = false;
