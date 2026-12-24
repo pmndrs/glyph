@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-import { bitmap } from '@pmndrs/glyph';
+import { bitmap, createFontStack } from '@pmndrs/glyph';
 
 import { loadFont } from '../../dist/loader.js';
 import { createThreeTestHandle } from '../support/three-handle.mjs';
@@ -83,4 +83,31 @@ test('a justified right-to-left line that is not stretched to its column starts 
       `${JSON.stringify(justify)}: ${from}`,
     );
   }
+});
+
+// The first font has no space, so it draws nothing for the two direction marks, and they are in no block of glyphs.
+test('a line with invisible characters is laid out again after a change of wrapping', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const fonts = [];
+  for (const name of ['noto-sans-cjk-showcase', 'amiri']) {
+    const url = new URL(`../../../../benches/fixtures/rendering/${name}-bitmap-16-32.font.glb`, import.meta.url);
+    const font = await loadFont({ baked: { bytes: await readFile(url) } }, bitmap({ strikes: [16, 32] }));
+    t.after(() => font.dispose());
+    fonts.push(font);
+  }
+  const create = (wrap) => {
+    const node = three.createText({
+      font: createFontStack(...fonts),
+      text: ' c\u0644\u2067\u2069',
+      style: { fontSize: 14 },
+      layout: { wrap },
+      constraints: { width: { mode: 'exact', size: 10 } },
+    });
+    t.after(() => node.dispose());
+    return node;
+  };
+  const node = create('word');
+  node.glyphs();
+  node.set({ layout: { wrap: 'character' } });
+  assert.deepEqual(node.glyphs().x, create('character').glyphs().x);
 });
