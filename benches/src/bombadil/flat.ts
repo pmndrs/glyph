@@ -46,9 +46,14 @@ const FAMILIES: Readonly<Partial<Record<FontOrder, string>>> = {
   indic: 'NotoSansDevanagari',
   cjk: 'NotoSansCJKjp-Showcase',
 };
+/** The MSDF bake of Amiri has only its Arabic characters, so that its texts take the rest from the next font. */
+const ARABIC_ONLY = 'Amiri-Arabic';
+const ARABIC_RANGE =
+  'U+20-22, U+28-29, U+2c, U+2e, U+3a, U+5b, U+5d, U+200b-200f, U+202a-202e, U+2066-2069, U+60c, U+61b, U+61f, U+621-63a, U+640-652, U+660-669';
+/** What the icon font has, which is not in the repository as a source font. */
+const ICON = /[\p{Co}\p{Extended_Pictographic}]/u;
 /** What only the other faces have: Bengali, Hangul and the icons. */
-const ELSEWHERE = /[\p{sc=Beng}\p{sc=Hang}\p{Co}]/u;
-const ICON = /\p{Co}/u;
+const ELSEWHERE = new RegExp(`[\\p{sc=Beng}\\p{sc=Hang}]|${ICON.source}`, 'u');
 /** Chromium and WebKit take a letter that leaves the line by less than this; Firefox and Glyph do not. Decided: ours stays. */
 const TAKEN_BY_ROUNDING = 1 / 32;
 const HARD_BREAK = /[\n\v\f\r\u0085\u2028\u2029]/u;
@@ -64,7 +69,10 @@ export async function loadJudge(): Promise<void> {
   await Promise.all(
     Object.values(FAMILIES).map(async (name) => {
       const [, address] = Object.entries(FILES).find(([path]) => path.includes(name))!;
-      document.fonts.add(await new FontFace(name, `url(${await address()})`).load());
+      const source = `url(${await address()})`;
+      document.fonts.add(await new FontFace(name, source).load());
+      if (name === FAMILIES.arabic)
+        document.fonts.add(await new FontFace(ARABIC_ONLY, source, { unicodeRange: ARABIC_RANGE }).load());
     }),
   );
 }
@@ -73,7 +81,9 @@ export async function loadJudge(): Promise<void> {
 export function chromiumStarts(model: TextModel): number[] | undefined {
   const { text, style, order } = model;
   if (FAMILIES[order] === undefined || ELSEWHERE.test(text)) return undefined;
-  const families = [FAMILIES[order], ...Object.values(FAMILIES).filter((name) => name !== FAMILIES[order])];
+  const families = [FAMILIES[order], ...Object.values(FAMILIES).filter((name) => name !== FAMILIES[order])].map(
+    (name) => (model.format === 'msdf' && name === FAMILIES.arabic ? ARABIC_ONLY : name),
+  );
   const box = document.createElement('div');
   const wrap = model.layout.wrap ?? 'word';
   const css = (one: TextModel['style']): Partial<CSSStyleDeclaration> => ({
