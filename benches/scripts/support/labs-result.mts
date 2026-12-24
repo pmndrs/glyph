@@ -2,8 +2,6 @@ import { readFile } from 'node:fs/promises';
 
 /** Which side of a comparison produced a Labs result: the published base, or the package under review. */
 export type LabsResultRole = 'baseline' | 'candidate';
-export type LabsSamplingPolicy = 'adaptive' | 'single-call';
-export type LabsWarmupPolicy = 'conditional' | 'fixed-20';
 export type LabsBaselineAvailability = 'complete' | 'published-no-outlines';
 
 const publishedUnavailableOutlines = [
@@ -81,52 +79,9 @@ function labsIdentitySet(result: unknown): Set<string> {
   return identities;
 }
 
-/** A fixed warmup result must prove that every fresh worker ran the promised untimed calls. */
-export function assertLabsWarmupPolicy(result: unknown, policy: LabsWarmupPolicy, blocks: number): void {
-  if (policy === 'conditional') return;
-  const runs = labeledRuns(result);
-  if (runs.length === 0) throw new Error('Labs result did not contain any benchmark runs');
-  for (const { label, run } of runs) {
-    if (run.error !== undefined) continue;
-    if (
-      !isRecord(run.stats) ||
-      !isRecord(run.stats.plan) ||
-      run.stats.plan.warmup_calls !== 21 ||
-      !isRecord(run.stats.blocks) ||
-      !Array.isArray(run.stats.blocks.warmupCalls) ||
-      run.stats.blocks.warmupCalls.length !== blocks ||
-      !run.stats.blocks.warmupCalls.every((count: unknown) => count === 21)
-    ) {
-      throw new Error(`Labs fixed-20 warmup policy was not applied in every block: ${label}`);
-    }
-  }
-}
-
-/** Validate the complete saved worker output when fixed sampling was requested. */
-export function assertLabsSamplingPolicy(result: unknown, policy: LabsSamplingPolicy, blocks: number): void {
-  if (policy === 'adaptive') return;
-  const runs = labeledRuns(result);
-  if (runs.length === 0) throw new Error('Labs result did not contain any benchmark runs');
-  for (const { label, run } of runs) {
-    if (run.error !== undefined) continue;
-    if (!isRecord(run.stats) || !isRecord(run.stats.plan) || run.stats.plan.batch !== false) {
-      throw new Error(`Labs single-call sampling policy was not applied: ${label}`);
-    }
-    if (
-      !isRecord(run.stats.blocks) ||
-      !Array.isArray(run.stats.blocks.medians) ||
-      run.stats.blocks.medians.length !== blocks ||
-      !run.stats.blocks.medians.every((value): value is number => typeof value === 'number' && Number.isFinite(value))
-    ) {
-      throw new Error(`Labs result did not retain ${String(blocks)} valid block medians: ${label}`);
-    }
-  }
-}
-
 interface LabsRun {
   readonly error?: unknown;
   readonly name?: unknown;
-  readonly stats?: unknown;
 }
 
 interface LabsBenchmark {
@@ -157,42 +112,37 @@ export function assertLabsResultHasNoErrors(result: unknown): void {
 }
 
 /**
- * The candidate must pass every benchmark check. A baseline may fail checks that guard behavior it predates; those
- * workloads have nothing to compare, so they are returned as not comparable rather than aborting the comparison.
+ * The candidate must pass every benchmark check. A baseline may fail checks that guard behavior it predates; Labs
+ * reports those workloads as failed instead of comparing them.
  */
-export function acceptLabsResult(result: unknown, role: LabsResultRole): readonly string[] {
+export function acceptLabsResult(result: unknown, role: LabsResultRole): void {
   const runs = labeledRuns(result);
   if (runs.length === 0) throw new Error('Labs result did not contain any benchmark runs');
-  const failures = runs.flatMap(({ label, run }) =>
-    run.error === undefined ? [] : [`${label}: ${displayError(run.error)}`],
-  );
-  if (role === 'candidate' && failures.length !== 0) {
+  if (role === 'baseline') return;
+  const failures = [
+    ...runs.flatMap(({ label, run }) => (run.error === undefined ? [] : [`${label}: ${displayError(run.error)}`])),
+    ...labsCrashes(result),
+  ];
+  if (failures.length !== 0) {
     throw new Error(`Labs recorded ${String(failures.length)} benchmark error(s):\n${failures.join('\n')}`);
   }
-  return failures;
 }
 
-/**
- * Labs decides per run whether to batch iterations or time single calls, from the cost of the first calls. A workload
- * timed in different modes on each side reports a delta that measures the mode, not the package.
- */
-export function timingModeMismatches(baseline: unknown, candidate: unknown): readonly string[] {
-  return timingModeDifferences(baseline, candidate).map(
-    ({ label, baselineBatched, candidateBatched }) =>
-      `${label}: baseline ${modeName(baselineBatched)}, candidate ${modeName(candidateBatched)}`,
-  );
+/** Labs lists a file whose worker died here, while the blocks that finished stay among the ordinary results. */
+function labsCrashes(result: unknown): readonly string[] {
+  if (!isRecord(result) || !Array.isArray(result.crashes)) return [];
+  return result.crashes.map((crash: { file: string; error: string }) => `${crash.file}: ${crash.error}`);
 }
 
-/** Workload identities whose timing plans differ, before formatting report text. */
-export function timingModeDifferences(baseline: unknown, candidate: unknown) {
-  const baselineModes = new Map(labeledRuns(baseline).flatMap(({ label, run }) => timingMode(label, run)));
-  return labeledRuns(candidate).flatMap(({ label, run }) =>
-    timingMode(label, run).flatMap(([, candidateBatched]) => {
-      const baselineBatched = baselineModes.get(label);
-      if (baselineBatched === undefined || baselineBatched === candidateBatched) return [];
-      return [{ label, name: displayName(run.name, '<unknown run>'), baselineBatched, candidateBatched }];
-    }),
-  );
+/** The number of benchmark runs a result holds. */
+export function labsRunCount(result: unknown): number {
+  return labeledRuns(result).length;
+}
+
+/** The installed Labs release; results from another release use other sampling rules and do not compare. */
+export async function installedLabsVersion(): Promise<string> {
+  const path = new URL('../../node_modules/@pmndrs/labs/package.json', import.meta.url);
+  return (JSON.parse(await readFile(path, 'utf8')) as { version: string }).version;
 }
 
 function labeledRuns(result: unknown): readonly LabeledRun[] {
@@ -217,15 +167,6 @@ function labeledRuns(result: unknown): readonly LabeledRun[] {
   return runs;
 }
 
-function timingMode(label: string, run: LabsRun): readonly (readonly [string, boolean])[] {
-  if (!isRecord(run.stats) || !isRecord(run.stats.plan) || typeof run.stats.plan.batch !== 'boolean') return [];
-  return [[label, run.stats.plan.batch]];
-}
-
-function modeName(batched: boolean): string {
-  return batched ? 'batched' : 'single-call';
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
@@ -237,28 +178,4 @@ function displayName(value: unknown, fallback: string): string {
 function displayError(value: unknown): string {
   if (isRecord(value) && typeof value.message === 'string') return value.message;
   return typeof value === 'string' ? value : JSON.stringify(value);
-}
-
-/** Run names in result order, the full text behind the truncated labels `labs compare` prints. */
-export function labsRunNames(result: unknown): readonly string[] {
-  return labeledRuns(result).map(({ run }) => displayName(run.name, '<unknown run>'));
-}
-
-/** Candidate block medians disambiguate truncated names when another matching run was excluded. */
-export function labsRunMedianTimes(result: unknown): ReadonlyMap<string, number> {
-  const medians = new Map<string, number>();
-  for (const { run } of labeledRuns(result)) {
-    if (!isRecord(run.stats) || !isRecord(run.stats.blocks) || !Array.isArray(run.stats.blocks.medians)) continue;
-    const values: unknown[] = run.stats.blocks.medians;
-    if (
-      values.length === 0 ||
-      !values.every((value): value is number => typeof value === 'number' && Number.isFinite(value))
-    )
-      continue;
-    const sorted = values.toSorted((left, right) => left - right);
-    const middle = Math.floor(sorted.length / 2);
-    const median = sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!;
-    medians.set(displayName(run.name, '<unknown run>'), median);
-  }
-  return medians;
 }

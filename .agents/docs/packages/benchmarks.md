@@ -374,43 +374,41 @@ inspectors are not benchmark dependencies. Changed benchmarks, shared fixtures, 
 reject reuse; unknown profiling modules do too.
 
 New saved reports fingerprint actual benchmark inputs, including dirty tracked files, untracked helpers, hydrated
-fixtures and tracked deletions. The digest is checked again after timing and on saved-candidate reuse. Legacy reports
-retain the commit-based guard. Framework workloads support installed versions without the retired private span helper
-through the existing authored-span fallback; the obsolete candidate-only assertion is removed. `benchmark:static-check`
+fixtures and tracked deletions. The digest is checked again after timing and is required for saved-candidate reuse.
+Framework workloads support installed versions without the retired private span helper through the existing authored-span fallback; the obsolete candidate-only assertion is removed. `benchmark:static-check`
 runs the shared benchmark static gates without building or timing, with optional `--format`.
 
-`benchmark:labs-package -- --sampling single-call` applies one explicit sampling policy to every workload and arm
-through the pinned Labs 0.9.0 pnpm patch. The default remains adaptive. Fixed runs save one call per sample and replay
-that policy across fresh blocks; every successful row must record `stats.plan.batch=false` and the requested finite
-block medians. Manifests and saved-result reuse bind the policy and dependency-patch content as well as the existing
-artifact, environment and harness identity. Old adaptive data cannot be relabelled as fixed data. The named
-`benchmark:labs-sampling-protocol-check` proves config/CLI/worker forwarding with eight isolated blocks and deterministic
-controls; its clock values are protocol evidence, not product performance. Labs' legacy 5% display labels do not set
-an admission floor: retain the full confidence intervals, p-values and shifts, including changes labelled neutral.
-For a comparison with explicit untimed warmup, add `--warmup fixed-20` to every `--sampling single-call` arm. Each fresh block performs 21 untimed callbacks in total: the initial result capture plus 20 additional calls, independent of callback duration. The iterator path includes its existing handoff in that total. The manifest, pilot plan and every block record the policy/count, and saved-result reuse rejects policy mismatches. Omitted warmup policy retains the historical conditional behavior; old reports are never relabelled. The protocol check verifies actual invocation counts and first-result/stateful behavior without using its timings as product evidence.
+The runners use the published `@pmndrs/labs` 0.16.0 without a patch. Labs warms every bench until its timings settle and
+marks a bench whose warm-up ran out of time. It chooses per bench whether to batch calls or time them one by one, and
+refuses a timing verdict when the two sides differ; a bench can pin the mode with `{ batch: true }` or
+`{ batch: false }`. Bench files run as written: Node strips the types, so imports need real file extensions and syntax
+that needs a transform does not work (`erasableSyntaxOnly` in `tsconfig.scripts.json` rejects it). Labs' 5% `minDelta`
+does not set an admission floor: retain the full confidence intervals, p-values and shifts, including changes labelled
+neutral.
 
 Fixed full-suite baselines default to complete identity coverage. The explicit
 `--baseline-availability published-no-outlines` declaration accepts only the two documented outline identities absent
 from published 0.1.0; it does not weaken main/E2 coverage or change candidate sampling. The declaration is recorded in
-the arm manifest. Fixed-policy saved reuse always requires a matching harness digest, including actual patch bytes.
+the arm manifest.
 
 The runner also renders the comparison as Markdown (`summary.md` under the output directory, appended to
-`$GITHUB_STEP_SUMMARY` when set): counts; a forest plot in a `diff` block, with each bench's Δ p50 inside its 95%
-confidence interval against a zero line, plus p and Labs' baseline and candidate distribution sparklines (GitHub
-colours slower `-` rows red and faster `+` rows green, while neutral rows stay plain; the axis caps at ±50% and draws an
-arrow past it); a slower-first table of non-neutral benches with full names and absolute time changes; and the neutral and skipped rows folded
-in `<details>`. It is parsed from the `labs compare` text, with names restored from the candidate result, and a
-failure to write it only warns. On a pull request, CI also keeps
+`$GITHUB_STEP_SUMMARY` when set): counts and Labs' outcome; a forest plot in a `diff` block, with each bench's Δ p50
+inside its 95% confidence interval against a zero line, plus p (GitHub colours slower `-` rows red, faster `+` rows green
+and inconclusive `!` rows orange, while neutral rows stay plain; the axis caps at ±50% and draws an arrow past it); a
+slower-first table of faster and slower benches with absolute time changes; and the inconclusive, neutral and
+uncompared rows with Labs' sampling warnings folded in `<details>`. `inconclusive` means the run could not resolve a 5%
+change and is never counted as neutral. The report is rendered from `labs compare --json`, retained as
+`comparison.json`, and a failure to write it only warns. On a pull request, CI also keeps
 one PR comment current with the same Markdown, found by its `<!-- glyph-labs-report -->` marker, like the size and docs
 reports. Fork pull requests get a read-only token, so for them the comment step may fail and the job summary carries
 the report.
 
 The same comparable rows now also produce old/new medians across workload p50s, cumulative counts below 1/2/3 ms,
-and the five largest candidate workload timings, including statistically neutral outliers. Excluded timing modes,
-clock-confounded skipped rows and new-only cases do not enter this distribution. Each workload counts once; this is
+and the five largest candidate workload timings, including statistically neutral outliers. Skipped, failed and
+new-only cases do not enter this distribution. Each workload counts once; this is
 neither a frame-time estimate nor an application-weighted performance score, and unrelated workload times are not summed.
-Absolute differences use the rounded p50 values printed by Labs. The release-comparison gate covers mixed units,
-zero/unsupported values, exclusion accounting, neutral outliers and median/threshold behavior.
+Absolute differences use the unrounded p50 values Labs reports. The release-comparison gate covers mixed units,
+exclusion accounting, neutral outliers and median/threshold behavior.
 
 The default package suite is a common-use smoke comparison: cached `measure()`, measurement and publication after a text
 change, exact-width reflow, paint-only style publication, and font-size relayout. It deliberately excludes per-glyph
@@ -484,13 +482,12 @@ shared request writer and an independent Node UTF-16LE payload oracle distinguis
 setup and full-byte assertions remain outside timing. Older packages allocate and copy through their existing writer.
 
 Each suite holds workloads that time alike. Labs decides per run whether to batch iterations or time single calls from
-the cost of the first calls, so a workload whose first call is first-time work can be timed differently on each side
-of a comparison, and the delta then measures the timing mode rather than the package. Steady workloads therefore
-perform their operation once during setup, and every workload whose timed call pays a first-time cost on freshly
-mounted state lives in the `cold` suite. The comparison still reports any workload timed in different modes on the two
-sides as not comparable instead of printing its delta. A candidate must pass every benchmark check; a baseline may
-fail checks that guard behavior it predates, and those workloads are reported as not comparable rather than aborting
-the comparison. Both lists are recorded in the retained manifest.
+the cost of warmed calls, so a workload near that threshold can be timed differently on each side of a comparison, and
+the delta would then measure the timing mode rather than the package; Labs skips it instead of judging it. Steady
+workloads perform their operation once during setup, and every workload whose timed call pays a first-time cost on
+freshly mounted state lives in the `cold` suite. A candidate must pass every benchmark check; a baseline may fail checks
+that guard behavior it predates, and Labs reports those workloads as failed on the baseline rather than aborting the
+comparison. `comparison.json` records the reason for both.
 
 Status: ✅ Milestone 10 renderer-neutral extensibility and retained Presentation are complete
 
@@ -1069,9 +1066,8 @@ candidate-only helpers are required before timing begins.
 | Generator signal                      | `pnpm scripts run benchmark:labs-internal -- --suite mtsdf-generator`                                                   |
 | Browser/GPU/frame signal              | select the maintained `benchmark:*` workflow from the index                                                             |
 
-Both Labs runners inspect the saved result and fail on an empty selection or any recorded benchmark-body error; Labs
-0.9.0 can otherwise print such an error and still exit zero. Generator fixture scripts may print elapsed progress while
-writing authenticated fixtures, but those wall-clock messages are not comparison benchmarks. The MTSDF baker profiler
+Both Labs runners inspect the saved result and fail on an empty selection or any recorded benchmark-body or worker
+error. Generator fixture scripts may print elapsed progress while writing authenticated fixtures, but those wall-clock messages are not comparison benchmarks. The MTSDF baker profiler
 remains separate because it compares native, direct Wasm, Worker transfer, and peak-memory phases that an in-process Labs
 callback cannot represent faithfully.
 
@@ -1091,12 +1087,11 @@ and candidate timings, deltas, confidence intervals, and cases that cannot be co
 performance improved. Record this full comparison against the previous stable release before publishing a release,
 and retain its exact source commit and artifact identities with the release notes.
 
-The summary excludes workloads whose saved Labs plans use different timing modes (batched versus single-call).
-Candidate block medians resolve truncated-name collisions when a sibling workload was skipped; ambiguous identities
-remain truncated and excluded from verdicts rather than receiving another workload's name. `benchmark:labs-summary -- <report-directory>` rebuilds
+Saved results from another Labs version are rejected, because its sampling rules differ: time the candidate again.
+Workloads Labs did not judge stay listed with their verdict (`skipped`, `failed`, `changed` or `missing`) and reason
+rather than entering regression counts or plots. `benchmark:labs-summary -- <report-directory>` rebuilds
 Markdown from preserved results without rerunning timings or changing their manifest. Report paths are relative to
 `benches/`, matching the package Labs workflow.
-They remain listed as skipped with a timing-mode mismatch reason, rather than entering regression counts or plots.
 Raw comparison artifacts are preserved for inspection.
 
 Locally, use `pnpm scripts run benchmark:labs-package -- --baseline @pmndrs/glyph@0.1.0 --candidate <exact-package.tgz>

@@ -27,7 +27,8 @@ await new Promise<void>((resolveRun, reject) => {
       GLYPH_LABS_TECHNIQUE: options.technique,
       ...(options.wasm === undefined ? {} : { GLYPH_LABS_WASM: options.wasm }),
     },
-    stdio: 'inherit',
+    // Without a terminal on stdin Labs prints its report instead of opening a viewer that waits for a key.
+    stdio: ['ignore', 'inherit', 'inherit'],
   });
   child.once('error', reject);
   child.once('close', (code) => {

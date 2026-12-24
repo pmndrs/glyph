@@ -4,13 +4,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, openSync, readSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import {
-  assertLabsResultHasNoErrors,
-  assertLabsSamplingPolicy,
-  assertLabsWarmupPolicy,
-  type LabsSamplingPolicy,
-  type LabsWarmupPolicy,
-} from './labs-result.mts';
+import { assertLabsResultHasNoErrors } from './labs-result.mts';
 
 const harnessPaths = [
   ':(top)benches/labs',
@@ -25,7 +19,6 @@ const harnessPaths = [
   ':(top)benches/scripts/support/saved-package-labs.mts',
   ':(top)pnpm-lock.yaml',
   ':(top)pnpm-workspace.yaml',
-  ':(top)patches/@pmndrs__labs@0.9.0.patch',
 ];
 
 /** Fingerprints actual timing inputs, including uncommitted edits and hydrated LFS fixtures. */
@@ -73,8 +66,7 @@ export function validateSavedPackageLabs(
     readonly sha256?: string;
     readonly suite: string;
     readonly blocks: number;
-    readonly samplingPolicy: LabsSamplingPolicy;
-    readonly warmupPolicy: LabsWarmupPolicy;
+    readonly labsVersion: string;
   },
 ): void {
   if (!isRecord(manifest) || !isRecord(manifest.candidate) || !isRecord(result)) {
@@ -83,21 +75,20 @@ export function validateSavedPackageLabs(
   if (Object.hasOwn(manifest, 'profiling')) {
     throw new Error('Diagnostic profiling results cannot be reused as ordinary performance timings');
   }
+  if (manifest.labsVersion !== expected.labsVersion) {
+    throw new Error(
+      `Saved candidate was timed by @pmndrs/labs ${String(manifest.labsVersion)}, but ${expected.labsVersion} is installed; their timings do not compare, so time the candidate again`,
+    );
+  }
   if (
-    manifest.labsVersion !== '0.9.0' ||
     manifest.suite !== expected.suite ||
     manifest.blocks !== expected.blocks ||
-    manifest.samplingPolicy !== expected.samplingPolicy ||
-    (manifest.warmupPolicy ?? 'conditional') !== expected.warmupPolicy ||
-    (manifest.warmupPolicy !== undefined &&
-      manifest.warmupPolicy !== 'conditional' &&
-      manifest.warmupPolicy !== 'fixed-20') ||
     result.blocks !== expected.blocks ||
     manifest.candidate.version !== expected.version ||
     expected.sha256 === undefined ||
     manifest.candidate.sha256 !== expected.sha256
   ) {
-    throw new Error('Saved candidate artifact, suite, blocks, sampling/warmup policy or Labs version does not match');
+    throw new Error('Saved candidate artifact, suite or blocks do not match');
   }
   if (
     !isRecord(result.hardware) ||
@@ -110,33 +101,9 @@ export function validateSavedPackageLabs(
     throw new Error('Saved candidate CPU, architecture or Node version differs; do not compare cross-machine timings');
   }
   assertLabsResultHasNoErrors(result);
-  assertLabsSamplingPolicy(result, expected.samplingPolicy, expected.blocks);
-  assertLabsWarmupPolicy(result, expected.warmupPolicy, expected.blocks);
-  if (expected.samplingPolicy === 'single-call' && !Object.hasOwn(manifest, 'harnessDigest')) {
-    throw new Error('Fixed-policy saved candidate requires a matching benchmark harness digest');
+  if (manifest.harnessDigest !== packageLabsHarnessDigest()) {
+    throw new Error('Benchmark harness digest changed since the saved candidate; timings are not comparable');
   }
-  if (Object.hasOwn(manifest, 'harnessDigest')) {
-    if (
-      typeof manifest.harnessDigest !== 'string' ||
-      !/^[a-f0-9]{64}$/u.test(manifest.harnessDigest) ||
-      manifest.harnessDigest !== packageLabsHarnessDigest()
-    )
-      throw new Error('Benchmark harness digest changed since the saved candidate; timings are not comparable');
-    return;
-  }
-  if (!isRecord(result.git) || typeof result.git.commit !== 'string' || !/^[a-f0-9]{40}$/u.test(result.git.commit)) {
-    throw new Error('Saved candidate lacks an exact harness commit');
-  }
-  const changed = execFileSync('git', ['diff', '--name-only', result.git.commit, '--', ...harnessPaths], {
-    encoding: 'utf8',
-  });
-  assertPackageLabsHarnessUnchanged(changed);
-}
-
-export function assertPackageLabsHarnessUnchanged(changed: string): void {
-  const inputs = changed.split('\n').filter((path) => path !== '');
-  if (inputs.length !== 0)
-    throw new Error('Benchmark harness changed since the saved candidate; timings are not comparable');
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
