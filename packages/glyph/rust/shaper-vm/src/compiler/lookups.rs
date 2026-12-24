@@ -130,13 +130,16 @@ impl<'a> LookupSource<'a> {
             deltas,
             nested: BTreeSet::new(),
         };
+        let mut nested = BTreeSet::new();
         let mut lists: BTreeMap<u16, Vec<u32>> = BTreeMap::new();
         for offset in &offsets {
+            compiler.nested.clear();
             let subtable = match self.subtable(&mut compiler, *offset, kind, false) {
                 Ok(subtable) => subtable,
                 Err(Refused::Unreadable(_)) => continue,
                 Err(limit) => return Err(limit),
             };
+            nested.append(&mut compiler.nested);
             let at = compiler.out.blob(subtable.words);
             for g in subtable.glyphs {
                 lists.entry(g).or_default().push(at);
@@ -167,7 +170,6 @@ impl<'a> LookupSource<'a> {
         }
         listed.extend(words);
         let words = listed;
-        let nested = compiler.nested;
         let reverse = self.is_subst && self.is_reverse(kind, offsets.first());
         let mut record = Vec::with_capacity(LOOKUP_WORDS);
         push_d(&mut record, props);

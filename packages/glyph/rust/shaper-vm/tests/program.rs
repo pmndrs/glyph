@@ -916,6 +916,38 @@ fn rules_that_fail_mark_what_they_saw() {
     assert!(tally.first.is_none(), "{}", tally.first.unwrap());
 }
 
+const fn half(t: &[u8; 2]) -> u16 {
+    u16::from_be_bytes(*t)
+}
+
+/// What comes before the lookups of a table whose first lookup is the only feature's.
+#[rustfmt::skip]
+const HEAD: [u16; 22] = [
+    1, 0, 10, 30, 44,
+    // The script list, its script and its language system.
+    1, half(b"DF"), half(b"LT"), 8, 4, 0, 0, 0xFFFF, 1, 0,
+    // The feature list and its feature, of the first lookup.
+    1, half(b"ca"), half(b"lt"), 8, 0, 1, 0,
+];
+
+/// A lookup that only a rule of an unreadable subtable names is left out with it.
+#[test]
+fn lookups_of_unreadable_subtables_are_left_out() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    // Of two glyphs the first has a rule that names the second lookup, the other a rule nowhere.
+    #[rustfmt::skip]
+    let lookups = [
+        2, 6, 48,
+        5, 0, 1, 8, 1, 10, 2, 18, 30, 1, 2, 1, 2, 1, 4, 1, 1, 0, 1, 1, 0,
+        // It would make its glyph 65535, which no program can.
+        1, 0, 1, 8, 1, 6, 0xFFFE, 1, 1, 1,
+    ];
+    let gsub = big_endian(&[&HEAD[..], &lookups].concat());
+    let changed = with_tables(&font, &[(*b"GSUB", &gsub)]);
+    assert_eq!(load_program(&FontRef::new(&changed).unwrap()).err(), None);
+}
+
 /// Rules and ligatures of 64 glyphs apply, and those of more never do.
 #[test]
 fn rules_of_more_than_64_glyphs_never_apply() {
@@ -923,15 +955,6 @@ fn rules_of_more_than_64_glyphs_never_apply() {
     let font = FontRef::new(&data).unwrap();
     let charmap = font.cmap().unwrap();
     let [a, b] = ['a', 'b'].map(|c| charmap.map_codepoint(c).unwrap().to_u32() as u16);
-    let half = |t: [u8; 2]| u16::from_be_bytes(t);
-    #[rustfmt::skip]
-    let head = [
-        1, 0, 10, 30, 44,
-        // The script list, its script and its language system.
-        1, half(*b"DF"), half(*b"LT"), 8, 4, 0, 0, 0xFFFF, 1, 0,
-        // The feature list and its feature, of the first lookup.
-        1, half(*b"ca"), half(*b"lt"), 8, 0, 1, 0,
-    ];
     let texts = [40, 64, 65, 140].map(|n| Request::new(&"a".repeat(n), 0, b"Latn"));
     for (length, is_ligature) in [(64, false), (65, false), (64, true), (65, true)] {
         let others = vec![a; length as usize - 1];
@@ -945,7 +968,7 @@ fn rules_of_more_than_64_glyphs_never_apply() {
         }
         let second = [1, 0, 1, 8, 1, 6, b.wrapping_sub(a), 1, 1, a];
         let lookups = [2, 6, 6 + first.len() as u16 * 2];
-        let gsub = big_endian(&[&head[..], &lookups, &first, &second].concat());
+        let gsub = big_endian(&[&HEAD[..], &lookups, &first, &second].concat());
         let changed = with_tables(&font, &[(*b"GSUB", &gsub)]);
         let compiled = load_program(&FontRef::new(&changed).unwrap()).unwrap();
         let reference = oracle::Font::new(&changed, 0).unwrap();
