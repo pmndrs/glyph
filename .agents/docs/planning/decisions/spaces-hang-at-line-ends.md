@@ -43,8 +43,13 @@ these spaces. No browser does so for the last row, and Glyph follows the browser
 
 This extends D-257. Glyph differs from `pre-wrap` on purpose where a paragraph ends: an ordinary or ideographic space there
 does not move a centred word, as with `white-space: normal` in Chromium, and an ideographic space before a newline stays on its
-line, as in Chromium alone. A tab was measured before a wrap only, with `aaaaaa` and a space before it: it hangs in Chromium and WebKit, and starts
-the next line in Firefox.
+line, as in Chromium alone.
+
+No line starts with a gap, so the tab and U+3000 also hang where the line has no other place to break, as between a space and a
+closing mark. With `aaaaaa`, a space, the space in question and `)`, in a box that ends behind the letters, the tab hangs in
+Chromium and WebKit and starts the next line in Firefox. U+3000 hangs in Chromium alone; in Firefox and WebKit it starts the next
+line. For U+3000 Glyph goes against the majority there on purpose: the closing mark would otherwise stand indented by a gap
+that belongs to the line above.
 
 The engine follows since `7fd0e2bc4`, but for a tab or an ideographic space right after a space where the line has no other
 place to break. The browser property tests list that as the known fault `tab-starts-line`; both reduced tests,

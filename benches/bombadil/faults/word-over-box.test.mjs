@@ -13,6 +13,8 @@ for (const [name, text, first, fontSize, width, left, right] of [
   ['a box at the end', 'Wm', 0, 16, 60, 20, 60],
   // The second word does not fit beside the box either, and starts the next line.
   ['a second word', 'a Wm', 2, 16, 60, 20, 40],
+  // This word was also torn, although it fits whole below the box.
+  ['a second word that was torn', 'a and', 2, 16, 60, 20, 60],
   // Nothing holds this letter, and it stands at the start edge of the column.
   ['a letter wider than the column', 'W', 0, 32, 24, 4, 20],
 ]) {
@@ -35,6 +37,7 @@ for (const [name, text, first, fontSize, width, left, right] of [
     const line = view.lines.find(
       ({ glyphStart, glyphCount }) => glyph >= glyphStart && glyph < glyphStart + glyphCount,
     );
+    assert.equal(line.textEnd, text.length, 'the word is torn');
     const top = line.baseline - line.ascent;
     assert.ok(top > 39.95, `its line stands at ${top.toFixed(2)}, and the box ends at 40`);
     assert.ok(Math.abs(view.x[glyph]) < 0.05, `it starts at ${view.x[glyph].toFixed(2)}`);
