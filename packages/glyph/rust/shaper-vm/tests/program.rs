@@ -1,6 +1,9 @@
 //! The shaping program against the same judge as the VM: `support` generates and compares, this
 //! only supplies the other shaper.
 
+#[path = "support/judge.rs"]
+#[allow(dead_code)]
+mod judge;
 mod support;
 
 use pmndrs_glyph_harfbuzz_oracle as oracle;
@@ -133,6 +136,9 @@ fn fuzz_program(
                 if let Some(wrong) = joined_wrong(&compiled, &plan, r, &actual, gap) {
                     return wrong;
                 }
+            } else if let Some(why) = judge::waits(&reference, &judge::asked(r), &plain(&actual)) {
+                *refused.lock().unwrap().entry(why.into()).or_default() += 1;
+                return (actual.clone(), actual);
             }
             (expected, actual)
         })
@@ -1110,6 +1116,43 @@ fn scripts_a_font_lacks_run_their_way() {
     }
 }
 
+/// HarfBuzz turns such text around but not what is around it, and so gives a part of a text other
+/// glyphs than the whole has there, though it calls the cut safe. What the program does instead is
+/// what HarfBuzz gives for the whole. The owner has not decided yet which it is to be.
+#[test]
+fn turned_text_is_as_in_its_whole() {
+    let amiri = fs::read(repository(
+        "benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf",
+    ))
+    .unwrap();
+    let program = load_program(&FontRef::new(&amiri).unwrap()).unwrap();
+    let reference = oracle::Font::new(&amiri, 0).unwrap();
+    let texts = [
+        ("\u{628} \u{646}", 1..3),
+        ("\u{628} \u{646}", 0..1),
+        ("\u{628} \u{633}\u{644} \u{645}", 1..4),
+    ];
+    let mut others = 0;
+    for (text, item) in texts {
+        for direction in [0, 3] {
+            let mut r = Request::new(text, direction, b"Arab");
+            r.item = item.clone();
+            let plan = program_plan(&program, &r).unwrap();
+            let mut run = program::Run::default();
+            program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+            let actual = plain(&program_shaped(&run));
+            let asked = judge::asked(&r);
+            assert_eq!(
+                judge::waits(&reference, &asked, &actual),
+                Some(judge::WAITING),
+                "{r:?}"
+            );
+            others += reference.check(&asked, &actual).is_err() as usize;
+        }
+    }
+    assert!(others > 0, "HarfBuzz turns what is around text now");
+}
+
 /// Text asked for against the direction of its script is shaped from its end, and what is around
 /// it goes with it.
 #[test]
@@ -1321,7 +1364,7 @@ fn clusters_start_where_the_text_says() {
                 .filter(is_whole)
                 .filter(|at| seed == 0 || (seed * 7 + at * at * 13) % 5 < 2)
                 .collect();
-            for (direction, level, from) in [
+            for (direction, level, mut from) in [
                 (0, 0, 0),
                 (1, 0, 0),
                 (0, 1, 2),
@@ -1331,12 +1374,16 @@ fn clusters_start_where_the_text_says() {
             ] {
                 let mut r = Request::new(text, direction, script);
                 (r.level, r.item.start) = (level, from);
-                let asked = oracle::Request {
+                let mut asked = oracle::Request {
                     starts: starts.clone(),
                     item: r.item.clone(),
                     level,
                     ..oracle::Request::new(text, direction, *script)
                 };
+                // What is around such text is in question, and not here.
+                if reference.is_half_turned(&asked) {
+                    (from, r.item.start, asked.item.start) = (0, 0, 0);
+                }
                 let plan = program_plan(&program, &r).unwrap();
                 let mut run = program::Run::default();
                 let given = program::Text {

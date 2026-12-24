@@ -251,6 +251,7 @@ impl Transducer {
                         PUT_IN if !is_glyph(word) => return None,
                         FOLD => to_numbers.get(*word as usize >> 1)? << 1 | *word & 1,
                         HANG if i > 1 => *to_numbers.get(*word as usize)?,
+                        HANG if *word >= 1 << 17 => return None,
                         SHIFT | HANG => signed(*word),
                         _ => *word,
                     };

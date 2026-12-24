@@ -128,25 +128,24 @@ pub(super) fn load(
         Direction::TopToBottom => (false, false),
         Direction::BottomToTop => (false, true),
     };
-    run.backward = across
-        && match style.way {
-            FORWARD => false,
-            EITHER => backward,
-            _ => backward || !is_number(program, run),
+    run.backward = across && backward && style.way != FORWARD;
+    if across && !backward && style.way == BACKWARD {
+        let ends = |is: &dyn Fn((&Glyph, &u32)) -> bool| {
+            let mut all = run.glyphs.iter().zip(&run.lane);
+            Some((all.clone().position(is)?, all.rposition(is)?))
         };
-    if across && !backward && style.way != FORWARD && style.way != EITHER && has_digits(run) {
-        // The whole text decided that.
-        let whole = run.glyphs.len();
-        run.unsafe_to_concat(0, whole);
-        run.beyond_pairs(0, whole);
-        // Digits cut from all letters would decide otherwise, or what is cut from all digits.
-        let decides = |of: (&Glyph, &u32)| match run.backward {
-            true => unicode.is_letter(*of.1),
-            false => is_digit(of),
-        };
-        let mut all = run.glyphs.iter().zip(&run.lane);
-        if let Some(first) = all.clone().position(decides) {
-            let last = all.rposition(decides).unwrap_or(first);
+        let digits =
+            ends(&|(glyph, c)| glyph.props & DIGIT != 0 || (0x1F1E6..=0x1F1FF).contains(c));
+        let letters = ends(&|(_, c)| unicode.is_letter(*c));
+        // Numbers and flags do not run right to left.
+        run.backward = digits.is_none() || letters.is_some();
+        if let Some(digits) = digits {
+            // The whole text decided that. Digits cut from all letters would decide otherwise, or
+            // what is cut from all digits.
+            let whole = run.glyphs.len();
+            run.unsafe_to_concat(0, whole);
+            run.beyond_pairs(0, whole);
+            let (first, last) = letters.unwrap_or(digits);
             // One character alone is the same either way, but for a mark, which gets a circle.
             let is_mark = run.glyphs[0].props & CHARACTER_MARK != 0;
             run.unsafe_to_break(!is_mark as usize, first + 1);
@@ -244,19 +243,6 @@ fn look_around(text: &Text, run: &mut Run) {
         }
         around.truncate(REACH);
     }
-}
-
-fn is_digit((glyph, c): (&Glyph, &u32)) -> bool {
-    glyph.props & DIGIT != 0 || (0x1F1E6..=0x1F1FF).contains(c)
-}
-
-fn has_digits(run: &Run) -> bool {
-    run.glyphs.iter().zip(&run.lane).any(is_digit)
-}
-
-/// Whether text of a script that runs right to left is a number or a flag, which do not.
-fn is_number(program: &Program, run: &Run) -> bool {
-    has_digits(run) && !run.lane.iter().any(|c| program.unicode.is_letter(*c))
 }
 
 /// Marks characters that belong with the one before. Marks already are.
@@ -407,6 +393,7 @@ impl Rewrite<'_> {
                 continue;
             };
             if let Some(id) = self.program.variant(c, selector) {
+                // Its flags are those of the base by now: they are one grapheme.
                 self.merge_ahead();
                 self.keep(id);
                 self.at += 1;
@@ -572,6 +559,7 @@ fn compose(program: &Program, own: Option<Table>, marks_apart: bool, run: &mut R
                 if run.level < 2 {
                     run.merge(starter, run.write);
                 }
+                // Its flags are those of the base by now: they are one grapheme.
                 run.write -= 1;
                 run.lane[starter] = c;
                 run.glyphs[starter].id = id;
