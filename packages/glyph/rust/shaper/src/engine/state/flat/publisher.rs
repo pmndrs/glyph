@@ -20,6 +20,7 @@ use crate::engine::{
         RETIRE_BUFFER, RETIRE_RESOURCE, RenderPlanView, ResourceRecord, RetirementRecord,
         SESSION_PLACEMENT_BUFFER_ID,
     },
+    sort,
 };
 
 /// A buffer the renderer holds.
@@ -60,6 +61,64 @@ struct Shared {
     /// One per buffer of the program.
     held: Vec<Held>,
     blocks: Blocks,
+    /// The places of the texts in the order that they are drawn.
+    order: Vec<u32>,
+}
+
+impl Shared {
+    /// Orders the texts that begin with the same key one after another, by `order`, so that labels
+    /// of a font are one draw whatever stands between them. The keys come in the order that they
+    /// first do. Says whether that is another order than before.
+    fn sort(&mut self, texts: &[(u32, &mut FlatParagraph)], order: &[u32]) -> Flat<bool> {
+        let (mut keys, mut pairs): (Vec<DrawKey>, _) = (Vec::new(), Vec::new());
+        sort::prepare_pairs(&mut pairs, order.len())?;
+        let mut last = usize::MAX;
+        for (place, at) in (0..).zip(order) {
+            let text = &texts[*at as usize].1;
+            if let Some((draw, _)) = self.program.draws_of(text).next() {
+                let key = draw.key(text);
+                if keys.get(last) != Some(&key) {
+                    last = keys
+                        .iter()
+                        .position(|own| *own == key)
+                        .unwrap_or(keys.len());
+                    if last == keys.len() {
+                        grow(&mut keys, 1)?;
+                        keys.push(key);
+                    }
+                }
+            }
+            pairs.push((sort::pack2(last as u32, place), *at));
+        }
+        sort::sort_pairs(&mut pairs);
+        let sorted = pairs.iter().map(|(_, at)| *at);
+        if self.order.iter().copied().eq(sorted.clone()) {
+            return Ok(false);
+        }
+        self.order.clear();
+        grow(&mut self.order, order.len())?;
+        self.order.extend(sorted);
+        Ok(true)
+    }
+}
+
+/// How the draws of a text differ from the ones a publication was told of.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Differs {
+    No,
+    /// They hold others of its records.
+    InRecords,
+    /// They read something else too, so the text may belong between others.
+    InKeys,
+}
+
+/// What two draws of a program have in common to be one: material, resource and clip.
+type DrawKey = (u32, FontResource, u32);
+
+impl FlatDraw {
+    fn key(&self, text: &FlatParagraph) -> DrawKey {
+        (self.material, self.resource, text.seen.clip_id)
+    }
 }
 
 /// What names a program and the layer it draws: its technique and variant, and the layer.
@@ -77,6 +136,15 @@ impl Program {
             .codec
             .program(context.capability_set, technique, self.1)
             .ok_or(EngineError::InvalidRequest)
+    }
+
+    /// The draws of `text` that it has, and their ink. Where an edit removed much is nothing but
+    /// slack, which none draws.
+    fn draws_of(self, text: &FlatParagraph) -> impl Iterator<Item = &(FlatDraw, [f32; 4])> {
+        let own = move |(draw, ink): &&(FlatDraw, [f32; 4])| {
+            *ink != NO_INK && self == Self(draw.technique, draw.program_variant, self.2)
+        };
+        text.seen.draws[self.2 as usize].iter().filter(own)
     }
 
     /// The table of `text` whose rows it draws, what is dirty of it, and how many rows are not zeros.
@@ -295,8 +363,8 @@ impl FlatPublisher {
     /// `bindings` it names the draws even if they are the same.
     /// `published` then says that the renderer was sent it. Without that, or after an error, only a
     /// new publisher and a checkpoint go on.
-    /// `order` has the places in `texts` in the order that they paint. In a draw a text covers those
-    /// before it; which of two draws covers the other is theirs.
+    /// `order` has the places in `texts` in the order that they paint: of two that begin with the same
+    /// key, the later one covers the other. Between keys, like two fonts, nothing is promised.
     /// `changed` are the places in `texts` of those that changed since the last publication, by
     /// ascending place. It is for the same texts in the same order as then; `None` is
     /// for others.
@@ -323,14 +391,19 @@ impl FlatPublisher {
         // Records name their slots, so a text whose slots moved wrote all of them again.
         let changed = changed.filter(|_| !self.slots.is_fitted());
         let mut is_same = !self.replaced && !self.slots.is_fitted();
+        let mut is_sorted = changed.is_some();
         for at in places(changed, texts.len()) {
-            is_same &= !texts[at].1.see()?;
+            let differs = texts[at].1.see()?;
+            is_same &= differs == Differs::No;
+            is_sorted &= differs != Differs::InKeys;
             self.share_tables(&*texts[at].1)?;
         }
         let texts = &*texts;
         let (mut dirty, mut ranges) = (Vec::new(), Vec::new());
         let mut tables = core::mem::take(&mut self.tables);
         let written = tables.iter_mut().try_for_each(|table| {
+            let is_sorted = is_sorted || !table.sort(texts, order)?;
+            let changed = changed.filter(|_| is_sorted);
             let program = table.program;
             let rows = |at: usize| {
                 let (id, text) = &texts[at];
@@ -338,7 +411,7 @@ impl FlatPublisher {
                 Ok((*id, u32::try_from(own).map_err(too_large)?))
             };
             let blocks = &mut table.blocks;
-            blocks.place(changed, texts.len(), Some(order), rows, least)?;
+            blocks.place(changed, texts.len(), Some(&table.order), rows, least)?;
             is_same &= !table.blocks.is_fitted();
             self.write_table(context, texts, changed, table, (&mut dirty, &mut ranges))
         });
@@ -347,7 +420,7 @@ impl FlatPublisher {
         self.write_placements(context, texts, changed, (&mut dirty, &mut ranges))?;
         self.is_bound = !is_same;
         if self.is_bound {
-            self.bind(context, texts, order)?;
+            self.bind(context, texts)?;
         }
         self.same_draws = !self.replaced && (is_same || self.next.draws_like(&self.live));
         Ok(())
@@ -399,6 +472,7 @@ impl FlatPublisher {
                     program,
                     held: alloc::vec![Held::default(); table.buffers.len()],
                     blocks: Blocks::default(),
+                    order: Vec::new(),
                 });
             }
         }
@@ -414,6 +488,7 @@ impl FlatPublisher {
             program,
             held,
             blocks,
+            ..
         }: &mut Shared,
         (dirty, ranges): (&mut Vec<Range<u32>>, &mut Vec<Range<u32>>),
     ) -> Flat<()> {
@@ -533,14 +608,10 @@ impl FlatPublisher {
             })
     }
 
-    /// The resources, primitives and draws of all texts: layer by layer, and in a layer by `order`,
-    /// where one draw goes on over the next text if that one's rows follow and it can draw them.
-    fn bind(
-        &mut self,
-        context: &FlatContext<'_>,
-        texts: &[(u32, &mut FlatParagraph)],
-        order: &[u32],
-    ) -> Flat<()> {
+    /// The resources, primitives and draws of all texts: layer by layer, and in a layer by the order
+    /// of its table, where one draw goes on over the next text if that one's rows follow and it can
+    /// draw them.
+    fn bind(&mut self, context: &FlatContext<'_>, texts: &[(u32, &mut FlatParagraph)]) -> Flat<()> {
         let tables = core::mem::take(&mut self.tables);
         let layers = [
             PAINT_LAYER_UNDER_DECORATION,
@@ -553,7 +624,7 @@ impl FlatPublisher {
                 if table.program.2 == layer {
                     let program = table.program.find(context)?;
                     let (mut last, mut next) = (None, 0);
-                    for at in order {
+                    for at in &table.order {
                         let Some((index, block)) = table.blocks.of(*at) else {
                             continue;
                         };
@@ -574,24 +645,18 @@ impl FlatPublisher {
     }
 
     /// Binds the draws that read `block` of `table`, and joins them to the last draw where
-    /// that one, whose material, resource, clip and transform are `last`, can draw them too.
+    /// that one, whose key and transform are `last`, can draw them too.
     fn bind_text(
         &mut self,
         table: &Shared,
         text: &FlatParagraph,
         block: &Block,
         (program, buffer_start): (&ProgramDescriptor, u32),
-        last: &mut Option<(u32, FontResource, u32, u32)>,
+        last: &mut Option<(DrawKey, u32)>,
     ) -> Flat<()> {
         let layer = table.program.2;
         let glyphs = layer == PAINT_LAYER_GLYPH;
-        for (draw, ink) in &text.seen.draws[layer as usize] {
-            // Nothing but slack is where an edit removed much.
-            if *ink == NO_INK
-                || table.program != Program(draw.technique, draw.program_variant, layer)
-            {
-                continue;
-            }
+        for (draw, ink) in table.program.draws_of(text) {
             let record_index = block.start + draw.record_start;
             let transform_id = if program.draw_key_mask & BATCH_TRANSFORM != 0 {
                 text.owner.paragraph_id
@@ -599,7 +664,7 @@ impl FlatPublisher {
                 0
             };
             let clip_id = text.seen.clip_id;
-            let next = (draw.material, draw.resource, clip_id, transform_id);
+            let next = (draw.key(text), transform_id);
             if let (Some(span), true) = (self.next.primitives.last_mut(), *last == Some(next)) {
                 // The rows between them are zeros.
                 span.record_count = record_index + draw.record_count - span.record_index;
@@ -765,16 +830,22 @@ pub(super) struct Seen {
 }
 
 impl FlatParagraph {
-    /// Looks at the draws again and says whether they are others than before.
-    fn see(&mut self) -> Flat<bool> {
+    /// Looks at the draws again and says how they differ.
+    fn see(&mut self) -> Flat<Differs> {
         let mut seen = core::mem::take(&mut self.seen);
-        let mut differs =
-            core::mem::replace(&mut seen.clip_id, self.owner.clip_id) != self.owner.clip_id;
+        let clip_id = core::mem::replace(&mut seen.clip_id, self.owner.clip_id);
+        let mut differs = if clip_id == self.owner.clip_id {
+            Differs::No
+        } else {
+            Differs::InKeys
+        };
         let [under, over] = self.decoration_layers();
         let mut segments = self.segments.iter().peekable();
         let layers = [&under.draws, &self.draws, &over.draws];
         for (layer, (draws, seen)) in (0..).zip(layers.into_iter().zip(&mut seen.draws)) {
-            differs |= draws.len() != seen.len();
+            if draws.len() != seen.len() {
+                differs = Differs::InKeys;
+            }
             seen.truncate(draws.len());
             grow(seen, draws.len() - seen.len())?;
             for (at, draw) in draws.iter().enumerate() {
@@ -788,7 +859,14 @@ impl FlatParagraph {
                 };
                 let next = (*draw, ink);
                 match seen.get_mut(at) {
-                    Some(seen) => differs |= core::mem::replace(seen, next) != next,
+                    Some(seen) => {
+                        let old = core::mem::replace(seen, next);
+                        if !old.0.draws_with(draw) || (old.1 == NO_INK) != (ink == NO_INK) {
+                            differs = Differs::InKeys;
+                        } else if old != next {
+                            differs = differs.max(Differs::InRecords);
+                        }
+                    }
                     None => seen.push(next),
                 }
             }

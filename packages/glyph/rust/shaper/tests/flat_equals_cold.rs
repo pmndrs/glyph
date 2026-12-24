@@ -2693,8 +2693,12 @@ fn a_change_of_everything_equals_a_cold_layout() {
 /// layer and the clip.
 type Rows = Vec<([u32; 6], Vec<u8>)>;
 
+/// By key, and the rows of a key in the order that they are drawn: the texts that begin with the same
+/// key one after another.
 fn rows_of(texts: &[(u32, &mut FlatParagraph)], order: &[u32]) -> Rows {
-    let mut rows = Rows::new();
+    let mut rows = Vec::new();
+    // What texts begin with, for each program and layer.
+    let mut begins: BTreeMap<[u32; 3], Vec<[u32; 6]>> = BTreeMap::new();
     for at in order {
         let text = &texts[*at as usize].1;
         let [under, over] = text.decoration_layers();
@@ -2705,6 +2709,7 @@ fn rows_of(texts: &[(u32, &mut FlatParagraph)], order: &[u32]) -> Rows {
             (1, text.draws(), tables.collect()),
             (2, &over.draws, above.collect()),
         ] {
+            let mut begun = BTreeMap::new();
             for draw in draws {
                 let own = |table: &&&FlatTable| {
                     (table.technique, table.program_variant)
@@ -2724,12 +2729,26 @@ fn rows_of(texts: &[(u32, &mut FlatParagraph)], order: &[u32]) -> Rows {
                     let columns = table.buffers.iter().zip(&table.strides);
                     let bytes =
                         columns.flat_map(|(bytes, stride)| &bytes[row * stride..][..*stride]);
-                    rows.push((key, bytes.copied().collect()));
+                    let bytes: Vec<u8> = bytes.copied().collect();
+                    if bytes.iter().all(|byte| *byte == 0) {
+                        continue;
+                    }
+                    let rank = *begun.entry([key[0], key[1]]).or_insert_with(|| {
+                        let known = begins.entry([key[0], key[1], layer]).or_default();
+                        known.iter().position(|own| *own == key).unwrap_or_else(|| {
+                            known.push(key);
+                            known.len() - 1
+                        })
+                    });
+                    rows.push(((key, rank), bytes));
                 }
             }
         }
     }
-    sorted(rows)
+    rows.sort_by_key(|(own, _)| *own);
+    rows.into_iter()
+        .map(|((key, _), bytes)| (key, bytes))
+        .collect()
 }
 
 fn rows_drawn(host: &HostBuffers) -> Rows {
@@ -2928,15 +2947,20 @@ fn texts_that_share_buffers_draw_what_each_of_them_holds() {
     }
 }
 
-/// Labels of one font and clip are one draw, and a changed one sends its own rows.
+/// Labels of one font and clip are one draw, whatever font the labels between them have, and a
+/// changed one sends its own rows.
 #[test]
 fn labels_are_one_draw_and_one_of_them_changes_alone() {
-    let library = library(&["inter"]);
-    let mut own = Session::with_pages(&library, &[&["inter"]], 1).unwrap();
+    let library = library(&["inter", "amiri"]);
+    let mut own = Session::with_pages(&library, &[&["inter"], &["amiri"]], 1).unwrap();
     let mut labels = Vec::new();
     for id in 0..1000 {
         let context = &mut own.flat_context().unwrap();
-        let mut label = FlatParagraph::new(context, plain_config(300.0)).unwrap();
+        let config = FlatConfig {
+            font_stack: FIRST_STACK_HANDLE + id % 2,
+            ..plain_config(300.0)
+        };
+        let mut label = FlatParagraph::new(context, config).unwrap();
         label
             .set_text(context, &utf16(&format!("label {id}")))
             .unwrap();
@@ -2963,11 +2987,11 @@ fn labels_are_one_draw_and_one_of_them_changes_alone() {
             .publish(context, &mut all, &order, places, false, false)
             .unwrap();
         sizes.push(host.receive(&publisher).unwrap());
-        assert_eq!(host.draws().len(), 1);
+        assert_eq!(host.draws().len(), 2);
         assert_eq!(rows_drawn(&host), rows_of(&all, &order));
         publisher.published();
         labels.iter_mut().for_each(FlatParagraph::clear_dirty);
     }
-    // Of a codec that stores every field; a page of 16 rows is the least that is sent.
+    // Of a codec that stores every field; a page of 8 rows is the least that is sent.
     assert!(sizes[1..].iter().all(|bytes| *bytes < 3072), "{sizes:?}");
 }

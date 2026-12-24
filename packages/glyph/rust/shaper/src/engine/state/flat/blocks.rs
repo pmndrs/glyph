@@ -28,9 +28,6 @@ impl Block {
 
 const NONE: u32 = u32::MAX;
 
-/// How often the order of the blocks may leave the one asked for, where a draw has to end.
-const MOST_BREAKS: usize = 16;
-
 /// Blocks one after another. A text keeps its block while it fits, so that no edit touches the
 /// rows of another text.
 #[derive(Default)]
@@ -156,6 +153,8 @@ impl Blocks {
             stays
         });
         let place = |at: usize| order.map_or(at, |order| order[at] as usize);
+        // Where the blocks leave the order asked for a draw has to end. Few texts are soon laid out
+        // again, and many can bear a few draws more.
         let (mut breaks, mut before) = (0, None);
         for at in (0..texts.len()).map(place) {
             let (text, rows) = texts[at];
@@ -172,7 +171,7 @@ impl Blocks {
         if live == 0
             || self.end <= self.capacity
                 && self.end <= live * 2 + 1024
-                && (order.is_none() || breaks <= MOST_BREAKS)
+                && (order.is_none() || breaks <= 2 + texts.len() / 64)
         {
             return Ok(());
         }
@@ -325,7 +324,10 @@ mod tests {
                 240
             )
         );
-        assert_eq!(fit(&[]), (vec![], vec![0..16, 16..144, 144..208], false, 240));
+        assert_eq!(
+            fit(&[]),
+            (vec![], vec![0..16, 16..144, 144..208], false, 240)
+        );
     }
 
     #[test]
@@ -353,7 +355,7 @@ mod tests {
         let mut out = Vec::new();
         let of = |at| Some((if at == 1 { &dirty } else { &clean }, 5));
         blocks.changed(None, of, &mut out).unwrap();
-        assert_eq!(out, [16..32, 32..48, 48..53]);
+        assert_eq!(out, [16..32, 32..40, 48..53]);
         let mut payload = vec![9];
         // Text 1 has two rows only.
         blocks.read(14..34, 1, &mut payload, |text, row, out| {

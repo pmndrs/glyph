@@ -268,12 +268,12 @@ impl Segment {
     }
 }
 
-/// Rows a call wrote, as bits over pages of 16.
+/// Rows a call wrote, as bits over pages of 8.
 #[derive(Clone, Debug, Default)]
 pub struct Dirty(Vec<u64>);
 
 impl Dirty {
-    const PAGE: u32 = 16;
+    const PAGE: u32 = 8;
 
     fn mark(&mut self, rows: Range<u32>) {
         if rows.is_empty() {
@@ -2464,7 +2464,7 @@ fn least_rows(context: &FlatContext<'_>) -> Flat<u32> {
     Ok(capability
         .update_alignment
         .next_power_of_two()
-        .max(Dirty::PAGE))
+        .max(2 * Dirty::PAGE))
 }
 
 impl FlatTable {
