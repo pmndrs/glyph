@@ -202,6 +202,7 @@ dependencies = [
  "core_maths",
  "flate2",
  "harfrust",
+ "pmndrs-glyph-harfbuzz-oracle",
  "pmndrs-glyph-outline",
  "pmndrs-glyph-raster-artifact",
  "pmndrs-glyph-shaper-vm",
@@ -214,6 +215,13 @@ dependencies = [
  "talc",
  "thiserror",
  "write-fonts",
+]
+
+[[package]]
+name = "pmndrs-glyph-harfbuzz-oracle"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
