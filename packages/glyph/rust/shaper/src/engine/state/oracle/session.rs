@@ -709,12 +709,13 @@ impl HostBuffers {
         Ok(drawn)
     }
 
-    /// Applies what a flat paragraph publishes, after a trip through its encoding's checks.
+    /// Applies what a flat root publishes, after a trip through its encoding's checks, and says how
+    /// many bytes that takes.
     #[cfg(feature = "flat")]
     pub fn receive(
         &mut self,
         publisher: &crate::engine::flat::FlatPublisher,
-    ) -> Result<(), String> {
+    ) -> Result<u32, String> {
         let plan = publisher.plan();
         let layout = publication_layout(plan, &[]).map_err(status)?;
         let mut encoded = vec![0; layout.byte_length as usize];
@@ -734,7 +735,7 @@ impl HostBuffers {
         if plan.retained_host_topology != same {
             return Err(format!("draw objects stay: {same}, published otherwise"));
         }
-        Ok(())
+        Ok(layout.byte_length)
     }
 
     /// All that the objects a renderer draws with are made of.

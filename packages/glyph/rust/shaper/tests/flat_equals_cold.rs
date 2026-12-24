@@ -18,7 +18,7 @@ use pmndrs_glyph_shaper::engine::{
     EngineError,
     flat::{
         FlatChange, FlatContext, FlatDraw, FlatLine, FlatOwner, FlatParagraph, FlatPublisher,
-        FlatSettings, FlatStyle, FlatStyles, FlatText,
+        FlatSettings, FlatStyle, FlatStyles, FlatTable, FlatText,
     },
     oracle::{
         capture::capture,
@@ -1302,15 +1302,16 @@ impl Renderer {
         let context = own.flat_context().unwrap();
         let mut first = FlatPublisher::default();
         first
-            .publish(&context, flat, true, false)
+            .publish(&context, &mut [(0, &mut *flat)], true, false)
             .map_err(|error| format!("checkpoint: {error:?}"))?;
         let mut fresh = HostBuffers::default();
         fresh.receive(&first)?;
         self.publisher
-            .publish(&context, flat, step % 40 == 39, false)
+            .publish(&context, &mut [(0, &mut *flat)], step % 40 == 39, false)
             .map_err(|error| format!("publish: {error:?}"))?;
         self.host.receive(&self.publisher)?;
-        self.publisher.published(flat);
+        self.publisher.published();
+        flat.clear_dirty();
         for host in [&self.host, &fresh] {
             holds(host, flat)?;
         }
@@ -1458,24 +1459,27 @@ fn holds(host: &HostBuffers, flat: &FlatParagraph) -> Result<(), String> {
     }
     let word =
         |buffer: &[u8], at: usize| u32::from_le_bytes(buffer[at * 4..][..4].try_into().unwrap());
-    let mut drawn = flat.drawn_records().peekable();
-    if host.draws().len() != host.primitives().len() || host.draws().len() < flat.draws().len() {
+    let drawn: BTreeSet<u32> = flat.drawn_records().collect();
+    let mut left = drawn.clone();
+    if host.draws().len() != host.primitives().len() {
         return Err(format!("{} draws", host.draws().len()));
     }
     let glyphs = host.draws().iter().zip(host.primitives());
     for (draw, primitive) in glyphs.filter(|(draw, _)| draw.depth_key == 1) {
-        let rows =
-            primitive.record_index..primitive.record_index + primitive.record_count;
-        let of = flat
-            .draws()
-            .iter()
-            .find(|own| own.record_start <= rows.start && own.record_end() >= rows.end)
-            .ok_or("a draw that is not the paragraph's")?;
-        if (
-            draw.material_id,
-            primitive.resource_id,
-            primitive.technique_id,
-        ) != (of.material, of.resource.id, of.technique)
+        let rows = primitive.record_index..primitive.record_index + primitive.record_count;
+        // One draw goes on over what another program draws, whose rows are zeros in its buffers.
+        let own = flat.draws().iter().filter(|own| {
+            (own.technique, own.program_variant) == (primitive.technique_id, draw.program_variant)
+                && own.record_start < rows.end
+                && own.record_end() > rows.start
+        });
+        let own: Vec<&FlatDraw> = own.collect();
+        if own.is_empty()
+            || own.iter().any(|own| {
+                (own.material, own.resource.id) != (draw.material_id, primitive.resource_id)
+                    || own.record_start < rows.start
+                    || own.record_end() > rows.end
+            })
         {
             return Err("a draw reads something else".into());
         }
@@ -1488,8 +1492,12 @@ fn holds(host: &HostBuffers, flat: &FlatParagraph) -> Result<(), String> {
             f32::NEG_INFINITY,
             f32::NEG_INFINITY,
         ];
-        while let Some(record) = drawn.next_if(|record| rows.contains(record)) {
-            let record = record as usize;
+        let records = own.iter();
+        for record in records.flat_map(|own| drawn.range(own.record_start..own.record_end())) {
+            if !left.remove(record) {
+                return Err(format!("two draws hold record {record}"));
+            }
+            let record = *record as usize;
             let slot = word(buffers[first + FIELDS / 4], record) as usize;
             let at = flat.placements()[slot];
             let row: [f32; 4] = std::array::from_fn(|field| {
@@ -1519,7 +1527,7 @@ fn holds(host: &HostBuffers, flat: &FlatParagraph) -> Result<(), String> {
             return Err(format!("bounds {bounds:?} of ink {exact:?}"));
         }
     }
-    if let Some(record) = drawn.next() {
+    if let Some(record) = left.first() {
         return Err(format!("no draw holds record {record}"));
     }
     Ok(())
@@ -1932,6 +1940,7 @@ fn an_owner_is_in_every_record() {
         region_id: 8,
         flow_thread_id: 9,
         clip_id: 10,
+        slot_base: 0,
     };
     let context = &mut own.flat_context().unwrap();
     paragraph.set_owner(context, owner).unwrap();
@@ -2631,4 +2640,220 @@ fn a_change_of_everything_equals_a_cold_layout() {
             );
         }
     }
+}
+
+/// Every row drawn of these texts, with what draws it: the program, the resource, the material, the
+/// layer and the clip.
+type Rows = Vec<([u32; 6], Vec<u8>)>;
+
+fn rows_of(texts: &[(u32, &mut FlatParagraph)]) -> Rows {
+    let mut rows = Rows::new();
+    for (_, text) in texts {
+        let [under, over] = text.decoration_draws();
+        for (layer, draws) in [(0, &under[..]), (1, text.draws()), (2, over)] {
+            for draw in draws {
+                let own = |table: &&FlatTable| {
+                    (table.technique, table.program_variant)
+                        == (draw.technique, draw.program_variant)
+                };
+                let tables = text.tables().iter().chain(text.decoration_table());
+                let table = tables.into_iter().find(own).unwrap();
+                let key = [
+                    draw.technique,
+                    u32::from(draw.program_variant),
+                    draw.resource.id,
+                    draw.material,
+                    layer,
+                    text.owner().clip_id,
+                ];
+                for row in draw.record_start..draw.record_end() {
+                    let row = row as usize;
+                    let columns = table.buffers.iter().zip(&table.strides);
+                    let bytes =
+                        columns.flat_map(|(bytes, stride)| &bytes[row * stride..][..*stride]);
+                    rows.push((key, bytes.copied().collect()));
+                }
+            }
+        }
+    }
+    sorted(rows)
+}
+
+fn rows_drawn(host: &HostBuffers) -> Rows {
+    let held: BTreeMap<u32, &[u8]> = host.iter().collect();
+    let mut rows = Rows::new();
+    for draw in host.draws() {
+        let primitive = &host.primitives()[draw.primitive_start as usize];
+        let buffers = &host.bindings()[draw.buffer_start as usize..][..draw.buffer_count as usize];
+        let key = [
+            primitive.technique_id,
+            u32::from(draw.program_variant),
+            primitive.resource_id,
+            draw.material_id,
+            draw.depth_key,
+            draw.clip_id,
+        ];
+        for row in primitive.record_index..primitive.record_index + primitive.record_count {
+            let bytes = buffers.iter().flat_map(|buffer| {
+                let stride = (buffer.byte_length / buffer.capacity_records) as usize;
+                &held[&buffer.id][row as usize * stride..][..stride]
+            });
+            rows.push((key, bytes.copied().collect()));
+        }
+    }
+    sorted(rows)
+}
+
+/// Without the rows that draw nothing.
+fn sorted(mut rows: Rows) -> Rows {
+    rows.retain(|(_, bytes)| bytes.iter().any(|byte| *byte != 0));
+    rows.sort_unstable();
+    rows
+}
+
+/// Texts that come, go, grow and shrink, drawn from buffers they share: every publication leaves the
+/// renderer with the rows and placements of each text, and with nothing else.
+#[test]
+fn texts_that_share_buffers_draw_what_each_of_them_holds() {
+    let library = library(&["inter", "amiri"]);
+    for (seed, pages) in [(1, 1), (2, 1), (3, 2), (4, 1)] {
+        let mut rng = Rng::new(seed);
+        let mut own = Session::with_pages(&library, &[&["inter", "amiri"]], pages).unwrap();
+        let mut texts: BTreeMap<u32, FlatParagraph> = BTreeMap::new();
+        let mut publisher = FlatPublisher::default();
+        let mut host = HostBuffers::default();
+        let mut gone = BTreeSet::new();
+        let words = ["lorem ", "ipsum\n", "سلام ", "of ", "consectetur "];
+        for step in 0..setting("FLAT_STEPS", 150) {
+            let most = if step % 60 < 40 { 40 } else { 3 };
+            // One that only goes away is all that the renderer is told then.
+            if step % 3 == 1 && !texts.is_empty() {
+                let one = *texts.keys().nth(rng.below(texts.len())).unwrap();
+                texts.remove(&one);
+                gone.insert(one);
+            }
+            for _ in 0..if step % 3 == 1 { 0 } else { 1 + rng.below(4) } {
+                let id = 1 + rng.below(60) as u32;
+                let context = &mut own.flat_context().unwrap();
+                if texts.len() > most || texts.contains_key(&id) && rng.below(6) == 0 {
+                    let one = *texts.keys().nth(rng.below(texts.len())).unwrap();
+                    texts.remove(&one);
+                    gone.insert(one);
+                }
+                // The next publication comes before the id is used again.
+                if texts.len() > most || gone.contains(&id) {
+                    continue;
+                }
+                let new = || FlatParagraph::new(context, plain_config(300.0)).unwrap();
+                let text = texts.entry(id).or_insert_with(new);
+                let units = text.text().len();
+                let length = if rng.below(8) == 0 { 200 } else { rng.below(6) };
+                let inserted: String = (0..length).map(|_| words[rng.below(words.len())]).collect();
+                let at = rng.below(units + 1);
+                let removed = rng.below(units - at + 1);
+                let context = &mut own.flat_context().unwrap();
+                text.replace(context, at, removed, &utf16(&inserted))
+                    .unwrap();
+                let owner = FlatOwner {
+                    // The codec draws transforms apart, so only texts without one share a draw.
+                    paragraph_id: if seed % 2 == 0 { id } else { 0 },
+                    transform_index: id,
+                    clip_id: u32::from(id % 7 == 0),
+                    ..text.owner()
+                };
+                text.set_owner(context, owner).unwrap();
+            }
+            if step % 5 == 3 {
+                continue;
+            }
+            let context = own.flat_context().unwrap();
+            let mut all: Vec<_> = texts.iter_mut().map(|(id, text)| (*id, text)).collect();
+            publisher
+                .publish(&context, &mut all, step % 40 == 39, false)
+                .unwrap();
+            host.receive(&publisher).unwrap();
+            assert_eq!(rows_drawn(&host), rows_of(&all), "seed {seed} step {step}");
+            let bases: Vec<u32> = all.iter().map(|(_, text)| text.owner().slot_base).collect();
+            let placements = host
+                .iter()
+                .find(|(id, _)| host.bindings().iter().all(|own| own.id != *id));
+            let mut slots = Vec::new();
+            for ((_, text), base) in all.iter().zip(&bases) {
+                let own = *base..*base + text.placements().len() as u32;
+                for draw in text.draws() {
+                    let table = &text.tables()[0].buffers[FIELDS / 4];
+                    let named = table.chunks_exact(4).map(|own| own.try_into().unwrap());
+                    let mut named = named.map(u32::from_le_bytes);
+                    // Slack between records is zeros.
+                    let drawn = draw.record_start as usize..draw.record_end() as usize;
+                    let named = named.by_ref().take(drawn.end).skip(drawn.start);
+                    let bad = named.filter(|slot| *slot != 0 && !own.contains(slot));
+                    assert_eq!(bad.count(), 0, "seed {seed} step {step}");
+                }
+                slots.extend(own);
+            }
+            let all_slots = slots.len();
+            slots.sort_unstable();
+            slots.dedup();
+            assert_eq!(slots.len(), all_slots, "two texts have a slot");
+            for ((id, text), base) in all.iter().zip(bases) {
+                for (slot, (place, glyphs)) in
+                    text.placements().iter().zip(text.glyph_bases()).enumerate()
+                {
+                    let row = &placements.unwrap().1[(base as usize + slot) * 16..][..12];
+                    let expected = [place[0], place[1], *glyphs as f32];
+                    let expected: Vec<u8> =
+                        expected.iter().flat_map(|own| own.to_le_bytes()).collect();
+                    assert_eq!(
+                        row, expected,
+                        "seed {seed} step {step} text {id} slot {slot}"
+                    );
+                }
+            }
+            publisher.published();
+            gone.clear();
+            for (_, text) in &mut all {
+                text.clear_dirty();
+            }
+        }
+    }
+}
+
+/// Labels of one font and clip are one draw, and a changed one sends its own rows.
+#[test]
+fn labels_are_one_draw_and_one_of_them_changes_alone() {
+    let library = library(&["inter"]);
+    let mut own = Session::with_pages(&library, &[&["inter"]], 1).unwrap();
+    let mut labels = Vec::new();
+    for id in 0..1000 {
+        let context = &mut own.flat_context().unwrap();
+        let mut label = FlatParagraph::new(context, plain_config(300.0)).unwrap();
+        label
+            .set_text(context, &utf16(&format!("label {id}")))
+            .unwrap();
+        labels.push(label);
+    }
+    let mut publisher = FlatPublisher::default();
+    let mut host = HostBuffers::default();
+    let mut sizes = Vec::new();
+    for (changed, at) in [None, Some(0), Some(500), Some(999)]
+        .into_iter()
+        .enumerate()
+    {
+        let context = &mut own.flat_context().unwrap();
+        if let Some(at) = at {
+            labels[at]
+                .replace(context, 0, 1, &utf16(["", "la", "", "x"][changed]))
+                .unwrap();
+        }
+        let mut all: Vec<_> = (0..).zip(&mut labels).collect();
+        publisher.publish(context, &mut all, false, false).unwrap();
+        sizes.push(host.receive(&publisher).unwrap());
+        assert_eq!(host.draws().len(), 1);
+        assert_eq!(rows_drawn(&host), rows_of(&all));
+        publisher.published();
+        labels.iter_mut().for_each(FlatParagraph::clear_dirty);
+    }
+    // Of a codec that stores every field; a page of 16 rows is the least that is sent.
+    assert!(sizes[1..].iter().all(|bytes| *bytes < 3072), "{sizes:?}");
 }

@@ -1,10 +1,14 @@
-//! What a renderer is told of a flat paragraph: the same plan the retained engine publishes.
+//! What a renderer is told of the texts of a root: the same plan the retained engine publishes.
 //!
-//! The paragraph's lanes are the only copy of its records. A publication names the rows written
-//! since the last one and carries their bytes. Nothing of the last publication is kept but what
-//! decides whether the renderer's bindings still hold.
+//! The lanes of a text are the only copy of its records. All texts share the buffers, each with a
+//! block of rows of its own, so that one draw runs over many of them. A publication names the rows
+//! written since the last one and carries their bytes. Nothing of the last publication is kept but
+//! what decides whether the renderer's bindings still hold.
 
-use super::*;
+use super::{
+    blocks::{Block, Blocks},
+    *,
+};
 use crate::engine::{
     codec::{BATCH_TRANSFORM, BUFFER_USAGE_COPY_DST, BUFFER_USAGE_STORAGE, ScalarType},
     codec_gather::{PAINT_LAYER_GLYPH, PAINT_LAYER_OVER_DECORATION, PAINT_LAYER_UNDER_DECORATION},
@@ -50,14 +54,58 @@ struct Writes {
     payload: Vec<u8>,
 }
 
-/// Publishes one paragraph to one renderer.
+/// The buffers that a program draws from, whichever texts it draws.
+struct Shared {
+    program: Program,
+    /// One per buffer of the program.
+    held: Vec<Held>,
+    blocks: Blocks,
+}
+
+/// What names a program: its technique and variant.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Program(u32, u16);
+
+impl Program {
+    fn draws(table: &FlatTable) -> Self {
+        Self(table.technique, table.program_variant)
+    }
+
+    fn find<'a>(self, context: &'a FlatContext<'_>) -> Flat<&'a ProgramDescriptor> {
+        let technique = crate::engine::codec::TechniqueId(self.0);
+        context
+            .codec
+            .program(context.capability_set, technique, self.1)
+            .ok_or(EngineError::InvalidRequest)
+    }
+
+    /// The table of `text` whose rows these buffers hold, what is dirty of it, and how many rows are
+    /// not zeros.
+    fn table(self, text: &FlatParagraph) -> Option<(&FlatTable, &Dirty, u32)> {
+        let own = |table: &&FlatTable| Self::draws(table) == self;
+        if let Some(table) = text.tables.iter().find(own) {
+            return Some((table, &text.dirty.records, text.record_end));
+        }
+        // The rows past the live decorations hold what was there before.
+        let table = text.decoration_table().filter(own)?;
+        Some((table, &text.dirty.decorations, table.rows() as u32))
+    }
+}
+
+/// The texts of a root by their ids, sorted.
+pub type FlatTexts<'a, 'b> = &'a mut [(u32, &'b mut FlatParagraph)];
+
+fn text_of<'a>(texts: &'a [(u32, &mut FlatParagraph)], id: u32) -> Option<&'a FlatParagraph> {
+    let at = texts.binary_search_by_key(&id, |(id, _)| *id).ok()?;
+    Some(&*texts[at].1)
+}
+
+/// Publishes the texts of a root to one renderer.
 #[derive(Default)]
 pub struct FlatPublisher {
-    /// One per buffer of each of the paragraph's tables, in their order.
-    held: Vec<Held>,
-    /// One per buffer of its decoration table.
-    held_decorations: Vec<Held>,
+    tables: Vec<Shared>,
     placements: Held,
+    slots: Blocks,
     next_buffer: u32,
     /// The bindings the renderer has.
     live: Bindings,
@@ -143,42 +191,52 @@ impl Writes {
         Ok(())
     }
 
+    /// Makes the buffer if it is new, and finds the ranges of `changed` to send of it.
+    fn send(
+        &mut self,
+        context: &FlatContext<'_>,
+        (buffer, stride): (Held, u32),
+        blocks: &Blocks,
+        checkpoint: bool,
+        (changed, ranges): (&[Range<u32>], &mut Vec<Range<u32>>),
+    ) -> Flat<()> {
+        if (blocks.is_anew() || checkpoint) && buffer.rows != 0 {
+            self.allocate(buffer, stride)?;
+        }
+        Ranges::new(context, stride)?.of(changed, ranges)?;
+        if checkpoint {
+            // The renderer may hold the buffer, with anything in it.
+            ranges.clear();
+            grow(ranges, 1)?;
+            ranges.push(0..buffer.rows);
+        }
+        Ok(())
+    }
+
     /// Writes each of `ranges`, whose bytes `fill` appends.
     fn write_all(
         &mut self,
         buffer: Held,
         stride: u32,
         ranges: &[Range<u32>],
-        fill: impl Fn(&mut Vec<u8>, Range<usize>),
+        fill: impl Fn(&mut Vec<u8>, Range<u32>),
     ) -> Flat<()> {
-        for rows in ranges.iter().filter(|rows| !rows.is_empty()) {
-            self.write(buffer, stride, rows.clone(), &fill)?;
+        for rows in ranges {
+            let byte_length = bytes_of(rows.end - rows.start, stride)?;
+            let payload_start = u32::try_from(self.payload.len()).map_err(too_large)?;
+            grow(&mut self.payload, byte_length as usize)?;
+            grow(&mut self.patches, 1)?;
+            self.patches.push(PatchRecord {
+                opcode: PATCH_WRITE,
+                buffer_id: buffer.id,
+                buffer_generation: buffer.generation,
+                destination_offset: bytes_of(rows.start, stride)?,
+                byte_length,
+                payload_start,
+                ..PatchRecord::default()
+            });
+            fill(&mut self.payload, rows.clone());
         }
-        Ok(())
-    }
-
-    /// Writes `rows`, whose bytes `fill` appends.
-    fn write(
-        &mut self,
-        buffer: Held,
-        stride: u32,
-        rows: Range<u32>,
-        fill: impl FnOnce(&mut Vec<u8>, Range<usize>),
-    ) -> Flat<()> {
-        let byte_length = bytes_of(rows.end - rows.start, stride)?;
-        let payload_start = u32::try_from(self.payload.len()).map_err(too_large)?;
-        grow(&mut self.payload, byte_length as usize)?;
-        fill(&mut self.payload, rows.start as usize..rows.end as usize);
-        grow(&mut self.patches, 1)?;
-        self.patches.push(PatchRecord {
-            opcode: PATCH_WRITE,
-            buffer_id: buffer.id,
-            buffer_generation: buffer.generation,
-            destination_offset: bytes_of(rows.start, stride)?,
-            byte_length,
-            payload_start,
-            ..PatchRecord::default()
-        });
         Ok(())
     }
 }
@@ -206,25 +264,12 @@ impl Ranges {
         })
     }
 
-    /// The first `rows` rows as one range.
-    fn whole(rows: u32, out: &mut Vec<Range<u32>>) -> Flat<()> {
+    /// The changed rows, sorted, as few enough ranges of whole aligned stretches.
+    fn of(&self, changed: &[Range<u32>], out: &mut Vec<Range<u32>>) -> Flat<()> {
         out.clear();
-        grow(out, 1)?;
-        out.push(0..rows);
-        Ok(())
-    }
-
-    /// The end of whole aligned stretches that hold `rows` rows.
-    fn aligned(&self, rows: u32) -> u32 {
-        rows.next_multiple_of(self.alignment)
-    }
-
-    /// Dirty rows as few enough ranges.
-    fn of(&self, dirty: &Dirty, rows: u32, out: &mut Vec<Range<u32>>) -> Flat<()> {
-        out.clear();
-        for span in dirty.spans(rows) {
-            let start = span.start / self.alignment * self.alignment;
-            let end = self.aligned(span.end);
+        for rows in changed.iter().filter(|rows| !rows.is_empty()) {
+            let start = rows.start / self.alignment * self.alignment;
+            let end = rows.end.next_multiple_of(self.alignment);
             match out.last_mut() {
                 Some(last) if start <= last.end.saturating_add(self.gap) => last.end = end,
                 _ => {
@@ -243,15 +288,20 @@ impl Ranges {
 }
 
 impl FlatPublisher {
-    /// Prepares what `paragraph` has to tell the renderer: everything for a `checkpoint`, which
-    /// needs nothing of the renderer, and what changed since the last publication otherwise. With
+    /// Gives a new text the slots of a short one, and says where they start.
+    pub(super) fn reserve(&mut self, context: &FlatContext<'_>, text: u32) -> Flat<u32> {
+        self.slots.push(text, least_rows(context)?)
+    }
+
+    /// Prepares what `texts` have to tell the renderer: everything for a `checkpoint`, which needs
+    /// nothing of the renderer, and what changed since the last publication otherwise. With
     /// `bindings` it names the draws even if they are the same.
     /// `published` then says that the renderer was sent it. Without that, or after an error, only a
     /// new publisher and a checkpoint go on.
     pub fn publish(
         &mut self,
         context: &FlatContext<'_>,
-        paragraph: &FlatParagraph,
+        texts: FlatTexts<'_, '_>,
         checkpoint: bool,
         bindings: bool,
     ) -> Flat<()> {
@@ -263,88 +313,121 @@ impl FlatPublisher {
         self.session_retirements.clear();
         self.checkpoint = checkpoint;
         self.replaced = checkpoint || bindings;
-        let mut ranges = Vec::new();
-        self.write_tables(context, paragraph, checkpoint, &mut ranges)?;
-        self.write_placements(context, paragraph, checkpoint, &mut ranges)?;
-        self.bind(context, paragraph, checkpoint)?;
+        let least = least_rows(context)?;
+        self.place_slots(context, texts, least)?;
+        let texts = &*texts;
+        let (mut changed, mut ranges) = (Vec::new(), Vec::new());
+        self.share_tables(texts)?;
+        let mut tables = core::mem::take(&mut self.tables);
+        let written = tables.iter_mut().try_for_each(|table| {
+            self.write_table(context, texts, table, least, (&mut changed, &mut ranges))
+        });
+        self.tables = tables;
+        written?;
+        self.write_placements(context, texts, (&mut changed, &mut ranges))?;
+        self.bind(context, texts)?;
         self.same_draws = !self.replaced && self.next.draws_like(&self.live);
         Ok(())
     }
 
-    fn write_tables(
+    /// Settles where the slots of each text start, which its records name.
+    fn place_slots(
         &mut self,
         context: &FlatContext<'_>,
-        paragraph: &FlatParagraph,
-        checkpoint: bool,
-        ranges: &mut Vec<Range<u32>>,
+        texts: FlatTexts<'_, '_>,
+        least: u32,
     ) -> Flat<()> {
-        let mut held = core::mem::take(&mut self.held);
-        let end = paragraph.record_end;
-        let records = (&paragraph.dirty.records, end, end);
-        let written = paragraph.tables.iter().try_fold(0, |at, table| {
-            self.write_table(context, table, (&mut held, at), records, checkpoint, ranges)
-        });
-        self.held = held;
-        written?;
-        let Some(table) = paragraph.decoration_table() else {
-            return Ok(());
-        };
-        let live = u32::try_from(paragraph.decoration_rows().len()).map_err(too_large)?;
-        // The rows past the live ones hold what was there before.
-        let used = u32::try_from(table.rows()).map_err(too_large)?;
-        let rows = (&paragraph.dirty.decorations, live, used);
-        let mut held = core::mem::take(&mut self.held_decorations);
-        let written = self.write_table(context, table, (&mut held, 0), rows, checkpoint, ranges);
-        self.held_decorations = held;
-        written.map(|_| ())
+        let mut rows = Vec::new();
+        grow(&mut rows, texts.len())?;
+        for (id, text) in texts.iter() {
+            let slots = u32::try_from(text.placements.len()).map_err(too_large)?;
+            rows.push((*id, slots.next_power_of_two().max(least)));
+        }
+        self.slots.fit(&rows, least)?;
+        for block in self.slots.iter().filter(|block| block.is_new) {
+            let at = texts.binary_search_by_key(&block.text, |(id, _)| *id);
+            let (_, text) = &mut texts[at.map_err(|_| EngineError::InvalidRequest)?];
+            let owner = FlatOwner {
+                slot_base: block.start,
+                ..text.owner
+            };
+            if text.valid {
+                text.set_owner(context, owner)?;
+            } else {
+                text.owner = owner;
+            }
+        }
+        Ok(())
     }
 
-    /// Writes a table whose first buffer is `held` as number `at`, whose first `live` rows can be
-    /// drawn, and which is zeros past the first `used`. Returns the number after its last buffer.
+    /// Makes shared buffers for each program that a text draws with.
+    fn share_tables(&mut self, texts: &[(u32, &mut FlatParagraph)]) -> Flat<()> {
+        for (_, text) in texts {
+            for table in text.tables.iter().chain(text.decoration_table()) {
+                let program = Program::draws(table);
+                if self.tables.iter().all(|shared| shared.program != program) {
+                    grow(&mut self.tables, 1)?;
+                    self.tables.push(Shared {
+                        program,
+                        held: alloc::vec![Held::default(); table.buffers.len()],
+                        blocks: Blocks::default(),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn write_table(
         &mut self,
         context: &FlatContext<'_>,
-        table: &FlatTable,
-        (held, mut at): (&mut Vec<Held>, usize),
-        (dirty, live, used): (&Dirty, u32, u32),
-        checkpoint: bool,
-        ranges: &mut Vec<Range<u32>>,
-    ) -> Flat<usize> {
-        let rows = u32::try_from(table.rows()).map_err(too_large)?;
-        let program = table.program(context)?;
-        for (schema, bytes) in program.buffers.iter().zip(&table.buffers) {
+        texts: &[(u32, &mut FlatParagraph)],
+        Shared {
+            program,
+            held,
+            blocks,
+        }: &mut Shared,
+        least: u32,
+        (changed, ranges): (&mut Vec<Range<u32>>, &mut Vec<Range<u32>>),
+    ) -> Flat<()> {
+        let mut rows = Vec::new();
+        grow(&mut rows, texts.len())?;
+        for (id, text) in texts {
+            let own = program.table(text).map_or(0, |(own, ..)| own.rows());
+            rows.push((*id, u32::try_from(own).map_err(too_large)?));
+        }
+        blocks.fit(&rows, least)?;
+        let own = |id: u32| text_of(texts, id).and_then(|text| program.table(text));
+        let of = |id: u32| own(id).map(|(_, dirty, used)| (dirty, used));
+        blocks.changed(of, changed)?;
+        let (blocks, capacity) = (&*blocks, blocks.capacity());
+        let program = program.find(context)?;
+        for (at, (schema, held)) in program.buffers.iter().zip(held).enumerate() {
             let stride = u32::from(schema.stride);
-            if at == held.len() {
-                grow(held, 1)?;
-                held.push(Held::default());
+            if held.id == 0 {
+                self.next_buffer += 1;
+                held.id = self.next_buffer;
             }
-            let held = &mut held[at];
-            at += 1;
-            let grown = held.rows < rows;
-            if grown {
-                if held.id == 0 {
-                    self.next_buffer += 1;
-                    held.id = self.next_buffer;
-                }
-                held.replace(rows, stride, &mut self.retirements)?;
+            if blocks.is_anew() {
+                held.replace(capacity, stride, &mut self.retirements)?;
                 self.replaced = true;
             }
-            if grown || checkpoint {
-                self.writes.allocate(*held, stride)?;
-            }
-            let sent = Ranges::new(context, stride)?;
-            if checkpoint {
-                Ranges::whole(rows, ranges)?;
-            } else if grown {
-                // A new buffer is zeros.
-                Ranges::whole(sent.aligned(used).min(rows), ranges)?;
-            } else {
-                sent.of(dirty, rows, ranges)?;
-            }
+            self.writes.send(
+                context,
+                (*held, stride),
+                blocks,
+                self.checkpoint,
+                (changed, ranges),
+            )?;
             self.writes
                 .write_all(*held, stride, ranges, |payload, rows| {
                     let stride = stride as usize;
-                    payload.extend_from_slice(&bytes[rows.start * stride..rows.end * stride]);
+                    blocks.read(rows, stride, payload, |id, row, out| {
+                        let bytes = own(id).map_or(&[][..], |(table, ..)| &table.buffers[at]);
+                        let bytes = bytes.get(row * stride..).unwrap_or_default();
+                        let length = bytes.len().min(out.len());
+                        out[..length].copy_from_slice(&bytes[..length]);
+                    });
                 })?;
             grow(&mut self.next.buffers, 1)?;
             self.next.buffers.push(BufferRecord {
@@ -356,12 +439,12 @@ impl FlatPublisher {
                 vector_width: schema.vector_width,
                 strategy: BUFFER_ORDERED_DIRECT,
                 flags: schema.usage as u16,
-                live_records: live,
-                capacity_records: rows,
-                byte_length: bytes_of(rows, stride)?,
+                live_records: blocks.end(),
+                capacity_records: capacity,
+                byte_length: bytes_of(capacity, stride)?,
             });
         }
-        Ok(at)
+        Ok(())
     }
 
     /// A placement row is where a segment starts and, if a program publishes the glyph's index,
@@ -369,25 +452,31 @@ impl FlatPublisher {
     fn write_placements(
         &mut self,
         context: &FlatContext<'_>,
-        paragraph: &FlatParagraph,
-        checkpoint: bool,
-        ranges: &mut Vec<Range<u32>>,
+        texts: &[(u32, &mut FlatParagraph)],
+        (changed, ranges): (&mut Vec<Range<u32>>, &mut Vec<Range<u32>>),
     ) -> Flat<()> {
-        let rows = u32::try_from(paragraph.placements.len()).map_err(too_large)?;
         let bases = context.codec.reads_layout_index();
         let width: u8 = if bases { 4 } else { 2 };
         let stride = u32::from(width) * 4;
-        let held = &mut self.placements;
-        let grown = held.rows < rows;
-        if grown {
+        let (blocks, held) = (&self.slots, &mut self.placements);
+        if blocks.is_anew() {
             held.id = SESSION_PLACEMENT_BUFFER_ID;
-            let rows = rows.next_power_of_two().max(least_rows(context)?);
-            held.replace(rows, stride, &mut self.session_retirements)?;
+            held.replace(blocks.capacity(), stride, &mut self.session_retirements)?;
         }
-        let sent = Ranges::new(context, stride)?;
-        if grown || checkpoint && held.rows != 0 {
+        let of = |id: u32| {
+            let text = text_of(texts, id)?;
+            Some((&text.dirty.placements, text.placements.len() as u32))
+        };
+        blocks.changed(of, changed)?;
+        self.session.send(
+            context,
+            (*held, stride),
+            blocks,
+            self.checkpoint,
+            (changed, ranges),
+        )?;
+        if blocks.is_anew() || self.checkpoint && held.rows != 0 {
             self.replaced = true;
-            self.session.allocate(*held, stride)?;
             self.session_buffers.push(BufferRecord {
                 id: held.id,
                 generation: held.generation,
@@ -397,143 +486,159 @@ impl FlatPublisher {
                 vector_width: width,
                 strategy: BUFFER_SESSION_SHARED,
                 flags: (BUFFER_USAGE_STORAGE | BUFFER_USAGE_COPY_DST) as u16,
-                live_records: rows,
+                live_records: blocks.end(),
                 capacity_records: held.rows,
                 byte_length: bytes_of(held.rows, stride)?,
             });
-            Ranges::whole(rows, ranges)?;
-        } else {
-            sent.of(&paragraph.dirty.placements, rows, ranges)?;
         }
         self.session
             .write_all(*held, stride, ranges, |payload, rows| {
-                for row in rows {
+                let stride = stride as usize;
+                blocks.read(rows, stride, payload, |id, row, out| {
+                    let Some(text) = text_of(texts, id) else {
+                        return;
+                    };
                     // A slot without a segment is read by no record.
-                    let [inline, block] = paragraph.placements[row];
-                    payload.extend_from_slice(&inline.to_le_bytes());
-                    payload.extend_from_slice(&block.to_le_bytes());
-                    if bases {
-                        let base = paragraph.glyph_bases[row] as f32;
-                        payload.extend_from_slice(&base.to_le_bytes());
-                        payload.extend_from_slice(&[0; 4]);
+                    let placements = text.placements.get(row..).unwrap_or_default();
+                    for (at, (out, own)) in out.chunks_exact_mut(stride).zip(placements).enumerate()
+                    {
+                        out[..4].copy_from_slice(&own[0].to_le_bytes());
+                        out[4..8].copy_from_slice(&own[1].to_le_bytes());
+                        if bases {
+                            let base = text.glyph_bases[row + at] as f32;
+                            out[8..12].copy_from_slice(&base.to_le_bytes());
+                        }
                     }
-                }
-            })?;
-        Ok(())
+                });
+            })
     }
 
-    /// The resources, primitives and draws of the paragraph's draw calls, in drawing order.
-    fn bind(
-        &mut self,
-        context: &FlatContext<'_>,
-        paragraph: &FlatParagraph,
-        checkpoint: bool,
-    ) -> Flat<()> {
-        let [under, over] = paragraph.decoration_draws();
-        let passes = [
-            (PAINT_LAYER_UNDER_DECORATION, under),
-            (PAINT_LAYER_GLYPH, &paragraph.draws),
-            (PAINT_LAYER_OVER_DECORATION, over),
+    /// The resources, primitives and draws of all texts: layer by layer, and in a layer in the order
+    /// of the rows, where one draw goes on over the next text if it can.
+    fn bind(&mut self, context: &FlatContext<'_>, texts: &[(u32, &mut FlatParagraph)]) -> Flat<()> {
+        let tables = core::mem::take(&mut self.tables);
+        let layers = [
+            PAINT_LAYER_UNDER_DECORATION,
+            PAINT_LAYER_GLYPH,
+            PAINT_LAYER_OVER_DECORATION,
         ];
-        let mut segments = paragraph.segments.iter().peekable();
-        for (layer, draws) in passes {
-            for draw in draws {
-                self.bind_draw(context, paragraph, (layer, draw), &mut segments, checkpoint)?;
+        let bound = layers.into_iter().try_for_each(|layer| {
+            let mut buffer_start = 0;
+            for table in &tables {
+                let program = table.program.find(context)?;
+                let first = self.next.draws.len();
+                for block in table.blocks.iter() {
+                    let text = text_of(texts, block.text).ok_or(EngineError::InvalidRequest)?;
+                    self.bind_text(table, text, block, (layer, program, buffer_start, first))?;
+                }
+                buffer_start += table.held.len() as u32;
             }
-        }
+            Ok(())
+        });
+        self.tables = tables;
+        bound?;
         self.drop_resources()
     }
 
-    fn bind_draw<'a>(
+    /// Binds the draws of a layer that read `block` of `table`, and joins them to the last draw since
+    /// number `first` where that one can draw them too.
+    fn bind_text(
         &mut self,
-        context: &FlatContext<'_>,
-        paragraph: &FlatParagraph,
-        (layer, draw): (u32, &FlatDraw),
-        segments: &mut core::iter::Peekable<impl Iterator<Item = &'a Segment>>,
-        checkpoint: bool,
+        table: &Shared,
+        text: &FlatParagraph,
+        block: &Block,
+        (layer, program, buffer_start, first): (u32, &ProgramDescriptor, u32, usize),
     ) -> Flat<()> {
-        let mut buffer_start = 0;
-        let table = paragraph
-            .tables
-            .iter()
-            .chain(paragraph.decoration_table())
-            .find(|table| {
-                let own = (table.technique, table.program_variant)
-                    == (draw.technique, draw.program_variant);
-                if !own {
-                    buffer_start += table.buffers.len() as u32;
-                }
-                own
-            })
-            .ok_or(EngineError::InvalidRequest)?;
-        let program = table.program(context)?;
+        let [under, over] = text.decoration_draws();
         let glyphs = layer == PAINT_LAYER_GLYPH;
-        let resource_start = if glyphs {
-            self.resource(draw, checkpoint)?
-        } else {
-            0
+        let draws = match layer {
+            PAINT_LAYER_UNDER_DECORATION => under,
+            PAINT_LAYER_GLYPH => &text.draws,
+            _ => over,
         };
-        let ink = if glyphs {
-            segments_ink(paragraph, segments, draw.record_end())
-        } else {
-            rows_ink(paragraph, draw.record_start..draw.record_end())
-        };
-        if ink == NO_INK {
-            // Nothing but slack, where an edit removed much.
-            return Ok(());
+        let mut segments = text.segments.iter().peekable();
+        for draw in draws {
+            let ink = if glyphs {
+                segments_ink(text, &mut segments, draw.record_end())
+            } else {
+                rows_ink(text, draw.record_start..draw.record_end())
+            };
+            // Nothing but slack is where an edit removed much.
+            if ink == NO_INK || table.program != Program(draw.technique, draw.program_variant) {
+                continue;
+            }
+            let record_index = block.start + draw.record_start;
+            let resource_start = if glyphs { self.resource(draw)? } else { 0 };
+            let order = u32::try_from(self.next.draws.len()).map_err(too_large)?;
+            let next = DrawRecord {
+                id: draw.id,
+                program_id: program.id.0,
+                program_variant: draw.program_variant,
+                material_id: draw.material,
+                clip_id: text.owner.clip_id,
+                depth_key: layer,
+                transform_id: if program.draw_key_mask & BATCH_TRANSFORM != 0 {
+                    text.owner.paragraph_id
+                } else {
+                    0
+                },
+                primitive_start: order,
+                primitive_count: 1,
+                buffer_start,
+                buffer_count: table.held.len() as u32,
+                resource_start,
+                resource_count: u32::from(glyphs),
+                order_token: order,
+                ..DrawRecord::default()
+            };
+            if let (Some(last), Some(span)) = (
+                self.next.draws[first..].last(),
+                self.next.primitives.last_mut(),
+            ) && *last
+                == (DrawRecord {
+                    id: last.id,
+                    primitive_start: last.primitive_start,
+                    order_token: last.order_token,
+                    ..next
+                })
+            {
+                // The rows between them are zeros.
+                span.record_count = record_index + draw.record_count - span.record_index;
+                let inline_end = (span.inline_start + span.inline_extent).max(ink[2]);
+                let block_end = (span.block_start + span.block_extent).max(ink[3]);
+                span.inline_start = span.inline_start.min(ink[0]);
+                span.block_start = span.block_start.min(ink[1]);
+                span.inline_extent = inline_end - span.inline_start;
+                span.block_extent = block_end - span.block_start;
+                continue;
+            }
+            grow(&mut self.next.primitives, 1)?;
+            self.next.primitives.push(PrimitiveRecord {
+                id: draw.id,
+                kind: if glyphs {
+                    PRIMITIVE_GLYPH
+                } else {
+                    PRIMITIVE_DECORATION
+                },
+                technique_id: draw.technique,
+                resource_id: draw.resource.id,
+                resource_generation: draw.resource.generation,
+                program_id: program.id.0,
+                program_variant: draw.program_variant,
+                record_count: draw.record_count,
+                buffer_id: table.held[0].id,
+                record_index,
+                logical_order: order,
+                clip_id: text.owner.clip_id,
+                inline_start: ink[0],
+                block_start: ink[1],
+                inline_extent: ink[2] - ink[0],
+                block_extent: ink[3] - ink[1],
+                ..PrimitiveRecord::default()
+            });
+            grow(&mut self.next.draws, 1)?;
+            self.next.draws.push(next);
         }
-        let order = u32::try_from(self.next.draws.len()).map_err(too_large)?;
-        grow(&mut self.next.primitives, 1)?;
-        self.next.primitives.push(PrimitiveRecord {
-            id: draw.id,
-            kind: if glyphs {
-                PRIMITIVE_GLYPH
-            } else {
-                PRIMITIVE_DECORATION
-            },
-            technique_id: draw.technique,
-            resource_id: draw.resource.id,
-            resource_generation: draw.resource.generation,
-            program_id: program.id.0,
-            program_variant: draw.program_variant,
-            record_count: draw.record_count,
-            buffer_id: self
-                .next
-                .buffers
-                .get(buffer_start as usize)
-                .ok_or(EngineError::InvalidRequest)?
-                .id,
-            record_index: draw.record_start,
-            logical_order: order,
-            clip_id: paragraph.owner.clip_id,
-            inline_start: ink[0],
-            block_start: ink[1],
-            inline_extent: ink[2] - ink[0],
-            block_extent: ink[3] - ink[1],
-            ..PrimitiveRecord::default()
-        });
-        grow(&mut self.next.draws, 1)?;
-        self.next.draws.push(DrawRecord {
-            id: draw.id,
-            program_id: program.id.0,
-            program_variant: draw.program_variant,
-            material_id: draw.material,
-            clip_id: paragraph.owner.clip_id,
-            depth_key: layer,
-            transform_id: if program.draw_key_mask & BATCH_TRANSFORM != 0 {
-                paragraph.owner.paragraph_id
-            } else {
-                0
-            },
-            primitive_start: order,
-            primitive_count: 1,
-            buffer_start,
-            buffer_count: table.buffers.len() as u32,
-            resource_start,
-            resource_count: u32::from(glyphs),
-            order_token: order,
-            ..DrawRecord::default()
-        });
         Ok(())
     }
 
@@ -558,7 +663,7 @@ impl FlatPublisher {
     }
 
     /// Where the draw's resource is among the ones published.
-    fn resource(&mut self, draw: &FlatDraw, checkpoint: bool) -> Flat<u32> {
+    fn resource(&mut self, draw: &FlatDraw) -> Flat<u32> {
         let resource = draw.resource;
         let own = |record: &ResourceRecord| {
             (record.id, record.generation) == (resource.id, resource.generation)
@@ -566,7 +671,7 @@ impl FlatPublisher {
         if let Some(at) = self.next.resources.iter().position(own) {
             return Ok(at as u32);
         }
-        let held = !checkpoint && self.live.resources.iter().any(own);
+        let held = !self.checkpoint && self.live.resources.iter().any(own);
         grow(&mut self.next.resources, 1)?;
         self.next.resources.push(ResourceRecord {
             id: resource.id,
@@ -621,10 +726,13 @@ impl FlatPublisher {
     }
 
     /// Says that the renderer was sent what `publish` prepared. It has everything then, unless it
-    /// asks for a checkpoint.
-    pub fn published(&mut self, paragraph: &mut FlatParagraph) {
+    /// asks for a checkpoint. Then nothing of the texts is dirty any more.
+    pub fn published(&mut self) {
         core::mem::swap(&mut self.live, &mut self.next);
-        paragraph.clear_dirty();
+        self.slots.sent();
+        for table in &mut self.tables {
+            table.blocks.sent();
+        }
     }
 }
 
@@ -686,26 +794,21 @@ mod tests {
     use super::*;
 
     fn ranges(marked: &[Range<u32>], (alignment, gap, most): (u32, u32, usize)) -> Vec<Range<u32>> {
-        let mut dirty = Dirty::default();
-        for rows in marked {
-            dirty.mark(rows.clone());
-        }
         let mut out = Vec::new();
         let ranges = Ranges {
             alignment,
             gap,
             most,
         };
-        ranges.of(&dirty, 1024, &mut out).unwrap();
+        ranges.of(marked, &mut out).unwrap();
         out
     }
 
     #[test]
     fn ranges_hold_all_dirty_rows_in_whole_aligned_stretches() {
         const PAGE: u32 = Dirty::PAGE;
-        let far = [0..1, 6 * PAGE..6 * PAGE + 1];
-        let apart = vec![0..PAGE, 6 * PAGE..7 * PAGE];
-        assert_eq!(ranges(&far, (1, 0, 8)), apart);
+        let far = [0..PAGE, 6 * PAGE..7 * PAGE];
+        assert_eq!(ranges(&far, (1, 0, 8)), far);
         let ends = |joined: Vec<Range<u32>>| (joined.len(), joined[0].start, joined[0].end);
         // Rows 0 to 4 and 4 to 8, which touch.
         assert_eq!(ends(ranges(&far, (4 * PAGE, 0, 8))), (1, 0, 8 * PAGE));

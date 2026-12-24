@@ -662,7 +662,7 @@ impl FlatHost {
                 parse_text_mutations(&bytes, start, edits.len() as u32).unwrap();
             request.style_mutations = parse_style_mutations(&style, start, 1).unwrap();
         }
-        if self.root.paragraph().text().is_empty() && !edits.is_empty() {
+        if self.root.paragraph(1).is_none_or(|own| own.text().is_empty()) && !edits.is_empty() {
             request.geometry = parse_root_geometry(&geometry, request.limits);
         }
         change(&mut request);
@@ -684,7 +684,7 @@ fn a_flat_root_follows_the_wire() {
     let same = |host: &FlatHost, shaper: &mut ShaperRegistry, text: &[u16]| {
         let mut fresh = FlatHost::default();
         fresh.send((&engine, shaper), &[(0, 0, text)], text.len(), |_| ()).unwrap();
-        let (own, new) = (host.root.paragraph(), fresh.root.paragraph());
+        let (own, new) = (host.root.paragraph(1).unwrap(), fresh.root.paragraph(1).unwrap());
         assert_eq!((own.text(), own.lines()), (text, new.lines()));
         assert_eq!(host.root.grapheme_boundaries(1), fresh.root.grapheme_boundaries(1));
         assert_eq!(host.root.grapheme_boundaries(1).unwrap().last(), Some(&(text.len() as u32)));
@@ -723,21 +723,21 @@ fn a_flat_root_follows_the_wire() {
     let refusal = host.root.prepare(&engine, &mut shaper, request).unwrap_err();
     assert_eq!((refusal.fault.paragraph_id, refusal.is_confined), (0, false));
 
-    // Whoever asks for a second text, or for one that is gone, is at fault, and the first keeps its own.
+    // Whoever speaks of a text that is not there, or of texts out of order, is at fault, and the first
+    // text keeps its own.
     request.semantic_view_mask = 0;
-    let several = EngineError::Unsupported("several texts in a root");
     let (add, remove) = (PARAGRAPH_MUTATION_UPSERT, PARAGRAPH_MUTATION_REMOVE);
-    let refused: [(&[_], &[u32], _, _); 7] = [
-        (&[(add, 1, 1), (add, 2, 2)], &[], 2, several),
-        (&[(add, 2, 1), (remove, 1, 0)], &[], 2, several),
-        (&[(remove, 1, 0), (add, 3, 1), (add, 4, 1)], &[], 4, several),
-        (&[(remove, 1, 0), (add, 3, 1)], &[4], 4, EngineError::InvalidRequest),
-        (&[(remove, 1, 0)], &[1], 1, EngineError::InvalidRequest),
-        (&[(remove, 0, 0)], &[], 0, EngineError::InvalidRequest),
-        (&[], &[1, 2], 2, EngineError::InvalidRequest),
+    let refused: [(&[_], &[u32], _); 7] = [
+        (&[(remove, 1, 0), (add, 3, 1)], &[4], 4),
+        (&[(remove, 1, 0)], &[1], 1),
+        (&[(remove, 2, 0)], &[], 2),
+        (&[(add, 0, 1)], &[], 0),
+        (&[(add, 2, 1)], &[2, 1], 1),
+        (&[(add, 2, 1)], &[1, 2, 1], 1),
+        (&[], &[1, 2], 2),
     ];
     let start = |count: usize| if count == 0 { 0 } else { ENGINE_UPDATE_REQUEST_HEADER_SIZE };
-    for (texts, edited, fault, error) in refused {
+    for (texts, edited, fault) in refused {
         let mut request = request;
         let bytes = paragraph_mutation_bytes(texts);
         request.paragraph_mutations =
@@ -747,7 +747,7 @@ fn a_flat_root_follows_the_wire() {
         request.text_mutations =
             parse_text_mutations(&bytes, start(edits.len()), edits.len() as u32).unwrap();
         let refusal = host.root.prepare(&engine, &mut shaper, request).unwrap_err();
-        assert_eq!((refusal.error, refusal.fault.paragraph_id), (error, fault));
+        assert_eq!((refusal.error, refusal.fault.paragraph_id), (EngineError::InvalidRequest, fault));
         assert!(!refusal.is_confined);
         same(&host, &mut shaper, &text);
         assert_eq!(host.root.too_large().fault.paragraph_id, 1);
@@ -773,6 +773,34 @@ fn a_flat_root_follows_the_wire() {
     let sent = host.send((&engine, &mut shaper), &[(0, 0, &text)], text.len(), |_| ()).unwrap();
     assert!(!sent.0 && sent.1 > 0);
     same(&host, &mut shaper, &text);
+
+    // Texts are laid out by ascending id. One that fails leaves the ones before it with their change
+    // and the ones after it as they were, and draws nothing until its host says all of it.
+    let x = units("x");
+    let edits = [(1, 0, 0, &x[..]), (2, 9, 0, &x), (3, 0, 0, &x)];
+    let (added, edited) = (
+        paragraph_mutation_bytes(&[(add, 1, 1), (add, 2, 2), (add, 3, 3)]),
+        paragraph_text_mutation_bytes(&edits),
+    );
+    let mut three = update(0, 0, 0);
+    window_limits(&mut three);
+    three.paragraph_mutations = parse_paragraph_mutations(&added, start(3), 3).unwrap();
+    three.text_mutations = parse_text_mutations(&edited, start(3), 3).unwrap();
+    let style = root_style_bytes_for_text(7, text.len() as u32 + 1);
+    three.style_mutations = parse_style_mutations(&style, start(1), 1).unwrap();
+    let refusal = host.root.prepare(&engine, &mut shaper, three).unwrap_err();
+    assert_eq!((refusal.fault.paragraph_id, refusal.is_confined), (2, true));
+    text.insert(0, x[0]);
+    let texts = [1, 2, 3].map(|id| host.root.paragraph(id).unwrap().text());
+    assert_eq!(texts, [&text[..], &[], &[]]);
+    // A failure of a root with several texts is nobody's.
+    assert_eq!(host.root.too_large().fault.paragraph_id, 0);
+    let gone = paragraph_mutation_bytes(&[(remove, 2, 0), (remove, 3, 0)]).leak();
+    let sent = host.send((&engine, &mut shaper), &[], 0, |own| {
+        own.paragraph_mutations = parse_paragraph_mutations(gone, start(2), 2).unwrap();
+    });
+    assert_eq!(sent, Ok((false, 1)));
+    assert!(host.root.paragraph(2).is_none() && host.root.grapheme_boundaries(3).is_none());
 
     // What cannot be sent names the paragraph too: too large a result, and no ids left for it.
     assert_eq!(host.root.too_large().fault.paragraph_id, 1);

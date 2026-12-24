@@ -61,6 +61,7 @@ macro_rules! lanes {
     };
 }
 
+mod blocks;
 mod decorations;
 mod draws;
 mod fonts;
@@ -77,7 +78,7 @@ use fonts::{Fonts, Run, font_at, stretch_end, stretch_of, stretch_start};
 use islands::{Islands, Lanes, Part, Pricing};
 use levels::{Levels, VisualRun};
 use names::{Kept, Names};
-pub use publisher::FlatPublisher;
+pub use publisher::{FlatPublisher, FlatTexts};
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use root::{FlatRoot, Refusal};
 pub use styles::{FlatStyle, FlatStyles};
@@ -335,6 +336,8 @@ pub struct FlatOwner {
     pub region_id: u32,
     pub flow_thread_id: u32,
     pub clip_id: u32,
+    /// Where the paragraph's placement slots start among those of all texts drawn with it.
+    pub slot_base: u32,
 }
 
 /// Sizes of the work the last call did, for the measurement.
@@ -619,6 +622,10 @@ impl FlatParagraph {
             ..FlatText::default()
         };
         self.edit(context, text, styles, self.settings)
+    }
+
+    pub fn owner(&self) -> FlatOwner {
+        self.owner
     }
 
     /// Says who draws the paragraph, which every record can hold.
@@ -2347,7 +2354,7 @@ impl FlatParagraph {
                         name,
                         self.names.of_cluster(owner),
                         index as u32,
-                        segment.slot,
+                        self.owner.slot_base + segment.slot,
                     ];
                     ink[0] = ink[0].min(row[0]);
                     ink[1] = ink[1].min(row[1]);
@@ -2509,14 +2516,6 @@ impl FlatTable {
                 &mut outputs,
             )
             .map_err(|_| EngineError::InvalidRequest)
-    }
-
-    fn program<'a>(&self, context: &'a FlatContext<'_>) -> Flat<&'a ProgramDescriptor> {
-        let technique = crate::engine::codec::TechniqueId(self.technique);
-        context
-            .codec
-            .program(context.capability_set, technique, self.program_variant)
-            .ok_or(EngineError::InvalidRequest)
     }
 
     /// Makes room for records up to `end`, twice as many as before or more, so that a renderer

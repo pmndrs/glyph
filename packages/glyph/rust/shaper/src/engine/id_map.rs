@@ -68,6 +68,18 @@ impl<V> IdMap<V> {
         Some(self.values.remove(index))
     }
 
+    /// Entries in key order.
+    #[cfg(feature = "flat")]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u32, &V)> {
+        self.keys.iter().copied().zip(&self.values)
+    }
+
+    /// Entries in key order.
+    #[cfg(feature = "flat")]
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (u32, &mut V)> {
+        self.keys.iter().copied().zip(&mut self.values)
+    }
+
     /// Values in key order.
     pub(crate) fn values(&self) -> core::slice::Iter<'_, V> {
         self.values.iter()
