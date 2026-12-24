@@ -920,12 +920,12 @@ struct Sums {
     auxiliary: i64,
 }
 
-/// The stored sums of the 64 clusters that start at `index`.
+/// The stored sums of the 64 clusters that start at `index`, unless they reach the last cluster, as below.
 #[inline(always)]
 fn stored_sums(clusters: &ClusterLineFacts<'_>, index: usize) -> Option<Sums> {
     let len = super::cluster_state::LAYOUT_CHUNK;
     let chunk = index / len;
-    (index.is_multiple_of(len) && index + len <= clusters.starts.len()).then(|| Sums {
+    (index.is_multiple_of(len) && index + len < clusters.starts.len()).then(|| Sums {
         len,
         flags_or: clusters.chunk_flags_or[chunk],
         advance: clusters.chunk_advance_sums[chunk],
@@ -2294,6 +2294,35 @@ mod tests {
                 taken > 500 && lines > 5_000,
                 "{script:?}: {taken} of {lines}"
             );
+        }
+    }
+
+    /// The last line of a text that starts at a corrected break is priced as a whole. Stored sums
+    /// that end with the text must not take that test away.
+    #[test]
+    fn a_last_line_is_priced_whatever_the_length_of_its_text() {
+        let chunk = super::super::cluster_state::LAYOUT_CHUNK;
+        for count in [2 * chunk - 1, 2 * chunk, 2 * chunk + 1] {
+            let mut flags = alloc::vec![0_u8; count];
+            flags[9] = CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION;
+            flags[count - 5] = CLUSTER_ALLOWED_BREAK;
+            let mut clusters = make_quantized_clusters(&alloc::vec![1.0; count], &flags);
+            clusters.word_breaks.clear();
+            let fit = |clusters: &ClusterArena| {
+                let mut table = TableCorrections::default();
+                table.whole.insert((10, count), units(65_536, 0));
+                let mut cursor = LineCursor::at_cluster(10);
+                // Wide enough for the clusters as they are, one unit short of them shaped again.
+                let measure = Some((count as i64 - 10) * 65_536);
+                layout_next_line_integer(clusters, &mut cursor, measure, WRAP_WORD, 0.0, &mut table)
+                    .unwrap()
+                    .unwrap()
+            };
+            let stored = fit(&clusters);
+            clusters.chunk_flags_or.clear();
+            let single = fit(&clusters);
+            assert_eq!(single.cluster_end as usize, count - 4, "{count} clusters");
+            assert_eq!(stored, single, "{count} clusters");
         }
     }
 
