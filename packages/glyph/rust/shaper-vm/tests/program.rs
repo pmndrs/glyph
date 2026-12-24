@@ -1643,6 +1643,7 @@ fn what_waits_at_an_end_says_so() {
         ('f' as u32, first),
         ('x' as u32, second),
         (0x301, sign),
+        (0x302, one),
         (0x930, letter),
         (0x939, letter),
         (0x94D, sign),
@@ -1650,6 +1651,9 @@ fn what_waits_at_an_end_says_so() {
         (0xCCD, sign),
         (0xCF1, first),
         (0x1B13, letter),
+        (0x1B32, first),
+        (0x1B35, second),
+        (0x1B3E, second),
         (0x1B44, sign),
         (0x1F469, first),
         (0x1F4BB, letter),
@@ -1679,18 +1683,41 @@ fn what_waits_at_an_end_says_so() {
     let ligature = |[a, b]: [u16; 2], to| [1, 8, 1, 14, 1, 1, a, 1, 4, to, 2, b];
     // Two lookups of one ligature each, or one lookup of both.
     let [waits, joins] = [[sign, letter], [first, second]];
-    let apart = [
-        &[2, 6, 38, 4, 0, 1, 8][..],
-        &ligature(waits, one),
-        &[4, 0, 1, 8],
-        &ligature(joins, other),
-    ];
+    let two = |a, b| {
+        let first = [&[2, 6, 38, 4, 0, 1, 8][..], &ligature(a, one)];
+        [&first.concat()[..], &[4, 0, 1, 8], &ligature(b, other)].concat()
+    };
+    let apart = two(waits, joins);
+    // What waits in the second is before what the first joins, in turned text.
+    let before_joined = two([sign, second], [letter, first]);
+    // What waits in the first is taken in by the second.
+    let taken = two([second, letter], joins);
     let together = [
         &[1, 4, 4, 0, 2, 10, 34][..],
         &ligature(waits, one),
         &ligature([first, letter], other),
     ];
-    let [apart, together] = [apart.concat(), together.concat()];
+    let together = together.concat();
+    // The letter goes, and its cluster is one with the next.
+    let deleted = [
+        &[2, 6, 30, 2, 0, 1, 8, 1, 8, 1, 14, 1, 1, letter, 0][..],
+        &[4, 0, 1, 8],
+        &ligature([sign, first], second),
+    ];
+    let deleted = deleted.concat();
+    let load = |tag: [[u8; 2]; 2], lookups: &[u16]| {
+        let mut head = HEAD.to_vec();
+        if lookups[0] == 2 {
+            (head[4], head[20]) = (46, 2);
+            head.push(1);
+        }
+        head[6..8].copy_from_slice(&tag.map(|two| half(&two)));
+        head[16..18].copy_from_slice(&[half(b"cc"), half(b"mp")]);
+        let gsub = big_endian(&[&head[..], lookups].concat());
+        let changes = [(*b"cmap", &cmap[..]), (*b"GSUB", &gsub), (*b"GPOS", &[])];
+        let made = with_tables(&font, &changes);
+        load_program(&FontRef::new(&made).unwrap()).unwrap()
+    };
     let mut wrong = Vec::new();
     for (script, tag, lookups, before, after) in [
         (
@@ -1731,21 +1758,125 @@ fn what_waits_at_an_end_says_so() {
             "\u{1F4BB}",
         ),
     ] {
-        let mut head = HEAD.to_vec();
-        if lookups[0] == 2 {
-            (head[4], head[20]) = (46, 2);
-            head.push(1);
-        }
-        head[6..8].copy_from_slice(&tag.map(|two| half(&two)));
-        head[16..18].copy_from_slice(&[half(b"cc"), half(b"mp")]);
-        let gsub = big_endian(&[&head[..], lookups].concat());
-        let changes = [(*b"cmap", &cmap[..]), (*b"GSUB", &gsub), (*b"GPOS", &[])];
-        let made = with_tables(&font, &changes);
-        let program = load_program(&FontRef::new(&made).unwrap()).unwrap();
+        let program = load(tag, lookups);
         for (level, direction) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             if !joins_or_says_so(&program, script, [before, after], level, direction) {
                 wrong.push((before, level, direction));
             }
+        }
+    }
+    let bali = [*b"ba", *b"li"];
+    let mut other_than = Vec::new();
+    for (script, tag, lookups, (level, direction), text, waits) in [
+        // The second sign waits for a letter, however many come after it that wait for nothing.
+        (
+            b"Bali",
+            bali,
+            &together,
+            (0, 0),
+            "\u{1B13}\u{1B44}\u{1B13}\u{1B44}\u{1B3E}",
+            true,
+        ),
+        (
+            b"Bali",
+            bali,
+            &together,
+            (0, 0),
+            "\u{1B13}\u{1B44}\u{1B13}\u{1B44}\u{1B3E}\u{1B13}",
+            true,
+        ),
+        (
+            b"Bali",
+            bali,
+            &together,
+            (0, 0),
+            "\u{1B13}\u{1B44}\u{1B13}\u{1B44}\u{1B3E}\u{1B3E}",
+            true,
+        ),
+        (
+            b"Bali",
+            bali,
+            &together,
+            (0, 0),
+            "\u{1B13}\u{1B44}\u{1B13}\u{1B44}\u{1B3E}\u{1B3E}\u{1B13}",
+            true,
+        ),
+        (
+            b"Bali",
+            bali,
+            &together,
+            (0, 0),
+            "\u{1B13}\u{1B44}\u{1B13}\u{1B44}\u{1B3E}\u{1B3E}\u{1B3E}\u{1B3E}",
+            true,
+        ),
+        (
+            b"Latn",
+            [*b"la", *b"tn"],
+            &deleted,
+            (0, 0),
+            "bx\u{301}\u{301}x",
+            true,
+        ),
+        (
+            b"Latn",
+            [*b"la", *b"tn"],
+            &deleted,
+            (1, 0),
+            "bx\u{301}\u{301}x",
+            false,
+        ),
+        (
+            b"Latn",
+            [*b"la", *b"tn"],
+            &deleted,
+            (0, 1),
+            "bx \u{301}",
+            true,
+        ),
+        (
+            b"Latn",
+            [*b"la", *b"tn"],
+            &before_joined,
+            (0, 1),
+            "xb\u{302}\u{301}x",
+            true,
+        ),
+        // A part of a ligature waits no more, nor does what is put in order.
+        (b"Latn", [*b"la", *b"tn"], &taken, (0, 0), "fxf", false),
+        (b"Latn", [*b"la", *b"tn"], &taken, (1, 0), "fxf", false),
+        (
+            b"Bali",
+            bali,
+            &taken,
+            (1, 0),
+            "\u{1B32}\u{1B35}\u{1B35}",
+            false,
+        ),
+        (
+            b"Bali",
+            bali,
+            &together,
+            (1, 0),
+            "\u{1B13}\u{1B41}\u{1B13}",
+            false,
+        ),
+    ] {
+        let program = load(tag, lookups);
+        let mut r = Request::new(text, direction, script);
+        (r.flags, r.level) = (0x140, level);
+        let plan = program_plan(&program, &r).unwrap();
+        let mut run = program::Run::default();
+        program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+        let mut first = run.glyphs().iter().filter(|g| g.cluster == 0);
+        if first.any(|g| g.flags() & 2 != 0) != waits {
+            other_than.push((text, level, direction, waits));
+        }
+    }
+    let program = load([*b"kn", *b"d2"], &deleted);
+    for level in [0, 1] {
+        let parts = [" ", "\u{C95}\u{CCD} "];
+        if !joins_or_says_so(&program, b"Knda", parts, level, 0) {
+            wrong.push((parts[1], level, 0));
         }
     }
     // A mark goes to the letter that is before it, which here is another one in the whole.
@@ -1758,7 +1889,10 @@ fn what_waits_at_an_end_says_so() {
             }
         }
     }
-    assert!(wrong.is_empty(), "{wrong:?}");
+    assert!(
+        wrong.is_empty() && other_than.is_empty(),
+        "{wrong:?} {other_than:?}"
+    );
 }
 
 /// Pairs of a lookup leave the glyph after a cut as it was. Those of a `kern` table move it too.
