@@ -12,12 +12,12 @@ use super::placement_state::{
 use super::{
     EngineError, FrameFault,
     cluster_state::{
-        BoundaryRunRole, CLUSTER_HARD_BREAK, CLUSTER_SPACE, ClusterArena, LayoutRun,
+        BoundaryRunRole, CLUSTER_HANGS, CLUSTER_HARD_BREAK, CLUSTER_SPACE, ClusterArena, LayoutRun,
         LayoutRunSourceKind, PlacementCluster, RunCanonicalRevision,
     },
     codec_gather::{LayoutGlyph, PAINT_LAYER_GLYPH},
     flow_composition::{FlowDropCap, FlowFragment, FlowLayoutArena, FlowLine},
-    frame::{ALIGN_CENTER, ALIGN_END, ALIGN_JUSTIFY, ALIGN_START},
+    frame::{ALIGN_CENTER, ALIGN_END, ALIGN_JUSTIFY},
     placement_slot_arena::PlacementHandle,
     reserve_vec as reserve,
     retained_rope::{RopeCursor, RopeCursorRange},
@@ -875,6 +875,7 @@ struct JustifiableSpan {
 mod tests {
     use super::super::{
         cluster_state::{ClusterBuildInput, RunCanonicalInput},
+        frame::ALIGN_START,
         line_composition::Correction,
         placement_slot_arena::PlacementSlotArena,
         shaping_state::{ShapeArena, ShapedRun},
@@ -2000,8 +2001,8 @@ mod tests {
         // "ab cd f" — seven 1.0-advance clusters with spaces at 2 and 5.
         let text: Vec<u16> = "ab cd f".encode_utf16().collect();
         let mut flags = vec![0_u8; 7];
-        flags[2] = CLUSTER_SPACE;
-        flags[5] = CLUSTER_SPACE;
+        flags[2] = CLUSTER_SPACE | CLUSTER_HANGS;
+        flags[5] = CLUSTER_SPACE | CLUSTER_HANGS;
         let clusters = ClusterArena {
             starts: (0..7).collect(),
             ends: (1..=7).collect(),

@@ -79,7 +79,7 @@ pub(super) fn prepare_drop_cap(
         || constraint.resume_cluster != 0
         || constraint.resume_region != 0
         || clusters.starts.len() < 2
-        || clusters.flags[0] & (CLUSTER_HARD_BREAK | CLUSTER_SPACE) != 0
+        || clusters.flags[0] & (CLUSTER_HARD_BREAK | CLUSTER_SPACE | CLUSTER_HANGS) != 0
         || region.writing_mode != WRITING_HORIZONTAL_TB
     {
         return Ok(None);

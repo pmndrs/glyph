@@ -188,7 +188,7 @@ pub(super) fn justifiable_span(
     if end > start && clusters.flags[end - 1] & CLUSTER_HARD_BREAK != 0 {
         end -= 1;
     }
-    while end > start && clusters.flags[end - 1] & CLUSTER_SPACE != 0 {
+    while end > start && clusters.flags[end - 1] & CLUSTER_HANGS != 0 {
         end -= 1;
     }
     let mut spaces = 0_u32;

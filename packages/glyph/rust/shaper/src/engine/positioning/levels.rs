@@ -261,7 +261,7 @@ pub(super) fn hanging_cluster_start(
     }
     let mut start = hanging_end;
     let mut units = 0_i64;
-    while start > cluster_start && clusters.flags[start - 1] & CLUSTER_SPACE != 0 {
+    while start > cluster_start && clusters.flags[start - 1] & CLUSTER_HANGS != 0 {
         start -= 1;
         units = units
             .checked_add(clusters.advance_units[start])
