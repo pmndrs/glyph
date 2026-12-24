@@ -24,11 +24,6 @@ export const KNOWN_FAULTS = {
     test: 'marked-space',
     avoids: 'a space with a mark on it hung outside the column like a bare one',
   },
-  'space-starts-line': {
-    renderers: EVERY,
-    test: 'space-starts-line',
-    avoids: 'a line started with a space, after a line that ended where no break is allowed',
-  },
   'ellipsis-ignores-indent': {
     renderers: EVERY,
     test: 'ellipsis-indent',
@@ -60,10 +55,10 @@ export const KNOWN_FAULTS = {
     test: 'word-over-box',
     avoids: 'a word wider than every place beside a box ran over the box, and did not go below it',
   },
-  'ideographic-space': {
+  'tab-starts-line': {
     renderers: EVERY,
-    test: 'ideographic-space',
-    avoids: 'a word went to the next line because the ideographic space after it did not fit',
+    test: 'tab-starts-line',
+    avoids: 'a line started with a tab or an ideographic space that follows a space',
   },
   'exact-gap': {
     renderers: EVERY,

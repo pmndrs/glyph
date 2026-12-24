@@ -45,13 +45,12 @@ export type Avoids = (
   name:
     | 'rtl-space-break'
     | 'marked-space-hangs'
-    | 'space-starts-line'
+    | 'tab-starts-line'
     | 'ellipsis-ignores-indent'
     | 'empty-line-left-out'
     | 'flow-without-width'
     | 'invisible-takes-spacing'
     | 'exact-gap'
-    | 'ideographic-space'
     | 'indent-past-place'
     | 'word-over-box',
 ) => boolean;
@@ -121,7 +120,7 @@ export function linesOf(model: TextModel, layout: GlyphLayoutInspection, select:
   const letters = Math.max(...styles.map(({ letterSpacing }) => letterSpacing ?? model.style.letterSpacing ?? 0));
   const words = Math.max(...styles.map(({ wordSpacing }) => wordSpacing ?? model.style.wordSpacing ?? 0));
   const spacing = (part: string): number =>
-    letters * (letters > 0 ? part.length : 1) + words * (part.match(/\s/gu)?.length ?? 0);
+    letters * (letters > 0 ? part.length : 1) + words * (part.match(/[ \t\u00a0]/gu)?.length ?? 0);
   let column = 0;
   let above = -Infinity;
   const lines = layout.lines.map((line): Line => {
@@ -246,8 +245,6 @@ function fullLines(lines: Lines, avoids: Avoids): string | null {
         space !== undefined &&
         next.clusters.some(({ start, safe }) => start >= space.start && start <= space.start + 1 && !safe);
       if (mixed && unsafe && avoids('rtl-space-break')) continue;
-      // Known fault `ideographic-space`: with that space at the end of the line, the word did not fit.
-      if (after !== undefined && text[after.start] === '\u3000' && avoids('ideographic-space')) continue;
       const word = quote(text.slice(next.start, hung(text, next.start, (piece.at(-1)?.start ?? next.start) + 1)));
       return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} has room for ${word} and ${left.toFixed(2)} px more`;
     }
@@ -420,9 +417,8 @@ const drawn = ({ text }: Lines, line: Line): readonly Cluster[] => {
 };
 /** The spaces that hang at the end of a line. Browsers let no other space do so, although CSS Text 3 asks for it. */
 const HANGING = /[ \t\u3000\p{Default_Ignorable_Code_Point}]+$/u;
-const endsWide = (text: string): boolean => (HANGING.exec(text)?.[0] ?? '').includes('\u3000');
 /** The text after the last line, but for spaces that hang there; an empty last line is a line too. */
-const leftOut = ({ text, lines }: Lines): string => text.slice(lines.at(-1)?.end).replace(/^[ \t]+$/u, '');
+const leftOut = ({ text, lines }: Lines): string => text.slice(lines.at(-1)?.end).replace(/^[ \t\u3000]+$/u, '');
 const leftOf = (clusters: readonly Cluster[]): number => Math.min(...clusters.map(({ left }) => left));
 const rightOf = (clusters: readonly Cluster[]): number => Math.max(...clusters.map(({ right }) => right));
 /** An Arabic font may kern by drawing a letter beside its place, so the drawn letters and their widths differ a little. */
@@ -466,8 +462,6 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
     if (seen.length === 0 || line.column === -1 || rtl === undefined || line.clusters.at(-1)!.start >= line.end)
       continue;
     if (MARKED_SPACE.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs')) continue;
-    // Known fault `ideographic-space`: at the end of a line that space takes part in its width.
-    if (endsWide(text.slice(line.start, line.end)) && avoids('ideographic-space')) continue;
     const { bounds } = columns[line.column]!;
     const before = leftOf(seen) - bounds[0];
     const after = bounds[2] - rightOf(seen);
@@ -490,11 +484,10 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
     const align = model.layout.align ?? 'start';
     const what = `line ${String(line.index)} ${quote(text.slice(line.start, line.end))}, ${align}, ${rtl ? 'right to left' : 'left to right'}, leaves ${before.toFixed(2)} px before and ${after.toFixed(2)} px after it`;
     // A justified line may widen a space at its edge, which shows no width of its own.
-    if (align === 'justify' && rtl && /^[ \t]/u.test(text.slice(line.start))) continue;
-    if (align === 'justify' && index > 0 && /^[ \t]/u.test(text.slice(line.start)) && avoids('space-starts-line'))
-      continue;
+    if (align === 'justify' && rtl && /^[ \t\u00a0]/u.test(text.slice(line.start))) continue;
+    if (align === 'justify' && /\u00a0[ \t\u3000]*$/u.test(text.slice(line.start, line.end))) continue;
     if (align === 'justify' && !last) {
-      const spaces = seen.filter(({ start }) => text[start] === ' ');
+      const spaces = seen.filter(({ start }) => /[ \t\u00a0]/u.test(text[start] ?? ''));
       // Known fault `marked-space-hangs`: a space with a mark on it is not widened either.
       const marked = spaces.some((space) => /^ \p{M}/u.test(text.slice(space.start)));
       if (marked && avoids('marked-space-hangs')) continue;
@@ -543,8 +536,8 @@ function trueSizes(all: Lines, avoids: Avoids): string | null {
       : `${what} is ${found.map((edge) => edge.toFixed(2)).join(', ')}, its glyphs give ${ink.map((edge) => edge.toFixed(2)).join(', ')}`;
   };
   const cut = leftOut(all) !== '';
-  // Known fault `space-starts-line`: beyond the limit there is a line for the space.
-  const spaceLine = !cut && lines.at(-1)!.end < all.text.length && avoids('space-starts-line');
+  // Known fault `tab-starts-line`: beyond the limit there is a line for the tab.
+  const tabLine = !cut && lines.at(-1)!.end < all.text.length && avoids('tab-starts-line');
   return (
     differ('firstBaseline', layout.firstBaseline, layout.lines[0]!.baseline) ??
     differ('lastBaseline', layout.lastBaseline, layout.lines.at(-1)!.baseline) ??
@@ -552,7 +545,7 @@ function trueSizes(all: Lines, avoids: Avoids): string | null {
     (cut
       ? null
       : differ('contentWidth', layout.contentWidth, Math.max(...layout.lines.map(({ advance }) => advance)))) ??
-    (model.flow === undefined && model.layout.columns === undefined && !cut && !spaceLine
+    (model.flow === undefined && model.layout.columns === undefined && !cut && !tabLine
       ? differ('contentHeight', layout.contentHeight, lines.at(-1)!.bottom)
       : null) ??
     inkOf('inkBounds', layout.inkBounds, inks(0, layout.glyphCount)) ??
@@ -560,12 +553,11 @@ function trueSizes(all: Lines, avoids: Avoids): string | null {
       if (problem !== null) return problem;
       const seen = drawn(all, lines[index]!);
       if (MARKED_SPACE.test(all.text.slice(line.textStart, line.textEnd)) && avoids('marked-space-hangs')) return null;
-      if (endsWide(all.text.slice(line.textStart, line.textEnd)) && avoids('ideographic-space')) return null;
       const part = all.text.slice(line.textStart, line.textEnd);
       // A space hangs only at the very end, and a justified line may widen one at its edge.
       const loose =
         /[ \t]\p{Default_Ignorable_Code_Point}+$/u.test(part) ||
-        (model.layout.align === 'justify' && /^[ \t]/u.test(part));
+        (model.layout.align === 'justify' && /^[ \t\u00a0]|\u00a0[ \t\u3000]*$/u.test(part));
       const plain =
         seen.length > 0 &&
         lines[index]!.clusters.at(-1)!.start < line.textEnd &&
@@ -672,21 +664,14 @@ function linesWithinLimit(all: Lines, avoids: Avoids): string | null {
 
 /** 9. No line starts with a space but the first of a paragraph: the space hangs after the line above (LB7, D-257). */
 function lineStarts(all: Lines, avoids: Avoids): string | null {
-  const { text, lines, model } = all;
+  const { text, lines } = all;
   for (const [index, line] of lines.entries()) {
     const above = lines[index - 1];
     if (above === undefined || HARD_BREAK.test(text.slice(above.start, line.start))) continue;
     all.checked += 1;
-    if (text[line.start] !== ' ') continue;
-    if (endsWide(text.slice(above.start, line.start)) && avoids('ideographic-space')) continue;
-    // Known fault `space-starts-line`: where a line ends without a place to break, as before a closing mark or in a word
-    // wider than its line.
-    const width = lineWidth(all);
-    const seen = drawn(all, above);
-    const wide =
-      width === undefined || (seen.length > 0 && rightOf(seen) - leftOf(seen) > width - ROUNDING - spacingOf(all));
-    const closed = /^ +[^ \p{L}\p{N}]/u.test(text.slice(line.start));
-    if ((wide || closed) && model.layout.wrap !== 'none' && avoids('space-starts-line')) continue;
+    if (!/[ \t\u3000]/u.test(text[line.start] ?? '')) continue;
+    // Known fault `tab-starts-line`: where the line has no other place to break.
+    if (/[ \t\u3000][\t\u3000]$/u.test(text.slice(0, line.start + 1)) && avoids('tab-starts-line')) continue;
     return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} starts with a space`;
   }
   return null;

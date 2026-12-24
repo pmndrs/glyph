@@ -43,7 +43,9 @@ these spaces. No browser does so for the last row, and Glyph follows the browser
 
 This extends D-257. Glyph differs from `pre-wrap` on purpose where a paragraph ends: an ordinary or ideographic space there
 does not move a centred word, as with `white-space: normal` in Chromium, and an ideographic space before a newline stays on its
-line, as in Chromium alone. A tab was not measured.
+line, as in Chromium alone. A tab was measured before a wrap only, with `aaaaaa` and a space before it: it hangs in Chromium and WebKit, and starts
+the next line in Firefox.
 
-Until the engine follows, the browser property tests list this as the known fault `ideographic-space`, whose reduced test is
-`benches/bombadil/faults/ideographic-space.test.mjs`.
+The engine follows since `7fd0e2bc4`, but for a tab or an ideographic space right after a space where the line has no other
+place to break. The browser property tests list that as the known fault `tab-starts-line`; both reduced tests,
+`ideographic-space.test.mjs` and `tab-starts-line.test.mjs`, are in `benches/bombadil/faults`.
