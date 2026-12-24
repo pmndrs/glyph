@@ -12,7 +12,7 @@ stage shape value 14 da305f304ef2f60f
 stage cluster value 29 25f6888a6365ae75
 stage cluster identity 4 7709950db8e94e35
 stage cluster repr 11 2109efcaa09696a2
-stage cluster cache 5 ab968f21cb7a4012
+stage cluster cache 5 22e64c248bd4bcf2
 stage run_local repr 16 400061383a76cd67
 stage flow value 35 63c3af90ba3d6a98
 stage boundary value 28 d3dcb213712895b8
@@ -35,56 +35,59 @@ step 01 recolour
 class value 300 e401eef708cb1105
 class identity 31 17fcc71fdd6ce0c7
 class repr 63 73714a579c9345a0
-class cache 5 ab968f21cb7a4012
+class cache 5 22e64c248bd4bcf2
 class wire 1 6c89a6d2475626f2
 step 02 recolour and width
 class value 300 72d3745bae35785a
 class identity 31 198db73f469cf89f
 class repr 63 18a128b82b7a2c60
-class cache 5 9671cfa50cb38fc4
+class cache 5 2b07368b03ee3a6d
 class wire 1 8f099d390dc0c897
 step 03 thicker
 class value 300 761fb39e761c2075
 class identity 31 637844c0022f673f
 class repr 63 18a128b82b7a2c60
-class cache 5 9671cfa50cb38fc4
+class cache 5 2b07368b03ee3a6d
 class wire 1 1ab2367857f3a574
 step 04 double
 class value 300 02510f56b38e2d57
 class identity 31 eb9ad6886a5ad9a4
 class repr 63 18a128b82b7a2c60
-class cache 5 9671cfa50cb38fc4
+class cache 5 2b07368b03ee3a6d
 class wire 1 8b081d05ea8e5df4
 step 05 add strikethrough
 class value 300 af17436605f80e79
 class identity 31 92e5fcb23cd2560b
 class repr 63 18a128b82b7a2c60
-class cache 5 9671cfa50cb38fc4
+class cache 5 2b07368b03ee3a6d
 class wire 1 d91b33cc5bd017a0
 step 06 decoration off
 class value 288 0e9a1d41f2e0b309
 class identity 31 6ff6ab3264e145f2
 class repr 63 18a128b82b7a2c60
-class cache 5 9671cfa50cb38fc4
+class cache 5 2b07368b03ee3a6d
 class wire 1 2a25cd3e64fc8c4d
 step 07 decoration on with an edit
 class value 300 32148e733544e316
 class identity 31 d13b493ad4e89487
 class repr 63 ed61543988c52862
-class cache 5 0f4bb9d81a500ee9
+class cache 5 6080a6ed0d41df51
 class wire 1 164a76c4df3ceccb
 step 08 direction 2
-class value 265 e549a936e69e6214
-class identity 29 4eead0c119308396
-class repr 43 e966314e11f547eb
-class wire 1 704d01672ab62e71
+class value 300 742e58d505e2f6bc
+class identity 31 cd4c687a3fe1713d
+class repr 63 0157f95cd964983a
+class cache 5 6080a6ed0d41df51
+class wire 1 ce3ad8ff5d26b6e5
 step 09 insert Bidi (1 units) at 224
-class value 265 15dd258a8779327d
-class identity 29 4dc7096d4e6e833d
-class repr 43 c27e2d675643ea69
-class wire 1 fd48234d0fe22c8c
+class value 300 6f156e2edf52b27c
+class identity 31 cee4b059bc75a7df
+class repr 63 e8c222b7351bfdf3
+class cache 5 d385e9af79dae7e7
+class wire 1 2d7d9c8b82f979a6
 step 10 insert Word (228 units) at 192
-class value 265 9867c0986aa61705
-class identity 29 d14b8058dbda97f3
-class repr 43 4a92c9f118b2c153
-class wire 1 86ea6c107ad0f2ab
+class value 300 e2551f9a2203ef6a
+class identity 31 533eceeeadc34882
+class repr 63 cfa29a98f4d65d25
+class cache 5 b706735a5bf8628c
+class wire 1 7dcd33c5fff38f94

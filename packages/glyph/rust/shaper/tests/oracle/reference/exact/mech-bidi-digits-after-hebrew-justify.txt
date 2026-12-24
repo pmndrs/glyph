@@ -30,7 +30,7 @@ step 01 delete the Hebrew letter
 class value 230 c366a03055e14d3f
 class identity 22 e76421a38f9dc03f
 class repr 40 14480ee5afb0eca6
-class cache 5 62de11a5818d0afd
+class cache 3 3a00ff05508e51b8
 class wire 1 194c2ca2c2ff313f
 step 02 restore
 class value 230 e7cfa2c6ce75d7de

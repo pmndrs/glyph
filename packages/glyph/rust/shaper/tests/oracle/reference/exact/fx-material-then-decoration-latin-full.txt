@@ -12,7 +12,7 @@ stage shape value 14 da305f304ef2f60f
 stage cluster value 29 25f6888a6365ae75
 stage cluster identity 4 7709950db8e94e35
 stage cluster repr 11 2109efcaa09696a2
-stage cluster cache 5 ab968f21cb7a4012
+stage cluster cache 5 22e64c248bd4bcf2
 stage run_local repr 16 400061383a76cd67
 stage flow value 35 63c3af90ba3d6a98
 stage boundary value 28 d3dcb213712895b8
@@ -35,43 +35,43 @@ step 01 material on
 class value 288 9523c08d0647167a
 class identity 31 e90c868d6dbe96dc
 class repr 63 73714a579c9345a0
-class cache 5 ab968f21cb7a4012
+class cache 5 22e64c248bd4bcf2
 class wire 1 6c89a6d2475626f2
 step 02 material swapped
 class value 288 e346480dade594b8
 class identity 31 9c2991457cdf3bce
 class repr 63 73714a579c9345a0
-class cache 5 ab968f21cb7a4012
+class cache 5 22e64c248bd4bcf2
 class wire 1 d78b9daa894fed5f
 step 03 underline on
 class value 300 d817be39b531801b
 class identity 31 2f2d207d4fe9a2a0
 class repr 63 73714a579c9345a0
-class cache 5 ab968f21cb7a4012
+class cache 5 22e64c248bd4bcf2
 class wire 1 77162f40b93c657f
 step 04 material swapped under decoration
 class value 300 b42b3c746895961e
 class identity 31 70563fc9b01dda23
 class repr 63 73714a579c9345a0
-class cache 5 ab968f21cb7a4012
+class cache 5 22e64c248bd4bcf2
 class wire 1 45f4e1c38f13a785
 step 05 underline off
 class value 288 a42f825accde0a16
 class identity 31 bd81570ec2fc2de5
 class repr 63 73714a579c9345a0
-class cache 5 ab968f21cb7a4012
+class cache 5 22e64c248bd4bcf2
 class wire 1 4b899fa5bd1518b4
 step 06 delete 3 at 79 + material of the root + decoration of the root
 class value 300 9e7f3dd35c44f360
 class identity 31 be4c641f78185868
 class repr 63 600de84d3c1e49cb
-class cache 5 135421ae73fc5dc2
+class cache 5 658e00f98de63b49
 class wire 1 7205562defc617e8
 step 07 width 420.01563 + delete 4 at 186 + opacity of the root
 class value 300 0af169dc47996370
 class identity 31 eaf9b430d2bcba57
 class repr 63 e03e8a02dfba3778
-class cache 5 b2a16ccd17593fd6
+class cache 5 0be2337b0fb91317
 class wire 1 b3339c66146c9b2c
 step 08 delete 200 at 13
 class value 265 d809a00d56805044

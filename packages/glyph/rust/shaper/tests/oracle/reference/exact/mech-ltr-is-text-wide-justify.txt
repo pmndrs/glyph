@@ -12,7 +12,7 @@ stage shape value 14 50dabfdc472ae039
 stage cluster value 29 112b0d6567e2d67c
 stage cluster identity 4 bd8ea23122705fa1
 stage cluster repr 11 843a65be51f6481d
-stage cluster cache 5 8aa735c8a2972aa1
+stage cluster cache 5 adae7fdb2a19cde8
 stage run_local repr 16 45f8e9f187bab39e
 stage flow value 35 1ec5fd5b3807b746
 stage boundary value 28 439c24358d100111
@@ -30,13 +30,14 @@ stage gather value 36 e1dbdc1869d3ace2
 stage gpu identity 2 aa04158024f68d3f
 stage gpu value 3 e52f82856502fec2
 step 01 one Arabic letter in paragraph two
-class value 230 46e302d05014657f
-class identity 22 acab1c04615b07f6
-class repr 43 4a9b73eb6750e5a9
-class wire 1 ece2548d08e8c699
+class value 265 3cae94b2a8284794
+class identity 24 a23669aff40cf191
+class repr 63 5daf5fb978261b37
+class cache 5 8776d07c96643f6a
+class wire 1 6780852c6af9374a
 step 02 restore
 class value 265 a30dfc74e47f7a63
-class identity 24 a104ea8fae698cae
+class identity 24 5b2cd9456cd47f00
 class repr 63 524eb6d11a6289c1
-class cache 5 8aa735c8a2972aa1
-class wire 1 386d1d310c20bfb0
+class cache 5 adae7fdb2a19cde8
+class wire 1 7920afc859100402

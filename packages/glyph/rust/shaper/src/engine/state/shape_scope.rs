@@ -640,7 +640,7 @@ impl<'a> RunClusters<'a> {
 
     /// Where the cluster after the one that starts at `position` starts.
     #[inline(never)]
-    fn after(self, position: usize) -> usize {
+    pub(super) fn after(self, position: usize) -> usize {
         let text = self.text(position);
         let mut next = position + 1;
         while next < self.len && self.text(next) == text {
@@ -651,13 +651,24 @@ impl<'a> RunClusters<'a> {
 
     /// Where the cluster before the one that starts at `position` starts.
     #[inline(never)]
-    fn before(self, position: usize) -> usize {
+    pub(super) fn before(self, position: usize) -> usize {
         let text = self.text(position - 1);
         let mut previous = position - 1;
         while previous > 0 && self.text(previous - 1) == text {
             previous -= 1;
         }
         previous
+    }
+
+    /// The text of the clusters that meet at `position`, in a run whose text ends at `end`.
+    pub(super) fn text_beside(self, position: usize, end: u32) -> core::ops::Range<u32> {
+        let after = self.after(position);
+        let end = if after == self.len {
+            end
+        } else {
+            self.text(after)
+        };
+        self.text(self.before(position))..end
     }
 
     /// Whether no glyph of the cluster that starts at `position` is flagged: unsafe to
@@ -676,7 +687,7 @@ impl<'a> RunClusters<'a> {
     /// Whether the cluster that starts at `position` and the one before it stand alone: nothing
     /// but a simple pair reaches into or out of either.
     #[inline(never)]
-    fn stands_alone(self, position: usize) -> bool {
+    pub(super) fn stands_alone(self, position: usize) -> bool {
         position > 0
             && position < self.len
             && self.free(self.before(position), true)
@@ -857,18 +868,10 @@ pub(super) fn edit_window_ends_hold(
         let place = old.at_or_after(old_text);
         let (old_before, old_after) = (old.before(place), old.after(place));
         let (before, after) = (fresh.before(at), fresh.after(at));
-        let old_after_text = if old_after == old.len {
-            old_run.text_end
-        } else {
-            old.text(old_after)
-        };
-        let after_text = if after == fresh.len {
-            window.probe_end
-        } else {
-            fresh.text(after)
-        };
-        moved(old.text(old_before), by) == Some(fresh.text(before))
-            && moved(old_after_text, by) == Some(after_text)
+        let old_text = old.text_beside(place, old_run.text_end);
+        let text = fresh.text_beside(at, window.probe_end);
+        moved(old_text.start, by) == Some(text.start)
+            && moved(old_text.end, by) == Some(text.end)
             && old_after - old_before == after - before
             && place - old_before == at - before
             && old.same_glyphs(old_before, fresh, before, after - before)

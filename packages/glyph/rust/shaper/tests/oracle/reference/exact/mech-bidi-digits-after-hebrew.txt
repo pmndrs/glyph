@@ -30,7 +30,7 @@ step 01 delete the Hebrew letter
 class value 230 48ced7657ae3fc8b
 class identity 22 356b783763c42426
 class repr 40 b03cc46c308ac050
-class cache 5 62de11a5818d0afd
+class cache 3 3a00ff05508e51b8
 class wire 1 15ebf3c135837118
 step 02 restore
 class value 230 fd5722972f08c978
@@ -43,12 +43,14 @@ class identity 22 dbdbb9112546f419
 class repr 40 628f0632fafa862f
 class wire 1 5569dcb58a6d5bed
 step 04 insert Bidi (213 units) at 33
-class value 230 808f077170195797
-class identity 22 a51d996ddfe96faa
-class repr 43 f52738616034bdfa
-class wire 1 afad971727d2bda7
+class value 265 989b4be1c2f03792
+class identity 24 d0b1860e6cd11527
+class repr 63 7ce2f11047db6ad5
+class cache 5 303915befcb4a523
+class wire 1 a0690c7cca939d09
 step 05 width 156.25
-class value 230 2bbc13882d28b5b9
-class identity 22 a23db39dfd7f5184
-class repr 43 7e24f3d952273cf3
-class wire 1 5c4b6b7d580598e1
+class value 265 121fa53fca94555f
+class identity 24 d209a5a9158be0e8
+class repr 63 b50c169d36e82350
+class cache 5 67300234dea64066
+class wire 1 32512325267079c9

@@ -20,6 +20,7 @@ pub(super) struct Lanes<'a> {
     pub advance_units: &'a [i64],
     pub glyph_starts: &'a [u32],
     pub glyph_counts: &'a [u32],
+    pub shape: &'a ShapeArena,
     pub styles: &'a Styles,
     pub fonts: &'a Fonts,
 }
@@ -113,24 +114,20 @@ impl Lanes<'_> {
     }
 
     /// How far the clusters beside `boundary` reach in its run, before it or after it, to be shaped
-    /// past the safe boundary number `pieces`, and whether that is the run's end. What lies past
-    /// it shows whether it still is safe: the clusters up to the next, or as many as shaping reads.
-    fn beside(&self, boundary: usize, edge: u8, mut pieces: usize) -> (usize, bool) {
+    /// past the safe boundary number `pieces`, and whether that is the run's end. The two clusters
+    /// past it show whether it still is safe.
+    fn beside(&self, boundary: usize, edge: u8, pieces: usize) -> (usize, bool) {
         let lead = edge == LEAD;
         let run = self.run_around(boundary - usize::from(!lead));
         let last = if lead { run.end } else { run.start };
-        let (mut at, mut past) = (boundary, SHAPING_CONTEXT);
+        let (mut at, mut left) = (boundary, pieces + 2);
         for _ in 0..ISLAND_CAP {
-            if past == 0 || at == last {
+            if left == 0 || at == last {
                 break;
             }
             at = if lead { at + 1 } else { at - 1 };
-            let is_safe = at < self.count() && self.flags[at] & CLUSTER_SAFE_BEFORE != 0;
-            if pieces > 0 {
-                pieces -= usize::from(is_safe);
-            } else {
-                past = if is_safe { 0 } else { past - 1 };
-            }
+            let is_safe = |at: usize| self.flags[at] & CLUSTER_SAFE_BEFORE != 0;
+            left -= usize::from(left <= 2 || at < self.count() && is_safe(at));
         }
         (at, at == last)
     }
@@ -255,6 +252,16 @@ impl Islands {
             .and_then(|()| self.glyph_counts.try_reserve_cold(end - start))
             .and_then(|()| self.islands.try_reserve_cold(1))
             .map_err(|_| EngineError::ResultTooLarge)?;
+        let shape = &self.shape;
+        let clusters = |shape, first, end| RunClusters {
+            shape,
+            first,
+            len: end - first,
+            rtl: false,
+        };
+        let own = clusters(shape, glyph_start, shape.glyph_ids.len());
+        let paragraph = clusters(lanes.shape, 0, lanes.shape.glyph_ids.len());
+        let text_end = lanes.text.len() as u32;
         let mut glyph = glyph_start;
         let mut clear = None;
         for cluster in start..end {
@@ -266,17 +273,32 @@ impl Islands {
             {
                 glyph += 1;
             }
-            // A pair that kerns across the boundary makes it unsafe to break. More than a pair can
-            // still find what it looks for in the text that follows.
+            let is_unkerned = |flags: &u8| flags & GLYPH_FLAG_UNSAFE_TO_BREAK == 0;
+            let at = first - glyph_start;
+            let place = lanes.glyph_starts[cluster] as usize;
+            // The text before a boundary and the text after it can come from two shapes if the
+            // clusters beside it have the same text and stand alone in both. An end that is neither
+            // the line's nor the run's hides what lies past it, so the last cluster before that
+            // end does not count.
             if cluster > start
-                && (clear.is_none() || !lead)
                 && lanes.flags[cluster] & CLUSTER_SAFE_BEFORE != 0
-                && (first..glyph).all(|glyph| {
-                    let flags = GLYPH_FLAG_UNSAFE_TO_BREAK | GLYPH_FLAG_BEYOND_PAIRS;
-                    shape.glyph_flags[glyph] & flags == 0
-                })
+                && first < glyph
+                && shape.glyph_flags[first..glyph].iter().all(is_unkerned)
+                && own.stands_alone(at)
+                && paragraph.stands_alone(place)
+                && own.text_beside(at, item_end) == paragraph.text_beside(place, text_end)
+                && (is_closed
+                    || if lead {
+                        own.after(at) < own.len
+                    } else {
+                        own.before(at) > 0
+                    })
             {
                 clear = Some(cluster);
+                if lead && !trail {
+                    glyph = first;
+                    break;
+                }
             }
             let mut sum = run.style.spacing(lanes.flags[cluster]);
             for x_advance in &shape.x_advances[first..glyph] {
@@ -286,6 +308,8 @@ impl Islands {
             self.glyph_starts.push(first as u32);
             self.glyph_counts.push((glyph - first) as u32);
         }
+        // What lies past the start of a line is the paragraph's.
+        self.shape.truncate(0, glyph);
         let drawn = match clear {
             Some(clear) if !trail => start..clear,
             Some(clear) if !lead => clear..end,

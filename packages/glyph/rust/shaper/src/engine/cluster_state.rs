@@ -500,9 +500,15 @@ pub(crate) struct ClusterBuildInput<'a> {
     pub shape: &'a ShapeArena,
 }
 
+/// Whether the order of the text is the order on every line. A right-to-left paragraph without
+/// such letters has only even levels too, but its spaces and tabs run against the words. Only the
+/// direction of its style can make it one.
 fn all_ltr(runs: &[ShapingRun]) -> bool {
-    runs.iter()
-        .all(|run| run.bidi_level & 1 == 0 && !run.style.bidi_override)
+    runs.iter().all(|run| {
+        run.bidi_level & 1 == 0
+            && run.style.direction != crate::bidi::DIRECTION_RTL
+            && !run.style.bidi_override
+    })
 }
 
 impl ClusterArena {
@@ -563,6 +569,11 @@ impl ClusterArena {
     pub(super) fn reshapable_island(&self, boundary: usize) -> Option<(usize, usize)> {
         let (start, end) = self.island(boundary);
         (end - start <= ISLAND_CAP).then_some((start, end))
+    }
+
+    /// Whether a cluster is a tab, which ends every piece of text that is shaped anew.
+    pub(super) fn is_tab(&self, text: &[u16], cluster: usize) -> bool {
+        text[self.starts[cluster] as usize] == u16::from(b'\t')
     }
 
     fn reset_break_corrections(&self, start: usize, end: usize) {

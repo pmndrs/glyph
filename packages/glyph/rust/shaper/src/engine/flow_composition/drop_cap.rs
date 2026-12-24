@@ -94,9 +94,13 @@ pub(super) fn prepare_drop_cap(
     else {
         return Ok(None);
     };
+    // A first character that draws nothing is the first letter, as for `::first-letter`: nothing is set apart.
     if clusters.flags[..cluster_end]
         .iter()
         .any(|flags| flags & CLUSTER_HARD_BREAK != 0)
+        || clusters.glyph_counts[..cluster_end]
+            .iter()
+            .all(|count| *count == 0)
     {
         return Ok(None);
     }

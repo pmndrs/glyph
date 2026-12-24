@@ -12,7 +12,7 @@ stage shape value 14 da305f304ef2f60f
 stage cluster value 29 25f6888a6365ae75
 stage cluster identity 4 7709950db8e94e35
 stage cluster repr 11 2109efcaa09696a2
-stage cluster cache 5 ab968f21cb7a4012
+stage cluster cache 5 22e64c248bd4bcf2
 stage run_local repr 16 400061383a76cd67
 stage flow value 35 63c3af90ba3d6a98
 stage boundary value 28 d3dcb213712895b8
@@ -35,35 +35,35 @@ step 01 outline on
 class value 268 8aa54a961e9beca0
 class identity 29 5bfc190c8978a681
 class repr 63 73714a579c9345a0
-class cache 5 ab968f21cb7a4012
+class cache 5 22e64c248bd4bcf2
 class wire 1 94644a64afc43f2a
 step 02 recolour
 class value 268 9740405898baf705
 class identity 29 33c19bc615efdf13
 class repr 63 73714a579c9345a0
-class cache 5 ab968f21cb7a4012
+class cache 5 22e64c248bd4bcf2
 class wire 1 6889dcc9c8c868ab
 step 03 wider
 class value 268 c134c90dfe9ba176
 class identity 29 f9775f2465992213
 class repr 63 73714a579c9345a0
-class cache 5 ab968f21cb7a4012
+class cache 5 22e64c248bd4bcf2
 class wire 1 d1584aacf6bcb96c
 step 04 wider and edit
 class value 268 802f8573078413eb
 class identity 29 9bf0d7957f77cac0
 class repr 63 c34cf31c43e9af38
-class cache 5 6c222f41092c1a77
+class cache 5 2da00d49c97c409a
 class wire 1 cf39f61a074d0ea8
 step 05 outline off
 class value 268 30a395adcc4e0530
 class identity 29 ceed7d47fe56fb4b
 class repr 63 c34cf31c43e9af38
-class cache 5 6c222f41092c1a77
+class cache 5 2da00d49c97c409a
 class wire 1 1485eb364e4cb1c5
 step 06 outline on with width
 class value 268 64232084f0dd83c8
 class identity 29 872029817df3f577
 class repr 63 0b7901d05e5a8b86
-class cache 5 3837f998dbcab93c
+class cache 5 b152b4e1aaa474c8
 class wire 1 ddd5faaea21e4b2a
