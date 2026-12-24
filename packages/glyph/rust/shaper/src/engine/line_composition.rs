@@ -156,6 +156,8 @@ pub(crate) struct FitWitness {
     admitted: i64,
     /// The narrowest width a test refused.
     refused: i64,
+    /// One past the last cluster it read: the end of the line, or of the word that no longer fitted.
+    pub(crate) read_end: u32,
 }
 
 impl FitWitness {
@@ -309,6 +311,8 @@ struct LineFit<'a, C> {
     /// The widest width a test admitted and the narrowest one refused: see [`FitWitness`].
     admitted: Cell<i64>,
     refused: Cell<i64>,
+    /// The end of the last candidate that overflowed.
+    overflowed: usize,
 }
 
 impl<C: BreakCorrections> LineFit<'_, C> {
@@ -796,6 +800,7 @@ pub(crate) fn layout_next_line_witnessed(
                 word_space_shrink,
                 admitted: i64::MAX,
                 refused: i64::MIN,
+                read_end: count,
             },
         )));
     }
@@ -815,6 +820,7 @@ pub(crate) fn layout_next_line_witnessed(
         rescued: false,
         admitted: Cell::new(0),
         refused: Cell::new(i64::MAX),
+        overflowed: 0,
     };
     let indexed = if fit.word_wrap {
         layout_next_word_line_indexed(&mut fit, cursor)?
@@ -838,6 +844,7 @@ pub(crate) fn layout_next_line_witnessed(
                 word_space_shrink,
                 admitted: fit.admitted.get(),
                 refused: fit.refused.get(),
+                read_end: line.cluster_end.max(fit.overflowed as u32),
             },
         )
     }))
@@ -1096,6 +1103,7 @@ impl ScalarScan {
         }
         let step = self.step(clusters, index, wrap);
         if step.tests_overflow && index > line_start && step.overflows(fit, index, wrap)? {
+            fit.overflowed = index + 1;
             return match self.overflow_break(fit, index, &step)? {
                 OverflowBreak::At(end, advance, charge) => {
                     Ok(ClusterOutcome::Break(end, advance, charge))
@@ -1277,6 +1285,7 @@ fn layout_next_word_line_indexed<C: BreakCorrections>(
             base.space.saturating_add(i64::from(record.space_units)),
         );
         if fit.overflows(end, next, trailing_space_units(clusters, line_start, end))? {
+            fit.overflowed = end;
             let Some((mut index, end)) = selected else {
                 return Ok(None);
             };

@@ -24,6 +24,9 @@ use pmndrs_glyph_shaper::{
 
 /// The engine's `OVERFLOW_CLIP`.
 const OVERFLOW_CLIP: u8 = 2;
+/// The engine's `WRAP_WORD` and `WRAP_CHARACTER`.
+const WRAP_WORD: u8 = 2;
+const WRAP_CHARACTER: u8 = 3;
 
 /// A publication that returns no views, then a measurement: a host that reads layout back.
 const SILENT_THEN_MEASURE: Route = Route {
@@ -756,59 +759,23 @@ fn an_edit_in_the_last_part_of_a_broken_word_moves_the_whole_word() {
     );
 }
 
-/// An exclusion as wide as the column pushes a line down. That line starts with a small word once a
-/// letter before it has grown, and the lines below must stand where a new layout puts them.
+/// Edits that keep the length of the text and moves of an exclusion, in words of two sizes, beside a
+/// drop cap and down columns.
 #[test]
-fn a_line_below_an_exclusion_moves_with_its_first_word() {
-    let model = Model {
-        text: utf16("iiiii b BIG\nc\nd"),
-        layout: Layout {
-            // Wide enough for `iiiii b` and `b BIG`, and not for `iWWWW b` or `iiiii b BIG`.
-            width: 80.0,
-            exclusion: Some(Exclusion {
-                inline_start: 0.0,
-                inline_end: 80.0,
-                block_start: 20.0,
-                block_end: 30.0,
-                polygon: false,
-            }),
-            ..Layout::default()
-        },
-        spans: vec![Span {
-            id: 2,
-            start: 8,
-            end: 11,
-            style: SpanStyle {
-                font_size: Some(32.0),
-                ..SpanStyle::default()
-            },
-        }],
-        ..Model::default()
-    };
-    let edits = vec![replace(1, 4, "WWWW")];
-    let next = edited(&model, &edits);
-    assert_changes_equal_cold(
-        &["inter"],
-        &model,
-        &[Change {
-            next,
-            edits,
-            route: Route::FULL,
-        }],
-    );
-}
-
-/// Edits that keep the length of the text, in words of two sizes, around an exclusion and down columns.
-#[test]
-fn same_length_edits_around_an_exclusion_equal_a_cold_layout() {
+fn edits_and_moves_around_an_exclusion_equal_a_cold_layout() {
     let library = library(&["inter"]);
     let mut rng = Rng::new(9);
-    for run in 0..600 {
+    for run in 0..1200 {
         let mut text = String::new();
         let mut spans = Vec::new();
+        // Beside short words, long ones that break over lines, some at an arrow, which the font
+        // draws as one unit and the fitter must not break.
+        let letters = [1 + rng.below(4), 1 + rng.below(20)][rng.below(2)];
         for word in 0..16 {
             let start = text.len() as u32;
-            text.extend((0..1 + rng.below(4)).map(|_| ['i', 'n', 'W'][rng.below(3)]));
+            for _ in 0..1 + rng.below(letters) {
+                text.push_str(["i", "n", "W", "->"][rng.below(if letters > 4 { 4 } else { 3 })]);
+            }
             if rng.chance(1, 3) {
                 spans.push(Span {
                     id: 2 + word,
@@ -837,6 +804,8 @@ fn same_length_edits_around_an_exclusion_equal_a_cold_layout() {
                     block_end: block_start + 10.0 + 30.0 * rng.below(3) as f32,
                     polygon: rng.chance(1, 3),
                 }),
+                drop_cap_lines: [0, 0, 2, 3][rng.below(4)],
+                wrap: [WRAP_WORD, WRAP_WORD, WRAP_CHARACTER][rng.below(3)],
                 ..Layout::default()
             },
             ..Model::default()
@@ -850,11 +819,17 @@ fn same_length_edits_around_an_exclusion_equal_a_cold_layout() {
         warm.step(&model, &[], Route::FULL).expect("cold layout");
         for step in 0..12 {
             let at = 1 + rng.below(model.text.len() - 1);
-            if model.text[at] == u16::from(b' ') || model.text[at] == u16::from(b'\n') {
-                continue;
+            let mut edits = Vec::new();
+            let mut next = model.clone();
+            if rng.chance(1, 3) {
+                let exclusion = next.layout.exclusion.as_mut().expect("an exclusion");
+                let moved = 8.0 * rng.below(12) as f32 - exclusion.block_start;
+                exclusion.block_start += moved;
+                exclusion.block_end += moved;
+            } else if model.text[at] != u16::from(b' ') && model.text[at] != u16::from(b'\n') {
+                edits.push(replace(at as u32, 1, ["i", "n", "W"][rng.below(3)]));
+                next = edited(&model, &edits);
             }
-            let edits = [replace(at as u32, 1, ["i", "n", "W"][rng.below(3)])];
-            let next = edited(&model, &edits);
             let warm_output = warm.step(&next, &edits, Route::FULL).expect("edit");
             let mut cold = Session::new(&library, &[&["inter"]]).expect("cold session");
             let cold_output = cold.step(&next, &[], Route::FULL).expect("cold layout");

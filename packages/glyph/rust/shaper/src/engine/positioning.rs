@@ -1398,6 +1398,7 @@ mod tests {
             .copied()
             .sum();
         let mut line = FlowLine {
+            read_end: 0,
             typography: Default::default(),
             flow_thread_id: 1,
             region_id: 2,
@@ -1458,6 +1459,7 @@ mod tests {
         let (_, clusters, runs, styles) = layout_run_positioning_fixture_with_run1_direction(1);
         let cluster_end = clusters.starts.len();
         let line = FlowLine {
+            read_end: 0,
             typography: Default::default(),
             flow_thread_id: 1,
             region_id: 2,
@@ -2009,6 +2011,7 @@ mod tests {
             ..ClusterArena::default()
         };
         let line = FlowLine {
+            read_end: 0,
             typography: Default::default(),
             flow_thread_id: 1,
             region_id: 1,
@@ -2183,6 +2186,7 @@ mod tests {
         };
         let flow = FlowLayoutArena {
             lines: vec![FlowLine {
+                read_end: 0,
                 typography: Default::default(),
                 flow_thread_id: 7,
                 region_id: 9,
@@ -2485,6 +2489,7 @@ mod tests {
         };
         let flow = FlowLayoutArena {
             lines: vec![FlowLine {
+                read_end: 0,
                 typography: Default::default(),
                 flow_thread_id: 7,
                 region_id: 9,
@@ -2783,6 +2788,7 @@ mod tests {
         };
         let flow = FlowLayoutArena {
             lines: vec![FlowLine {
+                read_end: 0,
                 typography: Default::default(),
                 flow_thread_id: 7,
                 region_id: 9,
@@ -3040,6 +3046,7 @@ mod tests {
         };
         let lines = [
             FlowLine {
+                read_end: 0,
                 typography: Default::default(),
                 flow_thread_id: 7,
                 region_id: 9,
@@ -3052,6 +3059,7 @@ mod tests {
                 height: 10.0,
             },
             FlowLine {
+                read_end: 0,
                 typography: Default::default(),
                 flow_thread_id: 7,
                 region_id: 9,
@@ -3215,6 +3223,7 @@ mod tests {
 
         let ellipsis_only_flow = FlowLayoutArena {
             lines: vec![FlowLine {
+                read_end: 0,
                 fragment_count: 1,
                 ..lines[0]
             }]
@@ -3430,6 +3439,7 @@ mod tests {
         };
         let mut flow = FlowLayoutArena {
             lines: vec![FlowLine {
+                read_end: 0,
                 typography: Default::default(),
                 flow_thread_id: 7,
                 region_id: 9,

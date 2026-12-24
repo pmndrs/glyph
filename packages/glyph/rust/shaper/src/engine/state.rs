@@ -4388,6 +4388,7 @@ mod tests {
             .active()
             .recomposed_line_ranges()
             .expect("localized exclusion move must retain a prefix");
+        let recomposed_count = recomposed[0].len();
         assert!(recomposed[0].start > 0);
         assert_eq!(pending.flow_layout.active().lines[0], accepted_first_line);
         let retained_prefix = pending.positioned.active().occurrence_spans();
@@ -4402,8 +4403,8 @@ mod tests {
         assert!(!pending.positioned.active().decorations().is_empty());
         let _publication = engine.prepared_plan(prepared).unwrap();
         assert!(
-            crate::engine::retained_rope::index_lookups() <= 16,
-            "complete exclusion preparation must not index each retained line"
+            crate::engine::retained_rope::index_lookups() <= 18 + recomposed_count,
+            "an exclusion move indexes each line it composes again, and no retained one"
         );
         engine.commit_update(prepared).unwrap();
 

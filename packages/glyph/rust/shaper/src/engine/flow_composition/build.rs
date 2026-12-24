@@ -152,20 +152,19 @@ impl FlowLayoutArena {
     }
 }
 
-/// Asked after each line a thread composes, with the cursor after it, the thread's drop cap and
-/// the block offset its band started at: whether to compose no further.
+/// Asked after each line a thread composes, with the cursor after it and the thread's drop cap:
+/// whether to compose no further.
 pub(super) type LineStop<'a> = &'a mut dyn FnMut(
     &FlowLayoutArena,
     &LineCursor,
     Option<&FlowDropCap>,
-    f64,
 ) -> Result<bool, EngineError>;
 
 impl FlowLayoutArena {
     /// Composes the lines of `constraint`'s thread down its regions from `block` in region
     /// `first_region`, until the text, the regions or the line limits end, or `stop` says so.
-    /// Out of line: the full build and the rebuilds after an edit or an exclusion change place
-    /// lines with the same loop, and only the rebuilds pass a `stop`.
+    /// Out of line: the full build and the rebuild after a change place lines with the same
+    /// loop, and only the rebuild passes a `stop`.
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     pub(super) fn compose_regions(
@@ -198,6 +197,8 @@ impl FlowLayoutArena {
             .ok()
             .and_then(|start| start.checked_add(usize::from(constraint.region_count)))
             .ok_or(EngineError::InvalidRequest)?;
+        // Kept from a place that refused a line for the line placed below it: both read it.
+        let mut read_end = 0;
         for region_index in first_region..region_end {
             if cursor.is_complete(clusters.starts.len()) || self.lines.len() >= line_end {
                 break;
@@ -228,7 +229,7 @@ impl FlowLayoutArena {
                     first_font_for_stack,
                 )?;
                 let line_index = self.lines.len();
-                let next_block = self.compose_band(
+                block = self.compose_band(
                     geometry,
                     region_index,
                     constraint.flow_thread_id,
@@ -251,6 +252,7 @@ impl FlowLayoutArena {
                         )?,
                         None => None,
                     },
+                    &mut read_end,
                     constraint.wrap,
                     constraint.align,
                     constraint.width_mode != AXIS_EXACT,
@@ -262,7 +264,6 @@ impl FlowLayoutArena {
                     corrections,
                     reuse.as_deref_mut(),
                 )?;
-                let composed_block = core::mem::replace(&mut block, next_block);
                 if self.lines.len() == line_index {
                     continue;
                 }
@@ -273,7 +274,7 @@ impl FlowLayoutArena {
                     cap.align_to_body_baseline(line.block_start + line.baseline);
                 }
                 if let Some(stop) = stop.as_mut()
-                    && stop(self, cursor, drop_cap.as_ref(), composed_block)?
+                    && stop(self, cursor, drop_cap.as_ref())?
                 {
                     return Ok(());
                 }
