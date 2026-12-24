@@ -11,11 +11,11 @@ use crate::{FontGlyphExtents, FontMetrics, unicode::UnicodeAnalysis};
 
 use super::{
     cluster_state::{
-        CLUSTER_ALLOWED_BREAK, CLUSTER_HANGS, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE,
-        CanonicalCluster, CanonicalClusterView, CanonicalGlyph, IntrinsicWidths, LAYOUT_CHUNK,
-        LayoutRun, LayoutRunSourceKind, RunCanonicalInput, RunCanonicalSubject,
+        CLUSTER_ALLOWED_BREAK, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, CanonicalCluster,
+        CanonicalClusterView, CanonicalGlyph, IntrinsicWidths, LAYOUT_CHUNK, LayoutRun,
+        LayoutRunSourceKind, RunCanonicalInput, RunCanonicalSubject,
         assign_stable_glyph_ids_from_view, canonical_revision_for_run, intrinsic_widths_from_facts,
-        prepare_run_revision_index, sparse_break_count, text_flags,
+        prepare_run_revision_index, sparse_break_count, starts_line, text_flags,
     },
     codec_gather::LayoutGlyph,
     flow_composition::{
@@ -471,15 +471,10 @@ impl InlineLeaf {
                 }
                 continue;
             }
-            let next = self
-                .clusters
-                .get(index + 1)
-                .map_or(CLUSTER_SAFE_BEFORE, |next| next.flags);
-            if next & CLUSTER_HANGS != 0 {
-                continue;
-            }
-            // Unsafe soft breaks need island reshaping; transfer the captured source shape.
-            if next & CLUSTER_SAFE_BEFORE == 0 {
+            let next = self.clusters.get(index + 1);
+            // Unsafe soft breaks need island reshaping, and a break before what hangs is none; transfer
+            // the captured source shape.
+            if !next.is_none_or(|next| starts_line(next.flags)) {
                 return Ok(false);
             }
             self.clusters[index].flags |= CLUSTER_ALLOWED_BREAK;
