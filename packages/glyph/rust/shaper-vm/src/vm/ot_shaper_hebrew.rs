@@ -100,7 +100,7 @@ fn compose(ctx: &hb_ot_shape_normalize_context_t, a: Codepoint, b: Codepoint) ->
                 0x05B7 => {
                     // PATAH
                     match a {
-                        0x05D9 => Some(0xFB1F), // YIDDISH YOD YOD
+                        0x05F2 => Some(0xFB1F), // YIDDISH YOD YOD
                         0x05D0 => Some(0xFB2E), // ALEF
                         _ => None,
                     }
