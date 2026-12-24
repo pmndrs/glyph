@@ -416,7 +416,7 @@ to put styles in order. The sort is the one part that may still shrink, once the
 
 ### Several texts in a root: the design
 
-Not built. What the retained engine does today, measured with Bitmap in Three: 200 labels, and 1,000, are **one draw** over 9
+Built in 65003c6ac and 805f024eb, but for point 3, the tables per font resource. What the retained engine does today, measured with Bitmap in Three: 200 labels, and 1,000, are **one draw** over 9
 buffers; 200 labels that each mix two fonts are 2 draws over 18. One publisher per text would make that hundreds of draws and
 thousands of buffers, so the texts of a root share their buffers.
 
@@ -438,15 +438,20 @@ thousands of buffers, so the texts of a root share their buffers.
    draws transforms apart (PixiJS 3D's codecs; records for Three and TypeGPU name their transform). Only a stretch of
    another material between them ends it.
 5. **Order across texts is not promised, as today:** the host always sends `compositingIndependent`, and the scene adapter puts
-   texts that must be ordered into different roots. Draws go under-decorations, glyphs, over-decorations. The order the host
-   states decides only which block a text gets when the root is laid out anew. Inside a text, stretches of one font and
+   texts that must be ordered into different roots. Draws go under-decorations, glyphs, over-decorations. Blocks
+   lie in the order the texts came, whatever order the host states. Inside a text, stretches of one font and
    material become one draw where that flag is set, as the retained engine does; without it each stretch keeps its draw.
-6. **Room.** A block that is too small moves to the end and its old rows are written as zeros. When the rows exceed twice the
-   live records plus 1,024, all blocks are laid out again: the rule a text already follows for its own rows. That one frame
-   writes every record of the root. Its cost for 1,000 labels is measured and written here.
-7. **Counts of 32 bits.** `PrimitiveRecord.record_count` becomes `u32`; the parts of draws beyond 32,768 rows go with it.
+6. **Room.** A block that is too small moves to the end and its old rows are written as zeros; the last one grows where it
+   is. All blocks are laid out again when the buffer is full or its rows exceed twice the blocks' plus 1,024. The new buffer
+   has room for a quarter more than all texts but the longest. That one frame writes every record of the root.
+7. **Counts of 32 bits.** `PrimitiveRecord.record_count` is `u32`, so a flat draw is as long as its text. The retained engine
+   still cuts at 65,535 (`draw_spans.rs`) until it goes.
 8. **Errors are thrown.** The other texts take their change; the host throws the error that names the text and its cause, as it
-   does today. The failed text draws nothing until its author states it again. Nothing is restated or rolled back by itself.
+   does today. The failed text draws nothing until its author changes it. Nothing is restated or rolled back by itself.
+   Seen through Three with one of three changed labels refused: the other two are committed in the same frame, the render
+   throws once and names the text and the cause, and a mended text is drawn in the next frame. This is what 0.2.0 does, so
+   the migration guide has nothing to say. The engine's own call does stop half way, at the failed text; the host then
+   prepares the texts after it one by one. Only a failed publication loses the root, as today: the host states all of it anew.
 9. **The wire** stays: records of one text follow each other, sorted by text. The reader takes one stretch per text.
 
 To measure: 1, 200 and 1,000 labels in one font and in two; first layout, one text, all texts, one removed, and the frame that
@@ -464,6 +469,21 @@ the glyph records behind the text move and are sent again. In a root of 1,000 la
 | First              |                 355,684 |
 | Middle             |                 178,408 |
 | Last               |                   1,448 |
+
+Flat sends 1,800 bytes for a changed label, 1,636 for a recoloured one, 1,624 for an added one and 2,104 for a removed one,
+wherever it stands. The limit is kept but for the last, which writes zeros. All labels changed are 1,153 kB against 383 kB
+today, all recoloured 1,025 against 129: a label takes a page of 16 rows for its 8 glyphs, and dirt is known for all columns
+together. **Open: dirty rows per column,** which also is the one row of the next table where flat is behind.
+
+**Only texts that changed are looked at.** The first version walked over all texts and spent 1.2 M instructions on that in a
+root of 1,000. The root says which texts changed; while they fit where they are, nothing else is placed, and the draws are
+bound again only if one of them draws something else. A test runs a publisher that is told against one that looks at all.
+
+**PixiJS 3D** builds the mesh of a draw anew when any byte of it changes, today and with flat. Its codecs draw transforms
+apart, so 1,000 labels stay 1,000 meshes, and a changed label builds one. Today each label behind it is built too, as its
+records move: all 1,000 for the first, 500 for the middle one. In million instructions of the frame: first 1,409 today, 143
+with flat; middle 785 and 132; last 133 and 125. One letter in a text of 22,000 builds its whole mesh: 1,825 today, 1,872 with
+flat, whose slack rows are in the mesh. A text has at most 65,536 units, so the 32-bit count makes no mesh longer.
 
 ### The bar for labels
 
@@ -484,6 +504,25 @@ Three with Inter Bitmap 16, median of 100 frames, of 30 for the rows with all of
 
 Two runs agree within 4 %, the smallest rows aside. A measurement right after a change is one call. An added or removed
 label is taken back between the frames, uncounted; the row of one label then leaves an empty root when it is removed.
+
+Flat at 805f024eb, counted the same way:
+
+| Change, then publish |   200 | 0.2.0 |  1,000 |  0.2.0 |
+| -------------------- | ----: | ----: | -----: | -----: |
+| Set all              | 22.21 | 35.73 | 106.59 | 179.36 |
+| Colour all           | 20.30 | 21.43 |  99.62 | 115.46 |
+| One changed          |  0.91 |  3.70 |   2.97 |  20.57 |
+| One coloured         |  0.83 |  0.76 |   2.66 |   2.89 |
+| One added            |  4.94 |  7.46 |  18.81 |  33.95 |
+| One removed          |  4.72 |  9.91 |  17.68 |  49.76 |
+
+Flat has no `measure()` yet, so those two rows are open. Rows of one label differ by a factor of two and more from run to run,
+with the state of the JavaScript compiler; after 2,000 frames to warm up, one changed label is 0.59 M against 0.63 M. A
+changed label that keeps its length moves nothing today, and is close: 2.11 M against 2.21 M of 1,000. The frame that lays all
+blocks out again: 500 labels added one by one to 1,000, then 1,000 removed, have as dearest frames 191 and 211 M with flat,
+247 and 409 M today.
+
+Size by comparing modules before and after: 6,350 B Brotli, over the 3,000 to 5,000 estimated.
 
 ### The bar for typing in a long text
 
