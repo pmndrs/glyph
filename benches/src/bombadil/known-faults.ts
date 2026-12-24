@@ -55,6 +55,11 @@ export const KNOWN_FAULTS = {
     test: 'exact-gap',
     avoids: 'a line did not go into a gap between two boxes that is exactly as high as the line',
   },
+  'kerned-word-never-breaks': {
+    renderers: EVERY,
+    test: 'kerned-word-never-breaks',
+    avoids: 'a word too long for its line was not broken where shaping reaches across, as between kerned letters',
+  },
   'viewport-upload': {
     renderers: ['typegpu'],
     avoids: 'an idle frame uploaded only the 8 bytes of the viewport',

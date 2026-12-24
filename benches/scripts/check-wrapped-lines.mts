@@ -38,9 +38,10 @@ const { values: options } = parseArgs({
 
 /** Without `--strict`, known faults are counted, and do not fail the check. */
 const strict = options.strict;
-if (!strict) await requireKnownFaults(['rtl-space-break', 'unsafe-line-end']);
+if (!strict) await requireKnownFaults(['rtl-space-break', 'unsafe-line-end', 'kerned-word-never-breaks']);
 let knownEdges = 0;
 let knownSpaces = 0;
+let knownWords = 0;
 let moreCircles = 0;
 /** How far a place may be from HarfBuzz's, in pixels: the layout is in 32-bit floats. */
 const PLACE_ROUNDING = 0.02;
@@ -411,17 +412,18 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
       hanging: drawn.map((index) => view.clusters[index]! >= start + text.trimEnd().length),
       baseline: view.lineBaselines[row]!,
     });
-    // One word may be wider than the column, and where lines break between letters, letters no break may part: the
-    // engine breaks only where the shaper calls it safe. Anything else must fit.
+    // Only a single grapheme may be wider than its column: a word too long for its line breaks between any two.
     const content = text.trim();
-    // The engine takes these places from the text in one piece, not from the line it shaped again.
-    const parted = (unsafe ??= unsafePlaces(item));
     const clusters = new Set(logical.map((index) => view.clusters[index]!));
     const lead = start + text.length - text.trimStart().length;
     const breaks = [...graphemes.segment(content)].filter(
-      (group) => group.index > 0 && clusters.has(lead + group.index) && !parted.has(lead + group.index),
+      (group) =>
+        group.index > 0 &&
+        clusters.has(lead + group.index) &&
+        !/^[\s\p{M}\p{Default_Ignorable_Code_Point}]/u.test(group.segment) &&
+        !/\p{Default_Ignorable_Code_Point}$/u.test(content.slice(0, group.index)),
     );
-    if (item.wrap === 'word' ? BREAKING_SPACE.test(content) : breaks.length > 0) {
+    if (BREAKING_SPACE.test(content) || breaks.length > 0) {
       const outside = drawn.filter(
         (index) =>
           // A space that hangs is allowed outside, also where the font has none and draws a box.
@@ -431,6 +433,14 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
             view.x[index]! + view.glyphAdvances[index]! > item.width + COLUMN_ROUNDING),
       );
       if (outside.length > 0) {
+        // Known fault `kerned-word-never-breaks`: no break where shaping reaches across. The engine takes these places from
+        // the text in one piece, not from the line it shaped again.
+        const parted = (unsafe ??= unsafePlaces(item));
+        const open = breaks.some((group) => !parted.has(lead + group.index));
+        if (!strict && !open && !BREAKING_SPACE.test(content)) {
+          knownWords += 1;
+          continue;
+        }
         // Known fault `rtl-space-break`: a line of a right-to-left paragraph does not break at a space when the shaper
         // calls the word after it unsafe to part from it. In a left-to-right one the engine breaks there.
         const spaces = Array.from(content.matchAll(/\s+/gu));
@@ -735,6 +745,11 @@ handle.dispose();
 if (knownSpaces > 0) {
   process.stdout.write(
     `known fault rtl-space-break, ${String(knownSpaces)} times: a right-to-left line did not break at its space and left the column\n`,
+  );
+}
+if (knownWords > 0) {
+  process.stdout.write(
+    `known fault kerned-word-never-breaks, ${String(knownWords)} times: a word left the column, because shaping reaches across every place in it\n`,
   );
 }
 if (moreCircles > 0) {

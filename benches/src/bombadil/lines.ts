@@ -1,7 +1,8 @@
 // Questions about one layout, without a second one to compare it with: a fault that edited and fresh texts share is
 // found only so. The rules are those written down for the engine, not read from its code:
 // - Lines are filled greedily (D-043), at the break places of Unicode (UAX #14, D-187).
-// - A word is broken inside only when it is wider than a line, and then where shaping allows it (D-189).
+// - A word is broken inside only when it is wider than a line, and then between any two graphemes, whose sides are both
+//   shaped again (decisions/words-too-long-break-anywhere.md).
 // - The space that ends a line hangs and takes no room (D-257).
 // - A break that is legal but reaches into shaping is taken, and its two sides are shaped again (0.2.0).
 // Each question is asked only where these rules leave one answer; `null` means nothing is wrong.
@@ -50,7 +51,8 @@ export type Avoids = (
     | 'flow-without-width'
     | 'exact-gap'
     | 'indent-past-place'
-    | 'word-over-box',
+    | 'word-over-box'
+    | 'kerned-word-never-breaks',
 ) => boolean;
 export interface Lines {
   /** How many lines, letters or words a question looked at. */
@@ -206,15 +208,28 @@ const hung = (text: string, start: number, end: number): number =>
 const quote = (text: string): string => JSON.stringify(text.length > 40 ? `${text.slice(0, 40)}…` : text);
 
 /**
- * What the next line starts with, up to a place where a break is legal: in `character` wrap its first cluster that shaping
- * can part from the rest. Undefined when that place is on a line after.
+ * Whether a line may end before a cluster inside a word: between any two graphemes, though not before a space, which hangs.
+ * The engine still leaves out places that are not `safe`, where shaping reaches across: `kerned-word-never-breaks`.
  */
-function firstPiece({ text, model }: Lines, next: Line): readonly Cluster[] | undefined {
+const opens = (text: string, { start }: Cluster): boolean =>
+  !/^[\s\p{M}\p{Default_Ignorable_Code_Point}]/u.test(text.slice(start)) &&
+  !/\p{Default_Ignorable_Code_Point}$/u.test(text.slice(0, start));
+/** Joined letters take other forms when they are parted, and so other widths. */
+const joined = (text: string, { start }: Cluster): boolean =>
+  /\p{sc=Arab}\p{M}*$/u.test(text.slice(0, start)) && /^\p{sc=Arab}/u.test(text.slice(start));
+
+/**
+ * What the next line starts with, up to a place where a break is legal: in `character` wrap its first cluster that shaping
+ * can part from the rest, or with `anywhere` its first grapheme. Undefined when that place is on a line after.
+ */
+function firstPiece({ text, model }: Lines, next: Line, anywhere = false): readonly Cluster[] | undefined {
   const rest = text.slice(next.start);
   const legal = [...breaksIn(rest), rest.search(HARD_BREAK), rest.length].filter((place) => place > 0);
   const end =
     model.layout.wrap === 'character'
-      ? next.clusters.find(({ start, safe }) => start > next.start && safe)?.start
+      ? next.clusters.find(
+          (one) => one.start > next.start && (one.safe || (anywhere && opens(text, one) && !joined(text, one))),
+        )?.start
       : next.start + Math.min(...legal);
   if (end === undefined) return undefined;
   if (/\S/u.test(text.slice(next.end, end))) return undefined;
@@ -233,10 +248,15 @@ function fullLines(lines: Lines, avoids: Avoids): string | null {
     if (next === undefined || HARD_BREAK.test(text.slice(line.start, next.start)) || line.clusters.length === 0)
       continue;
     if (next === lines.lines.at(-1) && lines.layout.overflowed) continue;
-    const piece = firstPiece(lines, next);
-    if (piece === undefined || piece.length === 0) continue;
+    const room = (piece: readonly Cluster[] | undefined): number =>
+      piece === undefined || piece.length === 0
+        ? -Infinity
+        : width - sum(line.clusters) - sum(piece) - slack([...piece, line.clusters.at(-1)!]);
+    const over = model.layout.wrap === 'character' ? room(firstPiece(lines, next, true)) : -Infinity;
+    const piece = firstPiece(lines, next) ?? [];
+    if (piece.length === 0 && over === -Infinity) continue;
     lines.checked += 1;
-    const left = width - sum(line.clusters) - sum(piece) - slack([...piece, line.clusters.at(-1)!]);
+    const left = room(piece);
     if (left > 0) {
       const after = next.clusters[piece.length];
       // An unsafe break after the piece, in a line with right-to-left letters or in such a paragraph.
@@ -251,11 +271,13 @@ function fullLines(lines: Lines, avoids: Avoids): string | null {
       const word = quote(text.slice(next.start, hung(text, next.start, (piece.at(-1)?.start ?? next.start) + 1)));
       return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} has room for ${word} and ${left.toFixed(2)} px more`;
     }
+    if (over <= 0 || avoids('kerned-word-never-breaks')) continue;
+    return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} has room for the next letter and ${over.toFixed(2)} px more`;
   }
   return null;
 }
 
-/** 2. No line is wider than its column, unless nothing in it can break. */
+/** 2. No line is wider than its column, unless it holds a single grapheme. */
 function narrowLines(lines: Lines, avoids: Avoids): string | null {
   const { text, model, columns } = lines;
   if (model.layout.wrap === 'none') return null;
@@ -289,7 +311,10 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
         ? seen.slice(1).flatMap((one) => (one.safe && between(one) ? [one.start] : []))
         : [];
     const places = [...parted, ...spaces];
-    if (places.length === 0) continue;
+    if (places.length === 0) {
+      if (!seen.slice(1).some((one) => opens(text, one)) || avoids('kerned-word-never-breaks')) continue;
+      return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is ${outside.toFixed(2)} px wider than its column, and is not broken inside`;
+    }
     // Known fault `rtl-space-break`: a paragraph with right-to-left letters does not break at a space when shaping reaches
     // across it.
     const unsafe = places.every((place) => seen.some(({ start, safe }) => start === place && !safe));
@@ -373,11 +398,11 @@ function wholeWords(lines: Lines, avoids: Avoids): string | null {
 const PLAIN = /^[A-Za-z]$/u;
 
 /**
- * 12. Where a word is torn, the line has no room for what comes next, up to the next place that shaping can part; it is
- * itself no wider than its column if it has such a place; and in word wrap the word is wider than a line. The pen says so
+ * 12. Where a word is torn, the line has no room for the next letter; it is itself no wider than its column if it has more
+ * than one; and in word wrap the word is wider than a line. The pen says so
  * without a tolerance, but for letters set so close that the pen goes back: then a line may be full and have room later.
  */
-function tornWords(all: Lines): string | null {
+function tornWords(all: Lines, avoids: Avoids): string | null {
   const width = lineWidth(all);
   const { text, model, layout, lines } = all;
   if (width === undefined || model.layout.wrap === 'none' || model.layout.align === 'justify') return null;
@@ -414,6 +439,12 @@ function tornWords(all: Lines): string | null {
       line.clusters.some(({ safe }, at) => at > 0 && safe && total(taken.slice(0, at)) <= width)
     )
       return `${what} is ${(used - width).toFixed(2)} px too wide, and could be torn before`;
+    // The same where shaping reaches across the place, which moves letters by a little.
+    const kerned = slack([last, first]);
+    const letter = forward && following.length > 1 && used + following[0]! + kerned <= width;
+    const sooner = used > width + ROUNDING && taken.length > 1 && taken[0]! + kerned <= width;
+    if ((letter || sooner) && !avoids('kerned-word-never-breaks'))
+      return `${what} is ${used.toFixed(2)} px wide in a column of ${width.toFixed(2)} px, and ${following[0]!.toFixed(2)} px come next`;
     if (model.layout.wrap === 'character') continue;
     const start = next.start - /[A-Za-z]*$/u.exec(text.slice(0, next.start))![0].length;
     const end = next.start + /^[A-Za-z]*/u.exec(text.slice(next.start))![0].length;
