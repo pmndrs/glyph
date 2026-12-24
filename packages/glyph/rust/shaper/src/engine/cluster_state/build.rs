@@ -321,6 +321,10 @@ impl ClusterArena {
             if start >= end || start < window.start || end > window.end {
                 return Err(EngineError::InvalidRequest);
             }
+            // Nothing is shaped across the start of a run.
+            if self.starts[start] == shaped_run.text_start {
+                self.flags[start] |= CLUSTER_SAFE_BEFORE;
+            }
             for owner in &mut self.source_runs[start..end] {
                 if *owner == NO_SOURCE_RUN {
                     *owner = index as u32;
