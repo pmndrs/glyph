@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { glyph, bitmap } from '@pmndrs/glyph';
+import { glyph, bitmap, span, txt } from '@pmndrs/glyph';
 import { loadFont } from '../../dist/loader.js';
 import { ThreeConfig } from '@pmndrs/glyph/three';
 import * as THREE from 'three/webgpu';
@@ -610,4 +610,53 @@ test('a publication that requests the measurement view reports line glyph spans'
   scene.updateMatrixWorld(true);
   assertLineGlyphSpans(published.measure(), coldSpans(edited, narrow), 'published measurement after a width change');
   assertLineGlyphSpans(published.glyphs(), coldSpans(edited, narrow), 'inspection after measured publications');
+});
+
+test('measured glyph boxes are the inspected columns, per line and anchor, for attached and detached text', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const font = await loadInterBitmap(t);
+  // Two lines of different metrics, and one cluster that repeats a combining mark.
+  const text = txt`Ag y\n${span({ fontSize: 32 })`ij`} e\u0301\u0301\u0301`;
+  const near = (actual, expected, context) =>
+    assert.ok(Math.abs(actual - expected) < 1e-3, `${context}: ${String(actual)} is not ${String(expected)}`);
+
+  for (const [anchor, fraction] of [
+    [{}, [0, 0]],
+    [{ x: 'right' }, [-1, 0]],
+    [{ y: 'bottom' }, [0, -1]],
+  ]) {
+    const label = three.createText({ font, text, style: { fontSize: 16 }, constraints: { anchor } });
+    const layout = label.glyphs();
+    const offset = [fraction[0] * label.measure().width, fraction[1] * label.measure().height];
+    const attached = label.measureGlyphs();
+    const [copy] = label.split();
+    t.after(() => copy.dispose());
+    assert.equal(new Set(attached.map((entry) => entry.key)).size, layout.glyphCount, 'every glyph has its own key');
+    for (const entries of [attached, copy.measurements]) {
+      for (const entry of entries) {
+        // A detached copy numbers only the glyphs it draws; keys name the same glyph in both.
+        const index = attached.findIndex((candidate) => candidate.key === entry.key);
+        const line = layout.lineGlyphStarts.findLastIndex((start) => start <= index);
+        const context = `${JSON.stringify(anchor)} glyph ${String(index)}`;
+        const x = layout.x[index] + offset[0];
+        const y = layout.y[index] + offset[1];
+        near(entry.shapedOrigin.x, x, `${context} origin x`);
+        near(entry.shapedOrigin.y, -y, `${context} origin y`);
+        near(entry.drawnOrigin.x, x, `${context} drawn x`);
+        near(entry.drawnOrigin.y, -y, `${context} drawn y`);
+        const inkX = layout.glyphInkX[index] + offset[0];
+        const inkY = layout.glyphInkY[index] + offset[1];
+        near(entry.localInkBounds.min.x, inkX, `${context} ink left`);
+        near(entry.localInkBounds.max.x, inkX + layout.glyphInkWidths[index], `${context} ink right`);
+        near(entry.localInkBounds.max.y, -inkY, `${context} ink top`);
+        near(entry.localInkBounds.min.y, -(inkY + layout.glyphInkHeights[index]), `${context} ink bottom`);
+        const { ascent, lineHeight } = layout.lines[line];
+        near(entry.localAdvanceBounds.min.x, x, `${context} advance left`);
+        near(entry.localAdvanceBounds.max.x, x + layout.glyphAdvances[index], `${context} advance right`);
+        near(entry.localAdvanceBounds.max.y, -(y - ascent), `${context} advance top`);
+        near(entry.localAdvanceBounds.min.y, -(y - ascent + lineHeight), `${context} advance bottom`);
+      }
+    }
+    label.dispose();
+  }
 });
