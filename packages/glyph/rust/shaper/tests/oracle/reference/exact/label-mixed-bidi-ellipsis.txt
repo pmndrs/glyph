@@ -9,37 +9,41 @@ stage bidi value 8 fe2630b5a06c99f3
 stage style value 26 061c098a67dbe209
 stage shaping_run value 5 2a2fc4dab64a9671
 stage shape value 14 afc8b8dfcb27b3cf
-stage cluster value 29 ee13ae4f3ad5d4f0
-stage cluster identity 4 76bf907b94842269
+stage cluster value 29 f1c399fe624bbdce
+stage cluster identity 4 18f038f28a6b36a5
 stage cluster repr 8 9dd97a0dc8e90d77
+stage cluster cache 3 9898c9bb881231db
 stage run_local repr 16 25ea89892f117910
 stage flow value 36 63419227657bc62c
 stage boundary value 28 d2ea2e1faa6278dd
 stage boundary identity 1 d62c6c73015a8ff9
-stage positioned identity 4 1ac915d09ac10929
+stage positioned identity 4 ec13d5d131419e9e
 stage positioned value 20 50bcda8bfee1862f
-stage positioned repr 36 fb830305d03c0d72
+stage positioned repr 36 965636274d41f8e5
 stage public value 13 d3d5dadefe3af064
 stage public identity 1 e27e3eac21ef8d16
 stage view identity 4 2cbe6e52d540f168
 stage view value 40 1ab2bdb20006b89e
-stage wire wire 1 62c9dc85f88a263e
-stage gather identity 7 62a0b42596fbbf62
+stage wire wire 1 7eafbb2a70e6d10a
+stage gather identity 7 cc8d531310bbc3e7
 stage gather value 36 949962c870a323d7
-stage gpu identity 2 20f3e6eed65ddb52
+stage gpu identity 2 9e90082c7485d192
 stage gpu value 3 3fe8ce1ad1238ccd
 step 01 add span 13..45
-class value 266 2828f28634d166ce
-class identity 24 cddb8212a5cb6671
-class repr 60 0cef47067edd4229
-class wire 1 258eb122cb2cdbe3
+class value 266 d5f90f75cd89fad4
+class identity 24 1ab89fa257d7d957
+class repr 60 62f12a0b072b509d
+class cache 3 9898c9bb881231db
+class wire 1 c5d1e0a0d2ec9071
 step 02 insert Foreign (8 units) at 15 + replace 5 at 15
-class value 266 eb8061d114c35bb1
-class identity 24 fc3b5aee61cc0cbc
-class repr 60 4bb848b26765fdd2
-class wire 1 b28e2bacd3dda783
+class value 266 3c465e302edcd935
+class identity 24 d292d0bbfb11b98b
+class repr 60 637234600292d06c
+class cache 3 19bc37b95c238f40
+class wire 1 bae85bf5020ed29d
 step 03 max lines 12
-class value 266 eb8061d114c35bb1
-class identity 24 fc3b5aee61cc0cbc
-class repr 60 4bb848b26765fdd2
+class value 266 3c465e302edcd935
+class identity 24 d292d0bbfb11b98b
+class repr 60 637234600292d06c
+class cache 3 19bc37b95c238f40
 class wire 1 2f3ae0acffa01123

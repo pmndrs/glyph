@@ -455,6 +455,8 @@ struct PlacementOccurrence {
 /// The two things a line's cut draws besides the retained clusters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CutUnit {
+    /// The first clusters of a line that begins where shaping reached across, shaped alone.
+    Lead,
     /// The clusters before the cut, reshaped alone.
     Island,
     /// The glyphs the cut inserts: an ellipsis.
@@ -493,7 +495,7 @@ struct ActiveFallbackPlacement {
 
 /// Where a line's cut units are drawn among its visual clusters, and the next one to draw.
 struct CutStops {
-    stops: [Option<(usize, CutUnit)>; 2],
+    stops: [Option<(usize, CutUnit)>; 3],
     next: usize,
 }
 

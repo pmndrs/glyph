@@ -9,36 +9,39 @@ stage bidi value 8 8db7f6900f0a999f
 stage style value 26 3ebb118c31adafe3
 stage shaping_run value 5 fe8d67a8dba15570
 stage shape value 14 d737e61d22078f17
-stage cluster value 29 a85583354fdd168f
-stage cluster identity 4 65b3cff2d0f53962
-stage cluster repr 11 83ae88c9460130f1
+stage cluster value 29 b7a4b2b5106c7b7e
+stage cluster identity 4 0b3eb8a28b6288b5
+stage cluster repr 11 d0fca2a7d05b8501
+stage cluster cache 3 cb18201ad8c33652
 stage run_local repr 16 1f98a2e4da4fec81
 stage flow value 35 ebeec3710886bf63
-stage positioned identity 3 f41ffa80ba9bc584
+stage positioned identity 3 a6bff5fe81b1c21d
 stage positioned value 13 26935b5f3794c15b
-stage positioned repr 16 4d9da32c252876b2
+stage positioned repr 16 c4b94f00c33ee0ab
 stage public value 13 af1070c7f0a9363d
 stage public identity 1 fce3b7b207469756
 stage view identity 4 eefebec2c35239c6
 stage view value 40 92f2d87298c468ed
-stage wire wire 1 c5f5be3ccedcaeaa
-stage gather identity 7 62659f363c82c6fc
+stage wire wire 1 245382fa1c6d6ff9
+stage gather identity 7 c22d465d0d2d5f9d
 stage gather value 36 01c56c070e79891d
-stage gpu identity 2 ab2ae7682e38834e
+stage gpu identity 2 b946f3a8d1c8f7b4
 stage gpu value 3 e4fcb7ed742a5bf9
 step 01 add span 2382..2413
-class value 230 f5297dd4422d4309
-class identity 22 44e89a3bad27b114
-class repr 43 232600d551bd7306
-class wire 1 f1c9bfe5886a5c34
+class value 230 68c8c2a3deac2a5c
+class identity 22 7ae942aed63e7800
+class repr 43 73419513b0ed3bfa
+class cache 3 cb18201ad8c33652
+class wire 1 e8ccd90d2c7cc72a
 step 02 metrics size 16 spacing 0 line 1.2 word 3
-class value 230 323a8c48c9c9aedb
-class identity 22 be612ada775293d9
-class repr 43 3e21ea9a218e2cf6
-class wire 1 58b9eaef25c412f3
+class value 230 207806855a448caf
+class identity 22 df0732c351de36e8
+class repr 43 b6b8b0c200f20d61
+class cache 3 cb18201ad8c33652
+class wire 1 fee971a61c58410d
 step 03 direction 0
 class value 230 d833fd9c77ced13a
-class identity 22 04a36bb98ee5686c
+class identity 22 e47367df3890648d
 class repr 43 6b84a7ffd2255c3f
 class cache 3 cb18201ad8c33652
-class wire 1 1e8e10364f1a3a5a
+class wire 1 bec7407acab1e649

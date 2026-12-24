@@ -147,12 +147,14 @@ class repr 189 ca005a3185b13003
 class cache 5 1a5be9c436312d17
 class wire 1 a58ab7bf7919360d
 step 11 paragraph 1: max lines 12 + insert Space (1 units) at 141 + max lines 3 + align 4 + paragraph 7: insert Foreign (209 units) at 105
-class value 805 ea4c4c5cecd27781
-class identity 64 6359978f5e73921e
-class repr 189 494100547d3a45b6
-class wire 1 62aed76ed61cad2d
+class value 805 6caf5754d28b61e8
+class identity 64 e35ac0746f078876
+class repr 189 a55ddd1a38ddf33c
+class cache 5 4c24087533d7dad8
+class wire 1 da3f31d4cb6542be
 step 12 paragraph 7: metrics size 11.5 spacing 0 line 1.2 word 0
-class value 805 ee986ac65dc73c5b
-class identity 64 af17b3873857db9d
-class repr 189 0db4d3a20b9cc7ad
-class wire 1 83653f36fe7c60d1
+class value 840 e0613b3ccb4190e6
+class identity 66 cce07857ca0b8705
+class repr 209 3227195c0a62e0e8
+class cache 5 4adaa22996037a8b
+class wire 1 f1f7f4e14909f84f

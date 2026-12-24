@@ -58,13 +58,14 @@ class repr 43 f84bcac3bf8e1b20
 class cache 3 cb18201ad8c33652
 class wire 1 7fb551874c67e981
 step 06 width 74 + insert Word (6 units) at 2248 + insert SpacedWord (11 units) at 1802 + direction 2
-class value 230 67275daa86abd816
-class identity 22 1d06ea7e3dd24138
-class repr 43 7f965836138b60d4
-class wire 1 42115bc5a739f9d9
+class value 265 4cbfe4ce62df1560
+class identity 24 e1f2f815130f3b31
+class repr 63 d2f378d85e29652a
+class cache 5 801bc445c60aae34
+class wire 1 474f5d05e38c64e9
 step 07 delete 6 at 1425 + insert Word (7 units) at 2475 + replace 3 at 745
 class value 265 1747d182c315dcee
-class identity 24 adcaea5bcdb57708
+class identity 24 69ce7ce74c85ab09
 class repr 63 ece841234eb8eb60
 class cache 5 787202c1119ef68b
-class wire 1 124ddb9fa9fe4d62
+class wire 1 0608e63c0eeeedc0

@@ -207,13 +207,27 @@ impl ShapedBreakCorrections<'_, '_> {
                 c.binding_handles[start],
                 c.font_handles[start],
             );
-            let text_end = c.ends[end - 1];
             let mut glyphs = (0, 0);
             self.with_island((start, end), edges, slot, &mut |shaped, run| {
                 glyphs = out.shape.append_from(shaped, run)?;
                 append_boundary_source_ids(out, (c, previous), next_glyph_id)
             })?;
-            let (glyph_start, glyph_count) = glyphs;
+            // What hangs at the end of the line keeps the paragraph's glyphs: in a line of two
+            // directions it stands apart from the word before it.
+            let at = |index: usize| (c.flags[index], c.advance_units[index]);
+            let end = if end == line_end {
+                crate::engine::line_composition::hanging_run(at, start, end)
+                    .0
+                    .max(start + 1)
+            } else {
+                end
+            };
+            let text_end = c.ends[end - 1];
+            let hangs = |cluster: &&u32| **cluster >= text_end;
+            let (mut glyph_start, mut glyph_count) = glyphs;
+            let shaped = &out.shape.clusters[glyph_start as usize..];
+            glyph_start += shaped.iter().take_while(hangs).count() as u32;
+            glyph_count -= shaped.iter().filter(hangs).count() as u32;
             let record =
                 u32::try_from(out.records.len()).map_err(|_| EngineError::ResultTooLarge)?;
             out.records.push(BoundaryShape {
@@ -249,26 +263,30 @@ impl ShapedBreakCorrections<'_, '_> {
         let c = self.clusters;
         let style = self.runs[c.source_runs[start] as usize].style;
         let scale = f64::from(style.font_size) / c.units_per_em[start];
-        let paragraph = &c.glyph_ids[c.glyph_starts[start] as usize
-            ..(c.glyph_starts[end - 1] + c.glyph_counts[end - 1]) as usize];
         let mut advances = alloc::vec![0.0; end - start];
-        let (mut same, mut last) = (true, None);
+        let (mut same, mut last, mut ordinal) = (true, None, 0);
         self.with_island((start, end), edges, slot, &mut |shaped, run| {
             let run = shaped.runs[run];
             let glyphs = run.glyph_start as usize..(run.glyph_start + run.glyph_count) as usize;
-            let ids = &shaped.glyph_ids[glyphs.clone()];
-            same = same_glyphs(ids.iter().map(|id| u32::from(*id)), paragraph);
-            for (cluster, advance) in shaped.clusters[glyphs.clone()]
+            let drawn: u32 = c.glyph_counts[start..end].iter().sum();
+            same = drawn == run.glyph_count;
+            for ((cluster, advance), id) in shaped.clusters[glyphs.clone()]
                 .iter()
-                .zip(&shaped.x_advances[glyphs])
+                .zip(&shaped.x_advances[glyphs.clone()])
+                .zip(&shaped.glyph_ids[glyphs])
             {
                 let owner = c.index_at[*cluster as usize] as usize;
                 // Spacing first, then glyphs in order, as the arena sums: unchanged shapes correct by zero. A
                 // character whose glyph another one draws takes no spacing, as positioning lays the edge.
                 if last != Some(owner) {
                     advances[owner - start] = style.spacing(c.flags[owner]);
-                    last = Some(owner);
+                    (last, ordinal) = (Some(owner), 0);
                 }
+                // The paragraph keeps the glyphs of a cluster together, whatever the direction.
+                same = same
+                    && ordinal < c.glyph_counts[owner]
+                    && c.glyph_ids[(c.glyph_starts[owner] + ordinal) as usize] == *id;
+                ordinal += 1;
                 advances[owner - start] += f64::from(advance.unsigned_abs()) * scale;
             }
             Ok(())

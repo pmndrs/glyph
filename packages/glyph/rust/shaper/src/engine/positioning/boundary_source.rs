@@ -19,10 +19,9 @@ impl PositionedGlyphArena {
         metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
         (justify, state): (JustifyDistribution, &mut FragmentPositionState),
     ) -> Result<f64, EngineError> {
-        let bidi_level = runs
+        let run = runs
             .get(usize::try_from(boundary.source_run).map_err(|_| EngineError::InvalidRequest)?)
-            .ok_or(EngineError::InvalidRequest)?
-            .bidi_level;
+            .ok_or(EngineError::InvalidRequest)?;
         let source_cluster =
             usize::try_from(boundary.cluster_start).map_err(|_| EngineError::InvalidRequest)?;
         let source_end = boundary
@@ -38,7 +37,13 @@ impl PositionedGlyphArena {
         };
         let mut pieces = 0;
         let mut glyph = boundary.source_glyph_start;
-        for cluster in source_cluster..last {
+        for offset in 0..last - source_cluster {
+            // The glyphs run from left to right, so right-to-left clusters come last first.
+            let cluster = if run.direction & 1 == 0 {
+                source_cluster + offset
+            } else {
+                last - 1 - offset
+            };
             let (piece_start, piece_origin) = (glyph, cursor);
             if split {
                 let start = clusters.starts[cluster];
@@ -75,7 +80,7 @@ impl PositionedGlyphArena {
                     slice.glyph_count,
                     boundary.source_binding_handle,
                     boundary.source_font_handle,
-                    bidi_level,
+                    run.bidi_level,
                     None,
                     cluster,
                     arena,
