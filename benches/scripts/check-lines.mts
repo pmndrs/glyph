@@ -8,7 +8,7 @@ import { ThreeConfig } from '@pmndrs/glyph/three';
 
 import type { TextModel } from '../src/bombadil/contract.ts';
 import { ask, linesOf, QUESTIONS, spoil, type Lines, type Question } from '../src/bombadil/lines.ts';
-import { column, flowing, random, sizes, textModel, tight } from '../src/bombadil/model.ts';
+import { column, flowing, linked, random, sizes, textModel, tight } from '../src/bombadil/model.ts';
 import { properties } from '../src/bombadil/stage.ts';
 import { loadNodeStacks } from './support/bombadil-node.mts';
 import { requireKnownFaults } from './support/known-faults.mts';
@@ -114,6 +114,8 @@ for (let id = 1; id <= Number(options.texts); id += 1) {
     column,
     tight,
     tight,
+    linked,
+    linked,
     (one: typeof choose) => sizes(one, 'bitmap'),
   ]);
   const changed: TextModel = { ...made, ...change?.(choose, made) };
