@@ -176,7 +176,7 @@ The serialized values are authoritative for paragraph metrics and MUST agree wit
 - V0 SFNT glyph IDs are 16-bit, so `glyphIdWidth` MUST be `16`;
 - `ascender`, `descender`, and `lineGap` are signed design-unit values selected by the baker and used directly by layout.
 
-The metric selection policy is fixed: when `OS/2.fsSelection.USE_TYPO_METRICS` is set, use `sTypoAscender`, `sTypoDescender`, and `sTypoLineGap`; otherwise use `hhea.ascender`, `hhea.descender`, and `hhea.lineGap`. The serialized values prevent consumer disagreement.
+The metric selection policy is fixed: when `OS/2.fsSelection.USE_TYPO_METRICS` is set, use `sTypoAscender`, `sTypoDescender`, and `sTypoLineGap`; otherwise use `hhea.ascender`, `hhea.descender`, and `hhea.lineGap`. The serialized values prevent consumer disagreement. The compiled program holds the same numbers, and validation refuses a file where the two differ. This is what HarfBuzz does. Browsers follow it only where they read the tables themselves: Safari and Chrome on the Mac take the numbers of Core Text.
 
 ### Large-coverage faces
 
