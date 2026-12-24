@@ -49,7 +49,7 @@ import { fontBakeDescriptor } from '../internal/core-bake-policy.js';
 import { bakeFontPipeline } from '../internal/font-bake-pipeline.js';
 import { prepareBakeSource } from '../internal/bake-source.js';
 import { NodeBakeError } from '../internal/node-bake-error.js';
-import { compressRasterPlans, normalizeCompression, payloadsInflate, type Compression } from './raster-deflate.js';
+import { compressRasterPlans, normalizeCompression, payloadsDecompress, type Compression } from './raster-compress.js';
 import { assertDistinctInputOutputs, publishFilesWithRollback } from '../internal/node-file-publication.js';
 import { resolveRasterBakePlan, type ResolvedRasterBakePlan } from '../internal/raster-bake-plan.js';
 import { cacheSuccessfulPromise } from '../internal/successful-promise-cache.js';
@@ -76,7 +76,8 @@ export interface NodeBakeOptions<Rasters extends readonly object[] = readonly []
   readonly rasters?: Rasters;
   /**
    * Lossless compression of the built-in rasters. `'deflate'`, the default, writes a smaller file that loads as the
-   * same data; `'none'` writes them uncompressed. A third-party raster is unchanged.
+   * same data. `'zstd'` writes a smaller one still: loading it fetches a small decoder, and baking it needs Node 22.15.
+   * `'none'` writes them uncompressed. A third-party raster is unchanged.
    */
   readonly compression?: Compression;
   readonly signal?: AbortSignal;
@@ -573,10 +574,26 @@ export async function fontIsUpToDate(request: {
     return { fresh: false, reason: request.split ? 'the font is packed, not split' : 'the font is split, not packed' };
   }
 
+  const artifacts = [existing];
   for (const raster of request.rasters) {
     const entry = directory.find((candidate) => candidate.rasterKey === raster.rasterKey);
     if (entry === undefined) return { fresh: false, reason: `${raster.kind} is not in the font` };
-    const extension = extensions[String(entry.extension)];
+    let extension = extensions[String(entry.extension)];
+    if (request.split) {
+      const name = companionFileName(request.output, raster.kind);
+      if ((entry.source as { uri?: unknown }).uri !== name) {
+        return { fresh: false, reason: `the font names another ${raster.kind} companion` };
+      }
+      try {
+        const companion = await readFile(join(dirname(request.output), name));
+        artifacts.push(companion);
+        extension = (parseGlb(companion).document.extensions as typeof extensions | undefined)?.[
+          String(entry.extension)
+        ];
+      } catch {
+        return { fresh: false, reason: `the ${raster.kind} companion ${name} could not be read` };
+      }
+    }
     const carried = extension?.fingerprint;
     const expected = compatibilityFingerprint({
       glyphCount,
@@ -588,16 +605,17 @@ export async function fontIsUpToDate(request: {
       version: raster.version,
     });
     if (carried !== expected) return { fresh: false, reason: `${raster.kind} was baked by a different contract` };
-    // An embedded raster declares its storage here; a companion declares its own.
     if (
       raster.storage !== undefined &&
-      extension !== undefined &&
-      (extension.payloadEncoding !== raster.storage.payloadEncoding ||
-        extension.compression !== raster.storage.compression)
+      (extension?.payloadEncoding !== raster.storage.payloadEncoding ||
+        extension?.compression !== raster.storage.compression)
     ) {
       return { fresh: false, reason: `${raster.kind} is not stored with compression "${raster.storage.compression}"` };
     }
   }
-  if (!payloadsInflate(existing)) return { fresh: false, reason: 'a compressed raster cannot be decompressed' };
+  for (const artifact of artifacts) {
+    if (!(await payloadsDecompress(artifact)))
+      return { fresh: false, reason: 'a compressed raster cannot be decompressed' };
+  }
   return { fresh: true, reason: 'every requested raster is already baked from this exact source' };
 }

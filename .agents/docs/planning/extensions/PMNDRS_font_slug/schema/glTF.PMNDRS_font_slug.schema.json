@@ -36,7 +36,8 @@
       "type": "string",
       "enum": [
         "none",
-        "deflate"
+        "deflate",
+        "zstd"
       ]
     },
     "planeUnitsPerEm": {
@@ -185,7 +186,8 @@
         },
         "compression": {
           "enum": [
-            "deflate"
+            "deflate",
+            "zstd"
           ]
         },
         "pages": {

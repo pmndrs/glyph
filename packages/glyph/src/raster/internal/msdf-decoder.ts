@@ -1,6 +1,4 @@
 import { MSDF_RGBA8 } from '../../internal/msdf-atlas.js';
-import { inflateRaster } from '../../internal/raster-inflate.js';
-import { readPayloadStorage } from '../../internal/raster-storage.js';
 import { mergeBytes, unfilterRows } from '../../internal/raster-unfilter.js';
 import type { RasterDecodeFont } from '../../font.js';
 import {
@@ -27,6 +25,7 @@ import { defineRasterResourceId } from '../../config/raster-format.js';
 import type { MsdfData, MsdfPageData } from '../msdf.js';
 import { compatibilityFingerprint } from '../../internal/raster-identity.js';
 import { GlyphFontError } from '../../loader.js';
+import { fontDecompressor } from './font-payload-storage.js';
 
 const RECORD_STRIDE = DENSE_GLYPH_RECORD_STRIDE;
 const MAX_RUNTIME_TEXTURE_BYTES = 256 * 1024 * 1024;
@@ -78,15 +77,10 @@ export async function decodeMsdfData(
       'MSDF raster key does not match its generation descriptor; a font baked by an earlier Glyph has to be baked again',
     );
   }
-  const storage = readPayloadStorage(extension, MSDF_FILTERED_ENCODING, 'MSDF');
-  if ('problem' in storage) {
-    if (storage.unknown) throw new GlyphFontError('BAKED_FONT_INCOMPATIBLE', storage.problem);
-    throw new TypeError(storage.problem);
-  }
-  const { compressed } = storage;
+  const decompress = fontDecompressor(extension, MSDF_FILTERED_ENCODING, 'MSDF');
   const recordView = raster.view(nonnegativeSafeInteger(extension.recordBufferView, 'MSDF recordBufferView'));
-  const records = compressed
-    ? mergeBytes(await inflateRaster(recordView, font.glyphCount * RECORD_STRIDE, 'MSDF records'), RECORD_STRIDE)
+  const records = decompress
+    ? mergeBytes(await decompress(recordView, font.glyphCount * RECORD_STRIDE, 'MSDF records'), RECORD_STRIDE)
     : recordView;
   if (records.byteLength !== font.glyphCount * RECORD_STRIDE) {
     throw new TypeError('MSDF record table does not match the registered glyph count');
@@ -97,7 +91,7 @@ export async function decodeMsdfData(
   const encoded = pageValues.map((value, index) => {
     validateMsdfPageDirectory(value, index);
     const page = readEmbeddedLosslessAtlasPage(raster, value, `MSDF page ${index}`, 'rgba8unorm');
-    if (page.container !== (compressed ? undefined : 'ktx2')) {
+    if (page.container !== (decompress ? undefined : 'ktx2')) {
       throw new TypeError(
         `this font declares its compression inconsistently (MSDF page ${index} container against payloadEncoding)`,
       );
@@ -115,12 +109,8 @@ export async function decodeMsdfData(
   const pages: MsdfPageData[] = [];
   for (const [index, page] of encoded.entries()) {
     signal?.throwIfAborted();
-    const bytes = compressed
-      ? unfilterRows(
-          await inflateRaster(page.bytes, page.width * page.height * 4, 'MSDF page'),
-          page.width,
-          page.height,
-        )
+    const bytes = decompress
+      ? unfilterRows(await decompress(page.bytes, page.width * page.height * 4, 'MSDF page'), page.width, page.height)
       : decodeNativeAtlasPage(page, `MSDF page ${index}`, MSDF_RGBA8).bytes;
     pages.push({ width: page.width, height: page.height, bytes, format: 'rgba8unorm' });
   }

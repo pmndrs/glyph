@@ -6,6 +6,7 @@ const fixtureChecks = [
   'generate-showcase-raster-fixtures.mts',
   'generate-mtsdf-render-fixture.mts',
   'generate-slug-render-fixture.mts',
+  'generate-zstd-render-fixtures.mts',
   'generate-paragraph-conformance-font.mts',
   'generate-paragraph-bidi-contract.mts',
   'generate-paragraph-cjk-contract.mts',

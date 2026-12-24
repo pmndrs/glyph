@@ -28,7 +28,7 @@ generated:
 
 Draft vendor extension, version 0.
 
-The extension declares `payloadEncoding` and `compression`, written as `ktx2` + `none` or `split` + `deflate`, where each page holds only its `r8unorm` variant. A filtered page variant has no `container`. The [raster data contract](../../raster-data-contract.md#payload-encoding-and-compression) gives the byte order and the reading rules. Statements below about KTX2 resources describe `ktx2` + `none`.
+The extension declares `payloadEncoding` and `compression`, written as `ktx2` + `none` or `split` with `deflate` or `zstd`, where each page holds only its `r8unorm` variant. A filtered page variant has no `container`. The [raster data contract](../../raster-data-contract.md#payload-encoding-and-compression) gives the byte order and the reading rules. Statements below about KTX2 resources describe `ktx2` + `none`.
 
 ## Dependencies
 

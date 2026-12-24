@@ -22,7 +22,7 @@ import {
   type RuntimeBakeFailure,
   type RuntimeBakeSuccess,
 } from './internal/runtime-bake-protocol.js';
-import { compileWasmResponse } from './internal/compile-wasm-response.js';
+import { loadPackagedWasm } from './internal/compile-wasm-response.js';
 import { cacheSuccessfulPromise } from './internal/successful-promise-cache.js';
 import { bakeProgressMessage } from './internal/bake-progress-protocol.js';
 import { SLUG_GENERATOR_VERSION, slugDescriptor, type SlugDescriptor } from './internal/slug-contract.js';
@@ -32,13 +32,9 @@ import type { JsonValue } from './raster.js';
 type RuntimeBakeWorkerScope = Pick<DedicatedWorkerGlobalScope, 'addEventListener' | 'postMessage'>;
 
 const scope: RuntimeBakeWorkerScope = globalThis;
-const loadCore = cacheSuccessfulPromise<FontBakeCore>(async () => {
-  const response = await fetch(fontBakerWasmUrl);
-  if (!response.ok) {
-    throw new Error(`font baker Wasm request failed with HTTP ${response.status}`);
-  }
-  return createFontBaker(await compileWasmResponse(response));
-});
+const loadCore = cacheSuccessfulPromise<FontBakeCore>(async () =>
+  createFontBaker(await loadPackagedWasm(new URL(fontBakerWasmUrl), 'font baker')),
+);
 let pending = Promise.resolve();
 
 scope.addEventListener('message', (event: MessageEvent<unknown>) => {

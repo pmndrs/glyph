@@ -556,7 +556,7 @@ b27066266d56ea95 para-mixed-bidi-start
 1e5e8117d8d4f09e para-thai-center
 7f28ce03689934e9 para-thai-end
 6b678face8368e13 para-thai-justify
-5f486e752721aa1d para-thai-start
+0dba8ffed69492e6 para-thai-start
 c956c6e8be85c502 rg-boxes-arabic-full
 e08136ff7da4083b rg-boxes-arabic-measure-first
 10fe427e9bab8896 rg-boxes-arabic-silent
@@ -603,4 +603,4 @@ c487cbf0804d717c rg-columns-3-justify-latin-measure-first
 22156d76b7582451 rg-columns-3-justify-latin-silent
 272a827e35071671 rg-columns-3-justify-latin-silent-then-measure
 cadcd9a8837e3424 rg-columns-3-paragraph-latin-full
-896aa970a18dc4a2 set
+dd0c8ed6f7e324c6 set

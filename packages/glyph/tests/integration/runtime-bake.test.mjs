@@ -584,6 +584,9 @@ test('the Worker retries a failed Wasm fetch and retains the recovered core', as
     fetch: globalThis.fetch,
     postMessage: globalThis.postMessage,
   };
+  // Without Node's file system the package fetches its Wasm, as it does in a browser.
+  const { getBuiltinModule } = process;
+  process.getBuiltinModule = undefined;
   let receive;
   let fetches = 0;
   let response = Promise.withResolvers();
@@ -600,6 +603,7 @@ test('the Worker retries a failed Wasm fetch and retains the recovered core', as
     if (value.type === 'bake-font-result-v0') response.resolve({ value, transfer });
   };
   t.after(() => {
+    process.getBuiltinModule = getBuiltinModule;
     restoreGlobal('addEventListener', originals.addEventListener);
     restoreGlobal('fetch', originals.fetch);
     restoreGlobal('postMessage', originals.postMessage);

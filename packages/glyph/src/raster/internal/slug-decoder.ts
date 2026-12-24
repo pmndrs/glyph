@@ -9,10 +9,9 @@ import {
 import type { RasterDecodeFont } from '../../font.js';
 import { jsonArray, jsonObject, nonnegativeSafeInteger, positiveSafeInteger } from '../../internal/raster-atlas.js';
 import { validateNativeKtx2 } from '../../internal/raster-ktx.js';
-import { inflateRaster } from '../../internal/raster-inflate.js';
-import { readPayloadStorage } from '../../internal/raster-storage.js';
+import type { DecompressRaster } from '../../internal/raster-storage.js';
 import { mergeBytes, undoDeltas, undoXyDeltas, undoZigzagDeltas } from '../../internal/raster-unfilter.js';
-import { GlyphFontError } from '../../loader.js';
+import { fontDecompressor } from './font-payload-storage.js';
 import {
   SLUG_EXTENSION,
   SLUG_FILTERED_ENCODING,
@@ -57,16 +56,11 @@ export async function decodeSlugData(
   ) {
     throw new TypeError('Slug extension does not match the fixed runtime contract');
   }
-  const storage = readPayloadStorage(extension, SLUG_FILTERED_ENCODING, 'Slug');
-  if ('problem' in storage) {
-    if (storage.unknown) throw new GlyphFontError('BAKED_FONT_INCOMPATIBLE', storage.problem);
-    throw new TypeError(storage.problem);
-  }
-  const { compressed } = storage;
+  const decompress = fontDecompressor(extension, SLUG_FILTERED_ENCODING, 'Slug');
   const recordView = raster.view(nonnegativeSafeInteger(extension.recordBufferView, 'Slug recordBufferView'));
-  const records = compressed
+  const records = decompress
     ? mergeBytes(
-        await inflateRaster(recordView, font.glyphCount * SLUG_GLYPH_RECORD_STRIDE, 'Slug records'),
+        await decompress(recordView, font.glyphCount * SLUG_GLYPH_RECORD_STRIDE, 'Slug records'),
         SLUG_GLYPH_RECORD_STRIDE,
       )
     : recordView;
@@ -77,8 +71,8 @@ export async function decodeSlugData(
   if (pageValues.length === 0 || pageValues.length > 65_535) {
     throw new TypeError('Slug raster must contain 1..=65535 pages');
   }
-  // Every page's declared size is checked against the budget before the first payload is read or inflated.
-  const declarations = pageValues.map((value, index) => readSlugPage(value, index, compressed));
+  // Every page's declared size is checked against the budget before the first payload is read or decompressed.
+  const declarations = pageValues.map((value, index) => readSlugPage(value, index, decompress));
   declarations.reduce(
     (total, page) =>
       checkedBytes(
@@ -89,13 +83,13 @@ export async function decodeSlugData(
   );
   const pages: SlugPageData[] = [];
   for (const [pageIndex, declaration] of declarations.entries()) {
-    pages.push(await decodeSlugPage(font, raster, declaration, pageIndex, compressed, signal));
+    pages.push(await decodeSlugPage(font, raster, declaration, pageIndex, decompress, signal));
   }
   validateSlugRecordTable(records, pages, font.glyphCount);
   return { planeUnitsPerEm: SLUG_PLANE_UNITS_PER_EM, records, pages };
 }
 
-function readSlugPage(value: JsonValue, pageIndex: number, compressed: boolean) {
+function readSlugPage(value: JsonValue, pageIndex: number, decompress: DecompressRaster | undefined) {
   const path = `Slug page ${pageIndex}`;
   const page = jsonObject(value, path);
   const curve = jsonObject(page.curve, `${path} curve`);
@@ -107,7 +101,7 @@ function readSlugPage(value: JsonValue, pageIndex: number, compressed: boolean) 
   const variants = jsonArray(curve.variants, `${path} curve variants`);
   if (variants.length !== 1) throw new TypeError(`${path} must contain one curve variant`);
   const variant = jsonObject(variants[0], `${path} curve variant`);
-  if (variant.container !== (compressed ? undefined : 'ktx2')) {
+  if (variant.container !== (decompress ? undefined : 'ktx2')) {
     throw new TypeError(
       `this font declares its compression inconsistently (${path} curve container against payloadEncoding)`,
     );
@@ -148,15 +142,15 @@ async function decodeSlugPage(
   raster: RasterDecodeArtifact,
   page: ReturnType<typeof readSlugPage>,
   pageIndex: number,
-  compressed: boolean,
+  decompress: DecompressRaster | undefined,
   signal?: AbortSignal,
 ): Promise<SlugPageData> {
   const path = `Slug page ${pageIndex}`;
   const { curveWidth, curveHeight, headerCount, headerWidth, headerHeight, headerCapacity } = page;
   const { referenceCount, referenceWidth, referenceHeight, referenceCapacity } = page;
   const curveSource = await rasterResourceBytes(raster, page.curveSource, `${path} curve source`, signal);
-  const curveBytes = compressed
-    ? undoXyDeltas(await inflateRaster(curveSource, curveWidth * curveHeight * 8, `${path} curve`))
+  const curveBytes = decompress
+    ? undoXyDeltas(await decompress(curveSource, curveWidth * curveHeight * 8, `${path} curve`))
     : validateNativeKtx2(curveSource, curveWidth, curveHeight, {
         vkFormat: VK_FORMAT_R16G16B16A16_SFLOAT,
         typeSize: 2,
@@ -172,14 +166,14 @@ async function decodeSlugPage(
       }).slice();
 
   const headerSource = await rasterResourceBytes(raster, page.headerSource, `${path} header source`, signal);
-  const headerBytes = compressed
-    ? undoDeltas(await inflateRaster(headerSource, headerCapacity * 4, `${path} header`))
+  const headerBytes = decompress
+    ? undoDeltas(await decompress(headerSource, headerCapacity * 4, `${path} header`))
     : headerSource.slice();
   assertGridLength(headerBytes, headerCapacity, 4, `${path} header`);
 
   const referenceSource = await rasterResourceBytes(raster, page.referenceSource, `${path} reference source`, signal);
-  const referenceBytes = compressed
-    ? undoZigzagDeltas(await inflateRaster(referenceSource, referenceCapacity * 2, `${path} reference`))
+  const referenceBytes = decompress
+    ? undoZigzagDeltas(await decompress(referenceSource, referenceCapacity * 2, `${path} reference`))
     : referenceSource.slice();
   assertGridLength(referenceBytes, referenceCapacity, 2, `${path} reference`);
 

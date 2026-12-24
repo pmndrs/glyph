@@ -1,10 +1,8 @@
 import { KHR_DF_CHANNEL_RGBSDA_RED, VK_FORMAT_R8_UNORM } from '../../internal/ktx2-constants.js';
 
 import type { RasterDecodeFont } from '../../font.js';
-import { inflateRaster } from '../../internal/raster-inflate.js';
-import { readPayloadStorage } from '../../internal/raster-storage.js';
 import { mergeBytes } from '../../internal/raster-unfilter.js';
-import { GlyphFontError } from '../../loader.js';
+import { fontDecompressor } from './font-payload-storage.js';
 import {
   BITMAP_EXTENSION,
   BITMAP_FILTERED_ENCODING,
@@ -60,12 +58,7 @@ export async function decodeBitmapData(
   ) {
     throw new TypeError('bitmap extension identity does not match its registered font and raster');
   }
-  const storage = readPayloadStorage(extension, BITMAP_FILTERED_ENCODING, 'bitmap');
-  if ('problem' in storage) {
-    if (storage.unknown) throw new GlyphFontError('BAKED_FONT_INCOMPATIBLE', storage.problem);
-    throw new TypeError(storage.problem);
-  }
-  const { compressed } = storage;
+  const decompress = fontDecompressor(extension, BITMAP_FILTERED_ENCODING, 'bitmap');
   const coverage = decodeRasterCoverage(extension, font.glyphCount, (view) => raster.view(view), 'bitmap');
   const strikeValues = jsonArray(extension.strikes, 'bitmap strikes');
   if (strikeValues.length === 0) throw new TypeError('bitmap raster must contain at least one strike');
@@ -81,7 +74,7 @@ export async function decodeBitmapData(
   ) {
     throw new TypeError('bitmap raster key does not match its generation descriptor');
   }
-  // Every page's declared size is checked against the budget before the first page is read as texels or inflated.
+  // Every page's declared size is checked against the budget before the first page is read as texels or decompressed.
   let retainedBytes = 0;
   const declarations = strikeValues.map((value, strikeIndex) => {
     const strikeValue = jsonObject(value, `bitmap strike ${strikeIndex}`);
@@ -110,8 +103,8 @@ export async function decodeBitmapData(
   const strikes: BitmapStrikeData[] = [];
   for (const [strikeIndex, { ppem, planeUnitsPerEm, recordView, pages: declared }] of declarations.entries()) {
     signal?.throwIfAborted();
-    const records = compressed
-      ? mergeBytes(await inflateRaster(recordView, font.glyphCount * RECORD_STRIDE, 'bitmap records'), RECORD_STRIDE)
+    const records = decompress
+      ? mergeBytes(await decompress(recordView, font.glyphCount * RECORD_STRIDE, 'bitmap records'), RECORD_STRIDE)
       : recordView;
     if (records.byteLength !== font.glyphCount * RECORD_STRIDE) {
       throw new TypeError('bitmap record table does not match the registered glyph count');
@@ -120,14 +113,14 @@ export async function decodeBitmapData(
     for (const [pageIndex, page] of declared.entries()) {
       signal?.throwIfAborted();
       const path = `bitmap strike ${strikeIndex} page ${pageIndex}`;
-      if (page.container !== (compressed ? undefined : 'ktx2')) {
+      if (page.container !== (decompress ? undefined : 'ktx2')) {
         throw new TypeError(
           `this font declares its compression inconsistently (${path} container against payloadEncoding)`,
         );
       }
       const { width, height } = page;
-      const decoded = compressed
-        ? { width, height, bytes: await inflateRaster(page.bytes, width * height, path) }
+      const decoded = decompress
+        ? { width, height, bytes: ownBytes(await decompress(page.bytes, width * height, path)) }
         : decodeNativeAtlasPage(page, path, {
             vkFormat: VK_FORMAT_R8_UNORM,
             blockWidth: 1,
@@ -146,4 +139,9 @@ export async function decodeBitmapData(
     strikes.push({ ppem, planeUnitsPerEm, records, pages });
   }
   return { strikes, ...(coverage === undefined ? {} : { coverage: coverage.bits }) };
+}
+
+/** The other payloads are rearranged into new memory. This one is kept as it is, so a view of a decoder is copied. */
+function ownBytes(bytes: Uint8Array): Uint8Array {
+  return bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice();
 }

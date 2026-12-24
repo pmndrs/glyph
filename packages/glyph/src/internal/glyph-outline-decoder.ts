@@ -5,7 +5,7 @@ import {
   viewGlyphOutline,
   type GlyphOutlineStore,
 } from '../glyph-outline.js';
-import { compileWasmResponse } from './compile-wasm-response.js';
+import { loadPackagedWasm } from './compile-wasm-response.js';
 import { fontBakerWasmUrl } from '../font-baker/wasm-url.js';
 import { cacheSuccessfulPromise } from './successful-promise-cache.js';
 
@@ -23,17 +23,8 @@ interface OutlineDecoderExports {
 }
 
 /** The font baker module, compiled once per realm; runtime raster source preparation shares it. */
-export const loadDecoderModule: () => Promise<WebAssembly.Module> = cacheSuccessfulPromise<WebAssembly.Module>(
-  async () => {
-    const url = new URL(fontBakerWasmUrl);
-    if (url.protocol === 'file:' && typeof process !== 'undefined' && typeof process.getBuiltinModule === 'function') {
-      const fileSystem = process.getBuiltinModule('node:fs') as typeof import('node:fs');
-      return WebAssembly.compile(Uint8Array.from(fileSystem.readFileSync(url)));
-    }
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`glyph outline decoder Wasm request failed with HTTP ${response.status}`);
-    return compileWasmResponse(response);
-  },
+export const loadDecoderModule: () => Promise<WebAssembly.Module> = cacheSuccessfulPromise(() =>
+  loadPackagedWasm(new URL(fontBakerWasmUrl), 'glyph outline decoder'),
 );
 
 function readDecoderExports(instance: WebAssembly.Instance): OutlineDecoderExports {
