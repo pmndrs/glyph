@@ -266,11 +266,7 @@ impl PositionedGlyphArena {
             } else {
                 cluster - run_start
             };
-        let blocks = clusters.run_local().cluster_blocks();
         let prefixes = clusters.run_local().cluster_prefixes();
-        let Some(block) = blocks.get(head_lane) else {
-            return 1;
-        };
         let mut cursor = state.cursor;
         let mut space_ordinal = state.space_ordinal;
         let mut gap_ordinal = state.gap_ordinal;
@@ -301,7 +297,9 @@ impl PositionedGlyphArena {
                 || next >= run_end
                 || clusters.flags[next] & CLUSTER_HARD_BREAK != 0
                 || clusters.placement_segment_anchors.get(next) != Some(&placement.segment_anchor)
-                || blocks.get(head_lane + count) != Some(block)
+                || !clusters
+                    .run_local()
+                    .share_block(head_lane, head_lane + count)
             {
                 break;
             }
