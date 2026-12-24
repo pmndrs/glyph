@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use crate::{
     bidi::BidiAnalysis,
-    unicode::{COMMON_SCRIPT, UnicodeAnalysis},
+    unicode::{COMMON_SCRIPT, UnicodeAnalysis, resync::is_hard_break_unit},
 };
 
 use super::{
@@ -227,7 +227,7 @@ impl ShapingRunArena {
         let end = usize::try_from(end).map_err(|_| EngineError::InvalidRequest)?;
         while offset < end {
             let unit = *text.get(offset).ok_or(EngineError::InvalidRequest)?;
-            let hard_break = matches!(unit, 0x0a | 0x0b | 0x0c | 0x0d | 0x85 | 0x2028 | 0x2029);
+            let hard_break = is_hard_break_unit(unit);
             if hard_break {
                 if fragment_start < offset {
                     self.push(

@@ -1,6 +1,6 @@
 use crate::cold_growth::ColdGrowth as _;
 use alloc::vec::Vec;
-use pmndrs_glyph_unicode::unicode;
+use pmndrs_glyph_unicode::{Unicode, unicode};
 use unicode_bidi::{
     BidiClass, BidiDataSource, LTR_LEVEL, RTL_LEVEL, data_source::BidiMatchedOpeningBracket,
     utf16::BidiInfo,
@@ -215,16 +215,6 @@ fn is_low_surrogate(unit: u16) -> bool {
     (0xdc00..=0xdfff).contains(&unit)
 }
 
-/// The class code of a character.
-#[inline]
-fn code_point_class(code_point: u32) -> u8 {
-    let unicode = unicode();
-    match unicode.ascii.bidi.get(code_point as usize) {
-        Some(class) => *class,
-        None => unicode.row(code_point).bidi,
-    }
-}
-
 /// The class codes `BidiParagraphCounts::include` counts, one bit per code: R, AL, AN and every
 /// embedding, isolate and override control. A paragraph with none of them at base level 0 is
 /// level 0 throughout.
@@ -232,19 +222,20 @@ const NEEDS_RESOLUTION: u32 = (1 << 1) | (1 << 2) | (1 << 6) | (0x1ff << 14);
 
 /// The class code of the character at `index` and its length in units. An unpaired surrogate is
 /// U+FFFD, as `unicode-bidi` decodes it.
-fn unit_class(text: &[u16], index: usize) -> (u8, usize) {
+#[inline]
+fn unit_class(unicode: &Unicode, text: &[u16], index: usize) -> (u8, usize) {
     let unit = text[index];
     if !(0xd800..=0xdfff).contains(&unit) {
-        return (code_point_class(u32::from(unit)), 1);
+        return (unicode.row(u32::from(unit)).bidi, 1);
     }
     match text.get(index + 1) {
         Some(low) if unit <= 0xdbff && is_low_surrogate(*low) => (
-            code_point_class(
-                0x1_0000 + (((u32::from(unit) - 0xd800) << 10) | (u32::from(*low) - 0xdc00)),
-            ),
+            unicode
+                .row(0x1_0000 + (((u32::from(unit) - 0xd800) << 10) | (u32::from(*low) - 0xdc00)))
+                .bidi,
             2,
         ),
-        _ => (code_point_class(char::REPLACEMENT_CHARACTER as u32), 1),
+        _ => (unicode.row(char::REPLACEMENT_CHARACTER as u32).bidi, 1),
     }
 }
 
@@ -277,6 +268,7 @@ const SEPARATOR: u32 = 1 << CLASS_PARAGRAPH_SEPARATOR;
 /// paragraph it ends in; the next paragraph writes them again.
 fn classify_plain(text: &[u16], classes: &mut [u8], start: usize) -> PlainScan {
     const LANE: usize = 16;
+    let unicode = unicode();
     let mut index = start;
     while let (Some(units), Some(codes)) = (
         text.get(index..index + LANE),
@@ -292,7 +284,7 @@ fn classify_plain(text: &[u16], classes: &mut [u8], start: usize) -> PlainScan {
             // No ASCII unit needs the full algorithm, so only a separator stops the lane.
             let mut separator = false;
             for (code, unit) in codes.iter_mut().zip(units) {
-                *code = code_point_class(u32::from(*unit));
+                *code = unicode.ascii.bidi[usize::from(*unit) % 128];
                 separator |= *code == CLASS_PARAGRAPH_SEPARATOR;
             }
             separator
@@ -301,7 +293,7 @@ fn classify_plain(text: &[u16], classes: &mut [u8], start: usize) -> PlainScan {
         } else {
             let mut seen = 0u32;
             for (code, unit) in codes.iter_mut().zip(units) {
-                *code = code_point_class(u32::from(*unit));
+                *code = unicode.row(u32::from(*unit)).bidi;
                 seen |= 1 << *code;
             }
             seen & (NEEDS_RESOLUTION | SEPARATOR) != 0
@@ -325,8 +317,9 @@ fn classify_plain(text: &[u16], classes: &mut [u8], start: usize) -> PlainScan {
 
 /// `classify_plain` one character at a time over the characters that start in `[index, to)`.
 fn walk_plain(text: &[u16], classes: &mut [u8], mut index: usize, to: usize) -> Walk {
+    let unicode = unicode();
     while index < to {
-        let (class, length) = unit_class(text, index);
+        let (class, length) = unit_class(unicode, text, index);
         if NEEDS_RESOLUTION >> class & 1 != 0 {
             return Walk::Resolve;
         }
@@ -358,13 +351,14 @@ pub(crate) enum Reach {
 /// The reach of the character at `index` and its length in units.
 #[cfg(feature = "flat")]
 pub(crate) fn reach(text: &[u16], index: usize) -> (Reach, usize) {
-    let (class, length) = unit_class(text, index);
+    let unicode = unicode();
+    let (class, length) = unit_class(unicode, text, index);
     let reach = match class {
         0 => Reach::Strong(0),
         1 | 2 => Reach::Strong(1),
         // ES, ET, CS, NSM and WS.
         4 | 5 | 7 | 8 | 12 => Reach::Neutral,
-        13 if unicode().bracket(u32::from(text[index])).is_none() => Reach::Neutral,
+        13 if unicode.bracket(u32::from(text[index])).is_none() => Reach::Neutral,
         _ => Reach::Far,
     };
     (reach, length)
@@ -373,6 +367,7 @@ pub(crate) fn reach(text: &[u16], index: usize) -> (Reach, usize) {
 /// How many characters of `text` can give a level other than 0 to a paragraph.
 #[cfg(feature = "flat")]
 pub(crate) fn count_complex(text: &[u16]) -> usize {
+    let unicode = unicode();
     let mut index = 0;
     let mut count = 0;
     while index < text.len() {
@@ -380,7 +375,7 @@ pub(crate) fn count_complex(text: &[u16]) -> usize {
             index += 1;
             continue;
         }
-        let (class, length) = unit_class(text, index);
+        let (class, length) = unit_class(unicode, text, index);
         count += usize::from(NEEDS_RESOLUTION >> class & 1 != 0);
         index += length;
     }
@@ -396,11 +391,12 @@ pub(crate) fn separates(text: &[u16], position: usize) -> bool {
 /// Rule L1 over the levels of one line, whose text is `text`.
 #[cfg(feature = "flat")]
 pub(crate) fn reset_line_levels(text: &[u16], levels: &mut [u8], paragraph: u8) {
+    let unicode = unicode();
     let mut reset_from = Some(0);
     let mut previous = paragraph;
     let mut index = 0;
     while index < text.len() {
-        let (class, length) = unit_class(text, index);
+        let (class, length) = unit_class(unicode, text, index);
         let end = index + length;
         match class {
             // B and S.
@@ -566,7 +562,7 @@ pub struct Unicode17BidiData;
 
 impl BidiDataSource for Unicode17BidiData {
     fn bidi_class(&self, character: char) -> BidiClass {
-        CLASSES[usize::from(code_point_class(character as u32))]
+        CLASSES[usize::from(unicode().row(character as u32).bidi)]
     }
 
     fn bidi_matched_opening_bracket(&self, character: char) -> Option<BidiMatchedOpeningBracket> {

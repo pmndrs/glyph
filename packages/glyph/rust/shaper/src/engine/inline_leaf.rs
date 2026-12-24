@@ -7,7 +7,10 @@ use crate::cold_growth::ColdGrowth as _;
 
 use alloc::vec::Vec;
 
-use crate::{FontGlyphExtents, FontMetrics, unicode::UnicodeAnalysis};
+use crate::{
+    FontGlyphExtents, FontMetrics,
+    unicode::{UnicodeAnalysis, resync::is_hard_break_unit},
+};
 
 use super::{
     cluster_state::{
@@ -378,7 +381,7 @@ impl InlineLeaf {
             }
             let offset = usize::try_from(start).map_err(|_| EngineError::InvalidRequest)?;
             let unit = *text.get(offset).ok_or(EngineError::InvalidRequest)?;
-            let hard_break = matches!(unit, 0x0a | 0x0b | 0x0c | 0x0d | 0x85 | 0x2028 | 0x2029);
+            let hard_break = is_hard_break_unit(unit);
             // The bounded leaf is a single visible line. General owns required and hard breaks.
             if hard_break {
                 return Ok(false);

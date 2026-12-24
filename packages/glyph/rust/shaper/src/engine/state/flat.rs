@@ -37,7 +37,7 @@ use crate::{
         shaping_state::forced_level,
         style_state::ResolvedStyle,
     },
-    unicode::ScriptItem,
+    unicode::{ScriptItem, resync::is_hard_break_unit},
 };
 
 /// The paragraph lanes an island reads, borrowed beside the ones it does not.
@@ -467,10 +467,6 @@ fn reverse_glyphs(shape: &mut ShapeArena, from: usize) {
     shape.x_offsets[from..].reverse();
     shape.y_offsets[from..].reverse();
     shape.glyph_flags[from..].reverse();
-}
-
-fn is_hard_unit(unit: u16) -> bool {
-    matches!(unit, 0x0a..=0x0d | 0x85 | 0x2028 | 0x2029)
 }
 
 impl FlatParagraph {
@@ -935,10 +931,10 @@ impl FlatParagraph {
         styles: Option<FlatStyles>,
         restyled: Range<u32>,
     ) -> Flat<(ClusterChange, Range<u32>)> {
-        let hard_lines = inserted.iter().any(|unit| is_hard_unit(*unit))
+        let hard_lines = inserted.iter().any(|unit| is_hard_break_unit(*unit))
             || self.text[start..start + removed]
                 .iter()
-                .any(|unit| is_hard_unit(*unit));
+                .any(|unit| is_hard_break_unit(*unit));
         let directions = self
             .levels
             .before_edit(&self.text, start, removed, inserted);
@@ -1576,7 +1572,7 @@ impl FlatParagraph {
                 let end = self.bounds[bound] as usize;
                 let mut start = cursor;
                 for offset in cursor..end {
-                    if is_hard_unit(self.text[offset]) {
+                    if is_hard_break_unit(self.text[offset]) {
                         push(runs, (start, offset), item.script, level, style.style)?;
                         start = offset + 1;
                     }
@@ -1592,7 +1588,7 @@ impl FlatParagraph {
     fn break_opportunities(&mut self, window: crate::unicode::EditWindow, clusters: Range<usize>) {
         for cluster in clusters.clone() {
             let unit = self.text[self.bounds[cluster] as usize];
-            self.flags[cluster] = (u8::from(is_hard_unit(unit)) * CLUSTER_HARD_BREAK)
+            self.flags[cluster] = (u8::from(is_hard_break_unit(unit)) * CLUSTER_HARD_BREAK)
                 | (u8::from(unit == 0x20) * CLUSTER_SPACE);
         }
         let mut cluster = clusters.start;

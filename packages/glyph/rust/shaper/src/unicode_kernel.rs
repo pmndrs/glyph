@@ -628,10 +628,10 @@ pub(crate) fn twin_report(rounds: usize) -> Result<alloc::string::String, alloc:
         let (mut classes, mut scripts) = ([0xaa_u8; LANE], [0xaa_u8; LANE]);
         let (mut twin_classes, mut twin_scripts) = ([0xaa_u8; LANE], [0xaa_u8; LANE]);
         let n = units.len();
-        let fast = classify_ascii(units, &tables, &mut classes[..n], &mut scripts[..n]);
+        let fast = classify_ascii(units, tables, &mut classes[..n], &mut scripts[..n]);
         let slow = classify_ascii_scalar(
             units,
-            &tables,
+            tables,
             &mut twin_classes[..n],
             &mut twin_scripts[..n],
         );

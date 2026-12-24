@@ -1415,7 +1415,7 @@ mod tests {
                     .iter()
                     .filter(|line_break| line_break.required && line_break.position < 3)
                     .map(|line_break| line_break.position);
-                let hard = build::is_hard_break_unit(unit);
+                let hard = crate::unicode::resync::is_hard_break_unit(unit);
                 assert!(required.eq(hard.then_some(2)), "U+{unit:04X} {next:04X}");
                 assert!(
                     !hard || unicode.grapheme_boundaries() == [0, 1, 2, 3],
