@@ -17,7 +17,6 @@ impl PositionedGlyphArena {
         flow: &FlowLayoutArena,
         retained_flow: Option<&FlowLayoutArena>,
         recomposed_lines: Option<&[core::ops::Range<usize>]>,
-        text: &[u16],
         clusters: &ClusterArena,
         previous_clusters: &ClusterArena,
         runs: &[ShapingRun],
@@ -39,7 +38,6 @@ impl PositionedGlyphArena {
             flow,
             retained_flow,
             recomposed_lines,
-            text,
             clusters,
             previous_clusters,
             runs,
@@ -63,7 +61,6 @@ impl PositionedGlyphArena {
         flow: &FlowLayoutArena,
         retained_flow: Option<&FlowLayoutArena>,
         recomposed_lines: Option<&[core::ops::Range<usize>]>,
-        text: &[u16],
         clusters: &ClusterArena,
         previous_clusters: &ClusterArena,
         runs: &[ShapingRun],
@@ -90,7 +87,6 @@ impl PositionedGlyphArena {
                 flow,
                 retained_flow,
                 recomposed_lines,
-                text,
                 clusters,
                 previous_clusters,
                 runs,
@@ -235,7 +231,6 @@ impl PositionedGlyphArena {
         )?;
         self.rebuild_replacement_run_local(
             src.boundary_shape,
-            src.text,
             src.clusters,
             src.styles,
             src.metrics_for,
@@ -321,7 +316,6 @@ impl PositionedGlyphArena {
             self.placement_fragment_index = head.fragment_start;
             let cap_advance = self.position_drop_cap(
                 cap,
-                src.text,
                 src.clusters,
                 src.runs,
                 src.boundary_shape,
@@ -425,7 +419,6 @@ impl PositionedGlyphArena {
                 head.line,
                 fragment,
                 head.final_line,
-                src.text,
                 src.clusters,
                 src.runs,
                 src.boundary_shape,

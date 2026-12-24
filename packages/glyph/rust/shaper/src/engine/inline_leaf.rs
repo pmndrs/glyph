@@ -382,7 +382,7 @@ impl InlineLeaf {
             if hard_break {
                 return Ok(false);
             }
-            let space = unit == 0x20;
+            let space = matches!(unit, 0x09 | 0x20);
             let word_spacing = if space { style.style.word_spacing } else { 0.0 };
             self.clusters.push(LeafCluster {
                 text_start: start,

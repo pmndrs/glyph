@@ -826,6 +826,8 @@ fn add_utf16_range(
         let (character, consumed) = decode_scalar(units, local);
         let at = u32::try_from(start + local).map_err(|_| STATUS_INVALID_REQUEST)?;
         next += usize::from(graphemes.get(next) == Some(&at));
+        // A tab is a space: fonts have no glyph for it, or one that is not a gap.
+        let character = if character == '\t' { ' ' } else { character };
         buffer.add(character, graphemes[next - 1]);
         local += consumed;
     }
