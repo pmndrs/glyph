@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { build } from 'vite';
 
-import { readJavaScriptModuleClosure } from '../support/javascript-module-closure.mjs';
+import { assertBundlerFindsWorkers } from '../support/bundled-workers.mjs';
 import '../support/pixi-react-resolve.mjs';
 
 const packageDirectory = fileURLToPath(new URL('../..', import.meta.url));
@@ -207,13 +207,7 @@ test('the packed package exposes every ESM subpath and no CommonJS entry', async
     );
   }
 
-  const runtimeGraph = await readJavaScriptModuleClosure([
-    join(installedDirectory, 'dist/runtime-bake.js'),
-    join(installedDirectory, 'dist/internal/serial-worker-host.js'),
-  ]);
-  assert.match(runtimeGraph.source, /new Worker\(\s*new URL\(["'`]\.\.\/dist\/runtime-bake-worker\.js["'`]/);
-  assert.match(runtimeGraph.source, /new Worker\(/);
-  assert.match(runtimeGraph.source, /type:\s*["'`]module["'`]/);
+  await assertBundlerFindsWorkers(pathToFileURL(join(installedDirectory, 'dist/')));
 
   const cli = join(installedDirectory, 'bin/glyph.js');
   assert.notEqual((await stat(cli)).mode & 0o111, 0, 'the packed CLI must be executable');
