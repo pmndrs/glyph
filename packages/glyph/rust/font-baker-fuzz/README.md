@@ -25,9 +25,10 @@ The seed is fixed unless `-seed=<n>` is given. `.github/workflows/fuzz.yml` runs
 validator weekly and on manual dispatch with a new seed each time, prints the seed and the command that repeats it,
 and uploads the failing inputs. It never runs on pull requests.
 
-The nightly exception is confined to this workspace and never builds the distributed Wasm or product
-crate. A compiler or runner upgrade changes the exact pins, lockfile, drift test, package reference, and
-version contract in the same atomic commit. Minimized failures must be copied into the checked-in
-malformed corpus and gain an ordinary stable-toolchain regression test before transient artifacts are
-cleared. The evolving local libFuzzer corpus and crash artifacts live under ignored `target/`; valuable
-cases are promoted before `cargo clean` removes that transient state.
+The nightly exception is confined to this workspace and never builds the distributed Wasm or product crate. A compiler
+or runner upgrade changes the exact pins, lockfile, drift test, package reference, and version contract in the same
+atomic commit. The Rust check lane also runs rustfmt and Clippy over both targets with the product's stable toolchain,
+so an API change that breaks one fails on its pull request. Minimized failures must be copied into the checked-in
+malformed corpus and gain an ordinary stable-toolchain regression test before transient artifacts are cleared. The
+evolving local libFuzzer corpus and crash artifacts live under ignored `target/`; valuable cases are promoted before
+`cargo clean` removes that transient state.

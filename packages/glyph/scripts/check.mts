@@ -23,6 +23,9 @@ const rustCrates = [
 const rustManifests = [
   ...rustCrates.map((crate) => `rust/${crate}/Cargo.toml`),
   '../../vendor/harfrust-parity/Cargo.toml',
+  // The fuzz targets only run weekly, so this is what notices a baker API change that breaks them. They fuzz under the
+  // nightly their own directory pins; Cargo runs from the package directory, which checks them with the stable one.
+  'rust/font-baker-fuzz/Cargo.toml',
 ];
 
 /**
@@ -59,8 +62,7 @@ async function runGlyphTypeScriptStaticCheck(): Promise<void> {
 
 async function runGlyphRustStaticCheck(): Promise<void> {
   // The Rust crates carried 42 rustfmt diffs and 18 Clippy findings before this gate
-  // existed, because nothing ran either. The fuzz crate is excluded: it is pinned to its
-  // own dated nightly for cargo-fuzz and does not share this toolchain.
+  // existed, because nothing ran either.
   for (const manifest of rustManifests) {
     await runNativeCargo(['fmt', '--manifest-path', manifest, '--', '--check']);
   }
