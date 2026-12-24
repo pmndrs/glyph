@@ -1,3 +1,4 @@
+use harfrust::{CharExt, decompose};
 use read_fonts::{
     FontRef, TableProvider, TopLevelTable,
     collections::IntSet,
@@ -118,6 +119,10 @@ pub fn prepare_font(
         }]
     );
 
+    if !every_code_point {
+        keep_what_shaping_draws(&font, &mut unicodes);
+    }
+
     // A bake of every code point keeps the source's glyph count as well as its IDs (below): the last glyph is kept
     // explicitly, so the original source still rasterizes the prepared font glyph for glyph.
     let mut glyphs = IntSet::<GlyphId>::empty();
@@ -212,6 +217,61 @@ pub fn prepare_font(
         dropped_layout_features,
     };
     Ok(PreparedFontV0 { bytes, report })
+}
+
+/// Adds the characters that shaping may draw for those asked for: their parts, letters put together of them, and what
+/// stands in for them. It follows Unicode, not the shapers: a glyph too many does no harm, and one too few is a hole.
+fn keep_what_shaping_draws(font: &FontRef<'_>, unicodes: &mut IntSet<u32>) {
+    let charmap = font.charmap();
+    let has = |c: &u32| charmap.map(*c).is_some();
+    for c in unicodes.clone().iter() {
+        // Letters of these scripts, from Devanagari to Khmer and beyond, are taken apart though a font has them.
+        let is_split = matches!(c, 0x900..=0x1cff | 0x10000..=0x16fff);
+        let mut whole = Some(c).filter(|c| is_split || !has(c));
+        while let Some((first, second)) = whole.and_then(parts) {
+            // One half is of no use.
+            if second != 0 && !has(&second) {
+                break;
+            }
+            unicodes.extend([first, second].into_iter().filter(|c| *c != 0));
+            whole = Some(first);
+        }
+        // A mark without a letter stands on a circle.
+        if c.general_category().is_mark() {
+            unicodes.insert(0x25cc);
+        }
+    }
+    // Hangul is left out: a few jamo would bring all 11,172 syllables.
+    let wholes: Vec<_> = (0..0xac00)
+        .chain(0xd7a4..0x20000)
+        .filter_map(|c| Some((c, parts(c).filter(|(_, second)| *second != 0)?)))
+        .collect();
+    let mut count = 0;
+    while count != unicodes.len() {
+        count = unicodes.len();
+        for (whole, (first, second)) in &wholes {
+            if unicodes.contains(*first) && unicodes.contains(*second) {
+                unicodes.insert(*whole);
+            }
+        }
+    }
+    // Thai fonts without GSUB have shifted marks here, as Windows and the Mac had them.
+    if unicodes.intersects_range(0xe01..=0xe4e) {
+        unicodes.insert_range(0xf700..=0xf71a);
+        unicodes.insert_range(0xf884..=0xf89e);
+    }
+}
+
+/// What a character is made of, or the one that stands in for it and 0.
+fn parts(c: u32) -> Option<(u32, u32)> {
+    match c {
+        // Sara am of Thai and Lao, and Khmer vowels: Unicode does not take them apart, shaping does.
+        0xe33 | 0xeb3 => Some((c + 0x1a, c - 1)),
+        0x17be | 0x17bf | 0x17c0 | 0x17c4 | 0x17c5 => Some((0x17c1, c)),
+        0xa0 | 0x2002..=0x200a | 0x202f | 0x205f | 0x3000 => Some((0x20, 0)),
+        0x2011 => Some((0x2010, 0)),
+        _ => decompose(c),
+    }
 }
 
 /// `subset` with the outline and legacy `kern` tables skera left out of it.

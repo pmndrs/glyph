@@ -301,6 +301,11 @@ release that has it.
 | ---------------------------- | ----------------------------------------------------------------------------------------- |
 | `src/hb/ot_shaper_hangul.rs` | `calt` stays on, and `setup_masks_hangul` clears it for leading, vowel and trailing jamo. |
 
+### `decompose` and `CharExt` are public
+
+`src/lib.rs` exports both beside `is_default_ignorable`. The font baker keeps the parts of the characters asked for in a
+subset, and asks here what they are and which characters are marks. Nothing changes in shaping.
+
 ### `is_gdef_blocklisted` is public
 
 The release keeps the function private. It knows wrong GDEF tables, such as the one that calls `"` a mark in Times New
@@ -338,7 +343,7 @@ the published crate and is not vendored.
 2. In `harfrust/Cargo.toml` add `aat = []`, `language-tags = []`, `rand = []` and `variations = []`
    under `[features]` and add all four to `default`.
 3. Drop this file, `src/hb/simple_text.rs`, its `mod` and re-export lines,
-   `SubtableInfo::primary_coverage`, the re-export of `is_gdef_blocklisted` and the `UNSAFE_TO_CONCAT_BEYOND_PAIRS` changes. Restore `src/hb/ucd_table.rs` from `ucd_table_upstream.rs`
+   `SubtableInfo::primary_coverage`, the re-exports of `is_gdef_blocklisted`, `decompose` and `CharExt` and the `UNSAFE_TO_CONCAT_BEYOND_PAIRS` changes. Restore `src/hb/ucd_table.rs` from `ucd_table_upstream.rs`
    (the split belongs in upstream's generator, `gen-ucd-table.py`, if it is offered at all) and drop
    `tools/`. The `shape` dead-code attribute is independent and can be sent
    separately.
