@@ -21,9 +21,10 @@ These clusters are a second source of glyphs. They have the same lanes as the pa
 in the direction of their run. What another paragraph line holds has no say in it.
 
 An edge reaches as far as the change does: until a boundary that is safe in the paragraph is also safe in the new shaping,
-whatever text follows. The clusters past that boundary are shaped with it, so that the flag is known, but not drawn. If none is
-found within `ISLAND_CAP` clusters, the edge goes on to the end of its run or line. When the two edges of a line meet, or touch
-in one run, the whole line is shaped again. The fit uses the width that is drawn.
+whatever text follows. The clusters past that boundary are shaped with it, so that the flag is known, but not drawn. If shaping
+would have to look at as many clusters as the line has, or if the two edges of a line meet or touch in one run, the whole line is
+shaped again. The fit uses the width that is drawn. Only while the end of a line is not known yet does it use an estimate for its
+start, from `ISLAND_CAP` clusters at most.
 
 ## Why
 
@@ -41,6 +42,9 @@ Amiri and Noto Sans Devanagari.
   end of a line no longer keeps the paragraph's glyphs. `"(12) apples"` in Inter now ends its first line with the raised `)`, as
   HarfBuzz draws `(12) `. Chrome draws the low one.
 - The retained engine keeps D-372 until it is deleted.
+- Joined text without spaces shapes several times: one layout of a repeated Arabic word in Amiri under `character` shapes each
+  letter three to seven times. That holds from 1,000 to 10,000 letters and from two to 45 lines per 1,000, so it grows with the
+  text and not faster.
 - An edge stops at the end of its run. A break between two styles inside a joined Arabic word counts as safe, as before.
 
 ## The space that ends a Latin line of a right-to-left paragraph

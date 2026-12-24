@@ -16,8 +16,8 @@ use std::{
 
 use pmndrs_glyph_shaper::engine::{
     flat::{
-        FlatConfig, FlatContext, FlatDraw, FlatError, FlatLine, FlatOwner, FlatParagraph,
-        FlatPublisher, FlatStyles,
+        FlatChange, FlatContext, FlatDraw, FlatError, FlatLine, FlatOwner, FlatParagraph,
+        FlatPublisher, FlatSettings, FlatStyle, FlatStyles, FlatText,
     },
     oracle::{
         capture::capture,
@@ -40,6 +40,122 @@ const DECORATION_LINE_THROUGH: u32 = 4;
 const FOREGROUND: u32 = 0xff33_66cc;
 /// The cluster flag of a chunk whose prefix is negative: a cache of the retained engine.
 const CHUNK_NEGATIVE: u8 = 1 << 5;
+
+#[derive(Clone, Copy, Debug)]
+struct FlatConfig {
+    font_stack: u32,
+    font_size: f32,
+    line_height: f32,
+    letter_spacing: f32,
+    word_spacing: f32,
+    raster_pixel_ratio: f32,
+    foreground_rgba: u32,
+    width: f32,
+    wrap: u8,
+    direction: u8,
+}
+
+impl FlatConfig {
+    fn styles(self, units: usize) -> FlatStyles {
+        let style = FlatStyle {
+            font_stack: self.font_stack,
+            font_size: self.font_size,
+            line_height: self.line_height,
+            letter_spacing: self.letter_spacing,
+            word_spacing: self.word_spacing,
+            raster_pixel_ratio: self.raster_pixel_ratio,
+            foreground_rgba: self.foreground_rgba,
+            direction: self.direction,
+        };
+        style.over(units)
+    }
+}
+
+type Done = Result<(), FlatError>;
+
+/// Changes of one thing.
+trait Changes: Sized {
+    fn new(context: &mut FlatContext<'_>, config: FlatConfig) -> Result<Self, FlatError>;
+    fn update(
+        &mut self,
+        context: &mut FlatContext<'_>,
+        start: usize,
+        removed: usize,
+        inserted: &[u16],
+        styles: Option<FlatStyles>,
+    ) -> Done;
+    fn resize(&mut self, context: &mut FlatContext<'_>, width: f32) -> Done;
+    fn set_text(&mut self, context: &mut FlatContext<'_>, text: &[u16]) -> Done;
+    fn replace(
+        &mut self,
+        context: &mut FlatContext<'_>,
+        start: usize,
+        removed: usize,
+        inserted: &[u16],
+    ) -> Done;
+}
+
+impl Changes for FlatParagraph {
+    fn new(context: &mut FlatContext<'_>, config: FlatConfig) -> Result<Self, FlatError> {
+        let mut flat = Self::default();
+        let change = FlatChange {
+            text: None,
+            styles: Some(config.styles(0)),
+            settings: Some(FlatSettings {
+                width: config.width,
+                wrap: config.wrap,
+            }),
+        };
+        flat.apply(context, change).map(|()| flat)
+    }
+
+    fn update(
+        &mut self,
+        context: &mut FlatContext<'_>,
+        start: usize,
+        removed: usize,
+        inserted: &[u16],
+        styles: Option<FlatStyles>,
+    ) -> Done {
+        let text = Some(FlatText {
+            start,
+            removed,
+            inserted,
+        });
+        let change = FlatChange {
+            text,
+            styles,
+            settings: None,
+        };
+        self.apply(context, change)
+    }
+
+    fn resize(&mut self, context: &mut FlatContext<'_>, width: f32) -> Done {
+        let settings = Some(FlatSettings {
+            width,
+            ..self.settings()
+        });
+        let change = FlatChange {
+            settings,
+            ..FlatChange::default()
+        };
+        self.apply(context, change)
+    }
+
+    fn set_text(&mut self, context: &mut FlatContext<'_>, text: &[u16]) -> Done {
+        self.update(context, 0, self.text().len(), text, None)
+    }
+
+    fn replace(
+        &mut self,
+        context: &mut FlatContext<'_>,
+        start: usize,
+        removed: usize,
+        inserted: &[u16],
+    ) -> Done {
+        self.update(context, start, removed, inserted, None)
+    }
+}
 
 /// Where the fonts are that the repository does not hold.
 fn fetched_fonts() -> Option<PathBuf> {
@@ -525,16 +641,14 @@ fn model(text: &[u16], width: f32, spacing: (f32, f32), direction: u8) -> Model 
     }
 }
 
+/// Sets the whole text, also after an error.
 fn set_whole(
     flat: &mut FlatParagraph,
     context: &mut FlatContext<'_>,
     text: &[u16],
-    styles: Option<&FlatStyles>,
-) -> Result<(), FlatError> {
-    match styles {
-        Some(styles) => flat.set_styled(context, text, styles.clone()),
-        None => flat.set_text(context, text),
-    }
+    styles: FlatStyles,
+) -> Done {
+    flat.update(context, 0, flat.text().len(), text, Some(styles))
 }
 
 /// A model whose spans are `spans`.
@@ -1641,12 +1755,13 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
                 let styles = fresh.flat_styles().unwrap();
                 let mut context = own.flat_context().unwrap();
                 let given = with_spans.then_some(&styles);
+                let whole = given.cloned().unwrap_or(config.styles(text.len()));
                 let result = if resized && valid {
                     flat.resize(&mut context, width)
                 } else if step == 0 || !valid {
                     // The width of an invalid paragraph still has to follow.
                     let _ = flat.resize(&mut context, width);
-                    set_whole(&mut flat, &mut context, &text, given)
+                    set_whole(&mut flat, &mut context, &text, whole.clone())
                 } else if let Some(edit) = &edit {
                     flat.update(
                         &mut context,
@@ -1656,7 +1771,7 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
                         given.cloned(),
                     )
                 } else {
-                    flat.restyle(&mut context, styles.clone())
+                    flat.update(&mut context, 0, 0, &[], Some(styles.clone()))
                 };
                 match result {
                     Ok(()) => valid = true,
@@ -1679,7 +1794,7 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
                     let mut context = own.flat_context().unwrap();
                     let config = FlatConfig { width, ..config };
                     let mut set = FlatParagraph::new(&mut context, config).unwrap();
-                    set_whole(&mut set, &mut context, &text, given).map(|()| set)
+                    set_whole(&mut set, &mut context, &text, whole.clone()).map(|()| set)
                 };
                 let own_edges = has_edges_of_its_own(&flat, &cold)
                     || is_placed_its_own_way(&flat, &text, width, direction);
@@ -1736,8 +1851,9 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
                     };
                     let mut context = own.flat_context().unwrap();
                     let mut plain = FlatParagraph::new(&mut context, config).unwrap();
-                    let given = with_spans.then_some(&styles);
-                    set_whole(&mut plain, &mut context, &text, given).unwrap();
+                    let whole = with_spans.then_some(styles);
+                    let whole = whole.unwrap_or(config.styles(text.len()));
+                    set_whole(&mut plain, &mut context, &text, whole).unwrap();
                     if compare(&plain, &forward).is_ok()
                         && moved_to_the_end(&plain, set, &cold, width)
                     {
@@ -1752,7 +1868,7 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
                     let config = FlatConfig { width, ..config };
                     let mut context = own.flat_context().unwrap();
                     let mut again = FlatParagraph::new(&mut context, config).unwrap();
-                    set_whole(&mut again, &mut context, &text, given).unwrap();
+                    set_whole(&mut again, &mut context, &text, whole.clone()).unwrap();
                     let whole = compare(&again, &cold);
                     let tail = String::from_utf16_lossy(&text[text.len().saturating_sub(12)..]);
                     let around = edit.as_ref().map_or(0, |edit| edit.start as usize);
@@ -2390,7 +2506,17 @@ fn resizes_and_edits_keep_no_more_edges_than_a_few_layouts_need() {
         most = most.max(flat.edge_clusters());
     }
     println!("first {first} resized {resized} most {most}");
-    assert!(first > 0 && most <= first * 4, "{first}, then {most}");
+    assert!(
+        first > 0 && resized < text.len() * 6,
+        "{first}, then {most}"
+    );
+    // Going back and forth between widths that share few breaks shapes nothing.
+    for step in 0..40 {
+        let width = [37.0, 95.0, 151.0][step % 3];
+        flat.resize(&mut own.flat_context().unwrap(), width)
+            .unwrap();
+        assert!(step < 3 || flat.work().shaped_units == 0, "step {step}");
+    }
 }
 
 /// A line too wide for its column leaves it on the far side, as in the browsers.
@@ -2464,7 +2590,8 @@ fn a_text_needs_no_font_it_no_longer_has() {
     let mut flat =
         FlatParagraph::new(&mut own.flat_context().unwrap(), plain_config(300.0)).unwrap();
     let mut renderer = Renderer::default();
-    flat.set_styled(
+    set_whole(
+        &mut flat,
         &mut own.flat_context().unwrap(),
         &utf16("abc"),
         styles("abc", 0),
@@ -2490,6 +2617,72 @@ fn a_text_needs_no_font_it_no_longer_has() {
         renderer.read(&mut flat, &mut own, step).unwrap();
         if step == 1 {
             own.dispose_stack(0).unwrap();
+        }
+    }
+}
+
+/// Text, style, width and wrap change together in one fit, and leave what a new paragraph has.
+#[test]
+fn a_change_of_everything_equals_a_cold_layout() {
+    let words = [
+        "office ",
+        "AVATAR ",
+        "\u{643}\u{62a}\u{627}\u{628} ",
+        "fif",
+        "To",
+        " ",
+    ];
+    let library = library(&["fredoka", "amiri"]);
+    let mut own = Session::with_pages(&library, &[&["fredoka", "amiri"]], 0).unwrap();
+    let mut context = own.flat_context().unwrap();
+    for seed in 0..8 {
+        let mut rng = Rng::new(seed);
+        let mut config = plain_config(120.0);
+        let mut flat = FlatParagraph::new(&mut context, config).unwrap();
+        let mut text = Vec::new();
+        for step in 0..150 {
+            let (mut start, mut removed, mut inserted) = (0, 0, Vec::new());
+            if rng.below(3) != 0 {
+                start = rng.below(text.len() + 1);
+                removed = rng.below(6).min(text.len() - start);
+                inserted = utf16(rng.pick(&words).unwrap());
+                text.splice(start..start + removed, inserted.iter().copied());
+            }
+            if rng.below(2) == 0 {
+                config.width = 20.0 + rng.below(200) as f32;
+                config.wrap = 1 + rng.below(3) as u8;
+            }
+            let restyled = rng.below(2) == 0;
+            if restyled {
+                config.letter_spacing = rng.below(2) as f32;
+                config.foreground_rgba ^= rng.below(2) as u32;
+                config.direction = rng.below(3) as u8;
+            }
+            let change = FlatChange {
+                text: Some(FlatText {
+                    start,
+                    removed,
+                    inserted: &inserted,
+                }),
+                styles: restyled.then(|| config.styles(text.len())),
+                settings: Some(FlatSettings {
+                    width: config.width,
+                    wrap: config.wrap,
+                }),
+            };
+            flat.apply(&mut context, change).unwrap();
+            assert!(flat.work().fitted_lines as usize <= flat.lines().len());
+            let mut cold = FlatParagraph::new(&mut context, config).unwrap();
+            cold.set_text(&mut context, &text).unwrap();
+            assert_eq!(
+                flat.lines().len(),
+                cold.lines().len(),
+                "seed {seed} step {step}"
+            );
+            assert!(
+                Drawn::of(&flat).unwrap() == Drawn::of(&cold).unwrap(),
+                "seed {seed} step {step}"
+            );
         }
     }
 }

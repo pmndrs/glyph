@@ -78,6 +78,20 @@ with a letter. That gives the stops of an Arabic ligature, an invisible characte
 a Sinhala conjunct whole. It is not tested. Check it against today's stops for every script the oracle
 has, and against Khmer, Myanmar and Sinhala, before it replaces them.
 
+### What Bombadil judges
+
+The stand-in only publishes. Every read is still answered by the retained engine, so on a flat run a rule says something about
+flat only when its reads come from flat:
+
+| Rules                                                    | Read from flat first                             |
+| -------------------------------------------------------- | ------------------------------------------------ |
+| `pixels`, `errors`, `idle`, `released`                   | nothing, they judge flat's publication today     |
+| `layout`, `fonts`, `spaces` and every rule in `lines.ts` | `glyphs()`                                       |
+| `selected`                                               | `glyphs()`, `rangeRects()`                       |
+| `caret`                                                  | `caret()`, `move()`, `hitTest()`, `rangeRects()` |
+
+`measure()` is called by an action, but no rule looks at its answer.
+
 ## Order and cost
 
 The whole startup wasm must stay under 200 kB in Brotli. Flat with the VM is at 157.8 kB, so 42 kB are left. Costs are

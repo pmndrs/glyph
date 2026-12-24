@@ -2,7 +2,10 @@
 
 use super::*;
 use crate::engine::{
-    flat::{Dirty, FlatConfig, FlatError, FlatParagraph, FlatPublisher, StandIn},
+    flat::{
+        Dirty, FlatChange, FlatError, FlatParagraph, FlatPublisher, FlatSettings, FlatStyle,
+        FlatText, StandIn,
+    },
     frame::{CommittedUpdate, RootRevision},
     render_plan_wire::publication_layout,
 };
@@ -86,7 +89,7 @@ pub extern "C" fn pmndrs_glyph_flat_create(
         else {
             return STATUS_INVALID_HANDLE;
         };
-        let config = FlatConfig {
+        let style = FlatStyle {
             font_stack,
             font_size,
             line_height,
@@ -94,12 +97,19 @@ pub extern "C" fn pmndrs_glyph_flat_create(
             word_spacing: 0.0,
             raster_pixel_ratio: 1.0,
             foreground_rgba: 0xffff_ffff,
-            width,
-            wrap: wrap as u8,
             direction: crate::bidi::DIRECTION_AUTO,
         };
-        match FlatParagraph::new(&mut context, config) {
-            Ok(paragraph) => {
+        let change = FlatChange {
+            text: None,
+            styles: Some(style.over(0)),
+            settings: Some(FlatSettings {
+                width,
+                wrap: wrap as u8,
+            }),
+        };
+        let mut paragraph = FlatParagraph::default();
+        match paragraph.apply(&mut context, change) {
+            Ok(()) => {
                 state.flat = FlatHost {
                     paragraph: Some(paragraph),
                     codec,
@@ -115,8 +125,17 @@ pub extern "C" fn pmndrs_glyph_flat_create(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pmndrs_glyph_flat_set_text(pointer: u32, units: u32) -> u32 {
-    update((pointer, units), |paragraph, context, text| {
-        paragraph.set_text(context, text)
+    update((pointer, units), |paragraph, context, inserted| {
+        let text = FlatText {
+            start: 0,
+            removed: paragraph.text().len(),
+            inserted,
+        };
+        let change = FlatChange {
+            text: Some(text),
+            ..FlatChange::default()
+        };
+        paragraph.apply(context, change)
     })
 }
 
@@ -127,15 +146,32 @@ pub extern "C" fn pmndrs_glyph_flat_replace(
     pointer: u32,
     units: u32,
 ) -> u32 {
-    update((pointer, units), |paragraph, context, text| {
-        paragraph.replace(context, start as usize, removed as usize, text)
+    update((pointer, units), |paragraph, context, inserted| {
+        let text = FlatText {
+            start: start as usize,
+            removed: removed as usize,
+            inserted,
+        };
+        let change = FlatChange {
+            text: Some(text),
+            ..FlatChange::default()
+        };
+        paragraph.apply(context, change)
     })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pmndrs_glyph_flat_resize(width: f32) -> u32 {
     update((0, 0), |paragraph, context, _| {
-        paragraph.resize(context, width)
+        let settings = FlatSettings {
+            width,
+            ..paragraph.settings()
+        };
+        let change = FlatChange {
+            settings: Some(settings),
+            ..FlatChange::default()
+        };
+        paragraph.apply(context, change)
     })
 }
 

@@ -76,7 +76,7 @@ use names::{Kept, Names};
 pub use publisher::FlatPublisher;
 #[cfg_attr(not(target_arch = "wasm32"), expect(unused_imports))]
 pub(crate) use stand_in::StandIn;
-pub use styles::FlatStyles;
+pub use styles::{FlatStyle, FlatStyles};
 use styles::{Restyle, Styles, join};
 
 /// UAX #14 offers an optional break after this cluster. Kept so that a change to the next
@@ -107,19 +107,29 @@ impl From<EngineError> for FlatError {
 
 type Flat<T> = Result<T, FlatError>;
 
-#[derive(Clone, Copy, Debug)]
-pub struct FlatConfig {
-    pub font_stack: u32,
-    pub font_size: f32,
-    pub line_height: f32,
-    pub letter_spacing: f32,
-    pub word_spacing: f32,
-    pub raster_pixel_ratio: f32,
-    pub foreground_rgba: u32,
+/// `removed` UTF-16 units at `start` give way to `inserted`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FlatText<'a> {
+    pub start: usize,
+    pub removed: usize,
+    pub inserted: &'a [u16],
+}
+
+/// What a paragraph is laid out in.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FlatSettings {
     pub width: f32,
     pub wrap: u8,
-    /// Of the paragraph: 0 takes it from the text, 1 is left to right and 2 right to left.
-    pub direction: u8,
+}
+
+/// What one update says anew. A paragraph that has no text yet, or lost it to an error, needs its
+/// styles, and with its first text its settings.
+#[derive(Default)]
+pub struct FlatChange<'a> {
+    pub text: Option<FlatText<'a>>,
+    /// They cover the text that comes out. Without them, inserted text takes the style around it.
+    pub styles: Option<FlatStyles>,
+    pub settings: Option<FlatSettings>,
 }
 
 /// What the paragraph borrows from the engine for one call.
@@ -367,9 +377,7 @@ struct ClusterChange {
 #[derive(Default)]
 pub struct FlatParagraph {
     styles: Styles,
-    wrap: u8,
-    width: f64,
-    width_units: i64,
+    settings: FlatSettings,
     fonts: Fonts,
     valid: bool,
 
@@ -483,34 +491,9 @@ fn is_hard_unit(unit: u16) -> bool {
 }
 
 impl FlatParagraph {
-    pub fn new(context: &mut FlatContext<'_>, config: FlatConfig) -> Flat<Self> {
-        let mut style = ResolvedStyle::default();
-        style.font_size = config.font_size;
-        style.line_height = config.line_height;
-        style.has_line_height = true;
-        style.letter_spacing = config.letter_spacing;
-        style.word_spacing = config.word_spacing;
-        style.raster_pixel_ratio = config.raster_pixel_ratio;
-        style.foreground_rgba = config.foreground_rgba;
-        style.font_stack_handle = config.font_stack;
-        style.direction = config.direction;
-        let mut paragraph = Self {
-            wrap: config.wrap,
-            ..Self::default()
-        };
-        paragraph.width_units = Self::measure(config.width)?;
-        paragraph.width = f64::from(config.width);
-        paragraph.set_styled(context, &[], FlatStyles::one(style))?;
-        Ok(paragraph)
+    pub fn settings(&self) -> FlatSettings {
+        self.settings
     }
-
-    fn measure(width: f32) -> Flat<i64> {
-        if !width.is_finite() || width < 0.0 {
-            return Err(EngineError::InvalidRequest.into());
-        }
-        Ok(layout_units_from_scaled(f64::from(width)))
-    }
-
     pub fn text(&self) -> &[u16] {
         &self.text
     }
@@ -558,44 +541,6 @@ impl FlatParagraph {
         self.flags.iter().map(|flags| flags & !OPPORTUNITY)
     }
 
-    /// Replaces the whole text, in the first style. This is also how a failed paragraph recovers.
-    pub fn set_text(&mut self, context: &mut FlatContext<'_>, text: &[u16]) -> Flat<()> {
-        self.set(context, text, None)
-    }
-
-    /// Replaces the whole text and its styles.
-    pub fn set_styled(
-        &mut self,
-        context: &mut FlatContext<'_>,
-        text: &[u16],
-        styles: FlatStyles,
-    ) -> Flat<()> {
-        self.set(context, text, Some(styles))
-    }
-
-    fn set(
-        &mut self,
-        context: &mut FlatContext<'_>,
-        text: &[u16],
-        styles: Option<FlatStyles>,
-    ) -> Flat<()> {
-        self.work = FlatWork::default();
-        self.names.set_aside(&self.bounds)?;
-        self.kept.compare(0, &self.text, text)?;
-        // The new draws take the ids of the ones like them.
-        let draws = core::mem::take(&mut self.draws);
-        self.clear();
-        self.draws = draws;
-        if let Some(styles) = &styles {
-            self.levels.direction = styles.direction();
-        }
-        self.styles.reset();
-        self.valid = true;
-        let result = self.edit(context, 0, 0, text, styles);
-        self.valid = result.is_ok();
-        self.settle(result)
-    }
-
     /// Drops the text and everything derived from it.
     fn clear(&mut self) {
         self.text.clear();
@@ -622,65 +567,75 @@ impl FlatParagraph {
         self.erase(0..self.record_capacity());
         self.record_end = 0;
         self.live_records = 0;
-        self.valid = false;
     }
 
-    /// Replaces `removed` units at `start` by `inserted`, which takes the style around it.
-    pub fn replace(
-        &mut self,
-        context: &mut FlatContext<'_>,
-        start: usize,
-        removed: usize,
-        inserted: &[u16],
-    ) -> Flat<()> {
-        self.update(context, start, removed, inserted, None)
-    }
-
-    /// Replaces the styles.
-    pub fn restyle(&mut self, context: &mut FlatContext<'_>, styles: FlatStyles) -> Flat<()> {
-        self.update(context, 0, 0, &[], Some(styles))
-    }
-
-    /// Replaces `removed` units at `start` by `inserted`, and the styles by `styles`, which cover
-    /// the text that comes out.
-    pub fn update(
-        &mut self,
-        context: &mut FlatContext<'_>,
-        start: usize,
-        removed: usize,
-        inserted: &[u16],
-        styles: Option<FlatStyles>,
-    ) -> Flat<()> {
-        let end = start.checked_add(removed);
+    /// Brings the paragraph to what `change` says, in one layout.
+    pub fn apply(&mut self, context: &mut FlatContext<'_>, change: FlatChange<'_>) -> Flat<()> {
+        let FlatChange { text, styles, .. } = change;
+        let edits = text.is_some_and(|text| text.removed != 0 || !text.inserted.is_empty());
+        let text = text.unwrap_or_default();
+        let settings = change.settings.unwrap_or(self.settings);
+        let (start, inserted) = (text.start, text.inserted);
         let splits = |offset: usize| {
             offset > 0
                 && offset < self.text.len()
                 && (0xd800..0xdc00).contains(&self.text[offset - 1])
                 && (0xdc00..0xe000).contains(&self.text[offset])
         };
-        if !self.valid
-            || end.is_none_or(|end| end > self.text.len() || splits(end))
-            || splits(start)
-            || char::decode_utf16(inserted.iter().copied()).any(|unit| unit.is_err())
+        let end = start.checked_add(text.removed);
+        let end = end.filter(|end| *end <= self.text.len() && !splits(*end) && !splits(start));
+        let (Some(end), true) = (end, self.valid || styles.is_some()) else {
+            return Err(EngineError::InvalidRequest.into());
+        };
+        if char::decode_utf16(inserted.iter().copied()).any(|unit| unit.is_err())
+            || !(settings.width.is_finite() && settings.width >= 0.0)
+            || !(WRAP_NONE..=WRAP_CHARACTER).contains(&settings.wrap)
         {
             return Err(EngineError::InvalidRequest.into());
         }
-        if let Some(next) = &styles
-            && next.direction() != self.levels.direction
-        {
-            // Every level can change.
-            let mut text = self.text.clone();
-            splice(&mut text, start..start + removed, inserted)?;
-            return self.set(context, &text, styles);
-        }
+        let old = core::mem::replace(&mut self.settings, settings);
         self.work = FlatWork::default();
-        if removed == 0 && inserted.is_empty() && styles.is_none() {
+        // Every level can change with the direction.
+        let turns = styles
+            .as_ref()
+            .is_some_and(|next| next.direction() != self.levels.direction);
+        let result = if !self.valid || turns || edits && end - start == self.text.len() {
+            let mut whole = self.text.clone();
+            splice(&mut whole, start..end, inserted)?;
+            self.set(context, &whole, styles)
+        } else if edits || styles.is_some() {
+            self.kept.compare(start, &self.text[start..end], inserted)?;
+            self.edit(context, text, styles, old)
+        } else if old != settings {
+            self.refit(context, old)
+        } else {
             return Ok(());
-        }
-        self.kept
-            .compare(start, &self.text[start..start + removed], inserted)?;
-        let result = self.edit(context, start, removed, inserted, styles);
+        };
         self.settle(result)
+    }
+
+    /// Lays `text` out as the whole text.
+    fn set(
+        &mut self,
+        context: &mut FlatContext<'_>,
+        text: &[u16],
+        styles: Option<FlatStyles>,
+    ) -> Flat<()> {
+        self.names.set_aside(&self.bounds)?;
+        self.kept.compare(0, &self.text, text)?;
+        // The new draws take the ids of the ones like them.
+        let draws = core::mem::take(&mut self.draws);
+        self.clear();
+        self.draws = draws;
+        if let Some(styles) = &styles {
+            self.levels.direction = styles.direction();
+        }
+        self.styles.reset();
+        let text = FlatText {
+            inserted: text,
+            ..FlatText::default()
+        };
+        self.edit(context, text, styles, self.settings)
     }
 
     /// Says who draws the paragraph, which every record can hold.
@@ -692,7 +647,6 @@ impl FlatParagraph {
         if core::mem::replace(&mut self.owner, owner) == owner {
             return Ok(());
         }
-        self.valid = false;
         let segments = 0..self.segments.len();
         let mut result = if segments.is_empty() {
             Ok(())
@@ -702,13 +656,13 @@ impl FlatParagraph {
         if result.is_ok() {
             result = self.write_decorations(context);
         }
-        self.valid = result.is_ok();
         self.settle(result)
     }
 
     /// A failed update leaves nothing drawn: the paragraph stays empty until its text is set.
     fn settle(&mut self, result: Flat<()>) -> Flat<()> {
-        if result.is_err() && !self.valid {
+        self.valid = result.is_ok();
+        if !self.valid {
             self.clear();
             self.decorations.forget();
             self.names = Names::default();
@@ -716,34 +670,28 @@ impl FlatParagraph {
         result
     }
 
-    pub fn resize(&mut self, context: &mut FlatContext<'_>, width: f32) -> Flat<()> {
-        let width_units = Self::measure(width)?;
-        self.width = f64::from(width);
-        if !self.valid {
-            // The text to come is fitted at the width last asked for.
-            self.width_units = width_units;
-            return Err(EngineError::InvalidRequest.into());
-        }
-        self.work = FlatWork::default();
-        if core::mem::replace(&mut self.width_units, width_units) == width_units {
-            return Ok(());
-        }
-        self.valid = false;
-        let result = self.refit(context);
-        self.settle(result)
-    }
-
-    fn refit(&mut self, context: &mut FlatContext<'_>) -> Flat<()> {
-        self.lines.clear();
-        self.islands.compact();
-        self.fit_lines(context, 0, usize::MAX, 0)?;
+    /// Fits every line again, after other settings.
+    fn refit(&mut self, context: &mut FlatContext<'_>, old: FlatSettings) -> Flat<()> {
+        self.islands.compact(self.flags.len());
+        self.loosen(old);
+        self.fit_lines(context, 0, 0, 0)?;
         let lines = self.lines.len();
         self.stack_lines(0, lines)?;
         let placed = self.place(context, 0..lines, u32::MAX..u32::MAX)?;
         self.write_records(context, placed)?;
-        self.write_decorations(context)?;
-        self.valid = true;
-        Ok(())
+        self.write_decorations(context)
+    }
+
+    /// Forgets the lines if the paragraph was laid out in other settings.
+    fn loosen(&mut self, old: FlatSettings) {
+        if old != self.settings {
+            self.lines.clear();
+        }
+        if old.wrap != self.settings.wrap {
+            for cluster in 0..self.flags.len() {
+                self.derive_break(cluster);
+            }
+        }
     }
 
     /// Where a cluster's glyphs start among `total`.
@@ -753,25 +701,26 @@ impl FlatParagraph {
             .map_or(total, |start| *start as usize)
     }
 
+    /// Changes the text and its styles, in a paragraph laid out in the settings `old`.
     fn edit(
         &mut self,
         context: &mut FlatContext<'_>,
-        mut start: usize,
-        removed: usize,
-        inserted: &[u16],
+        text: FlatText<'_>,
         mut styles: Option<FlatStyles>,
+        old: FlatSettings,
     ) -> Flat<()> {
-        self.valid = false;
+        let (mut start, removed, inserted) = (text.start, text.removed, text.inserted);
         let mut restyle = Restyle::default();
         if removed == 0 && inserted.is_empty() && !self.text.is_empty() {
             if let Some(next) = styles.take() {
                 restyle = self.adopt(context, next, 0, 0, 0)?;
             }
             if restyle.layout.is_empty() {
+                if old != self.settings {
+                    self.refit(context, old)?;
+                }
                 self.repaint(context, restyle.paint)?;
-                self.write_decorations(context)?;
-                self.valid = true;
-                return Ok(());
+                return self.write_decorations(context);
             }
             start = restyle.layout.start as usize;
         }
@@ -787,8 +736,9 @@ impl FlatParagraph {
             delta,
             units,
         );
-        let compacted = self.islands.compact();
+        let compacted = self.islands.compact(self.flags.len());
         self.move_segments(&change, compacted);
+        self.loosen(old);
 
         // The break of the cluster before the window depends on the window's first cluster, and a
         // line edge draws clusters shaped with the ones around it.
@@ -817,9 +767,7 @@ impl FlatParagraph {
         self.move_lines(end..moved);
         self.write_records(context, placed)?;
         self.repaint(context, paint)?;
-        self.write_decorations(context)?;
-        self.valid = true;
-        Ok(())
+        self.write_decorations(context)
     }
 
     /// Follows the glyphs an edit moved, and forgets which glyphs the segments drew that it
@@ -1742,7 +1690,7 @@ impl FlatParagraph {
     fn derive_break(&mut self, cluster: usize) {
         let flags = self.flags[cluster] & !DERIVED;
         let next = self.flags.get(cluster + 1).copied();
-        let anywhere = self.wrap == WRAP_CHARACTER
+        let anywhere = self.settings.wrap == WRAP_CHARACTER
             && next.is_some_and(|next| (flags | next) & CLUSTER_HARD_BREAK == 0);
         self.flags[cluster] = flags
             | if flags & OPPORTUNITY == 0 && !anywhere {
@@ -1764,6 +1712,7 @@ impl FlatParagraph {
         delta: u32,
     ) -> Flat<(usize, usize)> {
         let count = self.flags.len();
+        let width = layout_units_from_scaled(f64::from(self.settings.width));
         let mut old = line;
         let mut cursor = if count == 0 {
             LineCursor::empty_paragraph()
@@ -1797,7 +1746,7 @@ impl FlatParagraph {
                     word_breaks: &[],
                 },
                 &mut cursor,
-                (self.wrap != WRAP_NONE).then_some(self.width_units),
+                (self.settings.wrap != WRAP_NONE).then_some(width),
                 WRAP_WORD,
                 0.0,
                 &mut corrections,
@@ -1894,7 +1843,7 @@ impl FlatParagraph {
                 .order(lanes!(self), (start, end), &mut self.visual)?;
             let fitted = self.lines[line];
             let mut pen = if order.base & 1 != 0 {
-                self.width - fitted.advance
+                f64::from(self.settings.width) - fitted.advance
             } else {
                 0.0
             };

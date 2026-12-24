@@ -15,7 +15,6 @@ use crate::engine::{
 
 struct Root {
     id: u32,
-    wrap: u8,
     paragraph: FlatParagraph,
     publisher: FlatPublisher,
 }
@@ -183,34 +182,16 @@ impl StandIn {
     ) -> Flat<RenderPlanView<'_>> {
         let (root, codec) = (prepared.root_id, prepared.codec_handle);
         let source = engine.flat_source(root)?;
-        // The wrap mode is fixed when a paragraph is made, so another one makes a new paragraph.
-        self.roots
-            .retain(|own| own.id != root || own.wrap == source.constraint.wrap);
         let mut context = engine
             .flat_context(shaper, codec, prepared.capability_set)
             .ok_or(EngineError::InvalidRequest)?;
         let at = match self.roots.iter().position(|own| own.id == root) {
             Some(at) => at,
             None => {
-                let style = source.styles.first().ok_or(EngineError::InvalidRequest)?;
-                let config = FlatConfig {
-                    font_stack: style.font_stack_handle,
-                    font_size: style.font_size,
-                    line_height: style.line_height,
-                    letter_spacing: style.letter_spacing,
-                    word_spacing: style.word_spacing,
-                    raster_pixel_ratio: style.raster_pixel_ratio,
-                    foreground_rgba: style.foreground_rgba,
-                    width: source.constraint.width,
-                    wrap: source.constraint.wrap,
-                    direction: style.direction,
-                };
-                let paragraph = FlatParagraph::new(&mut context, config)?;
                 grow(&mut self.roots, 1)?;
                 self.roots.push(Root {
                     id: root,
-                    wrap: source.constraint.wrap,
-                    paragraph,
+                    paragraph: FlatParagraph::default(),
                     publisher: FlatPublisher::default(),
                 });
                 self.roots.len() - 1
@@ -218,22 +199,26 @@ impl StandIn {
         };
         let own = &mut self.roots[at];
         let paragraph = &mut own.paragraph;
-        if paragraph.valid {
-            paragraph.resize(&mut context, source.constraint.width)?;
-            let (old, new) = (paragraph.text(), source.text);
-            let same = |a: &u16, b: &u16| a == b;
-            let mut start = old.iter().zip(new).take_while(|(a, b)| same(a, b)).count();
-            // A surrogate pair is edited whole.
-            start -= usize::from(start > 0 && (0xd800..0xdc00).contains(&new[start - 1]));
-            let rest = old[start..].iter().rev().zip(new[start..].iter().rev());
-            let mut kept = rest.take_while(|(a, b)| same(a, b)).count();
-            kept -= usize::from(kept > 0 && (0xdc00..0xe000).contains(&new[new.len() - kept]));
-            let removed = old.len() - start - kept;
-            let inserted = &new[start..new.len() - kept];
-            paragraph.update(&mut context, start, removed, inserted, Some(source.styles))?;
-        } else {
-            paragraph.set_styled(&mut context, source.text, source.styles)?;
-        }
+        let (old, new) = (paragraph.text(), source.text);
+        let mut start = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+        // A surrogate pair is edited whole.
+        start -= usize::from(start > 0 && (0xd800..0xdc00).contains(&new[start - 1]));
+        let rest = old[start..].iter().rev().zip(new[start..].iter().rev());
+        let mut kept = rest.take_while(|(a, b)| a == b).count();
+        kept -= usize::from(kept > 0 && (0xdc00..0xe000).contains(&new[new.len() - kept]));
+        let change = FlatChange {
+            text: Some(FlatText {
+                start,
+                removed: old.len() - start - kept,
+                inserted: &new[start..new.len() - kept],
+            }),
+            styles: Some(source.styles),
+            settings: Some(FlatSettings {
+                width: source.constraint.width,
+                wrap: source.constraint.wrap,
+            }),
+        };
+        paragraph.apply(&mut context, change)?;
         paragraph.set_owner(&context, source.owner)?;
         let checkpoint = prepared.checkpoint;
         own.publisher.publish(&context, paragraph, checkpoint)?;
