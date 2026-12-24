@@ -92,7 +92,24 @@ fn broken(data: &[u8], rng: &mut Rng) -> Vec<u8> {
             data.len().min(2048)
         };
         let at = rng.next() as usize % limit;
-        data[at] = match rng.next() % 4 {
+        let what = rng.next() % 6;
+        if what > 3 {
+            // Another number, of any length, where one is that takes a byte. What is after it stays
+            // what it was, so this reaches numbers that are looked at late.
+            let number = match rng.next() % 4 {
+                0 => 1 << 31 | rng.next() as u32 % 256,
+                1 => u32::from(data[at]) + 1,
+                _ => rng.next() as u32 >> (rng.next() % 32),
+            };
+            let more = |shift: u32| (shift..32).step_by(7).skip(1).any(|s| number >> s != 0);
+            let bytes = (0..32)
+                .step_by(7)
+                .take_while(|s| *s == 0 || number >> s != 0);
+            let bytes = bytes.map(|s| (number >> s) as u8 & 127 | (more(s) as u8) << 7);
+            data.splice(at..=at, bytes.collect::<Vec<_>>());
+            continue;
+        }
+        data[at] = match what {
             0 => 0,
             1 => 0xFF,
             2 => data[at] ^ 1 << (rng.next() % 8),
@@ -172,6 +189,28 @@ fn broken_programs() {
             shape_all(&program);
         }
     });
+}
+
+/// The last tables of a program, with one number at a time as large as it can be. Some of these say
+/// where to look in tables that are read after them.
+#[test]
+fn numbers_past_every_table() {
+    let mut failed = Vec::new();
+    for (name, data) in fonts() {
+        let Some(bytes) = lower(&data) else { continue };
+        for at in bytes.len().saturating_sub(1500)..bytes.len() {
+            let mut bytes = bytes.clone();
+            bytes.splice(at..=at, [0xFF, 0xFF, 0xFF, 0xFF, 0x0F]);
+            let shape = || {
+                if let Ok(program) = Program::new(&bytes) {
+                    shape_all(&program);
+                }
+            };
+            let what = trouble(bytes.len(), shape);
+            failed.extend(what.map(|what| format!("{name} byte {at}: {what}")));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
 }
 
 #[test]

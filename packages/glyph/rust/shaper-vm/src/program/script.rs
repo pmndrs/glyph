@@ -179,7 +179,7 @@ impl Steps<'_> {
             PROPS => glyph.props,
             GLYPH => glyph.id & 0xFFFF,
             PART => component(glyph),
-            WIDTH => self.program.advances[glyph.id as usize & 0xFFFF] as u32,
+            WIDTH => return self.program.advance(glyph.glyph()).unwrap_or(0),
             ADVANCE | OFFSET => {
                 let position = self.run.positions.get(at);
                 let of = |p: &Position| {
@@ -514,5 +514,33 @@ impl Steps<'_> {
                 && (sets.iter().zip(classes))
                     .all(|(set, class)| class.is_some_and(|class| program.has(*set, class)))
         })
+    }
+}
+
+#[cfg(all(test, feature = "compiler"))]
+mod tests {
+    use super::*;
+    use crate::program::{Direction, Program};
+
+    /// Passes leave records of the glyphs they delete, which a step can come across.
+    #[test]
+    fn a_deleted_glyph_has_a_width() {
+        let path = "/../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf";
+        let data = std::fs::read([env!("CARGO_MANIFEST_DIR"), path].concat()).unwrap();
+        let font = read_fonts::FontRef::new(&data).unwrap();
+        let bytes = crate::compiler::program::compile(&font, Default::default()).unwrap();
+        let mut program = Program::new(&bytes).unwrap();
+        let script = u32::from_be_bytes(*b"Latn");
+        let plan = Plan::new(&program, Direction::LeftToRight, script, b"", &[]).unwrap();
+        // The width of the first record, whose number is that of the step.
+        let get = u64::from(GET | 3 << 8 | WIDTH << 16) | (REGISTERS as u64) << 24;
+        let code = [get, u64::from(END)].to_vec();
+        let shared = alloc::sync::Arc::get_mut(&mut program.shared).unwrap();
+        shared.steps.push((code, [0].to_vec()));
+        let number = shared.steps.len() as u32;
+        let mut run = Run::default();
+        run.glyphs.push(Glyph::default());
+        run.glyphs[0].vanish();
+        assert!(step(&program, &plan, &mut run, number).is_ok());
     }
 }
