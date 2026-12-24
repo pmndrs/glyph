@@ -672,13 +672,21 @@ jobs:
 
       - name: Check PixiJS 3D, TresJS and TypeGPU examples on SwiftShader
         run: |
-          # The runner has no GPU. The same Chromium runs behind a wrapper that adds the smoke test's software-GPU
-          # flags, so WebGPU and WebGL2 both draw on SwiftShader.
+          # The runner has no GPU. A wrapper gives the same Chromium the smoke test's software-GPU flags and, like
+          # the smoke test, runs it headed on a virtual display: headless, a WebGPU canvas reads back blank.
           flags="$(node -e "import('./benches/scripts/support/project-chromium.mts').then((m) => console.log(m.webGpuArguments(true).join(' ')))")"
           wrapper="$RUNNER_TEMP/chromium-swiftshader"
-          printf '#!/bin/sh\nexec "%s" %s "$@"\n' "$PMNDRS_GLYPH_CHROMIUM_EXECUTABLE_PATH" "$flags" > "$wrapper"
+          cat > "$wrapper" <<WRAPPER
+          #!/bin/sh
+          for arg do
+            shift
+            case \$arg in --headless*) ;; *) set -- "\$@" "\$arg" ;; esac
+          done
+          exec "$PMNDRS_GLYPH_CHROMIUM_EXECUTABLE_PATH" $flags "\$@"
+          WRAPPER
           chmod +x "$wrapper"
-          PMNDRS_GLYPH_CHROMIUM_EXECUTABLE_PATH="$wrapper" pnpm scripts run benchmark:with-browser -- \
+          PMNDRS_GLYPH_CHROMIUM_EXECUTABLE_PATH="$wrapper" xvfb-run --auto-servernum \
+            pnpm scripts run benchmark:with-browser -- \
             pnpm --workspace-concurrency=1 \
             --filter @pmndrs/glyph-pixi3d-hello-world \
             --filter @pmndrs/glyph-tres-hello-world \

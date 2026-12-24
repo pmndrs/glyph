@@ -41,4 +41,4 @@ the ticker, fixes the pose, and for each raster format, with the greeting and th
 glyph count, exactly one `Mesh3D` under the text, and that drawing the text changes pixels inside its projected ink box
 (padded 4 px) and none outside it, against the same frame with the text hidden. A console error, warning, or page error
 fails the run; only the GL driver's performance notice about the probe's own readback is ignored. CI runs the check
-in the Applications job on SwiftShader, WebGPU and WebGL2.
+in the Applications job on SwiftShader, WebGPU and WebGL2, headed on a virtual display.

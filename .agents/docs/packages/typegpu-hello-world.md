@@ -48,7 +48,7 @@ Custom callback checks cover uniform-driven perspective and color changes, fragm
 offscreen clipping, and isolation from the default config across all three raster formats. Explicit bind-group checks
 verify chaining, last-group replacement, immutable parent views, missing groups, named roots, and saved-view disposal.
 The test requires its explicit completion marker and propagates browser-probe failure to the shell. CI runs
-`live:check` in the Applications job, on WebGPU over SwiftShader.
+`live:check` in the Applications job, on WebGPU over SwiftShader, headed on a virtual display.
 The retained-reflow case also exercises the shared f32x2 placement table and per-occurrence placement slot for Bitmap,
 MTSDF, and Slug while the caller-owned callback groups remain active; the direct adapter remains a proof-of-concept rather
 than a constraint on the renderer-neutral buffer layout.
