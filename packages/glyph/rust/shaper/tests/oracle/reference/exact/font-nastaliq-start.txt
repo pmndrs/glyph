@@ -9,9 +9,9 @@ stage bidi value 8 7f1f6d789a4d626e
 stage style value 26 b2e9202d1dd549f0
 stage shaping_run value 5 67f70143f12927f6
 stage shape value 14 16c15dd2f50e934e
-stage cluster value 29 f28bdbdbf1c5d8e0
+stage cluster value 29 7840e1d27dd9d5e1
 stage cluster identity 4 8df836659e71164c
-stage cluster repr 11 a4b6638530d46ad2
+stage cluster repr 11 9aa7084a79e91b29
 stage run_local repr 16 ef0ac46fd394ee3b
 stage flow value 35 417976948bfe0bbf
 stage positioned identity 3 e815c88cea7fe250
@@ -27,37 +27,37 @@ stage gather value 36 1b0c43e938864260
 stage gpu identity 2 c8b1ff4f2d1a1146
 stage gpu value 3 7fe05477691d8b2e
 step 01 width 417
-class value 230 e4de9a5dabea9f46
+class value 230 396729b412b44741
 class identity 22 f7fe1f9b3b4114d8
-class repr 43 dd346b23b5d7e145
+class repr 43 388a6b40ad1fb52a
 class wire 1 5ca626414c9ee2aa
 step 02 width 418
-class value 230 125db76c130e065e
+class value 230 b4083e43be6a8da8
 class identity 22 05e0c80ccc715402
-class repr 43 710bc18a5ef94789
+class repr 43 fff8c15ae64a26cb
 class wire 1 6a98798b02e9399b
 step 03 width 233.5
-class value 230 1e9c8f82876f7ba9
+class value 230 f6bfaa3a9ce6db40
 class identity 22 ef42f338eb1d9dcc
-class repr 43 f670d41b5d1e8229
+class repr 43 5595453ebdcfae4e
 class wire 1 907aa4b6c1b76061
 step 04 width 600
-class value 230 7ceb8b47d302427c
+class value 230 fef6fb74f3a19137
 class identity 22 839b0e11d9755372
-class repr 43 dd90d8edb80622f1
+class repr 43 f035c352bc8af29c
 class wire 1 6cf0bedc5f6e7c8e
 step 05 insert SpacedWord (164 units) at 976
-class value 230 a267c7be6c6fc398
+class value 230 36ab589ffc439580
 class identity 22 d900f5cb759509a8
-class repr 43 55d6f812dbb562a9
+class repr 43 af0f53d162dcbb09
 class wire 1 de6a8ec2ebe78602
 step 06 width 599
-class value 230 4fd53a0776cd4c61
+class value 230 65a0a3ef491ba2bb
 class identity 22 d0a72b27b34758f9
-class repr 43 5550d8045ef45407
+class repr 43 dbc1a044ee90bbb5
 class wire 1 6386f63637bf0ceb
 step 07 replace 2 at 0 + delete 3 at 2447 + align 4 + align 4
-class value 230 80f0bde145977412
+class value 230 a5a14ca8fefeb5f0
 class identity 22 9ebca6913d124f4b
-class repr 43 4cc090a0597b6774
+class repr 43 3c2d0cc617fe1ae2
 class wire 1 b2cdaf140b48bf86

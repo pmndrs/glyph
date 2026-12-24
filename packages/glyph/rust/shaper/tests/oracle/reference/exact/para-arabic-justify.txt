@@ -9,9 +9,9 @@ stage bidi value 8 af0e549dc355ed1f
 stage style value 26 97310a081f23d310
 stage shaping_run value 5 2a2ab56d69b0ec95
 stage shape value 14 ccc84c9d892ecf3f
-stage cluster value 29 eab60b0e9dfd61e6
+stage cluster value 29 c2edf279e64c9970
 stage cluster identity 4 f9f8257276357680
-stage cluster repr 11 7f209c304efeead3
+stage cluster repr 11 a1380a68830d7541
 stage run_local repr 16 01f1c13c9fd9e69e
 stage flow value 35 db48240b652d4310
 stage positioned identity 3 0077374efe0a6e92
@@ -27,37 +27,37 @@ stage gather value 36 e8ee8d7712eda08e
 stage gpu identity 2 e66e1934d02343e0
 stage gpu value 3 8ecfb4f5b84ab1e0
 step 01 width 417
-class value 230 955c63bfc67d839e
+class value 230 f3518c88ad2e710a
 class identity 22 cf5311df8bff89a0
-class repr 43 c445fb806f670f3a
+class repr 43 a699aef8facb8867
 class wire 1 bed5022620d9a7ba
 step 02 width 418
-class value 230 f091d05e0bae4100
+class value 230 e27eecb3104b08ff
 class identity 22 581f71334a928e30
-class repr 43 31f8de3561a8e2ed
+class repr 43 931a890a410af613
 class wire 1 a36cf7ec7727043a
 step 03 width 233.5
-class value 230 d397feb5f00d00bb
+class value 230 04ed8916c0b935ee
 class identity 22 0f184707e06b2020
-class repr 43 19529f67dec6b801
+class repr 43 764449987f8fc610
 class wire 1 bf96ba0540b6ae80
 step 04 width 600
-class value 230 58ba7704d65de2d2
+class value 230 b80aaa589124cde8
 class identity 22 a64ae9c31d2fe94b
-class repr 43 56076d4e7efae355
+class repr 43 ff4a72fdc7f29bc7
 class wire 1 ad31f5861c2f3ef5
 step 05 insert Space (1 units) at 825
-class value 230 26ef4898c6f3b8f6
+class value 230 aa0f5674cd0ec603
 class identity 22 ae60707b57caa3d8
-class repr 43 db90d885466260dd
+class repr 43 1c8b689bfe0ffbd3
 class wire 1 c510cc93b88e5859
 step 06 replace 3 at 56 + delete 8 at 785
-class value 230 7d3d256796ef2eea
+class value 230 40aa0912f5b1e370
 class identity 22 a12f450bbc5a14d7
-class repr 43 ac6a3e43d643bd4b
+class repr 43 b3a01f940531d822
 class wire 1 85cd860df174e54c
 step 07 delete 5 at 360 + max lines 3 + direction 2
-class value 266 587a8a037e67844a
+class value 266 b85e8fb5d8937a8b
 class identity 24 8b579ee27ec683d5
-class repr 63 7f1edfb857607619
+class repr 63 fc1a3cb2c076302e
 class wire 1 2047711457692878

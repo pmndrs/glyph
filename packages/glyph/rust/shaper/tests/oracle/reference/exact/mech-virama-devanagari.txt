@@ -9,9 +9,9 @@ stage bidi value 8 e90190e773a7f4b2
 stage style value 26 1b65b189943b5279
 stage shaping_run value 5 5c500e72f4af8595
 stage shape value 14 64a57fd10ce90cdc
-stage cluster value 29 709f739203f61f21
+stage cluster value 29 66f004846f1601ca
 stage cluster identity 4 00fc2af545aa2799
-stage cluster repr 11 5c5e1de5aea61d9b
+stage cluster repr 11 f7f7180a52ee4837
 stage run_local repr 16 2a242f30fc12c6dc
 stage flow value 35 ebdbbc34c0a6e15f
 stage positioned identity 3 04bc1acdd0eb204a
@@ -27,27 +27,27 @@ stage gather value 36 02eba1d53a33b351
 stage gpu identity 2 0dd20fdbfa99e34f
 stage gpu value 3 6bc16d80e972a704
 step 01 join a conjunct
-class value 230 9420648af1a2c372
+class value 230 0b55c8f685b90ac3
 class identity 22 87edc03722cf0260
-class repr 43 c4e376d3a1b1d97b
+class repr 43 76460e9bbb76c3fb
 class wire 1 7a4e6a5c092f4677
 step 02 restore
-class value 230 9ac8a2c13f5b9a05
+class value 230 23e262bc2d6ed69a
 class identity 22 95c624bf2bd8a510
-class repr 43 d2529d549b2a5568
+class repr 43 d8e47a5c88489cb8
 class wire 1 45d33b69dc057fe5
 step 03 max lines 3
-class value 266 912febd07dee41d3
+class value 266 f4c60267bdb73cf2
 class identity 24 ab8487457159450f
-class repr 63 cac18a79b31ff3b1
+class repr 63 b0110a8913cc9a69
 class wire 1 d533f5a877e9414f
 step 04 delete 4 at 383 + width 382.75 + insert HardBreak (1 units) at 205
-class value 266 e956377ff68c5768
+class value 266 a9a4758271d57506
 class identity 24 af430e3a6bcb5587
-class repr 63 1c70191746a77006
+class repr 63 d3c2eceefc6142e6
 class wire 1 bf91b7d2db3def0f
 step 05 width 349.75
-class value 266 b4a411b797ddb86f
+class value 266 710fb6a529dc4178
 class identity 24 76f8d92dcfc8811d
-class repr 63 0ecbcd4c2eebd8f7
+class repr 63 27931a6ecc3b6c3e
 class wire 1 2280e818cfdbcb7d

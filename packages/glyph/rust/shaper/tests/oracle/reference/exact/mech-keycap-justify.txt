@@ -9,9 +9,9 @@ stage bidi value 8 cc42839bb16a42bb
 stage style value 26 6c9abd877eabd485
 stage shaping_run value 5 69e52b4566bca832
 stage shape value 14 47324c5592984ef4
-stage cluster value 29 6e68828d30ac01aa
+stage cluster value 29 8f44d1b22fe0f41b
 stage cluster identity 4 9f8de86de3ec934e
-stage cluster repr 8 9f9e0911951e1f34
+stage cluster repr 8 90220f264143fccb
 stage run_local repr 16 4eaf0b072a4e4bd7
 stage flow value 35 1edc2cc5b3ddfde3
 stage positioned identity 3 7e9638a2b21cac54
@@ -27,12 +27,12 @@ stage gather value 36 e56ef83d50e47050
 stage gpu identity 2 d8894ca289a56652
 stage gpu value 3 cde7e25376949c9e
 step 01 strip the keycap
-class value 230 42f5fc63e6bb8ba8
+class value 230 27af799b1e5fc1b4
 class identity 22 2ab17bdcc077b57a
-class repr 40 0d34aa1099ebc1f8
+class repr 40 4e0e6a7143a56ad4
 class wire 1 b2c5ecb348e79459
 step 02 restore
-class value 230 3a8f57e2f8dd63be
+class value 230 72fdc3a00bb99cba
 class identity 22 5471c9be20e8ed01
-class repr 40 08f6410a1f4d020a
+class repr 40 e348d30034855e0b
 class wire 1 81b5a837ffb9ed9a

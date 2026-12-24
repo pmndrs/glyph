@@ -9,9 +9,9 @@ stage bidi value 8 29c5cdaf3ea9f587
 stage style value 26 ba13c5c6cb9c549a
 stage shaping_run value 5 c7bf0d2877dba0d1
 stage shape value 14 10b65f881c74956b
-stage cluster value 29 8d274418493712e2
+stage cluster value 29 8b6c4363f94d0fb7
 stage cluster identity 4 ee33e0566e267ff4
-stage cluster repr 11 622835851cc8d026
+stage cluster repr 11 98646f71a09161a7
 stage run_local repr 16 cd37f99ac10fc32c
 stage flow value 35 8884b6899fd77e80
 stage positioned identity 3 4d4842675b4b514a
@@ -29,32 +29,32 @@ stage gpu value 3 4ea2dcdc921d40a8
 stage plan value 23 bf342c97bf9cc38c
 stage plan identity 7 c0abddf879e48152
 step 01 half opaque
-class value 265 370361f831d5f8fd
+class value 265 cabb3919758320ab
 class identity 29 c7422fd082c998b2
-class repr 43 dbf8a8ffed6a97ea
+class repr 43 f1b5698fb85758d3
 class wire 1 9bd080e390078d5f
 step 02 foreground
-class value 265 7b1eb2800e735a43
+class value 265 68a23413cf89fbd7
 class identity 29 0ef27985e6aa344b
-class repr 43 dbf8a8ffed6a97ea
+class repr 43 f1b5698fb85758d3
 class wire 1 379fcc49a8cb78d7
 step 03 foreground and width
-class value 265 e6bb214b34cacac0
+class value 265 67ae1078afbc42ef
 class identity 29 bb2c86ac18f5092f
-class repr 43 86b9a78a1bab0c7d
+class repr 43 af65916071e1e547
 class wire 1 dd869709e537a1d9
 step 04 delete 2 at 71
-class value 265 7d06d29a78f052dd
+class value 265 9c924cd69c97430e
 class identity 29 2b727f4e8d26e56c
-class repr 43 da70ea984df1dfd7
+class repr 43 bf1c24ec65f87419
 class wire 1 f5c861b17464585b
 step 05 insert Mark (174 units) at 32
-class value 265 444c9ac4d8eaf837
+class value 265 7fdbcdda2e888e99
 class identity 29 d54f4fd964ebf6b6
-class repr 43 fa5b3d6e4f111876
+class repr 43 49974d5f42bd5952
 class wire 1 aa35348a1d9cfd87
 step 06 insert Word (4 units) at 1
-class value 265 a9eb4dde1f743551
+class value 265 5962671175deef3c
 class identity 29 e999e4da23db512b
-class repr 43 2c8eb3fd845e2e77
+class repr 43 15db0baf1337cad6
 class wire 1 979aa96db6f08909

@@ -9,9 +9,9 @@ stage bidi value 8 c12d7b90e0cb00d6
 stage style value 26 d8e961640812f7a0
 stage shaping_run value 5 c04b2c99301561f8
 stage shape value 14 da305f304ef2f60f
-stage cluster value 29 7324361e2cdb4172
+stage cluster value 29 25f6888a6365ae75
 stage cluster identity 4 7709950db8e94e35
-stage cluster repr 11 9df7cd678c989ce5
+stage cluster repr 11 2109efcaa09696a2
 stage cluster cache 5 ab968f21cb7a4012
 stage run_local repr 16 400061383a76cd67
 stage flow value 35 63c3af90ba3d6a98
@@ -32,38 +32,38 @@ stage gpu value 3 371bf5d8fb1e8fa6
 stage plan value 23 6e085fdd90adc5b0
 stage plan identity 7 b65a14036160df65
 step 01 outline on
-class value 248 eed99195557d8666
+class value 248 95a2e4ecd3392908
 class identity 27 f7691a6b15e55a9e
-class repr 63 7e3eed3c2c4cbbaa
+class repr 63 73714a579c9345a0
 class cache 5 ab968f21cb7a4012
 class wire 1 94644a64afc43f2a
 step 02 recolour
-class value 248 15c84112cd27c62c
+class value 248 c81a8ca4150ec8e7
 class identity 27 e693097db2ca8ecb
-class repr 63 7e3eed3c2c4cbbaa
+class repr 63 73714a579c9345a0
 class cache 5 ab968f21cb7a4012
 class wire 1 6889dcc9c8c868ab
 step 03 wider
-class value 248 324d407a749b2e3b
+class value 248 c5ec495bc47e2dc9
 class identity 27 ed5e5945e34d83d9
-class repr 63 7e3eed3c2c4cbbaa
+class repr 63 73714a579c9345a0
 class cache 5 ab968f21cb7a4012
 class wire 1 d1584aacf6bcb96c
 step 04 wider and edit
-class value 248 2ddde081a6a667a2
+class value 248 a285d21775567822
 class identity 27 0ab5307219f92adc
-class repr 63 644b5a551abb8619
+class repr 63 c34cf31c43e9af38
 class cache 5 6c222f41092c1a77
 class wire 1 cf39f61a074d0ea8
 step 05 outline off
-class value 248 4a8ce9c54e748972
+class value 248 83b6c46bdfd657a1
 class identity 27 3b60b5dcd102c3e9
-class repr 63 644b5a551abb8619
+class repr 63 c34cf31c43e9af38
 class cache 5 6c222f41092c1a77
 class wire 1 1485eb364e4cb1c5
 step 06 outline on with width
-class value 248 7862817c8059dd9a
+class value 248 49f020b9cf2a76d9
 class identity 27 d678f0018a0b2092
-class repr 63 8ec7a1bf9028cf18
+class repr 63 0b7901d05e5a8b86
 class cache 5 3837f998dbcab93c
 class wire 1 ddd5faaea21e4b2a

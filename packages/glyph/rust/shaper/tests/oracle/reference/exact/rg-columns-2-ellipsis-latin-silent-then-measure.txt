@@ -9,9 +9,9 @@ stage bidi value 8 ddbe36d7e028b482
 stage style value 26 62453dfa1d28857f
 stage shaping_run value 5 9b6e39fcf7d56f63
 stage shape value 14 72f08538dc05c0ae
-stage cluster value 29 219b19cc6f9e0ed1
+stage cluster value 29 e1fcb3bca6e08a30
 stage cluster identity 4 2cdf0da2d3e1e83e
-stage cluster repr 11 01d7fa02440dd866
+stage cluster repr 11 aa622b81c875112d
 stage run_local repr 16 3526bdbc4050a086
 stage flow value 36 2f486d73ecb24267
 stage boundary value 28 7f45ecc7c349fd59
@@ -31,37 +31,37 @@ stage gpu value 3 6d6c8cbef6a6711e
 stage plan value 23 3b9dc15e70d45d30
 stage plan identity 7 b65a14036160df65
 step 01 insert in the first region
-class value 269 32f7282a68aa6c6d
+class value 269 cd726cc58df0d3ae
 class identity 29 267fc372a9dc79fc
-class repr 63 73b88dcc7567847a
+class repr 63 b604a51167e12306
 class wire 1 500f9b68e46a1e42
 step 02 delete in a later region
-class value 269 9794b45b8ced00a3
+class value 269 26b214f57a5adfd9
 class identity 29 707598dee9999f61
-class repr 63 2d28e600de423bd1
+class repr 63 17565fae2c64c84d
 class wire 1 9abc50f85620266e
 step 03 narrower measure
-class value 269 301df35ad7c8b8af
+class value 269 c330f9e5cf06ba70
 class identity 29 ee5ec15a26ef32a6
-class repr 63 1a9a67cd323d6079
+class repr 63 a6b83a3d0646b19a
 class wire 1 54ba372af942b31f
 step 04 shorter regions
-class value 269 d7d3acf1a3c85990
+class value 269 ca6ebfe0e978cfe6
 class identity 29 22ff5c53ba6c0e92
-class repr 63 2b0cd3f25bbba6bb
+class repr 63 fcd44caf010ab5a2
 class wire 1 ce686811224cb667
 step 05 three columns, wider gap
-class value 269 43797d3477840355
+class value 269 790332369804e37a
 class identity 29 abf62581bf95e437
-class repr 63 a3a07cc7f9310b0d
+class repr 63 799d573a291db3c9
 class wire 1 c8ebb9ad5d669bb5
 step 06 one region
-class value 269 2c15511e5797afe7
+class value 269 5eed29cea2d0ce4d
 class identity 29 036734e5c669aad3
-class repr 63 848226ef9323dcca
+class repr 63 e27d908b1832a0b6
 class wire 1 5c3a0ca2519aa22e
 step 07 the starting regions
-class value 269 9794b45b8ced00a3
+class value 269 26b214f57a5adfd9
 class identity 29 218ba9d24f7f3225
-class repr 63 2d28e600de423bd1
+class repr 63 17565fae2c64c84d
 class wire 1 ecf690f834537668

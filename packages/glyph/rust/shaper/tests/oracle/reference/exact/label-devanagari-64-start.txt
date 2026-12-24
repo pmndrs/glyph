@@ -9,9 +9,9 @@ stage bidi value 8 eac91eead77519bb
 stage style value 26 2e00632fbec40ea4
 stage shaping_run value 5 b4b096b58298fc72
 stage shape value 14 b14ffb4998b48af1
-stage cluster value 29 b709d1e4fbf629a3
+stage cluster value 29 2d0fce0f96973862
 stage cluster identity 4 e869727205deeb3e
-stage cluster repr 8 137308ffbc68b38c
+stage cluster repr 8 b92e6bbb2773eaf5
 stage run_local repr 16 353352005a6b7a5f
 stage flow value 35 36fc80074414fc87
 stage positioned identity 3 092b2d02ea83fb64
@@ -27,17 +27,17 @@ stage gather value 36 3c1036f5feffc245
 stage gpu identity 2 37a44f8d52ac312a
 stage gpu value 3 d8d4e598b8b7898e
 step 01 insert Mark (1 units) at 46
-class value 230 bcadf2e8a02d0037
+class value 230 767555caf4d17c24
 class identity 22 2a97d4eaf6cc229d
-class repr 40 f6f7b6ae9f7a20ff
+class repr 40 6e7c6a3c06ca5387
 class wire 1 103445d222f8abe5
 step 02 add span 52..59 + width 259 + direction 1
-class value 230 6db694119e6ac381
+class value 230 170cc6b610cecf24
 class identity 22 2381b1d7b06cc89b
-class repr 40 1c2e2dd05ab2c6c8
+class repr 40 a6b0ce789025ce0e
 class wire 1 fce296acb36932ce
 step 03 metrics size 16 spacing 0 line 1 word 0
-class value 230 03014b60cf220085
+class value 230 877b8b90daa199d7
 class identity 22 daa6f52c04c2aadd
-class repr 40 81f1d3587f7ad257
+class repr 40 d469dcde4eeea356
 class wire 1 2118237bc3b8c023

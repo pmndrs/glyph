@@ -9,9 +9,9 @@ stage bidi value 8 6fdabb3cf05cfe44
 stage style value 26 e4bc46804dd3467f
 stage shaping_run value 5 366ba0dbe941606e
 stage shape value 14 d676f6626a7410d6
-stage cluster value 29 f2ede8a07ed636d0
+stage cluster value 29 645ee0c1dca0b478
 stage cluster identity 4 de88fff182b0f5c0
-stage cluster repr 11 47dbcaee66a6438a
+stage cluster repr 11 e7f07447286082d0
 stage run_local repr 16 5243a82c3002a5f4
 stage flow value 35 d637119a2e3c2d11
 stage positioned identity 3 5fe33babaaa23d3c
@@ -27,37 +27,37 @@ stage gather value 36 139e0e50c75d730f
 stage gpu identity 2 6eadc3a42897279c
 stage gpu value 3 72d994933e00bb99
 step 01 width 417
-class value 230 caa99f55888e3f2f
+class value 230 9f6417bcb63f6171
 class identity 22 177e870ed9f5eae0
-class repr 43 8fa141f2b99ceec0
+class repr 43 ae077eb19740a8be
 class wire 1 b9b802097d88a162
 step 02 width 418
-class value 230 c353ecabee074d31
+class value 230 9ce6bdc0a026649f
 class identity 22 177e870ed9f5eae0
-class repr 43 8fa141f2b99ceec0
+class repr 43 ae077eb19740a8be
 class wire 1 b9383fb3391deae9
 step 03 width 233.5
-class value 230 6850711d17745057
+class value 230 60ba291d95096938
 class identity 22 9416c4b41cc34f15
-class repr 43 c49c3176ec936fc9
+class repr 43 ba69c34b91fcc4ee
 class wire 1 ecbe351802ff8202
 step 04 width 600
-class value 230 e004081171d68d7a
+class value 230 eac997715f815155
 class identity 22 55596e91733caf37
-class repr 43 b9ce549d0b9651a1
+class repr 43 a716f199a5168a82
 class wire 1 60cb87bf63e37e5d
 step 05 insert Foreign (4 units) at 90
-class value 230 78e2211afa8f4821
+class value 230 ddc6184fdd54e2a0
 class identity 22 7dc7ae2175d855b6
-class repr 43 6715efb2c9403f41
+class repr 43 dc91b89327637893
 class wire 1 0ec07d1fdf310e1c
 step 06 
-class value 210 417d8c991fbbafb9
+class value 210 416f2e9b4a20cdc1
 class identity 20 138476ce6e585888
-class repr 43 6715efb2c9403f41
+class repr 43 dc91b89327637893
 class wire 1 a3170255e002b93e
 step 07 delete 190 at 14
-class value 230 4b3df52602b7cdd2
+class value 230 027297ac8eaad976
 class identity 22 0164941ab032949b
-class repr 40 be472152dc45b30f
+class repr 40 16ab4f0f1a273f4c
 class wire 1 2f7776ddde73543a

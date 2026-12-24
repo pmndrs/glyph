@@ -9,9 +9,9 @@ stage bidi value 8 2ac7cad269f5f861
 stage style value 26 152c1a631eaae331
 stage shaping_run value 5 e673672905b4e8e1
 stage shape value 14 fadb345e9ad30312
-stage cluster value 29 1b147b4012231465
+stage cluster value 29 bb498e0d03a5d798
 stage cluster identity 4 3de6d5148ac8f9c3
-stage cluster repr 11 25a737873ef82739
+stage cluster repr 11 7fba2ea756379867
 stage run_local repr 16 de5e8a53ce4364f1
 stage flow value 35 98b8e4d3d03549c4
 stage positioned identity 3 6dbde4bee69c5bae
@@ -27,19 +27,19 @@ stage gather value 36 c4583ec59f8a680f
 stage gpu identity 2 da55b2e84af2fd36
 stage gpu value 3 99d3f1ef9eeb3e8a
 step 01 delete 200 at 0
-class value 230 415b5261945fc02e
+class value 230 c0b68102980ffa63
 class identity 22 2eb74a3eb23b81c9
-class repr 40 cd980e926c29e6e2
+class repr 40 41d593e46ac6cd26
 class wire 1 a3683149bbc9f267
 step 02 insert Mark (1 units) at 39 + metrics size 24 spacing 0 line 1.2 word 0 + insert SpacedWord (2 units) at 24 + width 838.5
-class value 230 8f9275798bdca48a
+class value 230 70fc5f6e6efa7023
 class identity 22 0046ff590a49938a
-class repr 40 d0704297a7c2b780
+class repr 40 304848ee446fe09b
 class cache 3 afcf64a761aba74e
 class wire 1 7758ef3804862375
 step 03 insert SpacedWord (5 units) at 4
-class value 230 b9dd8fc9cc8dd4e9
+class value 230 9adf6f09ba16ccab
 class identity 22 f342260550680253
-class repr 40 32cad2afb0a75e56
+class repr 40 ca869c65aba1e3ec
 class cache 3 105c9cb18d7a4df0
 class wire 1 652a41450f5fe479

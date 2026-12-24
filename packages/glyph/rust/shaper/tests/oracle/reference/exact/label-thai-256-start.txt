@@ -9,9 +9,9 @@ stage bidi value 8 bc46f35bdd6d9501
 stage style value 26 c0b168f1618587e4
 stage shaping_run value 5 4a09cfef336c9c5e
 stage shape value 14 266b150af6bfcf40
-stage cluster value 29 f608352dbf4b1215
+stage cluster value 29 0de76fd11b60cad8
 stage cluster identity 4 6ee918be8a0ed613
-stage cluster repr 11 d18148343491ff1a
+stage cluster repr 11 01611e2162fdae74
 stage run_local repr 16 a7487674f028736b
 stage flow value 35 fe48a0bf8f2f4b16
 stage positioned identity 3 e6e2f26ed130b659
@@ -27,17 +27,17 @@ stage gather value 36 1289ed2fe6d6a5fd
 stage gpu identity 2 9e431da5748e574d
 stage gpu value 3 6b6523c3bf162b2e
 step 01 width 237.75
-class value 230 32ad89c83c0cb483
+class value 230 d9f2f5a6d3294304
 class identity 22 eb8b8b49d4f5d4b9
-class repr 43 a35fe266df6cc11a
+class repr 43 3bf4369854386d18
 class wire 1 40e063db31c2b728
 step 02 width 401.75
-class value 230 0fc96063328749fb
+class value 230 db163cfbf1902831
 class identity 22 190075480d876632
-class repr 43 56f9e1f2aed3a37b
+class repr 43 896bc62129c5263e
 class wire 1 a5efa834de121551
 step 03 insert Bidi (1 units) at 164
-class value 230 92c04ca26c28c452
+class value 230 8ea8fa179eecc98f
 class identity 22 bc5df636ba05a5ce
-class repr 43 4bbb7e80748519c3
+class repr 43 12b70658847dbdef
 class wire 1 5a06c5384e419077

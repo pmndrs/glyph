@@ -9,9 +9,9 @@ stage bidi value 8 7062e55c691117db
 stage style value 26 57dd8e5a7d04299d
 stage shaping_run value 5 548cbad69f4d75d4
 stage shape value 14 4d0f27a927284990
-stage cluster value 29 60d46c6d409cd012
+stage cluster value 29 5464e7d8a18aa1c9
 stage cluster identity 4 cdd8f8d1245a330b
-stage cluster repr 11 6ef2657d5a8131d8
+stage cluster repr 11 a8c120ef77b9ba4f
 stage cluster cache 3 cb18201ad8c33652
 stage run_local repr 16 844c047bfc7f823d
 stage flow value 35 2f4bbc0070e7c770
@@ -28,43 +28,43 @@ stage gather value 36 d58b6f5de909bd2c
 stage gpu identity 2 ea7f92a996f51b79
 stage gpu value 3 db71c28f50fdc221
 step 01 width 417
-class value 230 a6f82a8e88f4dddc
+class value 230 79d30ab60390b791
 class identity 22 0974eb68e1e50493
-class repr 43 a17dcacbbb0e5bef
+class repr 43 3c926d6af4aeac47
 class cache 3 cb18201ad8c33652
 class wire 1 2b3346de0b4054e7
 step 02 width 418
-class value 230 9ea726e1712456c3
+class value 230 63c3d5cc1eb79875
 class identity 22 0974eb68e1e50493
-class repr 43 a17dcacbbb0e5bef
+class repr 43 3c926d6af4aeac47
 class cache 3 cb18201ad8c33652
 class wire 1 25fe2505ee908f77
 step 03 width 233.5
-class value 230 bcdfddd2b3351b2b
+class value 230 9bce0af0af13c023
 class identity 22 2dfccab0a01e32dd
-class repr 43 2b5abfa6efaada27
+class repr 43 09bd44437327ca3c
 class cache 5 cd1a66053b38895b
 class wire 1 39dfb6be23b4e47c
 step 04 width 600
-class value 230 db28f2bcf78cc684
+class value 230 cce79fbd6bbcb6eb
 class identity 22 f9a01b436ea5d1c0
-class repr 43 d2d1b8b7f08052a8
+class repr 43 01a37ed3ffa205cf
 class cache 5 cd1a66053b38895b
 class wire 1 105341429a2de8f4
 step 05 add span 2028..2041
-class value 230 33c2f19ef0de076d
+class value 230 874c990c28440405
 class identity 22 10f620fa2dec77ae
-class repr 43 a7b4ee1ca76fe7fb
+class repr 43 f84bcac3bf8e1b20
 class cache 3 cb18201ad8c33652
 class wire 1 7fb551874c67e981
 step 06 width 74 + insert Word (6 units) at 2248 + insert SpacedWord (11 units) at 1802 + direction 2
-class value 230 4ba37b0d56b06c02
+class value 230 67275daa86abd816
 class identity 22 1d06ea7e3dd24138
-class repr 43 8378a6a7519e1b38
+class repr 43 7f965836138b60d4
 class wire 1 42115bc5a739f9d9
 step 07 delete 6 at 1425 + insert Word (7 units) at 2475 + replace 3 at 745
-class value 265 8a942adbca497060
+class value 265 1747d182c315dcee
 class identity 24 adcaea5bcdb57708
-class repr 63 baadc21c2ad659dc
+class repr 63 ece841234eb8eb60
 class cache 5 787202c1119ef68b
 class wire 1 124ddb9fa9fe4d62
