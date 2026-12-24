@@ -2499,7 +2499,7 @@ fn resizes_and_edits_keep_no_more_edges_than_a_few_layouts_need() {
         most = most.max(flat.edge_clusters());
     }
     println!("first {first} resized {resized} most {most}");
-    assert!(first > 0 && most < text.len() * 13, "{first}, then {most}");
+    assert!(first > 0 && most < text.len() * 9, "{first}, then {most}");
 }
 
 /// A line too wide for its column leaves it on the far side, as in the browsers.
