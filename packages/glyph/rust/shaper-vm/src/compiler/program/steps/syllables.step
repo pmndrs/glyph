@@ -15,7 +15,7 @@ const SIGN = 13
 const END = 14
 
 const JOINERS = {ZWJ, ZWNJ}
-const MATRAS = {M, MPst}
+const MATRAS = {M, LM, MPst}
 const CIRCLE = 0x25CC
 
 # Syllables longer than this are arranged in pieces.
@@ -25,7 +25,7 @@ const LONGEST = 64
 fn cut_long() {
     i = LONGEST / 2
     while i < count {
-        if g[i].syllable == g[i - LONGEST / 2].syllable {
+        if first(i - LONGEST / 2, i, syllable != g[i].syllable) >= i {
             start = 0
             while start < count {
                 end = first(start, count, syllable != g[start].syllable)

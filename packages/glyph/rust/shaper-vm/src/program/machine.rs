@@ -305,15 +305,16 @@ impl<'a> Machine<'a> {
         self.seen = 0;
         let (mut turned_away, mut masks) = (0, 0);
         let mixed = self.run.mixed;
-        // Backwards, since a glyph's bits depend on the one after. An operation that stays in a
-        // syllable stops at the next whatever it is.
+        let none = self.triggers[self.triggers.len() - 1];
+        // Backwards, since a glyph's bits depend on the one after.
         let mut next = ANY;
         let mut syllable = 0;
         let mut sides = self.run.side.iter().rev();
         for (glyph, bits) in self.run.glyphs.iter().zip(&mut self.run.lane).rev() {
             if let Some(side) = sides.next() {
                 if side & 255 != syllable {
-                    (syllable, next) = (side & 255, ANY);
+                    syllable = side & 255;
+                    next = if syllable == 0 { ANY } else { none.1 };
                 }
             }
             let (start, follow) = self.triggers[glyph.class() as usize];
@@ -330,10 +331,9 @@ impl<'a> Machine<'a> {
         if round.positions && self.run.has_gone {
             // Deleted glyphs can start operations too, but not as the glyphs they were.
             self.seen = 0;
-            let gone = self.triggers[self.triggers.len() - 1].0;
             for (glyph, bits) in self.run.glyphs.iter().zip(&mut self.run.lane) {
                 if glyph.id & 0xFFFF == GONE {
-                    *bits = gone;
+                    *bits = none.0;
                 }
                 self.seen |= *bits;
             }
@@ -366,18 +366,19 @@ impl<'a> Machine<'a> {
     /// Bits of the glyph with a number, from it and the one after.
     fn retrigger(&mut self, number: usize) {
         let mut next = ANY;
+        let place = self.run.place(number);
         if number + 1 < self.run.len() {
             let at = self.run.place(number + 1);
             let glyph = &self.run.glyphs[at];
-            // An operation that stays in a syllable stops at the next whatever it is.
             let syllable = |at: usize| self.run.side.get(at).map_or(0, |side| side & 255);
-            let ends =
-                !self.run.side.is_empty() && syllable(at) != syllable(self.run.place(number));
-            if !self.run.mixed && !ends && glyph.props & IGNORABLE == 0 {
+            if syllable(at) != syllable(place) {
+                if syllable(place) != 0 {
+                    next = self.triggers[self.triggers.len() - 1].1;
+                }
+            } else if !self.run.mixed && glyph.props & IGNORABLE == 0 {
                 next = self.triggers[glyph.class() as usize].1;
             }
         }
-        let place = self.run.place(number);
         let start = self.triggers[self.run.glyphs[place].class() as usize].0;
         self.run.lane[place] = start & next;
         self.seen |= start & next;
@@ -386,10 +387,11 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Marks two glyphs whose second keeps operations from starting at the first: with another
-    /// after it they might.
+    /// Marks two glyphs whose second, if there is one, keeps operations from starting at the first:
+    /// with another after it they might.
     #[inline(never)]
     fn turn_away(&mut self, place: usize, next: usize, bits: u32) {
+        let next = next.min(self.run.glyphs.len() - 1);
         let glyph = self.run.glyphs[place];
         let turned = |step: &&Step| step.bits & bits != 0 && step.mask & glyph.mask != 0;
         if self.steps.iter().any(|step| turned(&step)) {
