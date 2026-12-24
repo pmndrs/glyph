@@ -1698,8 +1698,9 @@ impl FlatParagraph {
         let mut run = self
             .runs
             .partition_point(|run| run.text_end <= self.bounds[clusters.start]);
-        // Of the run at hand: its end, its scale, its spacings and whether it is right to left.
-        let (mut run_end, mut scale, mut plain, mut spaced, mut rtl) = (0, 0.0, 0.0, 0.0, false);
+        // Of the run at hand: its ends, its scale, its spacings and whether it is right to left.
+        let (mut run_start, mut run_end) = (u32::MAX, 0);
+        let (mut scale, mut plain, mut spaced, mut rtl) = (0.0, 0.0, 0.0, false);
         let mut glyph = glyph_base;
         let total = self.shape.glyph_ids.len();
         let mut floor = 0;
@@ -1715,7 +1716,7 @@ impl FlatParagraph {
                 // A hard break before the next run has no glyphs and no advance.
                 if let Some(at) = self.runs.get(run) {
                     let style = &at.style;
-                    run_end = at.text_end;
+                    (run_start, run_end) = (at.text_start, at.text_end);
                     scale = f64::from(style.font_size) / self.fonts.get(at.font).units_per_em;
                     plain = f64::from(style.letter_spacing + 0.0);
                     spaced = f64::from(style.letter_spacing + style.word_spacing);
@@ -1751,8 +1752,9 @@ impl FlatParagraph {
             self.glyph_counts[cluster] = (glyph - first) as u32;
             self.advances[cluster] = advance;
             self.advance_units[cluster] = layout_units_from_scaled(advance);
-            self.flags[cluster] =
-                flags | (u8::from(glyph != first && unsafe_before == 0) * CLUSTER_SAFE_BEFORE);
+            // Nothing is shaped across the start of a run, whether or not a glyph is drawn there.
+            let is_safe = self.bounds[cluster] == run_start || glyph != first && unsafe_before == 0;
+            self.flags[cluster] = flags | (u8::from(is_safe) * CLUSTER_SAFE_BEFORE);
         }
         Ok(())
     }

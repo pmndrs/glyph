@@ -2367,3 +2367,27 @@ fn a_line_too_wide_begins_at_its_own_edge() {
     spans[1].0 += spans[1].1 - 60.0;
     assert!((spans[0].0 - spans[1].0).abs() < 1e-2, "{spans:?}");
 }
+
+/// Nothing is shaped across the start of a run, so such a line needs no edge, even if the run
+/// begins with a mark that leaves no glyph.
+#[test]
+fn a_line_breaks_before_a_mark_that_draws_nothing_at_the_start_of_a_run() {
+    let mut library = library(&["inter"]);
+    // It has neither a space nor the mark.
+    let bare = include_bytes!(
+        "../../../../../benches/fixtures/fonts/noto-sans-cjk-showcase-v0/NotoSansCJKjp-Showcase.otf"
+    );
+    library.insert("bare", bare.to_vec()).unwrap();
+    let mut own = Session::new(&library, &[&["bare", "inter"]]).unwrap();
+    let mut context = own.flat_context().unwrap();
+    let config = FlatConfig {
+        font_size: 16.0,
+        ..plain_config(52.0)
+    };
+    for text in ["c ciWcd", "c \u{200f}ciWcd"] {
+        let mut flat = FlatParagraph::new(&mut context, config).unwrap();
+        flat.set_text(&mut context, &utf16(text)).unwrap();
+        let starts: Vec<_> = flat.lines().iter().map(|line| line.cluster_start).collect();
+        assert_eq!((starts, flat.edge_clusters()), (vec![0, 2], 0), "{text:?}");
+    }
+}
