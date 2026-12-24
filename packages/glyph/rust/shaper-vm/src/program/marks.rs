@@ -54,6 +54,10 @@ pub(super) fn place(program: &Program, plan: &Plan, run: &mut Run, down: bool) {
         let rest = &run.glyphs[base + 1..];
         let follows = |g: &&Glyph| is_mark(g) || g.props & HIDDEN != 0 || g.is_ignorable();
         let end = base + 1 + rest.iter().take_while(follows).count();
+        // What the marks at the start belong to can be in the text that comes to stand before them.
+        if follows(&&run.glyphs[base]) {
+            run.unsafe_to_concat(base, end);
+        }
         if is_mark(&run.glyphs[base]) {
             base += 1;
             continue;
