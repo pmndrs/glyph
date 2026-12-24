@@ -104,6 +104,10 @@ pub(super) fn load(
     }
     look_around(text, run);
     let continues = find_graphemes(program.unicode, run);
+    // Marks that start a text go to a letter that text before this ends with, past what is ignored.
+    let waits = |g: &&Glyph| g.props & (CHARACTER_MARK | IGNORABLE) != 0;
+    let waiting = run.glyphs.iter().take_while(waits).count();
+    run.unsafe_to_concat(0, waiting);
     let circle =
         text.around[0].is_empty() && run.flags & (STARTS_TEXT | NO_DOTTED_CIRCLE) == STARTS_TEXT;
     if circle && run.glyphs[0].props & CHARACTER_MARK != 0 && program.glyph_of(0x25CC).is_some() {

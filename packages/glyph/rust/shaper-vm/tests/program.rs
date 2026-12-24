@@ -1921,40 +1921,41 @@ fn ligatures_keep_the_flags_of_their_parts() {
 }
 
 /// Marks at the start of a text go to the letter that text before it ends with, past signs that are
-/// never seen, also where only their boxes place them.
+/// never seen: as rules or their boxes place them, or as one character with it.
 #[test]
 fn marks_that_start_a_text_wait_for_a_letter() {
     let data = inter_file();
-    let data = with_tables(&FontRef::new(&data).unwrap(), &[(*b"GPOS", &[])]);
-    let program = load_program(&FontRef::new(&data).unwrap()).unwrap();
-    let of = |text: &str| {
-        let mut r = Request::new(text, 0, b"Latn");
-        r.flags = 0x40;
-        let plan = program_plan(&program, &r).unwrap();
-        let mut run = program::Run::default();
-        program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
-        program_shaped(&run).glyphs
-    };
-    let mut joined = 0;
-    for text in [
-        "\u{323}",
-        "\u{200B}\u{323}",
-        "\u{200B}\u{200B}\u{323}",
-        "\u{323}\u{200B}\u{323}",
-    ] {
-        let (alone, whole) = (of(text), of(&format!("l{text}")));
-        let places = |glyphs: &[_]| -> Vec<_> {
-            glyphs
-                .iter()
-                .map(|g: &Glyph| (g.id, g.advance, g.offset))
-                .collect()
+    let font = FontRef::new(&data).unwrap();
+    // Rules for a pair of glyphs, and so none by boxes either.
+    let other = [&HEAD[..], &[1, 4, 1, 0, 1, 8, 1, 8, 4, 10, 1, 1, 1]].concat();
+    for rules in [None, Some(vec![]), Some(big_endian(&other))] {
+        let data = rules.map_or(data.clone(), |r| with_tables(&font, &[(*b"GPOS", &r)]));
+        let program = load_program(&FontRef::new(&data).unwrap()).unwrap();
+        let of = |text: &str| {
+            let mut r = Request::new(text, 0, b"Latn");
+            r.flags = 0x40;
+            let plan = program_plan(&program, &r).unwrap();
+            let mut run = program::Run::default();
+            program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+            program_shaped(&run).glyphs
         };
-        if places(&alone) != places(&whole[1..]) {
-            joined += 1;
-            assert!(alone[0].flags & 2 != 0, "{text:?} {alone:?} {whole:?}");
+        let places = |glyphs: &[Glyph]| -> Vec<_> {
+            glyphs.iter().map(|g| (g.id, g.advance, g.offset)).collect()
+        };
+        let signs = ["", "\u{200B}", "\u{200B}\u{200B}", "\u{301}\u{200B}"];
+        let mut joined = 0;
+        for text in signs.map(|signs| format!("{signs}\u{301}")) {
+            let alone = of(&text);
+            for letter in ["l", "e"] {
+                let whole = of(&format!("{letter}{text}"));
+                if [places(&of(letter)), places(&alone)].concat() != places(&whole) {
+                    joined += 1;
+                    assert!(alone[0].flags & 2 != 0, "{text:?} {alone:?} {whole:?}");
+                }
+            }
         }
+        assert!(joined > 0);
     }
-    assert!(joined > 0);
 }
 
 /// Forms for fonts of more than 65,535 glyphs, and the number of none, are no reason to go on
