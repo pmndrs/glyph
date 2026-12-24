@@ -10,12 +10,15 @@ use super::{
 use crate::engine::{
     frame::{
         ALIGN_START, AXIS_EXACT, AXIS_UNCONSTRAINED, BLOCK_ALIGN_START, CommittedUpdate,
-        ORIENTATION_MIXED, OVERFLOW_VISIBLE, RootRevision, SEMANTIC_VIEW_MASK, SHAPE_RECTANGLE,
-        UpdateRequest, WRITING_HORIZONTAL_TB,
+        ORIENTATION_MIXED, OVERFLOW_VISIBLE, RootRevision, SEMANTIC_VIEW_GLYPH_INFO,
+        SEMANTIC_VIEW_LAYOUT_INSPECTION, SEMANTIC_VIEW_MASK, SEMANTIC_VIEW_MEASUREMENT,
+        SHAPE_RECTANGLE, UpdateRequest, WRITING_HORIZONTAL_TB,
     },
     id_map::IdMap,
+    layout_query::MEASUREMENT_FLAG_PRIOR_GLYPH_INFO,
     semantic_wire::{FlowConstraint, FlowRegion, GeometryBatch, ParagraphMutation, RecordSpan},
     sort,
+    state::{MeasuredParagraphs, PreparationTarget},
 };
 use alloc::boxed::Box;
 
@@ -34,6 +37,8 @@ pub(crate) struct FlatRoot {
     /// Whether there are other texts than at the last publication, or another order.
     has_others: bool,
     publisher: FlatPublisher,
+    /// What the last preparation answers with: the sizes that its host asked for.
+    pub measured: Vec<SemanticRecord>,
 }
 
 /// It draws nothing before its text comes and after an error.
@@ -269,6 +274,11 @@ impl FlatRoot {
         })
     }
 
+    /// Loses the root, whose host then says all of it again.
+    pub fn lose(&mut self) {
+        self.is_lost = true;
+    }
+
     /// Takes in what `request` says of each text and lays it out, by ascending id. After an error of
     /// its own a text draws nothing until its host says all of it again, and the texts after it are
     /// as they were.
@@ -277,10 +287,13 @@ impl FlatRoot {
         engine: &TextEngine,
         shaper: &mut ShaperRegistry,
         request: UpdateRequest<'_>,
+        target: PreparationTarget<'_>,
     ) -> Result<(), Refusal> {
-        if request.semantic_view_mask & SEMANTIC_VIEW_MASK != 0 {
-            return Err(EngineError::Unsupported("measure()").into());
+        let views = request.semantic_view_mask;
+        if views & SEMANTIC_VIEW_LAYOUT_INSPECTION != 0 {
+            return Err(EngineError::Unsupported("semanticViews").into());
         }
+        self.measured.clear();
         let codec = (request.codec_handle, request.capability_set);
         if !request.limits.all_nonzero() || self.codec.is_some_and(|held| held != codec) {
             return Err(EngineError::InvalidRequest.into());
@@ -294,11 +307,33 @@ impl FlatRoot {
         if let Some(ids) = ids {
             self.name(&context, request, &ids)?;
         }
-        for (id, spans) in parts {
+        // A text that is read is measured even if nothing is said of it.
+        let read = match target {
+            PreparationTarget::One(id) => Some(id),
+            PreparationTarget::Dirty(..) => None,
+        };
+        let read = read.filter(|read| parts.iter().all(|(id, _)| id != read));
+        let parts = parts.into_iter().map(|(id, spans)| (id, Some(spans)));
+        for (id, spans) in parts.chain(read.map(|id| (id, None))) {
             let text = self.texts.get_mut(&id).ok_or(EngineError::InvalidRequest)?;
-            text.is_changed = true;
             let paragraph = &mut *text.paragraph;
-            lay_out(paragraph, &mut context, request, spans).map_err(|error| {
+            let measured = &mut self.measured;
+            let made = (|| {
+                if target.reads_prior(id, views) && paragraph.valid {
+                    let summary = measured.len();
+                    paragraph.measure(measured, true)?;
+                    measured[summary].flags |= MEASUREMENT_FLAG_PRIOR_GLYPH_INFO;
+                }
+                if let Some(spans) = spans {
+                    text.is_changed = true;
+                    lay_out(paragraph, &mut context, request, spans)?;
+                }
+                if views & SEMANTIC_VIEW_MEASUREMENT != 0 && target.reads(id) {
+                    paragraph.measure(measured, views & SEMANTIC_VIEW_GLYPH_INFO != 0)?;
+                }
+                Ok(())
+            })();
+            made.map_err(|error| {
                 paragraph.empty();
                 Refusal {
                     is_confined: true,
@@ -507,9 +542,14 @@ impl FlatRoot {
         if self.revision.engine == u32::MAX {
             return Err(EngineError::RevisionExhausted.into());
         }
+        if request.semantic_view_mask & SEMANTIC_VIEW_MASK != 0 {
+            return Err(EngineError::Unsupported("semanticViews").into());
+        }
         self.is_lost = true;
         self.acknowledged = request.acknowledged_publication_generation;
-        self.prepare(engine, shaper, request)
+        let none = MeasuredParagraphs::Only(&[]);
+        let target = PreparationTarget::Dirty(none, none);
+        self.prepare(engine, shaper, request, target)
             .map_err(|refusal| Refusal {
                 is_confined: false,
                 ..refusal

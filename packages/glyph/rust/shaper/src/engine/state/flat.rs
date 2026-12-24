@@ -30,7 +30,7 @@ use crate::{
             InputScope, InputSource, PhysicalBufferMut, ProgramDescriptor, SemanticInputBatch,
         },
         codec_gather::SRGB8_TO_LINEAR_BITS,
-        flow_composition::{inline_line_extents, styled_line_extents},
+        flow_composition::{LineExtents, inline_line_extents, styled_line_extents},
         font_binding::{FontResource, MISSING_RESOURCE_INDEX},
         frame::*,
         layout_units::{layout_units_from_scaled, scaled_from_layout_units},
@@ -68,10 +68,12 @@ mod draws;
 mod fonts;
 mod islands;
 mod levels;
+mod measure;
 mod names;
 mod publisher;
 mod root;
 mod styles;
+pub use crate::engine::semantic_view::SemanticRecord;
 use decorations::Decorations;
 pub use decorations::{DecorationLayer, DecorationRow};
 pub use draws::FlatDraw;
@@ -826,12 +828,13 @@ impl FlatParagraph {
         )?;
         for at in from..self.lines.len() {
             if at < fitted {
-                let (above, height) = if self.styles.is_uniform() {
-                    (first.above, first.height())
+                let extents = if self.styles.is_uniform() {
+                    first
                 } else {
                     self.line_extents(&self.lines[at])?
                 };
-                (self.lines[at].above, self.lines[at].height) = (above, height);
+                self.lines[at].above = extents.above;
+                self.lines[at].height = extents.height();
             } else if self.lines[at].top.to_bits() == top.to_bits() {
                 return Ok(at);
             }
@@ -842,12 +845,12 @@ impl FlatParagraph {
     }
 
     /// The baseline and the extent of a line: the most any style on it asks for.
-    fn line_extents(&self, line: &FlatLine) -> Flat<(f64, f64)> {
+    fn line_extents(&self, line: &FlatLine) -> Flat<LineExtents> {
         let last = self.flags.len().saturating_sub(1);
         let first = self.bounds[(line.cluster_start as usize).min(last)];
         let end = self.bounds[line.cluster_end as usize];
         let run = self.runs.partition_point(|run| run.text_end <= first);
-        let extents = styled_line_extents(
+        styled_line_extents(
             self.styles.at(first).style,
             self.runs[run..]
                 .iter()
@@ -855,8 +858,7 @@ impl FlatParagraph {
                 .map(|run| run.style),
             |font| self.fonts.metrics(font),
             |stack| self.fonts.first(stack),
-        )?;
-        Ok((extents.above, extents.height()))
+        )
     }
 
     /// Takes the styles of the text over, after an edit of it. Returns what differs.

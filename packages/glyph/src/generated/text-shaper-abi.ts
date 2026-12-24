@@ -982,7 +982,6 @@ export const textShaperAbi = {
     }
   },
   "unsupported": [
-    "several texts in a root",
     "width",
     "height",
     "maxLines",
@@ -996,7 +995,7 @@ export const textShaperAbi = {
     "columns",
     "flow",
     "inlineObjects",
-    "measure()",
+    "semanticViews",
     "glyph and caret queries"
   ],
   "version": 2,

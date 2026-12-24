@@ -62,27 +62,43 @@ pub(super) fn send(
     }
 }
 
-/// Answers a preparation, which publishes nothing.
+/// Answers a preparation, which publishes nothing, with the sizes that were asked for.
 pub(super) fn answer(
     state: &mut WasmState,
     root_id: u32,
     revision: RootRevision,
     made: Result<(), Refusal>,
+    most_bytes: u32,
+    grow_output: bool,
 ) -> u32 {
-    let Some(transport) = state.frames.get_mut(&root_id) else {
+    let (Some(root), Some(transport)) = (
+        state.flat.roots.get_mut(&root_id),
+        state.frames.get_mut(&root_id),
+    ) else {
         return 0;
     };
-    let Err(refusal) = made else {
-        let pointer = transport.stage_query(root_id, revision, &[]);
-        return pointer.map_or(0, |pointer| u32::try_from(pointer).unwrap_or(0));
+    let (status, fault, bytes, flags) = match made {
+        Ok(()) => {
+            let views = &root.measured;
+            match stage_views(transport, root_id, revision, views, most_bytes, grow_output) {
+                Ok(pointer) => return u32::try_from(pointer).unwrap_or(0),
+                Err((status, bytes)) => {
+                    // What it says was taken in, which its host does not learn.
+                    root.lose();
+                    (status, FrameFault::default(), bytes, 0)
+                }
+            }
+        }
+        Err(refusal) => {
+            let flags = if refusal.is_confined {
+                crate::engine::frame::RESULT_FLAG_PARAGRAPH_REFUSED
+            } else {
+                0
+            };
+            (engine_status(refusal.error), refusal.fault, 0, flags)
+        }
     };
-    let flags = if refusal.is_confined {
-        crate::engine::frame::RESULT_FLAG_PARAGRAPH_REFUSED
-    } else {
-        0
-    };
-    let status = engine_status(refusal.error);
-    publish_attributed_failure(state, root_id, revision, status, refusal.fault, 0, 0, flags)
+    publish_attributed_failure(state, root_id, revision, status, fault, 0, bytes, flags)
 }
 
 /// Turns on or off that the flat engine answers for the roots created from now on.

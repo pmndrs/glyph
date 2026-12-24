@@ -18,6 +18,29 @@ pub(crate) enum PreparationTarget<'request> {
     Dirty(MeasuredParagraphs<'request>, MeasuredParagraphs<'request>),
 }
 
+impl PreparationTarget<'_> {
+    /// Whether the summary of `paragraph_id` is returned.
+    pub(crate) fn reads(self, paragraph_id: u32) -> bool {
+        match self {
+            Self::One(own) => own == paragraph_id,
+            Self::Dirty(interest, _) => interest.contains(paragraph_id),
+        }
+    }
+
+    /// Whether the glyph info that `paragraph_id` had before the request is returned.
+    pub(crate) fn reads_prior(self, paragraph_id: u32, views: u32) -> bool {
+        match self {
+            Self::One(own) => {
+                own == paragraph_id
+                    && views & super::super::frame::SEMANTIC_VIEW_PRIOR_GLYPH_INFO != 0
+            }
+            Self::Dirty(_, prior) => {
+                prior != MeasuredParagraphs::All && prior.contains(paragraph_id)
+            }
+        }
+    }
+}
+
 /// The paragraphs of a batch whose summary someone will read: an anchor, an explicit
 /// `prepare()`, or a caller that read the previous summary. Serializing a summary nobody reads
 /// is the cost one read used to impose on every sibling in its root.
@@ -220,24 +243,10 @@ impl TextEngine {
                     &mut planner.unpublished_preparation_ids,
                     paragraph_id,
                 )?;
-                let serialized = match target {
-                    PreparationTarget::One(_) => measured,
-                    PreparationTarget::Dirty(interest, _) => {
-                        measured && interest.contains(paragraph_id)
-                    }
-                };
+                let serialized = measured && target.reads(paragraph_id);
                 // A host holding a summary whose glyph info was deferred has it answered
                 // here, for the preparation this request is about to replace.
-                let prior = match target {
-                    PreparationTarget::One(_) => {
-                        request.semantic_view_mask
-                            & super::super::frame::SEMANTIC_VIEW_PRIOR_GLYPH_INFO
-                            != 0
-                    }
-                    PreparationTarget::Dirty(_, prior) => {
-                        prior != MeasuredParagraphs::All && prior.contains(paragraph_id)
-                    }
-                };
+                let prior = target.reads_prior(paragraph_id, request.semantic_view_mask);
                 let stages = (|| {
                     let preflight_candidate =
                         preflight_text_candidate_mut(&mut preflight_text_candidates, paragraph_id);

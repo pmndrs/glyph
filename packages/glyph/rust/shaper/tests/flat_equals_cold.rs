@@ -19,7 +19,7 @@ use pmndrs_glyph_shaper::engine::{
     EngineError,
     flat::{
         DecorationRow, FlatChange, FlatContext, FlatDraw, FlatLine, FlatOwner, FlatParagraph,
-        FlatPublisher, FlatSettings, FlatStyle, FlatStyles, FlatTable, FlatText,
+        FlatPublisher, FlatSettings, FlatStyle, FlatStyles, FlatTable, FlatText, SemanticRecord,
     },
     oracle::{
         capture::capture,
@@ -888,6 +888,89 @@ fn same<T: PartialEq + std::fmt::Debug>(name: &str, flat: &[T], cold: &[T]) -> R
     ))
 }
 
+/// What a host reads of the size, its glyph info included.
+fn compare_measurement(flat: &FlatParagraph, drawn: &Drawn, cold: &Capture) -> Result<(), String> {
+    let mut own = Vec::new();
+    flat.measure(&mut own, true)
+        .map_err(|error| format!("{error:?}"))?;
+    type Whole = fn(&SemanticRecord) -> u32;
+    let whole: [(&str, Whole); 6] = [
+        ("kind", |own| own.kind.into()),
+        ("flags", |own| own.flags.into()),
+        ("text_start", |own| own.text_start),
+        ("text_end", |own| own.text_end),
+        ("item_start", |own| own.item_start),
+        ("item_count", |own| own.item_count),
+    ];
+    type Real = fn(&SemanticRecord) -> f32;
+    let real: [(&str, Real); 10] = [
+        ("inline_start", |own| own.inline_start),
+        ("block_start", |own| own.block_start),
+        ("inline_extent", |own| own.inline_extent),
+        ("block_extent", |own| own.block_extent),
+        ("inline_advance", |own| own.inline_advance),
+        ("ascent", |own| own.ascent),
+        ("min_content_width", |own| own.min_content_width),
+        ("max_content_width", |own| own.max_content_width),
+        ("cap_height_top", |own| own.cap_height_top),
+        ("x_height_top", |own| own.x_height_top),
+    ];
+    let whole = whole.map(|(name, of)| (name, own.iter().map(of).collect::<Vec<u32>>()));
+    let bits = real.map(|(name, of)| {
+        let bits: Vec<u32> = own.iter().map(|own| of(own).to_bits()).collect();
+        (name, bits)
+    });
+    let lanes = whole.into_iter().chain(bits);
+    for (name, own) in lanes {
+        let lane = format!("view.measured_after.{name}");
+        same(&lane, &own, &cold.u32_rows(&lane))?;
+    }
+    // The ink is what is drawn, and lies within the retained engine's, which takes in blanks.
+    let ink = |own: &SemanticRecord| {
+        let start = [own.ink_inline_start, own.ink_block_start];
+        let extent = [own.ink_inline_extent, own.ink_block_extent];
+        [start, [start[0] + extent[0], start[1] + extent[1]]]
+    };
+    let join = |[start, end]: [[f32; 2]; 2], [from, to]: [[f32; 2]; 2]| {
+        let start = [start[0].min(from[0]), start[1].min(from[1])];
+        [start, [end[0].max(to[0]), end[1].max(to[1])]]
+    };
+    let none = [[f32::MAX; 2], [f32::MIN; 2]];
+    let near = |one: [[f32; 2]; 2], other: [[f32; 2]; 2]| {
+        let mut pairs = one.iter().flatten().zip(other.iter().flatten());
+        pairs.all(|(one, other)| (one - other).abs() <= 1e-3 + other.abs() * 1e-5)
+    };
+    let rows = drawn.rows.iter().zip(&drawn.placements);
+    let rows = rows.map(|(row, place)| {
+        let [x, y, width, height] = [0, 1, 2, 3].map(|field| f32::from_bits(row[field]));
+        let [x, y] = [x + place[0], y + place[1]];
+        [[x, y], [x + width, y + height]]
+    });
+    let rows = rows.fold(none, join);
+    if rows != none && !near(ink(&own[0]), rows) {
+        return Err(format!("ink {:?}, drawn {rows:?}", ink(&own[0])));
+    }
+    let lane = |name: &str| -> Vec<f32> {
+        let rows = cold.u32_rows(&format!("view.measured_after.{name}"));
+        rows.into_iter().map(f32::from_bits).collect()
+    };
+    let [x, y, width, height] = [
+        "ink_inline_start",
+        "ink_block_start",
+        "ink_inline_extent",
+        "ink_block_extent",
+    ]
+    .map(lane);
+    for (at, own) in own.iter().enumerate() {
+        let theirs = [[x[at], y[at]], [x[at] + width[at], y[at] + height[at]]];
+        let own = ink(own);
+        if own != [[0.0; 2]; 2] && !near(join(own, theirs), theirs) {
+            return Err(format!("ink {at}: {own:?} is not within {theirs:?}"));
+        }
+    }
+    Ok(())
+}
+
 fn compare(flat: &FlatParagraph, cold: &Capture) -> Result<(), String> {
     compare_decorations(flat, cold)?;
     if cold.lane("cluster.flags").is_some() {
@@ -945,6 +1028,7 @@ fn compare(flat: &FlatParagraph, cold: &Capture) -> Result<(), String> {
         )?;
     }
     let drawn = Drawn::of(flat)?;
+    compare_measurement(flat, &drawn, cold)?;
     let indices: Vec<u32> = drawn.others.iter().map(|row| row[1]).collect();
     same("glyph index", &indices, &cold.u32_rows("gather.u32.09"))?;
     // The engines name clusters differently, but the same glyphs share one.
