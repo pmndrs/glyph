@@ -35,7 +35,13 @@ impl Subset for Gdef<'_> {
         s: &mut Serializer,
         _builder: &mut FontBuilder,
     ) -> Result<(), SubsetError> {
-        subset_gdef(self, plan, s, state).map_err(|_| SubsetError::SubsetTableError(Gdef::TAG))
+        subset_gdef(self, plan, s, state).map_err(|error| {
+            // Recorded, unless the table is only empty, so that `subset` does not take it for one that is.
+            if error != SerializeErrorFlags::SERIALIZE_ERROR_EMPTY {
+                s.set_err(error);
+            }
+            SubsetError::SubsetTableError(Gdef::TAG)
+        })
     }
 }
 

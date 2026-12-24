@@ -77,7 +77,7 @@ strip = true
 # `aat` and `rand` cargo features; the dependency above leaves both off.
 [patch.crates-io]
 harfrust = { path = "../../../../vendor/harfrust" }
-# skera is vendored (vendor/skera, see GLYPH-FORK.md there) with four faults fixed.
+# skera is vendored (vendor/skera, see GLYPH-FORK.md there) with eight faults fixed.
 skera = { path = "../../../../vendor/skera" }
 
 # Outline decoding runs over every glyph when an outline font loads; at `z` it decoded a
