@@ -763,7 +763,7 @@ impl InlineLeaf {
         self.intrinsics =
             intrinsic_widths_from_facts(self.clusters.len(), constraint.wrap, |index| {
                 let cluster = self.clusters[index];
-                (cluster.advance, cluster.flags)
+                (cluster.advance_units, cluster.flags)
             });
         self.line = Some(line);
         self.fragment = Some(FlowFragment {
