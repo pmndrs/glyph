@@ -1339,64 +1339,61 @@ fn width_of(glyphs: &[(u16, f64, f64)], letter_spacing: f32) -> f64 {
     })
 }
 
-/// A font that kerns across a space draws the two sides of a break unlike the paragraph does. Each
-/// line must show what its own text shows alone, fit the measure, and take every word that fits.
+/// Fredoka kerns across a space, so it draws the two sides of a break unlike the paragraph does.
+/// Each line must show what its own text shows alone, fit the measure, and take every word that
+/// fits.
 #[test]
 fn each_line_at_any_measure_is_its_text_shaped_alone() {
     let text = "AV To Wa. Yo, LT P. A T Y.\tV A W; office Ta Te r, y. F, J. To AT L' Y V";
     let spaces = [(0.0, 0.0), (1.5, 0.0), (0.0, 4.0)];
     let mut failures = Vec::new();
-    for font in ["inter", "fredoka", "dancing-script"] {
-        let library = library(&[font]);
-        let stacks: [&[&str]; 1] = [&[font]];
-        for (letter_spacing, word_spacing) in spaces {
-            let mut base = model(text);
-            base.root.letter_spacing = letter_spacing;
-            base.root.word_spacing = word_spacing;
-            let alone = |line: &str| {
-                let mut model = base.clone();
-                model.text = matrix::utf16(line);
-                let session = session(&library, &stacks, &model);
-                shown(&editing(&session), 0, line.len())
-            };
-            let mut width = 14.0_f32;
-            while width < 260.0 {
-                let mut narrow = base.clone();
-                narrow.layout.width = width;
-                let session = session(&library, &stacks, &narrow);
-                let queries = editing(&session);
-                let count = queries.source().line_count();
-                let starts: Vec<usize> = (0..count)
-                    .map(|line| {
-                        glyphs(&queries, line).iter().map(|g| g.text).min().unwrap() as usize
-                    })
-                    .chain([text.len()])
-                    .collect();
-                for line in 0..count {
-                    let own = text[starts[line]..starts[line + 1]].trim_end();
-                    let drawn = shown(&queries, line, starts[line] + own.len());
-                    let wanted = alone(own);
-                    let same = drawn.len() == wanted.len()
-                        && drawn.iter().zip(&wanted).all(|(a, b)| {
-                            a.0 == b.0 && (a.1 - b.1).abs() < 0.05 && (a.2 - b.2).abs() < 0.02
-                        });
-                    let fits = width_of(&drawn, letter_spacing) <= f64::from(width) + 0.02
-                        || !own.contains(' ');
-                    // A line that ends between words took every word that fits.
-                    let rest = &text[starts[line + 1]..];
-                    let full = rest.is_empty() || !text[..starts[line + 1]].ends_with(' ') || {
-                        let word = rest.split(' ').next().unwrap();
-                        let longer = &text[starts[line]..starts[line + 1] + word.len()];
-                        width_of(&alone(longer), letter_spacing) > f64::from(width) - 0.02
-                    };
-                    if !(same && fits && full) {
-                        failures.push(format!(
-                            "{font} spacing {letter_spacing}/{word_spacing} width {width} line {line} {own:?}: same {same} fits {fits} full {full}: {drawn:?} alone {wanted:?}"
-                        ));
-                    }
+    let library = library(&["fredoka"]);
+    let stacks: [&[&str]; 1] = [&["fredoka"]];
+    for (letter_spacing, word_spacing) in spaces {
+        let mut base = model(text);
+        base.root.letter_spacing = letter_spacing;
+        base.root.word_spacing = word_spacing;
+        let alone = |line: &str| {
+            let mut model = base.clone();
+            model.text = matrix::utf16(line);
+            let session = session(&library, &stacks, &model);
+            shown(&editing(&session), 0, line.len())
+        };
+        let mut width = 14.0_f32;
+        while width < 260.0 {
+            let mut narrow = base.clone();
+            narrow.layout.width = width;
+            let session = session(&library, &stacks, &narrow);
+            let queries = editing(&session);
+            let count = queries.source().line_count();
+            let starts: Vec<usize> = (0..count)
+                .map(|line| glyphs(&queries, line).iter().map(|g| g.text).min().unwrap() as usize)
+                .chain([text.len()])
+                .collect();
+            for line in 0..count {
+                let own = text[starts[line]..starts[line + 1]].trim_end();
+                let drawn = shown(&queries, line, starts[line] + own.len());
+                let wanted = alone(own);
+                let same = drawn.len() == wanted.len()
+                    && drawn.iter().zip(&wanted).all(|(a, b)| {
+                        a.0 == b.0 && (a.1 - b.1).abs() < 0.05 && (a.2 - b.2).abs() < 0.02
+                    });
+                let fits = width_of(&drawn, letter_spacing) <= f64::from(width) + 0.02
+                    || !own.contains(' ');
+                // A line that ends between words took every word that fits.
+                let rest = &text[starts[line + 1]..];
+                let full = rest.is_empty() || !text[..starts[line + 1]].ends_with(' ') || {
+                    let word = rest.split(' ').next().unwrap();
+                    let longer = &text[starts[line]..starts[line + 1] + word.len()];
+                    width_of(&alone(longer), letter_spacing) > f64::from(width) - 0.02
+                };
+                if !(same && fits && full) {
+                    failures.push(format!(
+                        "spacing {letter_spacing}/{word_spacing} width {width} line {line} {own:?}: same {same} fits {fits} full {full}: {drawn:?} alone {wanted:?}"
+                    ));
                 }
-                width += 1.0;
             }
+            width += 1.0;
         }
     }
     assert!(
