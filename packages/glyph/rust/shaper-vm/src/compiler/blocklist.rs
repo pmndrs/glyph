@@ -1,5 +1,6 @@
-/// GDEF tables HarfRust ignores, by the lengths of GDEF, GSUB and GPOS.
-pub(super) fn is_gdef_blocklisted(gdef_len: u32, gsub_len: u32, gpos_len: u32) -> bool {
+/// Whether HarfRust ignores the GDEF of a font with tables of these lengths. A subset has other lengths, so
+/// whoever makes one asks this of the source.
+pub fn is_gdef_blocklisted(len: impl Fn(&[u8; 4]) -> u32) -> bool {
     const BLOCKLIST: &[u64] = &[
         // Windows 7? timesi.ttf
         encode3(442, 2874, 42038),
@@ -82,7 +83,7 @@ pub(super) fn is_gdef_blocklisted(gdef_len: u32, gsub_len: u32, gpos_len: u32) -
         // courbd.ttf from Windows 8.1
         encode3(816, 7868, 17138),
     ];
-    BLOCKLIST.contains(&encode3(gdef_len, gsub_len, gpos_len))
+    BLOCKLIST.contains(&encode3(len(b"GDEF"), len(b"GSUB"), len(b"GPOS")))
 }
 
 const fn encode3(x: u32, y: u32, z: u32) -> u64 {

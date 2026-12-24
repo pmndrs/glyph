@@ -20,6 +20,7 @@ pub mod sound;
 mod variations;
 
 use crate::format::*;
+pub use blocklist::is_gdef_blocklisted;
 use out::{Map, Out};
 use read_fonts::tables::gdef::Gdef;
 use read_fonts::tables::layout::{ClassDef, CoverageTable};
@@ -107,8 +108,7 @@ fn definitions<'a>(font: &FontRef<'a>) -> Option<Gdef<'a>> {
         font.table_data(Tag::new(tag))
             .map_or(0, |data| data.len() as u32)
     };
-    let is_wrong = blocklist::is_gdef_blocklisted(len(b"GDEF"), len(b"GSUB"), len(b"GPOS"));
-    font.gdef().ok().filter(|_| !is_wrong)
+    font.gdef().ok().filter(|_| !is_gdef_blocklisted(len))
 }
 
 /// Reads a font. `program` reads metrics that vary, and vertical ones, on its own.
