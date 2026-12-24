@@ -14,7 +14,6 @@ doctest = false
 [features]
 default = ["std"]
 std = []
-profiling = []
 
 [dependencies]
 core_maths = "0.1.1"
