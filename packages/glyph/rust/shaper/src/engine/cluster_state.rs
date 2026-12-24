@@ -555,6 +555,11 @@ impl ClusterArena {
         (end - start <= ISLAND_CAP).then_some((start, end))
     }
 
+    /// Whether a cluster is a tab, which ends every piece of text that is shaped anew.
+    pub(super) fn is_tab(&self, text: &[u16], cluster: usize) -> bool {
+        text[self.starts[cluster] as usize] == u16::from(b'\t')
+    }
+
     fn reset_break_corrections(&self, start: usize, end: usize) {
         let end = end.min(self.break_corrections.len());
         let slots = self.break_corrections[start.min(end)..end].iter();

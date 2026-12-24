@@ -54,6 +54,7 @@ pub(super) fn prepare_boundary_candidate(
         if clusters.source_runs.get(previous) != Some(&(source_run as u32))
             || clusters.binding_handles.get(previous) != Some(&source_binding_handle)
             || clusters.font_handles.get(previous) != Some(&source_font_handle)
+            || clusters.is_tab(text, previous)
         {
             break;
         }

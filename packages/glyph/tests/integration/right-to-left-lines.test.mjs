@@ -118,6 +118,14 @@ test('Latin words run from right to left around a tab, and their last space stan
     at.toSorted((left, right) => left - right),
   );
 
+  // The letters before an ellipsis are shaped anew, and a tab parts them too.
+  const cut = lay('aa\tbbbbbbbb', {
+    constraints: { width: { mode: 'exact', size: 56 }, maxLines: 1 },
+    layout: { wrap: 'none', overflow: 'ellipsis' },
+  }).glyphs();
+  const [letter, gap, behind] = [0, 2, 3].map((cluster) => cut.x[cut.clusters.indexOf(cluster)]);
+  assert.ok(behind < gap && gap < letter, `behind the tab ${behind}, the tab ${gap}, before it ${letter}`);
+
   const view = lay('aa bb', { constraints: { width: { mode: 'exact', size: 30 } } }).glyphs();
   assert.equal(view.lines[0].textEnd, 3);
   const [first, second, space] = [0, 1, 2].map((cluster) => view.x[view.clusters.indexOf(cluster)]);
