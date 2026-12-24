@@ -116,6 +116,20 @@ dev-dependency for one test of language tags.
      HarfRust given frozen HarfBuzz results; then the old port, after the VM's faults; then the retained engine.
      Proof: the suites, the size of the module, net lines.
 
+## Tests that are red on purpose
+
+| Test                                                                    | Cause                                                                                                                        | Green with                                   |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `flat_equals_cold`: `a_line_is_drawn_as_its_text_alone`, one Amiri case | a line end shaped anew starts its window, once that is 32 characters long, at a cluster that is not safe to cut: 105 for 349 | flat's fix in `Lanes::beside`                |
+| `layout_oracle`, 109 of 158 cases                                       | flags at glyphs, nearly all; `para-mixed-bidi-start` breaks a line elsewhere, as below                                       | new references, once clusters are final      |
+| Two `length_edit_*` tests of the shaper                                 | they read a font baked by an older version of the compiler                                                                   | the font files                               |
+| Font baker, `shaping`                                                   | next section                                                                                                                 | `fix/skera-delta` and the VM's direction fix |
+| VM crate: `aat`, and four Vedic texts in `differential`                 | not explained yet                                                                                                            | the VM lead                                  |
+
+`para-mixed-bidi-start`: in "? 100%" with script `Hebr`, the VM says that the space and the "1" after it are unsafe to break,
+HarfBuzz 15.2.0 says so of neither. The retained engine drops a line break there, since it corrects unsafe breaks in
+left-to-right clusters only.
+
 ## Baked files against original fonts
 
 `font-baker/tests/shaping.rs` bakes the 17 test fonts, whole with every feature and as a subset with the usual ones, and
@@ -169,7 +183,7 @@ answer to which glyphs are reached; variable fonts and Apple's tables, which ske
 **Rules that skera 0.5.1 loses without a word.** Cursive attachment with a covered glyph that has no anchors, context rules
 with a glyph class past the last rule set, references to variations that are not there, and `BASE`. No fixture and none of 237 system
 fonts has them. Seven small fonts with text and HarfBuzz's answers are kept for the test of this change
-(`glyph-scratch/skera/rules/LOST-RULES.md`). A compiler that reads the original never meets them.
+(`lost-layout-rules.md`, on `fix/skera-delta`). A compiler that reads the original never meets them.
 
 **Who reads `GSUB`, `GPOS`, `GDEF`, `kern` and `BASE` once HarfRust is gone.** Only the compiler, the list of a font's features
 (`layout_features.rs`, which already reads the original) and the closure. `shaping_fingerprint` hashes them, to bind rasters
@@ -243,51 +257,104 @@ HarfRust or read-fonts is linked.
 
 ### What the core consists of
 
-Each part is compressed by itself, so the sum, 174,553, is not that of the module. Code is sorted by function name, and a
+Each part is compressed by itself, so the sum, 180,923, is not that of the module. Code is sorted by function name, and a
 function that was inlined counts where it went.
 
-| Part                                                     |     Raw | Brotli |
-| -------------------------------------------------------- | ------: | -----: |
-| VM: shaping                                              | 104,668 | 38,951 |
-| VM: loading a font                                       |  44,617 | 16,995 |
-| Flat: styles, fallback, edits, lines                     |  93,710 | 34,262 |
-| Flat: placement, publication, draws, decorations         |  48,471 | 19,160 |
-| Unicode code: direction, scripts, line breaks, graphemes |  47,221 | 18,779 |
-| Tables, nearly all of them Unicode data                  | 139,639 | 21,841 |
-| Shaping adapter, language tags, registration             |  21,513 |  7,997 |
-| Codecs                                                   |  21,510 |  6,891 |
-| Transport and host calls                                 |  19,101 |  6,998 |
-| Allocator, sorting, drops, other                         |  12,231 |  2,679 |
+| Part                                                           |     Raw | Brotli |
+| -------------------------------------------------------------- | ------: | -----: |
+| VM: shaping                                                    | 104,668 | 38,961 |
+| VM: loading a font                                             |  44,617 | 17,002 |
+| Flat: styles, fallback, edits, lines                           |  93,710 | 34,262 |
+| Flat: placement, publication, draws, decorations               |  48,471 | 19,160 |
+| Unicode code: direction, scripts, line breaks, graphemes       |  47,221 | 18,779 |
+| Tables                                                         | 153,420 | 28,181 |
+| Calling the VM, registering fonts, bindings, stacks and codecs |  21,513 |  7,997 |
+| Codecs: checking, decoding, running                            |  21,510 |  6,891 |
+| Transport and host calls                                       |  19,101 |  7,011 |
+| Allocator, sorting, drops, other                               |  12,231 |  2,679 |
+
+### The tables, one by one
+
+| Table                                    |    Raw | Brotli | Who reads it                                    | Who else knows it                                           |
+| ---------------------------------------- | -----: | -----: | ----------------------------------------------- | ----------------------------------------------------------- |
+| Scripts and script extensions            | 37,370 |  4,299 | flat, to cut runs                               | nobody                                                      |
+| Line break classes                       | 31,008 |  3,795 | line breaks                                     | nobody: browsers have no line break API                     |
+| Bidi classes and brackets                | 19,296 |  1,768 | direction                                       | the VM mirrors brackets, from a table of its own            |
+| Graphemes, words, sentences, emoji       | 36,048 |  3,420 | graphemes: the VM's clusters; the rest: reads   | `Intl.Segmenter`, by the browser's Unicode version          |
+| Joint table of the four above, for speed | 11,016 |  3,278 | the fast path                                   | follows from the four, so it can be worked out at load      |
+| Language tags                            |  5,117 |  3,293 | the adapter, to choose a font's language system | the baker: a font needs only the tags of the systems it has |
+| The VM's `unicode.bin`                   | 15,879 |  6,521 | shaping: marks, digits, joining, compositions   | partly the four above; the lab works on a smaller form      |
+| sRGB to linear                           |  1,024 |    963 | colours                                         | arithmetic at load, if the result stays equal               |
+
+**Measured**: scripts, extensions, line breaks, bidi classes and all segmentation as run lengths, five columns in one file, take
+25,927 bytes and 8,034 of Brotli. One joint column with its rows takes 23,272 and 8,176, so sharing one trie gains nothing over
+packing. The five tables take 16,560 today, so packing saves about 8,000 after a small decoder. The tables are expanded into
+memory at load, which costs time that has not been measured in Wasm. Words and sentences are 1,470 of the 8,176.
+
+**Only the scripts of the loaded fonts.** For Latin, Greek, Cyrillic, Arabic and Hebrew alone, line breaks, bidi and
+segmentation would take 3,325 instead of 5,847 as separate files. But lines of text without a font would then break elsewhere
+than with one, and loading a font would change them. Not proposed.
+
+**The browser.** It can answer for words and sentences, not for line breaks or direction. Its answers differ: Unicode versions
+follow the browser's release, engines may cut Thai, Khmer and Chinese words with different dictionaries, and may change rules
+of UAX #29. Graphemes must stay ours in any case, since the shaped clusters are made of them, and a caret between another
+engine's graphemes could stand inside a glyph. The gain is about 1,500 of tables and, by judgement, under 2,000 of code. Text would
+no longer be the same everywhere, so this is not proposed either.
 
 ### What the missing parts may cost
 
-"Today" is the code of the retained engine for the same job, compressed by itself. The estimate for flat is a judgement, not a
-measurement: it assumes that flat reuses its own lines and records.
+"Today" is the code of the retained engine for the same job, compressed by itself, and its lines without tests. The estimate for
+flat is a judgement, not a measurement.
 
-| Missing part                                                    | Today, Brotli | Estimate for flat |
-| --------------------------------------------------------------- | ------------: | ----------------: |
-| A narrow reader of updates and batches, straight into flat      |        26,320 |       6,000–9,000 |
-| Several texts in a root, order                                  |    in no part |       3,000–5,000 |
-| `measure()`, `anchor`, intrinsic widths                         |        10,811 |       4,000–8,000 |
-| `align`, `justify`, `maxLines`, `overflow`, indents, `dropCap`  |    over 4,400 |       4,000–6,000 |
-| Columns, regions, exclusions                                    |        22,999 |      8,000–15,000 |
-| Caret, hit test, movement, word and sentence boundaries, ranges |        19,183 |     12,000–19,000 |
-| Glyph reads and copies                                          |    over 5,687 |       4,000–8,000 |
-| **Sum**                                                         |               | **41,000–70,000** |
+| Missing part                                                    | Lines | Today, Brotli | Flat has already                                                    | Estimate for flat |
+| --------------------------------------------------------------- | ----: | ------------: | ------------------------------------------------------------------- | ----------------: |
+| A narrow reader of updates and batches, straight into flat      | 3,808 |        26,320 | styles resolved into its runs, edits as one replaced range          |       6,000–9,000 |
+| Several texts in a root, order                                  | 4,035 |    in no part | owners in every record; one publisher holds one text                |       3,000–5,000 |
+| `measure()`, `anchor`, widths that depend on the text           |   670 |        10,811 | line widths and heights; it must lay out without publishing         |       4,000–8,000 |
+| `align`, `justify`, `maxLines`, `overflow`, indents, `dropCap`  |   469 |    over 4,400 | hung spaces, line ends shaped anew, segments that move by their row |       4,000–6,000 |
+| Columns, regions, exclusions                                    | 3,112 |        22,999 | lines that stop at a width; it knows one box                        |      8,000–15,000 |
+| Caret, hit test, movement, word and sentence boundaries, ranges | 3,535 |        19,183 | clusters, levels and visual order                                   |     12,000–19,000 |
+| Glyph reads and copies                                          |   373 |    over 5,687 | the published records                                               |       4,000–8,000 |
+| **Sum**                                                         |       |               |                                                                     | **41,000–70,000** |
 
-With the core that is 218 to 247 kB, so **200 kB does not hold** without cuts of 18 to 47 kB.
+The lines of `justify` and `align` in `line_composition.rs` are not counted, since other jobs share that file. The changes that
+TypeGPU and PixiJS 3D need for flat's records (`flat-record-contract.md`) are in JavaScript and add nothing to this module.
 
-### What could shrink
+### What goes away when flat takes text and styles itself
 
-| Candidate                                                          | Brotli in it today                                                           |
-| ------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| Unicode tables as run lengths, expanded at load                    | saves about 6,000; costs 128 kB of memory and 0.3 ms (`flat-engine-size.md`) |
-| `unicode-bidi`, replaced by a resolver over our own lanes          | 7,575                                                                        |
-| Variable fonts in the VM, which the baker refuses today            | 4,421                                                                        |
-| State machines of Apple's tables, likewise                         | 4,145                                                                        |
-| Checking a codec at run time, instead of when the package is built | 3,710                                                                        |
-| Doubled ideographs moved into fonts, `b8735ada0`                   | saves 1,900                                                                  |
-| What drops retained state, gone with the retained engine           | 1,127                                                                        |
+By reading the list of functions: little, because the core was built without today's update path.
 
-The whole list is at most 29 kB, and leaving out variable fonts or Apple's tables would take back what the VM was built for. The
-other way is a second module for reads, loaded when a text is first asked for a caret: 12 to 19 kB would leave the startup module.
+| Part                  | Stays                                                                             | Goes                                                                                                        |
+| --------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Transport, 7,011      | the allocator's calls, staging a publication (905), its layout                    | creating the retained engine's state, part of 1,029, and a second set of status codes: 1,000–1,500, a guess |
+| Codecs, 6,891         | running a program for each record, 1,434; rows for the gathered fields; decoding  | the check, 3,710, if it runs where a codec is made: at build time for ours, in JavaScript for others        |
+| Calling the VM, 7,997 | windows and cached plans, 2,702; fonts, bindings and stacks, which flat reads too | choosing the language tag, with its table above                                                             |
+
+The check protects the runtime from a custom codec that reads or writes past its rows, so it may move but not vanish.
+
+### What a second module would save
+
+Reads could load as a module of their own when a text is first asked for a caret. They need flat's clusters, levels, lines and
+the grapheme table, which stay in the first module. What could move is the caret's code and the words and sentences: 12,000 to
+19,000 estimated above, plus 1,470 of tables. Exports for flat's columns, the second loader and code that both need take back a
+part, by judgement 3,000 to 4,000. **So 10,000 to 17,000 would leave the startup.**
+
+It has a price in the API: caret and hit test answer at once today. They would have to wait for the module the first time, or the
+application would name them when it starts.
+
+### What it comes to
+
+| Cut without loss of features                             |                Saves |
+| -------------------------------------------------------- | -------------------: |
+| Tables packed, the joint one worked out at load          |          about 8,000 |
+| Language systems named in the font                       |          about 3,300 |
+| `unicode-bidi`, 7,575, replaced by a resolver of our own | 3,500–4,500, a guess |
+| The codec check moved                                    |                3,700 |
+| Doubled ideographs moved into fonts, `b8735ada0`         |                1,900 |
+| State of the retained engine, its calls and drops        |          2,000–2,500 |
+| **Sum**                                                  |    **22,000–24,000** |
+
+The core is 177,302. With everything missing it is 218 to 247 kB, with the cuts about **194 to 225 kB**, and with the second module
+about **177 to 215 kB**. So the limit of 200 kB needs the cuts in every case, and holds without the second module only if the missing
+parts come out at the low end. The VM's support for variable fonts (4,421) and Apple's tables (4,145) is not on the list,
+since the VM was built for them.
