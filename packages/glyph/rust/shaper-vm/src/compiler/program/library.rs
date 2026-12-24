@@ -254,12 +254,12 @@ struct Runs {
 impl Runs {
     /// Of the characters a font's scripts are written with, whether the font has them or not: one
     /// it lacks still decides where a syllable ends and what moves in it. Those of other scripts
-    /// that it does not have go with the ones around them.
+    /// that it does not have go with the ones around them, unless they are never seen.
     fn new(own: &Own, other: u32, of: impl Fn(u32) -> u32) -> Self {
         let mut runs: Vec<[u32; 3]> = Vec::new();
         let mut is_open = false;
         for c in 0..0x110000 {
-            let value = if own.writes(c) {
+            let value = if own.writes(c) || c.is_default_ignorable() {
                 of(c)
             } else if own.shows(c) {
                 other

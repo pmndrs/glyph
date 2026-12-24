@@ -165,3 +165,50 @@ fn own_scripts_are_whole() {
     let unexpected = |f: &&String| !may_refuse(f.split_once(": ").unwrap().1);
     assert_eq!(fonts_left_out.iter().find(unexpected), None);
 }
+
+/// Signs that are never seen count for what they are among letters of any script.
+#[test]
+fn signs_of_other_scripts_that_are_never_seen_are_known() {
+    let root = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../benches/fixtures/fonts/"
+    );
+    for (path, script, letters) in [
+        (
+            "inter-v4.1/Inter-Regular.ttf",
+            b"Latn",
+            ["k", "e\u{301}", "\u{301}"],
+        ),
+        (
+            "amiri-1.002/Amiri-Regular.ttf",
+            b"Arab",
+            ["\u{628}", "\u{64E}", "\u{627}"],
+        ),
+        (
+            "noto-sans-devanagari/NotoSansDevanagari.ttf",
+            b"Deva",
+            ["\u{92F}\u{93F}", "\u{94D}", "\u{93F}"],
+        ),
+    ] {
+        let data = std::fs::read(format!("{root}{path}")).unwrap();
+        let font = FontRef::new(&data).unwrap();
+        let [own, whole] = [false, true].map(|every| load_with(&font, every).unwrap());
+        for sign in "\u{180B}\u{180E}\u{17B4}\u{34F}\u{200D}".chars() {
+            for [a, b, c] in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 1, 0], [2, 2, 0]] {
+                let [a, b, c] = [a, b, c].map(|i: usize| letters[i]);
+                for text in [
+                    format!("{sign}{a}{b}"),
+                    format!("{a}{sign}{b}"),
+                    format!("{a}{sign}{b}{sign}{c}"),
+                ] {
+                    for flags in [0x40, 0x44] {
+                        let mut r = Request::new(&text, is_rtl(script) as u8, script);
+                        (r.level, r.flags) = (1, flags);
+                        let [own, whole] = [&own, &whole].map(|font| shaped(font, &r, 0));
+                        assert!(is_like(&own, &whole), "{r:?}\n{own:?}\n{whole:?}");
+                    }
+                }
+            }
+        }
+    }
+}
