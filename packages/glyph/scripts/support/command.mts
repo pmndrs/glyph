@@ -45,7 +45,7 @@ export function runNode(script: string, arguments_: readonly string[] = []): Pro
 export function runNodeTests(patterns: readonly string[]): Promise<void> {
   const files = patterns.flatMap((pattern) => globSync(pattern)).sort();
   if (files.length === 0) throw new Error(`No test files matched: ${patterns.join(', ')}`);
-  return run(process.execPath, ['--test', ...files]);
+  return run(process.execPath, ['--import', './scripts/support/test-time-limit.mjs', '--test', ...files]);
 }
 
 export function runPnpm(arguments_: readonly string[]): Promise<void> {
