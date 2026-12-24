@@ -2,12 +2,6 @@
 
 This file records user-facing package changes. It is hand-authored and intentionally omits CI, benchmark-harness, and commit-history details.
 
-## Unreleased
-
-### Fixed
-
-- Long texts no longer throw `status 7`. `Text.split()` failed on about 8,000 letters or more after one was typed. `measure()`, `readGlyphs()`, `rangeRects()`, `measureGlyphs()` and `split()` failed on a text of more than about 3,100 lines. A result over `commands.limits.maxOutputBytes` is still refused, and the error now says how many bytes it needs.
-
 ## 0.2.0 — 2026-12-18
 
 0.2.0 is a breaking release with no compatibility aliases. The [0.2 migration guide](./MIGRATION-0.2.md) has a step for every breaking change below, with before/after examples and `npx glyph migrate`, which reports the uses of removed and changed APIs it can recognise in a project's source without type information, rewrites the mechanical ones, and prints the 0.1 names to search for by hand.
@@ -140,6 +134,7 @@ These affect code written against `@pmndrs/glyph/core` or the shader subpaths, n
 
 ### Fixed
 
+- Long texts no longer throw `status 7`. `Text.split()` failed on about 8,000 letters or more after one was typed. `measure()`, `readGlyphs()`, `rangeRects()`, `measureGlyphs()` and `split()` failed on a text of more than about 3,100 lines. A result over `commands.limits.maxOutputBytes` is still refused, and the error now says how many bytes it needs.
 - `Glyphs.dispose()` and `Decorations.dispose()`, for the objects `Text.split()` returns, leave the object in the scene with nothing left to draw, as `Text.dispose()` does. They used to remove it from its parent, so disposing a scene inside `traverse()` threw. Call `removeFromParent()` yourself if you relied on the removal.
 - Disposing or removing the last text of a scene inside `scene.traverse()` no longer throws. The two private objects Glyph keeps in the scene are taken out in a microtask instead of at once.
 - WebKit no longer crashes a page that draws Slug text. Its DFG JIT crashed compiling the loop that writes Slug glyph tables, which took down every PixiJS 3D page drawing text in Playwright's WebKit 26.5.
