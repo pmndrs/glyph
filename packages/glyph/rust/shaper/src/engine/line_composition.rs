@@ -270,27 +270,6 @@ fn is_corrected(clusters: &ClusterLineFacts<'_>, word_wrap: bool, boundary: usiz
     word_wrap && boundary > 0 && clusters.flags[boundary - 1] & CORRECTED == CORRECTED
 }
 
-/// The charge for a line `[start, end)` ending at a corrected boundary: its whole-line total
-/// when the head and tail islands overlap, else `L(end)`; none when the font refuses the break.
-fn end_charge(
-    clusters: &ClusterLineFacts<'_>,
-    word_wrap: bool,
-    corrections: &mut impl BreakCorrections,
-    start: usize,
-    end: usize,
-) -> Result<Option<EndCharge>, EngineError> {
-    let left = corrections.left(end)?;
-    if corrections.refused(end) {
-        return Ok(None);
-    }
-    if is_corrected(clusters, word_wrap, start)
-        && let Some(whole) = corrections.whole_line(start, end)?
-    {
-        return Ok(Some(EndCharge::Whole(whole)));
-    }
-    Ok(Some(EndCharge::Left(left)))
-}
-
 /// One line's fit, shared by the scalar, chunk-64, and indexed kernels, which differ only
 /// in how they accumulate base sums. Corrections (#216) enter at the seed (rule 1), the
 /// first overflow (rule 2), and the settled end (rule 3); without any, it fits as on main.
@@ -388,14 +367,24 @@ impl<C: BreakCorrections> LineFit<'_, C> {
         self.within(width)
     }
 
+    /// What the line's edges change of `[line_start, end)` beyond the seed: its whole-line total
+    /// when the clusters shaped again for them meet, else `L(end)`; none when the font refuses the
+    /// break.
     fn end_charge(&mut self, end: usize) -> Result<Option<EndCharge>, EngineError> {
-        end_charge(
-            self.clusters,
-            self.word_wrap,
-            self.corrections,
-            self.line_start,
-            end,
-        )
+        let mut charge = EndCharge::NONE;
+        let corrected = self.corrected(end);
+        if corrected {
+            charge = EndCharge::Left(self.corrections.left(end)?);
+            if self.corrections.refused(end) {
+                return Ok(None);
+            }
+        }
+        if (corrected || self.corrected(self.line_start))
+            && let Some(whole) = self.corrections.whole_line(self.line_start, end)?
+        {
+            charge = EndCharge::Whole(whole);
+        }
+        Ok(Some(charge))
     }
 
     /// Rule 2: whether `end` overflows. Only the FIRST overflowing candidate of a line, at
@@ -426,7 +415,7 @@ impl<C: BreakCorrections> LineFit<'_, C> {
     }
 
     /// Rule 3: the selected candidate must fit with its end charged, else it steps back
-    /// through the accepted candidates via `step_back` (an uncorrected one fits as it
+    /// through the accepted candidates via `step_back` (one without a charge fits as it
     /// stands; a refused one never does). Yields the end, base advance, charge, and fit; when none fit, the
     /// earliest, and nothing when that is refused.
     fn settle(
@@ -436,14 +425,9 @@ impl<C: BreakCorrections> LineFit<'_, C> {
     ) -> Result<Option<(usize, i64, EndCharge, bool)>, EngineError> {
         let (mut end, mut base) = first;
         loop {
-            let corrected = self.corrected(end);
-            let charge = if corrected {
-                self.end_charge(end)?
-            } else {
-                Some(EndCharge::NONE)
-            };
+            let charge = self.end_charge(end)?;
             let fits = charge.is_some_and(|charge| {
-                !corrected
+                !self.corrected(end) && matches!(charge, EndCharge::Left(_))
                     || self.fits(
                         end,
                         base,

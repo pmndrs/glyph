@@ -164,7 +164,6 @@ impl FlatParagraph {
         segments: Range<usize>,
         draws: &mut Vec<FlatDraw>,
     ) -> Flat<()> {
-        let mut near = 0;
         let mut program: Option<(u16, Program<'_>)> = None;
         for segment in &self.segments[segments] {
             if segment.record_count == 0 {
@@ -183,18 +182,12 @@ impl FlatParagraph {
                 }
             };
             let styled = program.by_material && !self.styles.is_uniform();
-            let moved = if segment.is_island() && (styled || segment.resource == SEVERAL) {
-                self.islands
-                    .text_moved(segment.first_glyph(), &self.bounds, &mut near)
-            } else {
-                0
-            };
-            match self.only_style(segment, styled, moved) {
+            match self.only_style(segment, styled) {
                 Some(style) if segment.resource != SEVERAL => {
                     let records = segment.record_start..segment.record_end();
                     push(draws, program.draw(segment.resource, style, records)?)?;
                 }
-                _ => self.scan_glyphs(context, segment, moved, program, draws)?,
+                _ => self.scan_glyphs(context, segment, program, draws)?,
             }
         }
         Ok(())
@@ -209,15 +202,15 @@ impl FlatParagraph {
     }
 
     /// The style that decides the material of the whole segment, if one does.
-    fn only_style(&self, segment: &Segment, styled: bool, moved: u32) -> Option<&ResolvedStyle> {
+    fn only_style(&self, segment: &Segment, styled: bool) -> Option<&ResolvedStyle> {
         if !styled {
             return Some(self.styles.first());
         }
         let clusters = &self.shape_of(segment).clusters;
         let glyphs = segment.glyphs();
         // The clusters of a segment go one way, so its ends hold all of its text.
-        let first = clusters[glyphs.start].wrapping_add(moved);
-        let last = clusters[glyphs.end - 1].wrapping_add(moved);
+        let first = clusters[glyphs.start];
+        let last = clusters[glyphs.end - 1];
         (self.styles.index(first) == self.styles.index(last)).then(|| &self.styles.at(first).style)
     }
 
@@ -226,7 +219,6 @@ impl FlatParagraph {
         &self,
         context: &FlatContext<'_>,
         segment: &Segment,
-        moved: u32,
         program: Program<'_>,
         draws: &mut Vec<FlatDraw>,
     ) -> Flat<()> {
@@ -235,7 +227,7 @@ impl FlatParagraph {
         let mut record = segment.record_start;
         let mut styles = None;
         for glyph in segment.drawn() {
-            let style = self.styles.at(shape.clusters[glyph].wrapping_add(moved));
+            let style = self.styles.at(shape.clusters[glyph]);
             let ink = match &styles {
                 Some((start, ink)) if *start == style.text_start => ink,
                 _ => {

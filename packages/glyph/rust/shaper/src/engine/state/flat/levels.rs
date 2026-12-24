@@ -260,12 +260,11 @@ impl Levels {
     }
 
     /// Fills `runs` with the levels of a line of clusters in the order they are drawn, or leaves
-    /// it empty when they are drawn in text order. `ltr` says that no run is right to left.
+    /// it empty when they are drawn in text order.
     pub fn order(
         &mut self,
         lanes: Lanes<'_>,
         (start, end): (usize, usize),
-        ltr: bool,
         runs: &mut Vec<VisualRun>,
     ) -> Flat<LineOrder> {
         runs.clear();
@@ -290,7 +289,7 @@ impl Levels {
                     || lanes.styles.level(text, level) & 1 == 0
             })
         };
-        if ltr || base & 1 == 0 && even() {
+        if base & 1 == 0 && even() {
             return Ok(LineOrder {
                 base,
                 hung_leads: false,

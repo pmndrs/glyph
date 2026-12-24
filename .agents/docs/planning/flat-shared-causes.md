@@ -17,14 +17,14 @@ generated:
 
 # Flat engine: one change per cause, before step 4
 
-A, B and E are built; the rest is design. "Measured" was run, "read" comes from the code. Line counts are estimates of
+A, B, D, E and F are built; the rest is design. "Measured" was run, "read" comes from the code. Line counts are estimates of
 net source lines until built. Every commit will report its lines, Brotli bytes and speed.
 
 ## Causes and changes
 
 | Cause                                                                                                    | Faults                                                                                                                            | The one change                                                                                                          | Net lines                |
 | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| **A.** Clusters follow HarfBuzz's graphemes, which differ from Unicode's                                 | the letter before joiner and emoji that becomes a missing glyph; joined caret stops after tab + mark and in `点` + joiner + emoji | shape with separate characters (cluster level 1); the engine's own graphemes group them                                 | 0                        |
+| **A.** Clusters follow HarfBuzz's graphemes, which differ from Unicode's                                 | the letter before joiner and emoji that becomes a missing glyph; joined caret stops after tab + mark and in `点` + joiner + emoji | each character enters the shaper with the start of its grapheme as its cluster                                          | 0                        |
 | **B.** The flag of one position is spread over the whole grapheme                                        | character wrap in Devanagari and Bengali                                                                                          | a grapheme may start a line if a glyph starts there and none that does is flagged. If no glyph starts there, it may not | +5                       |
 | **C.** Glyphs decide where a caret may stand                                                             | lone virama + joiner + `कि`; all of A's caret faults again                                                                        | a caret stop is a grapheme boundary; glyphs give only its x                                                             | -110                     |
 | **D.** Corrected line edges only exist in paragraphs that are wholly left to right                       | breaks moved before their space, lost or doubled letters in mixed and right-to-left text                                          | an edge is a second source of glyphs for its clusters, placed by the same `place_run`                                   | -25                      |
@@ -34,49 +34,20 @@ net source lines until built. Every commit will report its lines, Brotli bytes a
 
 About 185 lines fewer in all, without E.
 
-## Does the cluster setting still earn its place next to C?
+## What C must keep
 
-Yes, for two reasons, and it costs one changed word.
+The table of invisible characters. A soft hyphen or word joiner inside an `fi` ligature stays in the ligature's cluster
+(measured, Source Serif), and the table gives it no width. Without it the caret inside `fi` would stand at one and two thirds
+instead of in the middle. C deletes the stop rules and the list of ligature scripts: about 110 lines.
 
-- **Font choice** works per cluster. The letter and the emoji must be apart, or the letter goes to the emoji's font with it.
-  A caret rule cannot reach that.
-- **The caret's x.** At level 0 a tab and the mark after it share one cluster, whose width C would divide evenly: a stop in the
-  middle of the tab. At level 1 the mark has its own cluster, with its own x.
+## A and B: graphemes go in (built)
 
-One part of the claim does not hold: the table of invisible characters should stay. A soft hyphen or word joiner inside an
-`fi` ligature stays in the ligature's cluster at level 1 too (measured, Source Serif). The table gives it no width. Without the
-table the caret inside `fi` would stand at one and two thirds instead of in the middle. So C deletes the stop rules and the
-list of ligature scripts, but not the table: about 110 lines instead of 150.
+A character's cluster is the start of its grapheme when it goes into the shaper, at HarfBuzz's default cluster level. Nothing
+is joined or repaired afterwards. All 605 references hold main's values with the same input. A first version shaped separate
+characters and joined their clusters after the shaper; it is gone. The VM takes the
+starts of the graphemes with the text.
 
-Level 1 gave the same glyphs as level 0 in the 14 texts tried. Clusters that reordering merges stay merged; C handles those.
-
-## A and B: one conversion (built)
-
-The core takes the starts of the graphemes and makes each one a cluster, before any reader sees a glyph. A published glyph keeps the start of its grapheme as text position, and every glyph of a grapheme has
-the flags of the glyphs at its start. A grapheme that starts inside a cluster has all flags, so no line ends there and no text
-is joined there. The readers that fold flags (`cluster_state/build.rs`, `inline_leaf.rs`, `flat.rs` and its search for a safe
-cut) needed no change, and it holds for the VM's core too, because it stands after either.
-
-55 references change, where the first trial had 194:
-
-| References | What changes                                                                                                          |
-| ---------- | --------------------------------------------------------------------------------------------------------------------- |
-| 1          | `para-bengali-start` has 161 lines, not 167: breaks before a word that begins with a conjunct are no longer refused   |
-| 1          | `label-emoji-ellipsis`: a bracket before joiner and emoji keeps its font. It is behind the ellipsis, so nothing shows |
-| 7          | flag letters that the font draws across two graphemes: each grapheme owns its glyphs. Same lines and positions        |
-| 2          | Thai: a grapheme that opens with a tone mark published its second character's position, now its start                 |
-| 11         | Devanagari and Bengali positions move by at most 0.00025 px: the edge is safe and is not shaped again                 |
-| 33         | flags and published text positions of the later glyphs of a conjunct: now those of its start. Nothing drawn moves     |
-
-All 161 Bengali lines have HarfBuzz 15.2.0's glyphs and positions when it shapes each line alone; none is too wide, and none
-had room for the next word. Of the old 167 lines, 26 had room.
-
-Checked: 605 references equal after recording the 55; 940 random edit runs with one difference, the known Hangul one below;
-348 Rust tests; 1,471 Node tests, on the build before the conversion was last shortened. Fault tests: letter before joiner and
-emoji 4 of 4, caret 8 of 9 (the rest is C), character wrap 2 of 3 (the rest is D).
-
-Cost: no net source lines, and 19 lines of tests. Brotli: 182 bytes more for both engines together, 282 for flat alone. Edit speed with the Labs benches, 16 comparisons: all
-inconclusive, because the machine was busy. To repeat on a quiet one.
+A feature range that starts inside a grapheme acts from the next one.
 
 ## C: decided
 
@@ -101,45 +72,21 @@ Other plain left-to-right text must stay identical. An edge can be cut in two wh
 the source is chosen per cluster, not per line. Check: each line against HarfBuzz shaping that line alone, and edited equals
 fresh under random edits. Today's engine is no reference for these texts.
 
-### One rule for both wrap modes
+Built with one rule for both wrap modes: see [the decision](decisions/flat-line-edges.md). The shared fit keeps its modes until
+today's engine is deleted, because that engine calls it too. Until then flat passes word wrap, or no width.
 
-Under character wrap a plain Latin `"A V A V"` at 14 px also starts at 0, 1, 4 and 5 today, without any Arabic: edges are
-corrected only under word wrap. The rule (approved, not built): **a line may end where the opportunity flag is set, and an unsafe
-place is corrected, never refused.** The mode only decides who sets the flag: Unicode's line breaks under word wrap, every
-grapheme boundary under character wrap, nobody under none, which then is a line without a width limit.
+## F (built)
 
-- The fit no longer asks for the mode. In `line_composition.rs` that is the choice of break, of overflow test, of hanging
-  spaces and of the block skip; in `state/flat.rs` the test before the first correction. One test stays, where the flags are set.
-- The shared fit keeps its modes until today's engine is deleted, because that engine calls it too. Until then flat passes word
-  wrap, or no width.
-- Changing the mode sets the flags of the whole paragraph again.
-- One more intended difference: character wrap may then break inside a kerned pair or a ligature, each side shaped for its own
-  line, where today it moves to the nearest safe place. In joined Arabic each side takes its unjoined end, as HarfBuzz shapes a
-  line alone.
-- To show when built: one picture of a ligature cut by character wrap.
-- To measure: character wrap asks for more corrections, one for each unsafe place it tries.
+HarfRust compares a broken syllable with its neighbour, so the workaround in flat is deleted. Another core must keep that rule.
 
-To check with the space at a line's end: the drawn space can have another width than `hung_advance`. That can move the caret and
-the underline after it, and in right-to-left text the letters too, because `place` moves its start by `hung_advance`. The
-island's own space width should be the one source for all three. Measure reflow with Fredoka, which kerns across spaces. The
-same commit corrects `packages/glyph.md` and adds a decision file, because the register with D-372 is frozen.
+## G: set aside
 
-Picture: `/Volumes/Depot/Developer/glyph-scratch/show/mixed-text-breaks/a-v-arabic.png`. Its third part is HarfBuzz's
-drawing of the target, not flat's.
-
-## F: when the workaround can go
-
-It guards against both shapers, so both must compare with the neighbour. The vendored HarfRust gets that in `fix/foundations`.
-The VM's oracle already treats HarfBuzz's omission as its one difference, but the spike's older VM copy must be brought up to
-date first. Then edits in a run with a broken syllable no longer reshape the whole run. The existing random circle test is the
-check, on both shapers.
+It saves about 11 lines, but it renumbers fields in every reference and in the generated interface. It waits until the engines
+are joined.
 
 ## Order
 
-1. Done: E, by the merge of `fix/foundations`; A and B together.
-2. F and G.
-3. C, after the merge of row 11.
-4. D, before step 4: `measure()` and the width modes read the breaks that D changes.
+Left: C, after the merge of row 11, then `measure()`.
 
 ## Open
 

@@ -101,3 +101,11 @@ A step that needs a condition on a setting outside the part named here is a sign
   block position. Whether the line table can be folded from that is to be tried in step 4, before step 8 needs it.
 - Overflow of a cut text is stated against its full content, so `measure()` on a cut text fits the rest. The cost is to be
   timed; the retained engine does the same.
+
+## Rules to take over from main
+
+- **Exclusions.** A line that finds no room beside a box continues at the smallest lower edge (block end and margin) of the
+  exclusions that cut its band, as CSS floats do, never by the height of the refused line. Row 19 of `fix/foundations`, with its
+  tests.
+- **Caret.** A stop at every grapheme boundary, with its x from the font's ligature caret or an even split (`f93ef392b`). The
+  edge between glyphs is wrong for Tamil.

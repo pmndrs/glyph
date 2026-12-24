@@ -47,11 +47,9 @@ macro_rules! lanes {
             runs: &$paragraph.runs,
             bounds: &$paragraph.bounds,
             flags: &$paragraph.flags,
-            advances: &$paragraph.advances,
             advance_units: &$paragraph.advance_units,
             glyph_starts: &$paragraph.glyph_starts,
             glyph_counts: &$paragraph.glyph_counts,
-            glyph_ids: &$paragraph.shape.glyph_ids,
             styles: &$paragraph.styles,
             fonts: &$paragraph.fonts,
         }
@@ -68,10 +66,10 @@ mod publisher;
 mod stand_in;
 mod styles;
 pub use decorations::DecorationRow;
-use decorations::{Decorations, Part};
+use decorations::Decorations;
 pub use draws::FlatDraw;
 use fonts::{Fonts, Run, font_at, stretch_end, stretch_of, stretch_start};
-use islands::{Edges, Islands, Lanes, Pricing};
+use islands::{Islands, Lanes, Part, Pricing};
 use levels::{Levels, VisualRun};
 use names::{Kept, Names};
 pub use publisher::FlatPublisher;
@@ -379,9 +377,6 @@ pub struct FlatParagraph {
     /// One per piece of the text that one font shapes; `shape.runs` are the same ones.
     runs: Vec<Run>,
     levels: Levels,
-    /// Whether no run is right to left and no span sets a direction. Only then can a line break
-    /// where shaping reaches across, as in the retained engine.
-    ltr: bool,
     /// Glyph lanes in text order: shaping order for a left-to-right run, its reverse for another.
     shape: ShapeArena,
 
@@ -607,7 +602,6 @@ impl FlatParagraph {
         self.scripts.clear();
         self.runs.clear();
         self.levels.clear();
-        self.ltr = true;
         self.shape.clear();
         self.bounds.clear();
         self.bounds.push(0);
@@ -785,9 +779,14 @@ impl FlatParagraph {
             self.splice_clusters(context, start, removed, inserted, styles, restyle.layout)?;
         let paint = join(paint, painted);
         let delta = (change.end as u32).wrapping_sub(change.old_end as u32);
-        self.islands
-            .edit(change.start.saturating_sub(1), change.old_end + 1, delta);
-        let compacted = self.islands.compact()?;
+        let units = (inserted.len() as u32).wrapping_sub(removed as u32);
+        self.islands.edit(
+            change.start.saturating_sub(1),
+            change.old_end + 1,
+            delta,
+            units,
+        );
+        let compacted = self.islands.compact();
         self.move_segments(&change, compacted);
 
         // The break of the cluster before the window depends on the window's first cluster, and a
@@ -1071,7 +1070,6 @@ impl FlatParagraph {
             }
             _ => None,
         };
-        let was_ltr = self.ltr;
         let (new_text, old_glyphs, probe_glyphs) = match whole {
             Some(spliced) => spliced,
             None => {
@@ -1081,13 +1079,7 @@ impl FlatParagraph {
                     from = from.min(restyled.start as usize);
                     to = to.max(restyled.end as usize);
                 }
-                let spliced =
-                    self.shape_runs(context, edit, from.min(start)..to.max(edit.new_end))?;
-                self.ltr = self
-                    .runs
-                    .iter()
-                    .all(|run| run.direction == 0 && !run.style.bidi_override);
-                spliced
+                self.shape_runs(context, edit, from.min(start)..to.max(edit.new_end))?
             }
         };
         let glyph_start = old_glyphs.start;
@@ -1158,12 +1150,7 @@ impl FlatParagraph {
             context.next_id,
         )?;
 
-        let derived = if self.ltr == was_ltr {
-            before.unwrap_or(0)..end
-        } else {
-            0..clusters
-        };
-        for cluster in derived {
+        for cluster in before.unwrap_or(0)..end {
             self.derive_break(cluster);
         }
 
@@ -1202,9 +1189,7 @@ impl FlatParagraph {
             .base
             .map_or(0..0, |text| text.start as u32..text.end as u32);
         let anew = join(base, restyled);
-        let replaced = if self.ltr != was_ltr {
-            0..clusters
-        } else if anew.is_empty() {
+        let replaced = if anew.is_empty() {
             start..end
         } else {
             let at = |unit: u32| self.bounds.partition_point(|bound| *bound < unit);
@@ -1226,7 +1211,7 @@ impl FlatParagraph {
         Ok((change, painted))
     }
 
-    /// Whether a run has the direction its letters have by nature. HarfRust turns any other run
+    /// Whether a run has the direction its letters have by nature. The shaper turns any other run
     /// around, and then reads the text before a window at its end and the text after it at its
     /// start, so letters join otherwise than in the whole run.
     fn runs_natively(&self, start: u32, end: u32, direction: u8) -> bool {
@@ -1768,21 +1753,21 @@ impl FlatParagraph {
         Ok(())
     }
 
+    /// Whether a line can end after `cluster`, which is all that a wrap mode decides, and whether
+    /// its two sides are then shaped again.
     fn derive_break(&mut self, cluster: usize) {
         let flags = self.flags[cluster] & !DERIVED;
-        self.flags[cluster] = flags;
-        if flags & OPPORTUNITY == 0 {
-            return;
-        }
-        let safe = self
-            .flags
-            .get(cluster + 1)
-            .is_none_or(|next| next & CLUSTER_SAFE_BEFORE != 0);
-        if safe {
-            self.flags[cluster] = flags | CLUSTER_ALLOWED_BREAK;
-        } else if self.ltr && lanes!(self).same_run(cluster, cluster + 1) {
-            self.flags[cluster] = flags | DERIVED;
-        }
+        let next = self.flags.get(cluster + 1).copied();
+        let anywhere = self.wrap == WRAP_CHARACTER
+            && next.is_some_and(|next| (flags | next) & CLUSTER_HARD_BREAK == 0);
+        self.flags[cluster] = flags
+            | if flags & OPPORTUNITY == 0 && !anywhere {
+                0
+            } else if next.is_none_or(|next| next & CLUSTER_SAFE_BEFORE != 0) {
+                CLUSTER_ALLOWED_BREAK
+            } else {
+                DERIVED
+            };
     }
 
     /// Refits lines from line `line` until a line starts where an old line past the edit did.
@@ -1811,9 +1796,7 @@ impl FlatParagraph {
             context,
             shaped_units: &mut self.work.shaped_units,
         };
-        if self.wrap == WRAP_WORD {
-            cursor.start_correction = corrections.right(cursor.cluster())?;
-        }
+        cursor.start_correction = corrections.right(cursor.cluster())?;
         self.fitted.clear();
         grow(&mut self.fitted, LINE_BATCH)?;
         let mut settled = count;
@@ -1830,8 +1813,8 @@ impl FlatParagraph {
                     word_breaks: &[],
                 },
                 &mut cursor,
-                Some(self.width_units),
-                self.wrap,
+                (self.wrap != WRAP_NONE).then_some(self.width_units),
+                WRAP_WORD,
                 0.0,
                 &mut corrections,
             )?;
@@ -1922,58 +1905,35 @@ impl FlatParagraph {
                 self.lines[line].cluster_start as usize,
                 self.lines[line].cluster_end as usize,
             );
-            let order =
-                self.levels
-                    .order(lanes!(self), (start, end), self.ltr, &mut self.visual)?;
+            let order = self
+                .levels
+                .order(lanes!(self), (start, end), &mut self.visual)?;
             let fitted = self.lines[line];
             let mut pen = if order.base & 1 != 0 {
                 (self.width - fitted.advance).max(0.0)
             } else {
                 0.0
             };
-            if self.visual.is_empty() {
-                let Edges { lead, tail } = self.islands.edges(
-                    context,
-                    lanes!(self),
-                    (start, end),
-                    &mut self.work.shaped_units,
-                )?;
-                let mut body = start..end;
-                if let Some((island, end)) = lead {
-                    let (glyphs, extent) = self.islands.placed(island);
-                    let at = [pen as f32, baseline];
-                    self.decorate(Part::Island(island), pen)?;
-                    self.draw_up(glyphs, ISLAND_GLYPH, at, &mut kept, &old, &edited)?;
-                    pen += extent;
-                    body.start = end;
-                }
-                if let Some((_, start)) = tail {
-                    body.end = start;
-                }
-                self.decorate(Part::Clusters(body.clone(), 0), pen)?;
-                self.place_run::<true>(body, 0, (&mut pen, baseline), &mut kept, &old, &edited)?;
-                if let Some((island, _)) = tail {
-                    let (glyphs, _) = self.islands.placed(island);
-                    let at = [pen as f32, baseline];
-                    self.decorate(Part::Island(island), pen)?;
-                    self.draw_up(glyphs, ISLAND_GLYPH, at, &mut kept, &old, &edited)?;
-                }
-            } else {
-                if order.hung_leads {
-                    pen -= fitted.hung_advance;
-                }
-                for index in 0..self.visual.len() {
-                    let run = self.visual[index];
-                    let clusters = run.start..run.end;
-                    self.decorate(Part::Clusters(clusters.clone(), run.level), pen)?;
-                    self.place_run::<false>(
-                        clusters,
-                        run.level,
-                        (&mut pen, baseline),
-                        &mut kept,
-                        &old,
-                        &edited,
-                    )?;
+            if order.hung_leads {
+                pen -= fitted.hung_advance;
+            }
+            let parts = self.islands.parts(
+                context,
+                lanes!(self),
+                (start, end),
+                &mut self.work.shaped_units,
+            )?;
+            for index in 0..self.visual.len().max(1) {
+                let (run, level) = self
+                    .visual
+                    .get(index)
+                    .map_or((start..end, 0), |run| (run.start..run.end, run.level));
+                for part in 0..parts.len() {
+                    let backwards = level & 1 != 0;
+                    let (part, lane) = &parts[if backwards { 2 - part } else { part }];
+                    let part = (run.start.max(part.start)..run.end.min(part.end), *lane);
+                    let at = (&mut pen, baseline);
+                    self.place_run(part, level, at, &mut kept, &old, &edited)?;
                 }
             }
             let decorations = self.decorations.end_line(&self.fonts)?;
@@ -1995,7 +1955,6 @@ impl FlatParagraph {
         let mut style = self.styles.at(0);
         let mut font = 0;
         let mut ink = Drawable::new(&style.style, context, self.fonts.get(font))?;
-        let mut near = 0;
         let (styled, several) = (!self.styles.is_uniform(), self.fonts.are_several());
         for (segment, placement) in &mut self.drawn_up {
             if segment.slot == NO_SLOT {
@@ -2005,14 +1964,8 @@ impl FlatParagraph {
                     &self.shape
                 };
                 let glyphs = segment.glyphs();
-                let moved = if segment.is_island() && (styled || several) {
-                    self.islands
-                        .text_moved(segment.first_glyph(), &self.bounds, &mut near)
-                } else {
-                    0
-                };
                 if several && !glyphs.is_empty() {
-                    let text = shape.clusters[glyphs.start].wrapping_add(moved);
+                    let text = shape.clusters[glyphs.start];
                     let next = font_at(&self.runs, text);
                     if core::mem::replace(&mut font, next) != next {
                         ink = Drawable::new(&style.style, context, self.fonts.get(font))?;
@@ -2022,7 +1975,7 @@ impl FlatParagraph {
                 if styled {
                     segment.record_count = 0;
                     for glyph in glyphs {
-                        let text = shape.clusters[glyph].wrapping_add(moved);
+                        let text = shape.clusters[glyph];
                         if !(style.text_start..style.text_end).contains(&text) {
                             style = self.styles.at(text);
                             ink = Drawable::new(&style.style, context, self.fonts.get(font))?;
@@ -2066,11 +2019,10 @@ impl FlatParagraph {
         Ok(old.start..old.start + new)
     }
 
-    /// Draws up clusters of one level from the pen on, and moves the pen past them. `PLAIN` when
-    /// the line is drawn in text order.
-    fn place_run<const PLAIN: bool>(
+    /// Draws up clusters of one level from the pen on, and moves the pen past them.
+    fn place_run(
         &mut self,
-        clusters: Range<usize>,
+        (clusters, lane): Part,
         level: u8,
         (pen, baseline): (&mut f64, f32),
         kept: &mut usize,
@@ -2078,68 +2030,103 @@ impl FlatParagraph {
         edited: &Range<u32>,
     ) -> Flat<()> {
         self.work.placed_clusters += clusters.len() as u32;
-        let backwards = !PLAIN && level & 1 != 0;
-        // The open segment: its first cluster in drawing order, its glyphs, and its origin.
-        let mut open: Option<(usize, Range<u32>, f32)> = None;
-        let mut flag = 0;
-        // The run at hand. A segment has one font and one layout style.
+        let plain = self.visual.is_empty();
+        let backwards = level & 1 != 0;
+        let decorated = self.has_decorations();
         let several = !self.styles.is_uniform() || self.fonts.are_several();
-        let mut run: Option<Run> = None;
-        for offset in 0..clusters.len() {
-            let cluster = if backwards {
+        let nth = |offset: usize| {
+            if backwards {
                 clusters.end - 1 - offset
             } else {
                 clusters.start + offset
-            };
-            let hard = self.flags[cluster] & CLUSTER_HARD_BREAK != 0;
-            // Rule L1 can lay out a space against the way it was shaped, which is one by one.
-            let text = self.bounds[cluster];
-            let shaped_backwards = !PLAIN && self.shaped_level(text) & 1 != 0;
-            let alone = shaped_backwards != backwards;
-            let mut restyled = false;
-            if several
-                && !hard
-                && !run.is_some_and(|run| (run.text_start..run.text_end).contains(&text))
-            {
-                let next = self.runs[self.runs.partition_point(|run| run.text_end <= text)];
-                restyled = run.replace(next).is_some_and(|run| {
-                    run.font != next.font
-                        || !self.styles.arena.same_layout_style(run.style, next.style)
-                });
             }
-            if let Some((from, glyphs, at)) = &open
-                && (hard
-                    || alone
-                    || restyled
-                    || (flag != 0) != backwards
-                    || from.abs_diff(cluster) >= SEGMENT_CAP
-                    || self.cuts_before(cluster + usize::from(backwards)))
-            {
-                let (glyphs, at) = (glyphs.clone(), [*at, baseline]);
-                self.draw_up(glyphs, flag, at, kept, old, edited)?;
-                open = None;
-            }
-            if hard {
+        };
+        let mut offset = 0;
+        while offset < clusters.len() {
+            let from = nth(offset);
+            if self.flags[from] & CLUSTER_HARD_BREAK != 0 {
+                offset += 1;
                 continue;
             }
-            let first = self.glyph_starts[cluster];
-            let glyphs = first..first + self.glyph_counts[cluster];
-            if let Some((_, drawn, _)) = &mut open {
-                if backwards {
-                    drawn.start = glyphs.start;
+            // Rule L1 can lay out a space against the way it was shaped, which is one by one.
+            let turned = |cluster: usize| {
+                let level = if plain {
+                    0
                 } else {
-                    drawn.end = glyphs.end;
+                    self.shaped_level(self.bounds[cluster])
+                };
+                (level & 1 != 0) != backwards
+            };
+            let alone = turned(from);
+            // The run at hand. A segment has one font and one layout style.
+            let mut run = self.runs[if several { self.run_at(from) } else { 0 }];
+            let mut end = offset + 1;
+            while !alone && end < clusters.len() && end - offset < SEGMENT_CAP {
+                let cluster = nth(end);
+                if self.flags[cluster] & CLUSTER_HARD_BREAK != 0
+                    || turned(cluster)
+                    || self.cuts_before(cluster + usize::from(backwards))
+                {
+                    break;
                 }
-            } else if !glyphs.is_empty() {
-                flag = u32::from(shaped_backwards) * REVERSED_GLYPH;
-                open = Some((cluster, glyphs, *pen as f32));
+                if several && !(run.text_start..run.text_end).contains(&self.bounds[cluster]) {
+                    let next = self.runs[self.run_at(cluster)];
+                    if run.font != next.font
+                        || !self.styles.arena.same_layout_style(run.style, next.style)
+                    {
+                        break;
+                    }
+                    run = next;
+                }
+                end += 1;
             }
-            *pen += self.advances[cluster];
-        }
-        if let Some((_, glyphs, at)) = open {
-            self.draw_up(glyphs, flag, [at, baseline], kept, old, edited)?;
+            let (starts, counts, advances, shift) = match lane {
+                None => (&self.glyph_starts, &self.glyph_counts, &self.advances, 0),
+                Some(lane) => {
+                    let from = &self.islands;
+                    (&from.glyph_starts, &from.glyph_counts, &from.advances, lane)
+                }
+            };
+            let (a, b) = (nth(offset), nth(end - 1));
+            let (first, last) = (a.min(b).wrapping_add(shift), a.max(b).wrapping_add(shift));
+            let glyphs = starts[first]..starts[last] + counts[last];
+            let mut origin = *pen;
+            let mut empty = true;
+            for offset in offset..end {
+                let cluster = nth(offset);
+                let at = cluster.wrapping_add(shift);
+                let start = *pen;
+                empty &= counts[at] == 0;
+                *pen += advances[at];
+                if empty {
+                    origin = *pen;
+                }
+                if decorated {
+                    let text = self.bounds[cluster];
+                    self.decorations.extend(
+                        &self.fonts,
+                        &self.styles.at(text).style,
+                        font_at(&self.runs, text),
+                        counts[at],
+                        (start, *pen),
+                    )?;
+                }
+            }
+            if !empty {
+                let flag = (u32::from(lane.is_some()) * ISLAND_GLYPH)
+                    | (u32::from(alone != backwards) * REVERSED_GLYPH);
+                let at = [origin as f32, baseline];
+                self.draw_up(glyphs, flag, at, kept, old, edited)?;
+            }
+            offset = end;
         }
         Ok(())
+    }
+
+    /// The run that holds `cluster`.
+    fn run_at(&self, cluster: usize) -> usize {
+        let text = self.bounds[cluster];
+        self.runs.partition_point(|run| run.text_end <= text)
     }
 
     /// Whether the line being placed draws glyph `a` after glyph `b`, which it holds.
@@ -2170,7 +2157,7 @@ impl FlatParagraph {
         old: &Range<usize>,
         edited: &Range<u32>,
     ) -> Flat<()> {
-        let island = flag == ISLAND_GLYPH;
+        let island = flag & ISLAND_GLYPH != 0;
         let mut segment = Segment {
             glyph_start: glyphs.start | flag,
             glyph_count: glyphs.end - glyphs.start,
@@ -2345,7 +2332,6 @@ impl FlatParagraph {
         let styled = !self.styles.is_uniform();
         let mut styles = self.styles.at(0);
         let mut font = self.segments[segments.start].font;
-        let mut near = 0;
         let mut encoder = Encoder::new(
             context,
             (&styles.style, self.owner),
@@ -2365,49 +2351,51 @@ impl FlatParagraph {
             let units_per_em = self.fonts.get(font).units_per_em;
             encoder.seek(segment.record_start as usize)?;
             let island = segment.is_island();
-            let shape = if island {
-                &self.islands.shape
+            let (shape, starts, counts, advances) = if island {
+                let from = &self.islands;
+                (
+                    &from.shape,
+                    &from.glyph_starts,
+                    &from.glyph_counts,
+                    &from.advances,
+                )
             } else {
-                &self.shape
+                (
+                    &self.shape,
+                    &self.glyph_starts,
+                    &self.glyph_counts,
+                    &self.advances,
+                )
             };
             let reversed = segment.is_reversed();
-            let moved = if island {
-                self.islands
-                    .text_moved(segment.first_glyph(), &self.bounds, &mut near)
-            } else {
-                0
-            };
             let (mut root, mut pen) = (0.0, 0.0);
             let mut ink = NO_INK;
             // The cluster that owns the segment's first glyph is the last to start there.
-            let mut cluster = match segment.drawn().next() {
-                Some(first) if !island => {
-                    self.glyph_starts
-                        .partition_point(|start| *start as usize <= first)
-                        - 1
-                }
-                _ => 0,
-            };
-            for (index, glyph) in segment.drawn().enumerate() {
+            let (mut at, mut lane) = (0, 0);
+            if let Some(first) = segment.drawn().next() {
+                at = starts.partition_point(|start| *start as usize <= first) - 1;
                 if island {
-                    pen = self.islands.pens[glyph];
-                } else if reversed {
-                    while (self.glyph_starts[cluster] as usize) > glyph {
-                        root += self.advances[cluster];
+                    let text = shape.clusters[first];
+                    let cluster = self.bounds.partition_point(|bound| *bound <= text) - 1;
+                    lane = at.wrapping_sub(cluster);
+                }
+            }
+            for (index, glyph) in segment.drawn().enumerate() {
+                if reversed {
+                    while starts[at] as usize > glyph {
+                        root += advances[at];
                         pen = root;
-                        cluster -= 1;
+                        at -= 1;
                     }
                 } else {
-                    while (self.glyph_starts[cluster] + self.glyph_counts[cluster]) as usize
-                        <= glyph
-                    {
-                        root += self.advances[cluster];
+                    while (starts[at] + counts[at]) as usize <= glyph {
+                        root += advances[at];
                         pen = root;
-                        cluster += 1;
+                        at += 1;
                     }
                 }
                 if styled {
-                    let text = shape.clusters[glyph].wrapping_add(moved);
+                    let text = shape.clusters[glyph];
                     if !(styles.text_start..styles.text_end).contains(&text) {
                         styles = self.styles.at(text);
                         encoder.restyle(&styles.style, self.fonts.get(font))?;
@@ -2424,12 +2412,8 @@ impl FlatParagraph {
                             - f64::from(styles.style.baseline_shift),
                         scale,
                     );
-                    let (owner, place) = if island {
-                        self.islands
-                            .owner(segment.first_glyph(), glyph, moved, &self.bounds)
-                    } else {
-                        (cluster, glyph as u32 - self.glyph_starts[cluster])
-                    };
+                    let owner = at.wrapping_sub(lane);
+                    let place = glyph as u32 - starts[at];
                     let name = self.names.of(owner, place, context.next_id)?;
                     let names = [
                         name,

@@ -193,8 +193,8 @@ comes from reading both; it was not run.
 - The fourth row is where the proposal could help: it reports clear cluster starts in Noto Sans
   Devanagari rising from 5.9% to 85.2%, and in Amiri only from 0.1% to 2.1%. A shorter window for
   Devanagari is a speed matter, so it waits.
-- Neither rule covers what depends on more than one shaping call or on a whole run: the edges between
-  fallback pieces, and the serial numbers behind stray Devanagari marks. Flat handles both apart.
+- Neither rule covers what depends on more than one shaping call: the edges between
+  fallback pieces. Flat handles those apart.
 
 The shipped fork can lose unsafe-to-break flags after a lookup grows the text (reported by the
 coordinating session, not checked here). If flat and the retained engine differ at a line edge near a
@@ -231,14 +231,16 @@ decomposed glyph, suspect that first.
   test compares glyph by glyph. Elsewhere it requires that flat keeps at least as many ids of each
   cluster, from the same clusters, and it leaves out clusters with glyphs that are not drawn.
 
+## Where an edit starts laying out again
+
+Three lines above the first cluster the edit can reach. That is enough while every line has the same width: two lines
+in a row are always wider together than the column, so no word that starts further up can come to fit. With regions or
+exclusions, where widths differ, each line has to store how far its fit read (row in `fix/foundations`).
+
 ## Where flat was made more exact
 
-- **Stray Devanagari marks.** HarfBuzz puts a dotted circle before a syllable the script does not
-  allow, except when the last such syllable has the same serial, and serials repeat every 15
-  syllables. An edit between two of them can therefore add or drop a circle far away. An edit window
-  cannot see that, and the retained engine gets it wrong. The first such syllable of a run always has
-  its circle, so flat reshapes the whole run when the run or the window has one. The test no longer
-  excuses any case. Other text pays one scan of the run's glyph ids.
+- **Line edges.** A line is drawn as its text alone would be, in either direction and under both wrap modes. See
+  [the decision](decisions/flat-line-edges.md).
 - **Runs turned against their letters.** Latin text forced right to left joins its letters
   differently in a window than in the whole run, so such runs are shaped whole.
 
@@ -250,11 +252,6 @@ decomposed glyph, suspect that first.
 
 ## Open before the gate
 
-- **Condition for the cuts:** with `wrap: 'character'` a grapheme of several clusters goes to the
-  next line whole when it does not fit. `"ककन्दी"` in Noto Sans Devanagari at 16 px and width 20 has
-  lines at 0, 1 and 2. The retained engine never breaks a line before such a grapheme, at any width: at
-  13 not even the first cluster of `न्दी` in `"ककन्दीक"` fits, and it stays. HarfBuzz calls the place
-  safe to break. 0.1.0 does the same. Test: `benches/bombadil/faults/character-wrap.test.mjs`.
 - **Condition for the queries:** `move()` rests at every stop `caret()` accepts where the shaper
   joins a mark without a letter to its neighbour: `"a\t\u0301"` stop 2, `"\t\u064e"` stop 1 and
   `"\u094d\u200dकि"` stop 2. The same holds for `"点\u200d👍"` stop 2, where a joiner
