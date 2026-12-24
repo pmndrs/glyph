@@ -34,6 +34,7 @@ fn harfbuzz(font: &oracle::Font, r: &Request, actual: &Shaped) -> Shaped {
         script: r.script,
         language: r.language.map(|l| oracle::language_of(l.to_be_bytes())),
         features: r.features.iter().map(feature).collect(),
+        starts: Vec::new(),
         level: r.level,
         flags: r.flags,
     };
@@ -1247,4 +1248,91 @@ fn text_of_too_many_glyphs_is_refused() {
             run.glyphs().len()
         );
     }
+}
+
+/// Clusters given by where they start, such as graphemes, come out as HarfBuzz has them when its
+/// characters are given the same numbers.
+#[test]
+fn clusters_start_where_the_text_says() {
+    let texts = [
+        (
+            "inter-v4.1/Inter-Regular.ttf",
+            b"Latn",
+            "e\u{301}ffi a\u{308}\u{323}1/2 \u{1F468}\u{200D}\u{1F469}",
+        ),
+        (
+            "noto-sans-devanagari/NotoSansDevanagari.ttf",
+            b"Deva",
+            "\u{915}\u{94D}\u{937}\u{93F} \u{930}\u{94D}\u{924}\u{947}\u{93F}",
+        ),
+        (
+            "amiri-1.002/Amiri-Regular.ttf",
+            b"Arab",
+            "\u{644}\u{64E}\u{627} \u{628}\u{650}\u{633}\u{652}\u{645}",
+        ),
+    ];
+    let mut merged = 0;
+    for (name, script, text) in texts {
+        let data = fs::read(repository(&format!("benches/fixtures/fonts/{name}"))).unwrap();
+        let program = load_program(&FontRef::new(&data).unwrap()).unwrap();
+        let reference = oracle::Font::new(&data, 0).unwrap();
+        let count = text.encode_utf16().count() as u32;
+        for seed in 0..200u32 {
+            // Any starts will do, those of graphemes among them. Some are before the run.
+            let starts: Vec<u32> = (0..count)
+                .filter(|at| seed == 0 || (seed * 7 + at * at * 13) % 5 < 2)
+                .collect();
+            for (direction, level, from) in [
+                (0, 0, 0),
+                (1, 0, 0),
+                (0, 1, 2),
+                (1, 1, 2),
+                (2, 0, 1),
+                (3, 0, 0),
+            ] {
+                let mut r = Request::new(text, direction, script);
+                (r.level, r.item.start) = (level, from);
+                let asked = oracle::Request {
+                    starts: starts.clone(),
+                    item: r.item.clone(),
+                    level,
+                    ..oracle::Request::new(text, direction, *script)
+                };
+                let plan = program_plan(&program, &r).unwrap();
+                let mut run = program::Run::default();
+                let given = program::Text {
+                    starts: &starts,
+                    ..program_text(&r, &[], 0)
+                };
+                program::shape(&program, &plan, &given, &mut run).unwrap();
+                let actual = program_shaped(&run);
+                let glyphs: Vec<_> = actual
+                    .glyphs
+                    .iter()
+                    .map(|g| oracle::Glyph {
+                        id: g.id,
+                        cluster: g.cluster,
+                        flags: g.flags,
+                        advance: g.advance,
+                        offset: g.offset,
+                    })
+                    .collect();
+                assert_eq!(
+                    reference.check(&asked, &glyphs).err(),
+                    None,
+                    "{asked:?} {name}"
+                );
+                for cluster in actual.glyphs.chunk_by(|a, b| a.cluster == b.cluster) {
+                    let first = starts.iter().find(|start| **start as usize >= from);
+                    assert!(
+                        starts.contains(&cluster[0].cluster)
+                            || first.is_none_or(|first| cluster[0].cluster < *first)
+                    );
+                    assert!(cluster.iter().all(|g| g.flags == cluster[0].flags));
+                    merged += (cluster.len() > 1) as usize;
+                }
+            }
+        }
+    }
+    assert!(merged > 1000);
 }

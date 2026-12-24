@@ -119,6 +119,7 @@ fn main() {
     let text = Text {
         units: [&units, &[]],
         first_cluster: 0,
+        starts: &[],
         around: [&[], &[]],
         ranges: &[],
         flags: 0x40,

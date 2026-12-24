@@ -68,6 +68,11 @@ pub struct Text<'a> {
     pub units: [&'a [u16]; 2],
     /// The cluster of the first unit.
     pub first_cluster: u32,
+    /// Where clusters start, ascending: a character has the number of the last start at or before
+    /// its unit, and `first_cluster` where there is none from there on. Without any, every
+    /// character is a cluster of its own. Starts of graphemes will do: what a cluster is made of
+    /// then has the same flags, and is nowhere cut.
+    pub starts: &'a [u32],
     /// The text before and after the run, or at least five characters of it: letters can join
     /// what is there.
     pub around: [&'a [u16]; 2],

@@ -1061,6 +1061,7 @@ pub fn program_text<'a>(
     vm::program::Text {
         units: [&r.text[r.item.start..gap], &r.text[gap..r.item.end]],
         first_cluster: r.item.start as u32,
+        starts: &[],
         around: [&r.text[..r.item.start], &r.text[r.item.end..]],
         ranges,
         flags: r.flags,

@@ -473,6 +473,13 @@ impl<'a> Font<'a> {
                 } else {
                     add(&r.text, r.item.clone());
                 }
+                let mut count = 0;
+                let infos = (hb.hb_buffer_get_glyph_infos)(buffer, &mut count).cast_mut();
+                for i in 0..count as usize * !r.starts.is_empty() as usize {
+                    let cluster = &mut (*infos.add(i)).cluster;
+                    let last = r.starts.iter().rfind(|start| **start <= *cluster);
+                    *cluster = last.map_or(0, |last| *last).max(r.item.start as u32);
+                }
                 (hb.hb_buffer_set_direction)(buffer, 4 + r.direction as c_int);
                 (hb.hb_buffer_set_script)(buffer, u32::from_be_bytes(r.script));
                 if let Some(language) = &language {

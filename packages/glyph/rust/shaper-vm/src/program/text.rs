@@ -41,7 +41,23 @@ pub(super) fn load_plain(program: &Program, plan: &Plan, text: &Text, run: &mut 
             return false;
         }
     }
+    number(text, run);
     true
+}
+
+/// Gives characters the numbers of the clusters they are to be in.
+fn number(text: &Text, run: &mut Run) {
+    if text.starts.is_empty() {
+        return;
+    }
+    let mut starts = text.starts.iter().peekable();
+    let mut cluster = text.first_cluster;
+    for glyph in &mut run.glyphs {
+        while let Some(start) = starts.next_if(|start| **start <= glyph.cluster) {
+            cluster = cluster.max(*start);
+        }
+        glyph.cluster = cluster;
+    }
 }
 
 fn decode(text: &Text, mut each: impl FnMut(u32, u32)) {
@@ -72,6 +88,7 @@ pub(super) fn load(
         });
         run.lane.push(c);
     });
+    number(text, run);
     if run.glyphs.is_empty() {
         return Ok(());
     }
