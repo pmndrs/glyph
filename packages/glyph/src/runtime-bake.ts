@@ -20,7 +20,11 @@ const host = new SerialWorkerHost<
   BakeProgressMessage
 >({
   name: 'pmndrs-glyph-font-baker',
-  workerUrl: new URL('../dist/runtime-bake-worker.js', import.meta.url),
+  start: () =>
+    new Worker(new URL('../dist/runtime-bake-worker.js', import.meta.url), {
+      name: 'pmndrs-glyph-font-baker',
+      type: 'module',
+    }),
   prepare(request, id) {
     const source = copyToOwnedArrayBuffer(request.source);
     return {

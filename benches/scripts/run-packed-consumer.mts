@@ -1,6 +1,6 @@
 /* @workflow {
   "name": "benchmark:packed-consumer",
-  "summary": "Pack Glyph or install a frozen archive and prove direct browser ESM import and runtime font baking from an isolated browser consumer.",
+  "summary": "Pack Glyph or install a frozen archive and prove direct browser ESM import and runtime font baking from an isolated browser consumer, from Vite's dev server, a production build and plain modules.",
   "requirements": "Built Glyph package, pnpm offline cache, and Playwright Chromium. For a frozen archive pass --artifact, --expected-sha256, and --output together.",
   "writes": "Ignored temporary files under benches/.cache, removed before exit; optional JSON receipt at --output."
 } */
@@ -24,6 +24,7 @@ import {
   sha256,
 } from './support/archive-dist-proof.mts';
 import { packedArchiveDependency } from './support/packed-archive.mts';
+import { checkPackedWorkers } from './support/packed-workers.mts';
 import { installedCoreDependencies } from './support/package-labs-dependencies.mts';
 
 interface PackedResult {
@@ -427,6 +428,8 @@ try {
       `packed module Worker returned ${result.hash}/${result.bytes}; expected ${expectedHash}/${expectedBytes}`,
     );
   }
+  // A frozen archive may be older than its workers' present form.
+  if (options.artifact === undefined) await checkPackedWorkers(browser, consumerDirectory);
   receipt.status = 'completed';
   completedResult = result;
 } catch (error) {

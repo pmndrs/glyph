@@ -5,7 +5,8 @@ export interface PreparedWorkerMessage<Message> {
 
 export interface SerialWorkerProtocol<Request, Message, Response, Result, Progress = never> {
   readonly name: string;
-  readonly workerUrl: URL;
+  /** Holds `new Worker(new URL('…', import.meta.url), …)` as written here: bundlers follow a worker in no other form. */
+  readonly start: () => Worker;
   prepare(request: Request, id: number): PreparedWorkerMessage<Message>;
   isResponse(value: unknown): value is Response;
   responseId(response: Response): number;
@@ -81,10 +82,7 @@ export class SerialWorkerHost<Request, Message, Response, Result, Progress = nev
   }
 
   #createWorker(): Worker {
-    const worker = new Worker(this.#protocol.workerUrl, {
-      name: this.#protocol.name,
-      type: 'module',
-    });
+    const worker = this.#protocol.start();
     worker.addEventListener('message', (event: MessageEvent<unknown>) => {
       this.#receive(worker, event.data);
     });

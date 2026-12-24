@@ -6,7 +6,11 @@ import type { RuntimeRasterBakerModule } from '../raster.js';
 const msdfRuntimeBaker: RuntimeRasterBakerModule<typeof MSDF_KIND, MsdfBakerOptions> = createRasterBakeWorkerHost({
   kind: MSDF_KIND,
   name: 'pmndrs-glyph-mtsdf-baker',
-  workerUrl: new URL('../../dist/runtime-bakers/msdf-worker.js', import.meta.url),
+  start: () =>
+    new Worker(new URL('../../dist/runtime-bakers/msdf-worker.js', import.meta.url), {
+      name: 'pmndrs-glyph-mtsdf-baker',
+      type: 'module',
+    }),
 });
 
 export default msdfRuntimeBaker;

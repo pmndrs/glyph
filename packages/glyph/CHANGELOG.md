@@ -166,6 +166,7 @@ These affect code written against `@pmndrs/glyph/core` or the shader subpaths, n
 - Preserved Three transform state across patch-only publications and during replacement publication.
 - Corrected indexed transforms for custom materials and refreshed late-added scene siblings before retained transform synchronization.
 - Preserved accepted renderer publications when retiring replaced resources throws; failed candidates keep the previous visible state.
+- Baking a font in the browser works in a production build of Vite: the four baking workers start in the form a bundler follows, so their modules and Wasm files are part of the build. Before, the build held only each worker's own file, and the bake failed with `Worker failed`.
 - Renamed the private browser module file to `content-digest` so URL filters targeting `fingerprint` do not block font loading or Worker baking. Public fingerprint names and artifact identities are unchanged.
 - Preserved Wasm compilation errors for mixed-case `application/wasm` headers when streaming fails.
 - Detached accepted Vue text-property snapshots from reactive caller data and retained equivalent React nested-font selections.
