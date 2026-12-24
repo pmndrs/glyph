@@ -78,3 +78,8 @@ the glyphs of a cold text of the same value. It runs 64 seeds of 200 steps by de
   disposed.
 - A root tells `compileAsync` from a render by Three's private `_compilationPromises`. `three-v1` "the installed Three
   still marks compileAsync…" fails if an upgrade changes that, before a compile can stop the root publishing.
+- On WebGL2 with Three 0.187, a storage attribute is read through a texture that Three keeps in `attribute.pbo` and
+  never disposes; `disposeStorageAttribute` frees it. By reading, Three 0.188 keeps that texture in its backend and
+  disposes it with the attribute. Before that upgrade, check both readers of `attribute.pbo` in
+  `src/three/internal/host-buffer.ts`: `disposeStorageAttribute`, which then has nothing to do, and
+  `invalidateStorageTexture`, which would no longer find the texture it marks for upload.
