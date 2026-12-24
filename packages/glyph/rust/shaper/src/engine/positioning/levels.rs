@@ -245,32 +245,3 @@ pub(in crate::engine) fn paragraph_level_at(bidi: &BidiAnalysis, offset: u32) ->
         .or_else(|| bidi.paragraph_levels.last().copied())
         .unwrap_or(0)
 }
-
-pub(super) fn hanging_cluster_start(
-    fragment: FlowFragment,
-    clusters: &ClusterArena,
-    cluster_start: usize,
-    cluster_end: usize,
-) -> Result<usize, EngineError> {
-    if fragment.line.hung_advance == 0.0 {
-        return Ok(cluster_end);
-    }
-    let mut hanging_end = cluster_end;
-    if hanging_end > cluster_start && clusters.flags[hanging_end - 1] & CLUSTER_HARD_BREAK != 0 {
-        hanging_end -= 1;
-    }
-    let mut start = hanging_end;
-    let mut units = 0_i64;
-    while start > cluster_start && clusters.flags[start - 1] & CLUSTER_HANGS != 0 {
-        start -= 1;
-        units = units
-            .checked_add(clusters.advance_units[start])
-            .ok_or(EngineError::ResultTooLarge)?;
-    }
-    if crate::engine::layout_units::scaled_from_layout_units(units).to_bits()
-        != fragment.line.hung_advance.to_bits()
-    {
-        return Err(EngineError::InvalidRequest);
-    }
-    Ok(start)
-}

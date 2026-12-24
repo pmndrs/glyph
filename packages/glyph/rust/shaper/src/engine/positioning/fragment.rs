@@ -64,7 +64,11 @@ impl PositionedGlyphArena {
             .map(|lead| lead.ok_or(EngineError::InvalidRequest))
             .transpose()?;
         let body_start = lead.map_or(cluster_start, |lead| lead.cluster_end as usize);
-        let hanging_start = hanging_cluster_start(fragment, clusters, cluster_start, cluster_end)?;
+        let hanging_start = hanging_start(
+            |index| (clusters.flags[index], clusters.advance_units[index]),
+            (cluster_start, cluster_end),
+            fragment.line.hung_advance,
+        )?;
         let step_start = self.pen_steps.len();
         let visual_start = self.visual_clusters.len();
         let paragraph_level = paragraph_level_at(bidi, fragment.line.text_start);

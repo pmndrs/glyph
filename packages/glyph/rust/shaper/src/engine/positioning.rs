@@ -12,12 +12,13 @@ use super::placement_state::{
 use super::{
     EngineError, FrameFault,
     cluster_state::{
-        BoundaryRunRole, CLUSTER_HANGS, CLUSTER_HARD_BREAK, CLUSTER_SPACE, ClusterArena, LayoutRun,
+        BoundaryRunRole, CLUSTER_HARD_BREAK, CLUSTER_SPACE, ClusterArena, LayoutRun,
         LayoutRunSourceKind, PlacementCluster, RunCanonicalRevision,
     },
     codec_gather::{LayoutGlyph, PAINT_LAYER_GLYPH},
     flow_composition::{FlowDropCap, FlowFragment, FlowLayoutArena, FlowLine},
     frame::{ALIGN_CENTER, ALIGN_END, ALIGN_JUSTIFY},
+    line_composition::{hanging_run, hanging_start},
     placement_slot_arena::PlacementHandle,
     reserve_vec as reserve,
     retained_rope::{RopeCursor, RopeCursorRange},
@@ -1572,8 +1573,10 @@ mod tests {
     }
 
     use crate::engine::{
-        cluster_state::CLUSTER_SAFE_BEFORE, flow_composition::NO_BOUNDARY,
-        line_composition::ComposedLine, style_state::ResolvedStyle,
+        cluster_state::{CLUSTER_HANGS, CLUSTER_SAFE_BEFORE},
+        flow_composition::NO_BOUNDARY,
+        line_composition::ComposedLine,
+        style_state::ResolvedStyle,
     };
     use alloc::vec;
 
