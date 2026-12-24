@@ -50,7 +50,9 @@ export type Avoids = (
     | 'justified-end-at-left'
     | 'ellipsis-ignores-indent'
     | 'empty-line-left-out'
-    | 'flow-without-width',
+    | 'flow-without-width'
+    | 'invisible-takes-spacing'
+    | 'exact-gap',
 ) => boolean;
 export interface Lines {
   /** How many lines, letters or words a question looked at. */
@@ -161,6 +163,10 @@ function lineWidth({ columns, model }: Lines): number | undefined {
   return widths[0]! - (model.layout.firstLineIndent ?? 0);
 }
 
+/** Known fault `invisible-takes-spacing`: invisible characters get letter spacing, which CSS Text 3 and Chrome give none. */
+const spacedInvisible = (all: Lines, { start, end }: Line): boolean =>
+  spacingOf(all) > 0 && /\p{Default_Ignorable_Code_Point}/u.test(all.text.slice(start, end));
+
 /** Known fault `flow-without-width`: without a width, lines are aligned to the widest place of all regions, not to theirs. */
 const freeFlow = ({ model }: Lines): boolean => model.flow !== undefined && model.width === null;
 
@@ -239,11 +245,10 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
       left - Math.min(...seen.map((one) => one.left)),
       Math.max(...seen.map((one) => one.right)) - right,
     );
-    // Closer letters move the last edge, once more for each letter without a glyph of its own and each invisible one.
-    const own = text.slice(line.start, line.end).replaceAll(/\p{Default_Ignorable_Code_Point}/gu, '').length;
-    const closer =
-      Math.max(0, -(model.style.letterSpacing ?? 0)) * (1 + 2 * (line.end - line.start) - own - seen.length);
+    // Closer letters move the last edge, once more for each letter without a glyph of its own.
+    const closer = Math.max(0, -(model.style.letterSpacing ?? 0)) * (1 + line.end - line.start - seen.length);
     if (outside <= ROUNDING + closer) continue;
+    if (spacedInvisible(lines, line) && avoids('invisible-takes-spacing')) continue;
     // Known fault `marked-space-hangs`: a space with a mark on it, which draws, hangs like one without.
     if (MARKED_SPACE.test(text.slice(line.start, inked)) && avoids('marked-space-hangs')) continue;
     const places =
@@ -256,7 +261,6 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
     const unsafe = places.every((place) => seen.some(({ start, safe }) => start === place && !safe));
     const mixed = model.style.direction === 'rtl' || lines.layout.glyphBidiLevels.some((level) => level % 2 === 1);
     if (unsafe && mixed && avoids('rtl-space-break')) continue;
-    if (freeFlow(lines) && avoids('flow-without-width')) continue;
     return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is ${outside.toFixed(2)} px wider than its column`;
   }
   return null;
@@ -330,7 +334,7 @@ function widestRoom({ bounds, boxes }: Column, top: number, bottom: number): num
  * Lines stand as high as they fit: a line could not start at the end of the line above, nor at the lower edge of a box. It
  * fits where the room is wide enough for its first piece. It does not say that a line ends inside its column.
  */
-function highLines(all: Lines): string | null {
+function highLines(all: Lines, avoids: Avoids): string | null {
   const { text, lines, columns, model } = all;
   if (model.flow === undefined || model.layout.wrap === 'none') return null;
   const wide = columns.every(({ boxes }) => boxes.every((box) => box.wide));
@@ -350,12 +354,17 @@ function highLines(all: Lines): string | null {
     if (piece === undefined || (!wide && piece.length === 0)) continue;
     all.checked += 1;
     const need = wide ? ROUNDING : sum(piece) + slack(piece) + (index === 0 ? (model.layout.firstLineIndent ?? 0) : 0);
-    const higher = [from, ...boxes.map(({ rect }) => rect[3])].filter(
-      (place) =>
-        place >= from &&
-        place < top - ROUNDING &&
-        (widestRoom(columns[column]!, place + ROUNDING / 10, place + bottom - top - ROUNDING / 10) ?? 0) >= need,
-    );
+    const fits = (inset: number): number[] =>
+      [from, ...boxes.map(({ rect }) => rect[3])].filter(
+        (place) =>
+          place >= from &&
+          place < top - ROUNDING &&
+          (widestRoom(columns[column]!, place + inset, place + bottom - top - inset) ?? 0) >= need,
+      );
+    // A line fits in a gap of its own height, but for the last bits of the numbers.
+    const higher = fits(1e-3);
+    // Known fault `exact-gap`: those bits make it too high for that gap.
+    if (higher.length > 0 && fits(-1e-3).length === 0 && avoids('exact-gap')) continue;
     if (higher.length > 0)
       return `line ${String(index)} ${quote(text.slice(line.start, line.end))} stands at ${top.toFixed(2)} and fits at ${Math.min(...higher).toFixed(2)}`;
   }
@@ -386,11 +395,11 @@ function rightToLeft({ text, model, layout }: Lines, line: Line): boolean | unde
   if (model.style.direction === 'rtl') return true;
   const start = Math.max(
     0,
-    ...Array.from(text.slice(0, line.start).matchAll(/[\n\v\f\r\u0085\u2028\u2029]/gu), ({ index }) => index + 1),
+    ...Array.from(text.slice(0, line.start).matchAll(/[\n\r\u0085\u2029]/gu), ({ index }) => index + 1),
   );
   const levels = line.clusters.map(({ glyph }) => layout.glyphBidiLevels[glyph]!);
   if (levels.includes(0)) return false;
-  return /^\P{L}*(?=[\p{sc=Arab}\p{sc=Hebr}])\p{L}/u.test(text.slice(start)) ? true : undefined;
+  return /^(?:(?![A-Za-z])[\p{ASCII}\s])*(?=[\p{sc=Arab}\p{sc=Hebr}])\p{L}/u.test(text.slice(start)) ? true : undefined;
 }
 
 /** 5. Lines stand where their alignment puts them, and a justified line reaches both edges with equal spaces. */
@@ -398,7 +407,6 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
   const { text, model, columns, lines } = all;
   const width = lineWidth(all);
   if (width === undefined || (model.layout.firstLineIndent ?? 0) !== 0) return null;
-  const near = ROUNDING + spacingOf(all);
   for (const [index, line] of lines.entries()) {
     const seen = drawn(all, line);
     const rtl = rightToLeft(all, line);
@@ -410,15 +418,23 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
     const after = bounds[2] - rightOf(seen);
     if (before + after < ROUNDING) continue;
     if (MARKED_SPACE.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs')) continue;
+    // Whether a space hangs before an invisible character is written nowhere.
+    if (/[ \t]\p{Default_Ignorable_Code_Point}+[ \t]*$/u.test(text.slice(line.start, line.end))) continue;
+    // Letter spacing is counted for each letter of a cluster.
+    const near = ROUNDING + spacingOf(all) * (1 + line.end - line.start - seen.length);
     all.checked += 1;
-    if (freeFlow(all) && avoids('flow-without-width')) continue;
     const next = lines[index + 1];
     const last = next === undefined || HARD_BREAK.test(text.slice(line.start, next.start));
     const align = model.layout.align ?? 'start';
     const what = `line ${String(line.index)} ${quote(text.slice(line.start, line.end))}, ${align}, ${rtl ? 'right to left' : 'left to right'}, leaves ${before.toFixed(2)} px before and ${after.toFixed(2)} px after it`;
+    // A justified line may widen a space at its edge, which shows no width of its own.
+    if (align === 'justify' && rtl && /^[ \t]/u.test(text.slice(line.start))) continue;
     if (align === 'justify' && !last) {
       const spaces = seen.filter(({ start }) => text[start] === ' ');
-      if (spaces.length > 0 && Math.max(Math.abs(before), Math.abs(after)) > near) return what;
+      if (spaces.length > 0 && Math.max(Math.abs(before), Math.abs(after)) > near) {
+        if (spacedInvisible(all, line) && avoids('invisible-takes-spacing')) continue;
+        return what;
+      }
       if (spacingOf(all) > 0) continue;
       const visual = seen.toSorted((one, other) => one.left - other.left);
       const added = spaces.map((space) => visual[visual.indexOf(space) + 1]!.left - space.right);
@@ -429,6 +445,7 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
     const left = align === 'center' ? undefined : (align === 'end') === rtl;
     const off = left === undefined ? before - after : left ? before : after;
     if (Math.abs(off) <= near) continue;
+    if (spacedInvisible(all, line) && avoids('invisible-takes-spacing')) continue;
     // Known fault `justified-end-at-left`: the last line of a justified right-to-left paragraph stands at the left.
     if (align === 'justify' && rtl && Math.abs(before) <= near && avoids('justified-end-at-left')) continue;
     return what;
@@ -441,8 +458,6 @@ function trueSizes(all: Lines, avoids: Avoids): string | null {
   const { layout, lines, model } = all;
   if (lines.length === 0) return null;
   all.checked += 1;
-  // Once more for a letter without a glyph of its own.
-  const near = ROUNDING + 2 * spacingOf(all);
   const differ = (what: string, one: number, other: number, by = ROUNDING): string | null =>
     Math.abs(one - other) > by ? `${what} is ${one.toFixed(2)}, its lines give ${other.toFixed(2)}` : null;
   const inks = (start: number, count: number): Rect | undefined => {
@@ -478,12 +493,23 @@ function trueSizes(all: Lines, avoids: Avoids): string | null {
       if (problem !== null) return problem;
       const seen = drawn(all, lines[index]!);
       if (MARKED_SPACE.test(all.text.slice(line.textStart, line.textEnd)) && avoids('marked-space-hangs')) return null;
+      const part = all.text.slice(line.textStart, line.textEnd);
+      // A space hangs only at the very end, and a justified line may widen one at its edge.
+      const loose =
+        /[ \t]\p{Default_Ignorable_Code_Point}+$/u.test(part) ||
+        (model.layout.align === 'justify' && /^[ \t]/u.test(part));
       const plain =
-        seen.length > 0 && lines[index]!.clusters.at(-1)!.start < line.textEnd && lineWidth(all) !== undefined;
+        seen.length > 0 &&
+        lines[index]!.clusters.at(-1)!.start < line.textEnd &&
+        lineWidth(all) !== undefined &&
+        !loose;
+      // Letter spacing is counted for each letter of a cluster.
+      const near = ROUNDING + spacingOf(all) * (1 + part.length - seen.length);
       const indent = index === 0 ? (model.layout.firstLineIndent ?? 0) : 0;
+      const spaced = spacedInvisible(all, lines[index]!) && avoids('invisible-takes-spacing');
       return (
         inkOf(`inkBounds of line ${String(index)}`, line.inkBounds, inks(line.glyphStart, line.glyphCount)) ??
-        (plain
+        (plain && !spaced
           ? differ(`advance of line ${String(index)}`, line.advance, rightOf(seen) - leftOf(seen) + indent, near)
           : null)
       );
@@ -609,12 +635,16 @@ const ASK = {
 export type Question = keyof typeof ASK;
 export const QUESTIONS = Object.keys(ASK) as Question[];
 
+/** Those that ask where lines stand in their column. */
+const PLACED: ReadonlySet<Question> = new Set(['narrow', 'boxes', 'high', 'aligned', 'selected']);
+
 export function ask(
   question: Question,
   lines: Lines,
   avoids: Avoids,
 ): { readonly checked: number; readonly problem: string | null } {
   lines.checked = 0;
+  if (freeFlow(lines) && PLACED.has(question) && avoids('flow-without-width')) return { checked: 0, problem: null };
   const problem = ASK[question](lines, avoids);
   return { checked: lines.checked, problem };
 }

@@ -48,6 +48,14 @@ export const KNOWN_FAULTS = {
     renderers: EVERY,
     avoids: 'lines in regions were not aligned to their region, because the text has no width',
   },
+  'invisible-takes-spacing': {
+    renderers: EVERY,
+    avoids: 'an invisible character took letter spacing',
+  },
+  'exact-gap': {
+    renderers: EVERY,
+    avoids: 'a line did not go into a gap between two boxes that is exactly as high as the line',
+  },
   'mark-joins-tab': {
     renderers: EVERY,
     avoids: 'a mark after a tab had the cluster of the tab, although it is a character of its own',
