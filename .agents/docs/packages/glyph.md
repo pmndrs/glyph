@@ -607,10 +607,10 @@ direction and complex-script features) cannot be removed. The preparation report
 tags and the family name in the optional `PMNDRS_font.layoutFeatures`. The render planner refuses, with
 `GlyphInputError`, a paragraph or span style that enables a dropped tag of any font it can resolve to
 (`internal/baked-layout-features.ts`), at text creation and every update. The up-to-date check compares the prepared
-bytes' fingerprint and the recorded dropped list. Skera 0.5.1 cannot serialize the GSUB of Noto Sans CJK's whole BMP; a
-bake that named neither option then keeps such a face as it is and reports `LAYOUT_FEATURES_KEPT`
-(`internal/bake-source.ts`), and a bake that named one fails. A runtime raster for a full runtime bake rebuilds the
-prepared bytes from the retained original source (`*` and `-tag` per dropped tag,
+bytes' fingerprint and the recorded dropped list. The subsetter refuses some layout tables, such as a GPOS adjustment
+that covers more glyphs than it has values; a bake that named neither option then keeps such a face as it is and reports
+`LAYOUT_FEATURES_KEPT` (`internal/bake-source.ts`), and a bake that named one fails. A runtime raster for a full runtime
+bake rebuilds the prepared bytes from the retained original source (`*` and `-tag` per dropped tag,
 `internal/raster-source-preparation.ts`). The Rust tests compare feature sets and glyph counts with constants recorded
 from HarfBuzz 14.4.0's `hb-subset`; no HarfBuzz binary runs. The CLI calls the same `bakeFont` host as programmatic
 consumers rather than maintaining an example-only composition path.
@@ -944,10 +944,11 @@ composes and validates one canonical GLB before transferring it. Its `asset.gene
 `@pmndrs/glyph`, independent of whether the producer was the CLI, Node API, or runtime Worker.
 
 The Worker caches only that final validated GLB in `CacheStorage`; partial preparation and raster outputs never become
-cache entries. Identity covers source bytes, face, normalized ranges, ordered raster descriptors and keys, and all
-relevant format/baker versions. Persistence is inherited from the source response: `no-store`, `no-cache`, missing
-freshness metadata, and already-expired responses remain memory-only, while `max-age` or `Expires` supplies the exact
-derived-artifact expiration. Browser quota eviction owns storage pressure. Cache absence, quota rejection, privacy
+cache entries. Identity covers source bytes, face, normalized ranges, ordered raster descriptors and keys, and a digest
+of every compiled script and Wasm module that `scripts/build.mjs` writes into the package, so a font from another build
+is not used and is pruned when it expires. Persistence is inherited from the source response: `no-store`, `no-cache`,
+missing freshness metadata, and already-expired responses remain memory-only, while `max-age` or `Expires` supplies the
+exact derived-artifact expiration. Browser quota eviction owns storage pressure. Cache absence, quota rejection, privacy
 restrictions, and storage corruption are transparent misses followed by the same canonical bake.
 
 ## Retained frame transaction

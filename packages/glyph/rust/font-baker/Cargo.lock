@@ -367,8 +367,6 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 [[package]]
 name = "skera"
 version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3a07f3ab79d1b30fdfc72a4637ec055f1013040f8791e4a521d6f3e364ee6eb4"
 dependencies = [
  "hashbrown",
  "skrifa",

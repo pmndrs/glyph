@@ -23,6 +23,21 @@ test('runtime GLB cache returns exact bytes and honors the source response expir
   assert.equal(storage.cache.responses.size, 0);
 });
 
+test('a font baked by another baker build is not used', async () => {
+  const storage = new MemoryCacheStorage();
+  const open = (...bakerBuild) => createCache(storage, 'https://assets.test', () => 1_000, ...bakerBuild);
+  const request = { type: 'bake-font-v0', id: 1, source: new ArrayBuffer(0), font: { fontFaceIndex: 0 } };
+  const artifact = { id: 'font-fixture', bytes: new Uint8Array([4, 5, 6]), fingerprint: '3'.repeat(32) };
+  const source = '1'.repeat(32);
+
+  const earlier = open('a'.repeat(32));
+  await earlier.put(earlier.key(source, request), artifact, 2_000);
+  assert.deepEqual(await earlier.match(open('a'.repeat(32)).key(source, request)), artifact);
+
+  const current = open();
+  assert.equal(await current.match(current.key(source, request)), undefined);
+});
+
 test('runtime GLB cache failure remains a transparent miss', async () => {
   const cache = createCache(new ThrowingCacheStorage(), 'https://assets.test', () => 1_000);
   assert.equal(await cache.match('fixture'), undefined);

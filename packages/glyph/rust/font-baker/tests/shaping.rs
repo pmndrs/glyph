@@ -61,16 +61,13 @@ fn shape(program: &Program, r: &Request) -> Option<Vec<Glyph>> {
         .filter(|f| !whole(f))
         .map(|f| f.start..f.end)
         .collect();
-    // The frozen requests name an OpenType language system by its number.
-    let language = r.language.as_ref().map(|l| {
-        let number = l.strip_prefix("x-hbot-").expect("a language system");
-        u32::from_str_radix(number, 16).expect("a language system")
-    });
+    // The frozen requests name an OpenType language system by its number, in capitals.
+    let language = r.language.as_deref().unwrap_or("").to_lowercase();
     let plan = Plan::new(
         program,
         directions[usize::from(r.direction)],
         u32::from_be_bytes(r.script),
-        language.as_slice(),
+        language.as_bytes(),
         &features,
     )?;
     let text = Text {
