@@ -64,17 +64,17 @@ class identity 29 37fa7cc7cd2fd5a8
 class repr 43 4f2b5b8bd6f1d505
 class wire 1 3092e0e49f0a5396
 step 08 insert Bidi (1 units) at 836 + flip case at 129 + direction 1
-class value 253 b6e809d210f82f03
+class value 253 4f9c7df68c6538b3
 class identity 29 486a0d412a3f4a4f
-class repr 43 c61512e42087ee8a
+class repr 43 d1d74f940d459fe9
 class wire 1 e8c7fa9912a41d2c
 step 09 regions Single height 400
-class value 253 323236bbe0f73679
+class value 253 e0409bc626b02e00
 class identity 29 fbe9cc05d5828829
-class repr 43 79c1817a229a3c04
+class repr 43 f45d72beb04ea0dd
 class wire 1 50120f20046f9fb0
 step 10 metrics size 16 spacing 0 line 1 word 0
-class value 253 05c6cf933f360070
+class value 253 e4220155acd35baf
 class identity 29 0049f220657038df
-class repr 43 1a802470b4f311f9
+class repr 43 1941de748df47f2b
 class wire 1 183fd742d6b52000
