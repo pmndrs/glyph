@@ -46,9 +46,10 @@ const NO_POSITION: u32 = 14;
 
 // Grammars. The longest match wins, and of equals the first. `=> n` is a syllable of type `n`.
 
-/// Types: consonant 0, vowel 1, standalone 2, symbol 3, broken 4, other 5, and plain 6 for a letter
-/// with no more than a nukta, a matra or halant and a sign, 7 for a letter alone, 8 for one with a
-/// sign that stays, and 9 for letters joined by halants with one such sign at most.
+/// Types: consonant 0, vowel 1, standalone 2, symbol 3, broken 4, other 5, and plain 8 for a letter
+/// with no more than a nukta, a matra or halant and a sign, 9 for a letter alone, 10 for one with a
+/// sign that stays, and 12 for letters joined by halants with one such sign at most. Without the 8
+/// each is a type that is arranged in full.
 const INDIC: &str = "
     modified = ((ZWNJ? RS)? (N N?)?)
     joiner = (ZWJ | ZWNJ)
@@ -59,10 +60,10 @@ const INDIC: &str = "
     signs = ((joiner? sign sign? ZWNJ?)? A*)
     halant = (joiner? H (ZWJ N?)?)
     tail = ((halant consonant)* CM? (halant | H ZWNJ | matra*) signs)
-    => 7 (C | Ra | V)
-    => 8 (C | Ra | V) (N | M | H | SM)
-    => 9 (C | Ra) (H (C | Ra)) (H (C | Ra))* (M | SM)?
-    => 6 (C | Ra | V) N? (M | LM | H)? SM?
+    => 9 (C | Ra | V)
+    => 10 (C | Ra | V) (N | M | H | SM)
+    => 12 (C | Ra) (H (C | Ra)) (H (C | Ra))* (M | SM)?
+    => 8 (C | Ra | V) N? (M | LM | H)? SM?
     => 0 (Repha | CS)? consonant tail
     => 1 reph? V modified (ZWJ | tail)
     => 2 ((Repha | CS)? PLACEHOLDER | reph? DOTTEDCIRCLE) modified tail
