@@ -1992,7 +1992,7 @@ fn forms_that_are_not_read_are_named() {
         let refused = load_program(&FontRef::new(&changed).unwrap()).err();
         refused.map_or(String::new(), |e| format!("{e:?}"))
     };
-    for (kind, format) in [(1, 3), (2, 2), (4, 2), (5, 6), (6, 9)] {
+    for (kind, format) in [(1, 3), (2, 2), (4, 2), (5, 6), (6, 5)] {
         // A coverage of no glyphs follows, for forms that start as the known ones.
         let lookup = [kind, 0, 1, 8, format, 6, 0, 1, 0];
         let words = [&HEAD[..], &[1, 4], &lookup].concat();
@@ -2000,6 +2000,9 @@ fn forms_that_are_not_read_are_named() {
         let expected = format!("format {format} in a lookup of type {kind} in GSUB");
         assert!(refused.contains(&expected), "{expected}: {refused}");
     }
+    // HarfBuzz has no such form either.
+    let unknown = [&HEAD[..], &[1, 4, 5, 0, 1, 8, 9, 6, 0, 1, 0]].concat();
+    assert_eq!(refusal(*b"GSUB", &unknown), "");
     assert!(refusal(*b"MAXP", &[1]).contains("the table MAXP"));
 }
 

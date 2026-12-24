@@ -136,8 +136,9 @@ impl<'a> LookupSource<'a> {
             compiler.nested.clear();
             let subtable = match self.subtable(&mut compiler, *offset, kind, false) {
                 Ok(subtable) => subtable,
-                // What HarfBuzz reads and this does not: fonts of more than 65,535 glyphs.
-                Err(Refused::Unreadable(ReadError::InvalidFormat(format))) => {
+                // What HarfBuzz reads and this does not: fonts of more than 65,535 glyphs. Others it
+                // passes over too.
+                Err(Refused::Unreadable(ReadError::InvalidFormat(format @ 1..=6))) => {
                     let table = if self.is_subst { "GSUB" } else { "GPOS" };
                     return super::refuse(format!(
                         "format {format} in a lookup of type {kind} in {table}"
