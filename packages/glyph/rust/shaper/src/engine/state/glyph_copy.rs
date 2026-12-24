@@ -27,7 +27,7 @@ impl TextEngine {
             return Err(EngineError::InvalidRequest);
         }
         let capability_set = CapabilitySetId(capability_set_id);
-        let (planner, codec, paragraph) =
+        let (_, codec, paragraph) =
             self.copied_paragraph(root_id, paragraph_id, codec_handle, capability_set)?;
 
         let mut gather = CodecGatherWorkspace::default();

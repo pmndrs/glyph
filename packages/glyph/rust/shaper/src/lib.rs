@@ -657,6 +657,61 @@ mod tests {
         assert_eq!(shape(3, 4), Ok(alloc::vec![1, 2]));
     }
 
+    /// Text whose neighbours lend it no script reaches the core as `Zyyy`, which a run that goes
+    /// right to left turns grapheme by grapheme, marks after their base. The glyphs are those of
+    /// `hb-shape --direction=rtl --script=Zyyy --no-glyph-names` 15.2.0.
+    #[test]
+    fn right_to_left_text_without_a_script_shapes_as_harfbuzz_does() {
+        const INTER: &[u8] =
+            include_bytes!("../../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
+        let mut registry = ShaperRegistry::default();
+        let (extents, availability) = ([0; 2937 * 8], [0; 2937_usize.div_ceil(8)]);
+        assert_eq!(
+            registry.register_font(1, INTER, &extents, &availability, 0, 0),
+            STATUS_OK
+        );
+        // No letters at all, and brackets whose Script_Extensions exclude Hebrew on both sides.
+        let cases: [(&str, core::ops::Range<u32>, &[(u16, u32)]); 2] = [
+            (
+                "(\u{2192}\u{301} -",
+                0..5,
+                &[(1459, 4), (1777, 3), (1805, 1), (1770, 1), (1438, 0)],
+            ),
+            (
+                "\u{5d0}\u{3008}\u{3001}\u{3009}\u{5d0}",
+                1..4,
+                &[(0, 3), (0, 2), (0, 1)],
+            ),
+        ];
+        for (text, run, expected) in cases {
+            let units: alloc::vec::Vec<u16> = text.encode_utf16().collect();
+            let mut analysis = unicode::UnicodeAnalysis::default();
+            analysis.analyze(&units).unwrap();
+            let item = unicode::ScriptItem {
+                text_start: run.start,
+                text_end: run.end,
+                script: unicode::COMMON_SCRIPT,
+            };
+            assert!(analysis.script_items().contains(&item), "{text}");
+            let run = ShapeRunRef {
+                text_start: run.start,
+                text_end: run.end,
+                script: item.script,
+                language: None,
+                features: &[],
+                direction: 1,
+                graphemes: analysis.grapheme_boundaries(),
+                flags: 0x40,
+            };
+            let glyphs = registry.with_shaped_run(1, &units, run, |lanes| {
+                Ok(core::iter::zip(&lanes.glyphs, &lanes.clusters)
+                    .map(|(glyph, cluster)| (*glyph, *cluster))
+                    .collect::<alloc::vec::Vec<_>>())
+            });
+            assert_eq!(glyphs.as_deref(), Ok(expected), "{text}");
+        }
+    }
+
     #[test]
     fn registration_rejects_invalid_payloads_and_disposes_owned_state() {
         let mut registry = ShaperRegistry::default();
