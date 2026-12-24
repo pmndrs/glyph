@@ -45,6 +45,7 @@ export type Avoids = (
   name:
     | 'rtl-space-break'
     | 'marked-space-hangs'
+    | 'mark-after-space'
     | 'space-starts-line'
     | 'ellipsis-ignores-indent'
     | 'empty-line-left-out'
@@ -187,6 +188,9 @@ function lineWidth({ columns, model }: Lines): number | undefined {
 }
 
 /** Known fault `invisible-takes-spacing`: invisible characters get letter spacing, which CSS Text 3 and Chrome give none. */
+/** How much closer negative letter spacing brings two letters, in any part of a text. */
+const closerBy = ({ style, spans }: TextModel): number =>
+  Math.max(0, ...[style, ...spans.map((span) => span.style)].map(({ letterSpacing }) => -(letterSpacing ?? 0)));
 const spacedInvisible = (all: Lines, { start, end }: Line): boolean =>
   spacingOf(all) > 0 && /\p{Default_Ignorable_Code_Point}/u.test(all.text.slice(start, end));
 
@@ -272,7 +276,7 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
       Math.max(...seen.map((one) => one.right)) - right,
     );
     // Closer letters move the last edge, once more for each letter without a glyph of its own.
-    const closer = Math.max(0, -(model.style.letterSpacing ?? 0)) * (1 + line.end - line.start - seen.length);
+    const closer = closerBy(model) * (1 + line.end - line.start - seen.length);
     if (outside <= ROUNDING + closer) continue;
     if (spacedInvisible(lines, line) && avoids('invisible-takes-spacing')) continue;
     // Known fault `marked-space-hangs`: a space with a mark on it, which draws, hangs like one without.
@@ -347,6 +351,8 @@ function wholeWords(lines: Lines, avoids: Avoids): string | null {
     const word = clusters.filter((cluster) => cluster.start >= start && cluster.start < end);
     lines.checked += 1;
     const left = width - sum(word) - slack(word);
+    // Known fault `mark-after-space`: the line does not break between a space and a mark.
+    if (/^\p{M}/u.test(text.slice(start)) && avoids('mark-after-space')) continue;
     if (turned(lines) && word[0]?.safe === false && avoids('rtl-space-break')) continue;
     if (model.layout.wrap === 'none' || left > 0)
       return `${quote(text.slice(start, end))} is broken before line ${String(line.index)} and would fit on one line, with ${left.toFixed(2)} px more`;
@@ -465,12 +471,14 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
     const { bounds } = columns[line.column]!;
     const before = leftOf(seen) - bounds[0];
     const after = bounds[2] - rightOf(seen);
+    const edge = rtl ? after : before;
+    // The space after the last letter can make a line too wide.
+    if (before + after < spacingOf(all) && Math.abs(edge) < ROUNDING + spacingOf(all)) continue;
     if (before + after < ROUNDING) {
       // A line that is too wide keeps its start at the start edge, whatever its alignment.
-      const start = rtl ? after : before;
       const near = ROUNDING + spacingOf(all) * (1 + line.end - line.start - seen.length) + offsets(all, seen);
-      if (before + after > -near || Math.abs(start) < near) continue;
-      return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is too wide, and starts ${start.toFixed(2)} px inside its column`;
+      if (before + after > -near || Math.abs(edge) < near) continue;
+      return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is too wide, and starts ${edge.toFixed(2)} px inside its column`;
     }
     // Whether a space hangs before an invisible character is written nowhere.
     if (/[ \t]\p{Default_Ignorable_Code_Point}+[ \t]*$/u.test(text.slice(line.start, line.end))) continue;
@@ -487,6 +495,9 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
       continue;
     if (align === 'justify' && !last) {
       const spaces = seen.filter(({ start }) => text[start] === ' ');
+      // Known fault `mark-after-space`: such a space is not widened either.
+      const marked = spaces.some((space) => /^ \p{M}/u.test(text.slice(space.start)));
+      if (marked && avoids('mark-after-space')) continue;
       if (spaces.length > 0 && Math.max(Math.abs(before), Math.abs(after)) > near) {
         if (spacedInvisible(all, line) && avoids('invisible-takes-spacing')) continue;
         return what;
@@ -652,7 +663,7 @@ function linesWithinLimit(all: Lines, avoids: Avoids): string | null {
   )
     return null;
   const invisible = /\p{Default_Ignorable_Code_Point}/u.test(text.slice(line.start, line.end));
-  if (reach > 0 && invisible && (model.style.letterSpacing ?? 0) !== 0 && avoids('invisible-takes-spacing'))
+  if (reach > 0 && invisible && (closerBy(model) > 0 || spacingOf(all) > 0) && avoids('invisible-takes-spacing'))
     return null;
   if (reach > ROUNDING + spacingOf(all) && columns.length === 1)
     return `the line with the ellipsis is ${reach.toFixed(2)} px wider than its column`;
