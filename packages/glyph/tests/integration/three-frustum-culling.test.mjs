@@ -741,7 +741,7 @@ function sceneOfStates(three, font) {
   scene.add(ancestor);
   const objects = new Map();
   let shown = { labels: [], ancestor: {} };
-  return async (state) => {
+  return (state) => {
     for (const [id, object] of objects) {
       if (state.labels.some((entry) => entry.id === id)) continue;
       object.dispose();
@@ -778,8 +778,6 @@ function sceneOfStates(three, font) {
     ancestor.rotation.set(0, ry, rz);
     ancestor.scale.set(sx, 1, sz);
     shown = state;
-    // A root whose last text was disposed takes its draws out of the Scene in a microtask, as before a next frame.
-    await null;
     scene.updateMatrixWorld(true);
     // Every draw is read, hidden ones too, so that no cache is left cold.
     const bounds = [];
@@ -816,7 +814,7 @@ for (const transformMode of ['indexed', 'direct']) {
       ids: 2,
     };
     await fc.assert(
-      fc.asyncProperty(history, async (commands) => {
+      fc.property(history, (commands) => {
         const states = [start];
         for (const command of commands) states.push(nextState(states.at(-1), command));
         // All cold scenes first: mounting one while the live scene runs would make it re-read its culling opt-outs.
@@ -824,7 +822,7 @@ for (const transformMode of ['indexed', 'direct']) {
         for (const state of states) {
           const three = handle();
           try {
-            cold.push(await sceneOfStates(three, font)(state));
+            cold.push(sceneOfStates(three, font)(state));
           } finally {
             three.dispose();
           }
@@ -834,7 +832,7 @@ for (const transformMode of ['indexed', 'direct']) {
           const show = sceneOfStates(three, font);
           for (const [index, state] of states.entries()) {
             // Same records, matrices and arithmetic on both sides, so the values are exactly equal.
-            assert.deepEqual(await show(state), cold[index], `after step ${String(index)}`);
+            assert.deepEqual(show(state), cold[index], `after step ${String(index)}`);
           }
         } finally {
           three.dispose();
