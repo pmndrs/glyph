@@ -14,11 +14,6 @@ interface Known {
 const EVERY = ['three', 'typegpu', 'pixi3d'] as const;
 
 export const KNOWN_FAULTS = {
-  'rtl-space-break': {
-    renderers: EVERY,
-    test: 'rtl-space-break',
-    avoids: 'a line with right-to-left letters did not break at a space that shaping reaches across',
-  },
   'marked-space-hangs': {
     renderers: EVERY,
     test: 'marked-space',
@@ -48,12 +43,6 @@ export const KNOWN_FAULTS = {
     renderers: EVERY,
     test: 'kerned-word-never-breaks',
     avoids: 'a word too long for its line was not broken where shaping reaches across, as between kerned letters',
-  },
-  'rtl-space-side': {
-    renderers: EVERY,
-    test: 'rtl-space-side',
-    avoids:
-      'in a right-to-left paragraph of Latin letters the space that ends a line hung at the right, or a tab did not turn',
   },
   'invisible-names-cluster': {
     renderers: EVERY,

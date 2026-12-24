@@ -38,10 +38,8 @@ const { values: options } = parseArgs({
 
 /** Without `--strict`, known faults are counted, and do not fail the check. */
 const strict = options.strict;
-if (!strict)
-  await requireKnownFaults(['rtl-space-break', 'unsafe-line-end', 'kerned-word-never-breaks', 'fixed-space-break']);
+if (!strict) await requireKnownFaults(['unsafe-line-end', 'kerned-word-never-breaks', 'fixed-space-break']);
 let knownEdges = 0;
-let knownSpaces = 0;
 let knownFixed = 0;
 let knownWords = 0;
 let moreCircles = 0;
@@ -443,19 +441,8 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
           knownWords += 1;
           continue;
         }
-        // Known fault `rtl-space-break`: a line with right-to-left letters, or of a right-to-left paragraph, does not break
-        // at a space when the shaper calls the word after it unsafe to part from it. Any other line breaks there.
         const spaces = Array.from(content.matchAll(/\s+/gu));
-        const refused =
-          !strict &&
-          (item.direction !== 'ltr' || /[\p{sc=Arab}\p{sc=Hebr}]/u.test(item.text)) &&
-          /\s/u.test(content) &&
-          spaces.every((space) => parted.has(lead + space.index + space[0].length));
-        if (refused) {
-          knownSpaces += 1;
-          continue;
-        }
-        // Known fault `fixed-space-break`: the same in any line, behind a space of a fixed width.
+        // Known fault `fixed-space-break`: a line does not break behind a space of a fixed width when shaping reaches across.
         const fixed = spaces.every(
           (space) =>
             /[\u2002-\u2006\u2008-\u200a\u205f]$/u.test(space[0]) && parted.has(lead + space.index + space[0].length),
@@ -756,11 +743,6 @@ handle.dispose();
 if (knownFixed > 0) {
   process.stdout.write(
     `known fault fixed-space-break, ${String(knownFixed)} times: a line did not break behind a space of a fixed width, because shaping reaches across it\n`,
-  );
-}
-if (knownSpaces > 0) {
-  process.stdout.write(
-    `known fault rtl-space-break, ${String(knownSpaces)} times: a right-to-left line did not break at its space and left the column\n`,
   );
 }
 if (knownWords > 0) {

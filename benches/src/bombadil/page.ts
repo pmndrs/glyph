@@ -31,17 +31,7 @@ import type { Backend, Format, Op, PageState, RendererName, Resources, TextModel
 import { FAULTS_OF_LINES, plantedFault } from './faults';
 import { loadStacks } from './fonts';
 import type { KnownFault } from './known-faults';
-import {
-  ask,
-  leavesOutBreak,
-  linesOf,
-  marksSpace,
-  QUESTIONS,
-  turnsTab,
-  underlinesTurnedSpace,
-  spoil,
-  type Select,
-} from './lines';
+import { ask, leavesOutBreak, linesOf, marksSpace, QUESTIONS, spoil, type Select } from './lines';
 import { boundaries, editSpans, random, textModel } from './model';
 import {
   FLAT_WIDTH,
@@ -517,14 +507,12 @@ function faultsIn(model: TextModel, object: { glyphs(): GlyphLayoutInspection; r
   const met = new Set<KnownFault>();
   const note = (name: KnownFault): boolean => avoids(name) && met.add(name).size > 0;
   if (marksSpace(model.text)) note('marked-space-hangs');
-  if (turnsTab(model)) note('rtl-space-side');
   // The flat engine lays these texts out without regions, indents and drop caps, so that is what is asked about.
   const { flow: _, ...rest } = model;
   const wide = { ...rest, layout: { wrap: model.layout.wrap ?? 'word' }, width: model.width ?? FLAT_WIDTH };
   const read = linesOf(wide, object.glyphs(), (start, end) => object.rangeRects(start, end));
   if (read === undefined) return met;
   if (leavesOutBreak(read)) note('kerned-word-never-breaks');
-  if (underlinesTurnedSpace(read)) note('rtl-space-side');
   for (const question of QUESTIONS) ask(question, read, note);
   return met;
 }

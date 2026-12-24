@@ -114,6 +114,8 @@ const SNIPPETS: Readonly<Record<string, readonly string[]>> = {
   space: [
     '\t',
     'a\tb',
+    // Amiri shapes these words as one piece across a tab, which shows where a line starts or ends beside one.
+    'كة\tكلة\tكبة\tكة\t',
     '\t\t',
     ' \t ',
     '\u00a0',

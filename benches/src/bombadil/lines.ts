@@ -45,14 +45,12 @@ interface Line {
 /** Is told of a known fault, and says whether the run avoids it. */
 export type Avoids = (
   name:
-    | 'rtl-space-break'
     | 'marked-space-hangs'
     | 'empty-line-left-out'
     | 'flow-without-width'
     | 'exact-gap'
     | 'word-over-box'
-    | 'kerned-word-never-breaks'
-    | 'rtl-space-side',
+    | 'kerned-word-never-breaks',
 ) => boolean;
 export interface Lines {
   /** How many lines, letters or words a question looked at. */
@@ -298,14 +296,6 @@ function fullLines(lines: Lines, avoids: Avoids): string | null {
     lines.checked += 1;
     const left = room(piece);
     if (left > 0) {
-      const after = next.clusters[piece.length];
-      // An unsafe break after the piece, in a line with right-to-left letters or in such a paragraph.
-      const mixed = turned(lines);
-      const space = next.clusters.find(({ start }) => start > piece.at(-1)!.start && start >= (after?.start ?? 0));
-      const unsafe =
-        space !== undefined &&
-        next.clusters.some(({ start, safe }) => start >= space.start && start <= space.start + 1 && !safe);
-      if (mixed && unsafe && avoids('rtl-space-break')) continue;
       // Known fault `marked-space-hangs`: after such a space the next line may have no place to break but this one.
       if (/\s\p{M}/u.test(text.slice(line.start, next.end)) && avoids('marked-space-hangs')) continue;
       const word = quote(text.slice(next.start, hung(text, next.start, (piece.at(-1)?.start ?? next.start) + 1)));
@@ -358,11 +348,6 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
       if (!seen.slice(1).some((one) => opens(text, one)) || avoids('kerned-word-never-breaks')) continue;
       return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is ${outside.toFixed(2)} px wider than its column, and is not broken inside`;
     }
-    // Known fault `rtl-space-break`: a paragraph with right-to-left letters does not break at a space when shaping reaches
-    // across it.
-    const unsafe = places.every((place) => seen.some(({ start, safe }) => start === place && !safe));
-    const mixed = turned(lines);
-    if (unsafe && mixed && avoids('rtl-space-break')) continue;
     return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is ${outside.toFixed(2)} px wider than its column`;
   }
   return null;
@@ -414,7 +399,7 @@ const JOINED = new RegExp(`^\\s+${STAYS}`, 'u');
 const LETTER_AFTER = new RegExp(`^(?=${LETTER})\\p{L}`, 'u');
 
 /** 4. A word is broken inside only when it does not fit on a line of its own. */
-function wholeWords(lines: Lines, avoids: Avoids): string | null {
+function wholeWords(lines: Lines): string | null {
   const width = lineWidth(lines);
   const { text, model } = lines;
   if (width === undefined || model.layout.wrap === 'character' || lines.layout.overflowed) return null;
@@ -430,7 +415,6 @@ function wholeWords(lines: Lines, avoids: Avoids): string | null {
     // Such words are one piece with their neighbour. For a mark after a space browsers break there, the engine does not.
     const space = start - /\s*$/u.exec(text.slice(0, start))![0].length;
     if ([space, end].some((place) => JOINED.test(text.slice(place)) || /\p{Ps}$/u.test(text.slice(0, place)))) continue;
-    if (turned(lines) && word[0]?.safe === false && avoids('rtl-space-break')) continue;
     if (model.layout.wrap === 'none' || left > 0)
       return `${quote(text.slice(start, end))} is broken before line ${String(line.index)} and would fit on one line, with ${left.toFixed(2)} px more`;
   }
@@ -700,15 +684,6 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
   return null;
 }
 
-/** Whether a paragraph that runs right to left has a tab, which `rtl-space-side` is about. */
-export const turnsTab = (model: TextModel): boolean =>
-  Array.from(model.text.matchAll(/\t/gu)).some(({ index }) => startsAtRight(model.text, model, index));
-
-/** Whether a line under or through letters shows on which side the space at the end of a line hangs (`rtl-space-side`). */
-export const underlinesTurnedSpace = ({ text, model, lines }: Lines): boolean =>
-  [model.style, ...model.spans.map(({ style }) => style)].some(({ decoration }) => decoration !== undefined) &&
-  lines.some(({ start, end }) => /[ \t]\s*$/u.test(text.slice(start, end)) && startsAtRight(text, model, start));
-
 /** Whether a text has a space with a mark on it, which `marked-space-hangs` is about. */
 export const marksSpace = (text: string): boolean => /\s[\p{M}\u200d]/u.test(text);
 
@@ -912,7 +887,7 @@ function lettersInOrder(all: Lines, avoids: Avoids): string | null {
   if (/[\u202d\u202e]/u.test(text)) return null;
   for (const line of lines) {
     const side = spaceSides(all, line);
-    if (side !== null && !avoids('rtl-space-side')) return side;
+    if (side !== null) return side;
     const boxes = (columns[line.column]?.boxes ?? []).filter(
       ({ wide, rect }) => !wide && rect[3] > line.top && rect[1] < line.bottom,
     );
