@@ -1186,10 +1186,11 @@ fn subset<'a>(
         return Err(SubsetError::SubsetTableError(table_tag));
     }
 
-    // table subsetted to empty
-    if needed.is_err() {
+    // table subsetted to empty; one of rules stays when it is empty, so an error there is a rule lost
+    if needed.is_err() && !matches!(table_tag, Gsub::TAG | Gpos::TAG) {
         return Ok(());
     }
+    needed?;
 
     //TODO: complete overflow resolution
     let subsetted_data = if !s.offset_overflow() {

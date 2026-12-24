@@ -38,7 +38,6 @@ impl<'a> SubsetTable<'a> for CursivePosFormat1<'_> {
 
         //entry exit count
         let entryexit_count_pos = s.embed(0_u16)?;
-        let mut entry_exit_count = 0_u16;
 
         let coverage = self
             .coverage()
@@ -52,22 +51,23 @@ impl<'a> SubsetTable<'a> for CursivePosFormat1<'_> {
             return Err(SerializeErrorFlags::SERIALIZE_ERROR_EMPTY);
         }
 
-        for i in exit_record_idxes.iter() {
+        let mut kept = Vec::with_capacity(glyphs.len());
+        for (i, glyph) in exit_record_idxes.iter().zip(glyphs) {
             let Some(exit_record) = exit_records.get(i as usize) else {
                 return Err(s.set_err(SerializeErrorFlags::SERIALIZE_ERROR_READ_ERROR));
             };
             match exit_record.subset(plan, s, font_data) {
-                Ok(()) => entry_exit_count += 1,
+                Ok(()) => kept.push(glyph),
                 Err(SerializeErrorFlags::SERIALIZE_ERROR_EMPTY) => (),
                 Err(e) => return Err(e),
             }
         }
 
-        if glyphs.is_empty() {
+        if kept.is_empty() {
             return Err(SerializeErrorFlags::SERIALIZE_ERROR_EMPTY);
         }
-        s.copy_assign(entryexit_count_pos, entry_exit_count);
-        Offset16::serialize_serialize::<CoverageTable>(s, &glyphs, cov_offset_pos)
+        s.copy_assign(entryexit_count_pos, kept.len() as u16);
+        Offset16::serialize_serialize::<CoverageTable>(s, &kept, cov_offset_pos)
     }
 }
 

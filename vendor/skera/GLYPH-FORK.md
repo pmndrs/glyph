@@ -1,6 +1,6 @@
 # skera carried by pmndrs/glyph
 
-This directory is the published `skera` 0.5.1 crate with three expressions fixed. It is wired into
+This directory is the published `skera` 0.5.1 crate with five faults fixed. It is wired into
 `packages/glyph/rust/font-baker` with `[patch.crates-io]`, so the baker manifest still asks for `skera = "=0.5.1"`.
 
 ## Base
@@ -8,7 +8,7 @@ This directory is the published `skera` 0.5.1 crate with three expressions fixed
 - crate: `skera` 0.5.1 from crates.io, checksum `3a07f3ab79d1b30fdfc72a4637ec055f1013040f8791e4a521d6f3e364ee6eb4`
 - upstream commit: `734d3e01b1b5ad2e8e5a6fc3226ba8dbe4861830`, path `skera/` in
   <https://github.com/googlefonts/fontations>
-- kept verbatim: both licenses, `README.md`, and every file under `src/` except the three below
+- kept verbatim: both licenses, `README.md`, and every file under `src/` except the five below
 - left out: `Cargo.toml.orig`, `.cargo_vcs_info.json`, `Cargo.lock`, `benches/`, `tests/` (their fonts are not in the
   published crate) and, from the normalized `Cargo.toml`, their targets and the dev-dependencies
 
@@ -35,9 +35,15 @@ subset failed. skera 0.10.0 bounds the buffer another way, without this product.
 `a subset grows its buffer for a source table of 16 MiB` in
 `packages/glyph/tests/font-baker/integration/wasm-package.test.mjs` covers the change.
 
+`src/lib.rs`, in `subset`: an error in GSUB or GPOS is returned. The release takes every error its serializer did
+not record for a table that became empty, and leaves the table out without a word; these two stay when they are empty.
+`src/gpos/cursive_pos.rs`, in `CursivePosFormat1::subset`: the coverage lists the glyphs whose records were written. The
+release also lists those without anchors, so every later glyph gets the anchors of another.
+`a_rule_is_kept_or_the_font_refused` in `packages/glyph/rust/font-baker/tests/source_against_prepared.rs` covers both.
+
 ## Dropping the fork
 
-skera 0.10.0 has the same `& 0xffff` and the other bound for buffers, but not the `u64` weight, which is merged upstream
-and unreleased. It also brings a CFF subsetter that cannot be left out, which adds 199,780 raw / 80,388 Brotli bytes to
+skera 0.10.0 has the same `& 0xffff`, the other bound for buffers and the cursive coverage, but not the `u64` weight, which
+is merged upstream and unreleased, and it still takes errors for empty tables. It also brings a CFF subsetter that cannot be left out, which adds 199,780 raw / 80,388 Brotli bytes to
 `font-baker.wasm` (measured 2026-12-23). Delete this directory and its `[patch.crates-io]` line when the baker moves to
-a release with all three.
+a release with all five.
