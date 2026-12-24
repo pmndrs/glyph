@@ -292,6 +292,51 @@ export function unwrittenSince(buffer: RetainedBuffer, seen: number, start: numb
   return false;
 }
 
+/** The run of records `[start, end)` a glyph draw's mesh instances. */
+export function drawnRecords(mesh: THREE.Mesh): [start: number, end: number] {
+  const start = (mesh.userData.pmndrsGlyphRunStart as number | undefined) ?? 0;
+  return [start, start + (mesh.geometry as THREE.InstancedBufferGeometry).instanceCount];
+}
+
+/**
+ * What one draw has yet to read of a lane it derives state from: the records written since its last look, by the
+ * buffer's {@link BufferWrites}, and those its run gained at the end. A run that moved, or a look older than the log,
+ * reads the whole run again.
+ */
+export class UnreadRecords {
+  readonly buffer: RetainedBuffer;
+  #version = -1;
+  #start = 0;
+  #end = 0;
+
+  constructor(buffer: RetainedBuffer) {
+    this.buffer = buffer;
+  }
+
+  /** Flat `[start, end)` record pairs inside the run `[start, end)`; two of them can overlap. */
+  take(start: number, end: number): readonly number[] {
+    const { attribute, writes, vectorWidth, array } = this.buffer;
+    const seen = this.#version;
+    const known = start === this.#start ? Math.min(this.#end, end) : start;
+    this.#version = attribute.version;
+    this.#start = start;
+    this.#end = end;
+    const unread = known < end ? [known, end] : [];
+    if (known === start || seen === attribute.version) return unread;
+    const recordBytes = vectorWidth * array.BYTES_PER_ELEMENT;
+    for (let back = 0; back < LOGGED_UPLOADS; back += 1) {
+      const { from, ranges, length } = writes.spans[(writes.head - back + LOGGED_UPLOADS) % LOGGED_UPLOADS]!;
+      for (let index = 0; index < length; index += 2) {
+        const first = Math.max(start, Math.floor(ranges[index]! / recordBytes));
+        const last = Math.min(known, Math.ceil(ranges[index + 1]! / recordBytes));
+        if (first < last) unread.push(first, last);
+      }
+      if (from === seen) return unread;
+    }
+    return [start, end];
+  }
+}
+
 function commitBufferRange(buffer: RetainedBuffer, start: number, end: number): void {
   const byteLength = end - start;
   if (byteLength <= 0) return;
