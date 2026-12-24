@@ -606,9 +606,6 @@ importers:
       '@pmndrs/glyph-example-raster':
         specifier: workspace:*
         version: link:../packages/glyph-example-raster
-      '@pmndrs/glyph-example-renderer':
-        specifier: workspace:*
-        version: link:../packages/glyph-example-renderer
       '@react-three/fiber':
         specifier: catalog:renderer
         version: 10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)

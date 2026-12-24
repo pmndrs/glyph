@@ -17,7 +17,6 @@
     "@pixi/react": "catalog:pixi3d",
     "@pmndrs/glyph": "workspace:*",
     "@pmndrs/glyph-example-raster": "workspace:*",
-    "@pmndrs/glyph-example-renderer": "workspace:*",
     "@react-three/fiber": "catalog:renderer",
     "@typegpu/three": "catalog:renderer",
     "class-variance-authority": "0.7.1",
