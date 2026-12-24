@@ -58,7 +58,7 @@ step indic_arrange {
     insert_circles(BROKEN, Repha, DOTTEDCIRCLE, END, 0)
     unjoined = first(0, count, category == ZWNJ)
     visited = VISITED
-    if old == 0 && (forms | before | prefs | mask(rphf)) == 0 { visited = MOVING }
+    if old == 0 && (forms | before | prefs | mask(rphf) | mask(vatu)) == 0 { visited = MOVING }
     start = first(0, count, type in visited)
     while start < count {
         kind = g[start].syllable

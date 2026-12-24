@@ -725,6 +725,39 @@ mod tests {
         assert_ne!(of(0x9CD), Some(syllabic_category(0x9CD)));
     }
 
+    /// Joined letters are passed over only where a font has nothing the step asks for.
+    #[test]
+    fn joined_letters_are_arranged_for_every_feature_asked_for() {
+        const VISITED: u32 = 0b11_0101_0111;
+        let code = sources().compile("indic_arrange");
+        let mut asked = BTreeSet::new();
+        let mut at = 0;
+        while at < code.len() {
+            let shape = SHAPES[code[at] as usize];
+            for (kind, word) in shape.iter().zip(at + 1..) {
+                match kind {
+                    b'n' => asked.extend([code[word]]),
+                    b's' => asked.extend(&code[word + 1..][..code[word] as usize]),
+                    _ => {}
+                }
+            }
+            let several = shape == b"s";
+            at += 1 + shape.len() + if several { code[at + 1] as usize } else { 0 };
+        }
+        assert!(asked.len() > 5);
+        let mut told = NOTHING;
+        told[2] = Bits::all(2);
+        let visits = |feature: Option<u32>| {
+            let left = evaluate(&code, &told, &|asked| Some(asked) == feature);
+            left.contains(&VISITED)
+                || left.contains(&super::super::steps::immediate(VISITED as i64))
+        };
+        assert!(!visits(None));
+        for feature in asked {
+            assert!(visits(Some(feature)), "feature {feature}");
+        }
+    }
+
     /// Steps no font at hand uses are compiled here all the same.
     #[test]
     fn all_styles_link() {
