@@ -3181,6 +3181,121 @@ fn a_font_paints_where_its_first_glyph_stands() {
     assert_ne!(cuts, 0, "no text left its place");
 }
 
+/// The widths that a measurement keeps are those of the text as it is now.
+#[test]
+fn a_measurement_after_a_change_is_that_of_a_fresh_paragraph() {
+    let library = library(&["inter", "amiri"]);
+    let mut own = Session::with_pages(&library, &[&["inter"], &["amiri"]], 1).unwrap();
+    let context = &mut own.flat_context().unwrap();
+    let text = utf16("To measure is to know\nwhat the widest word is");
+    let mut config = plain_config(120.0);
+    let mut flat = FlatParagraph::new(context, config).unwrap();
+    flat.set_text(context, &text).unwrap();
+    let mut widths = BTreeSet::new();
+    let mut measured = |flat: &mut FlatParagraph| {
+        let mut own = Vec::new();
+        flat.measure(&mut own, true).unwrap();
+        let bits = |own: &SemanticRecord| {
+            let widths = [own.min_content_width, own.max_content_width];
+            [widths[0], widths[1], own.inline_extent, own.block_extent].map(f32::to_bits)
+        };
+        let bits: Vec<_> = own.iter().map(bits).collect();
+        widths.insert(bits[0]);
+        bits
+    };
+    measured(&mut flat);
+    let changes: [fn(&mut FlatConfig); 5] = [
+        |own| own.letter_spacing = 2.0,
+        |own| own.font_stack += 1,
+        |own| own.wrap = 3,
+        |own| own.width = 60.0,
+        |own| own.font_size *= 2.0,
+    ];
+    for (at, change) in changes.iter().enumerate() {
+        change(&mut config);
+        let settings = FlatSettings {
+            width: config.width,
+            wrap: config.wrap,
+            ..flat.settings()
+        };
+        let styled = settings == flat.settings();
+        let change = FlatChange {
+            settings: Some(settings),
+            styles: styled.then(|| config.styles(text.len())),
+            ..FlatChange::default()
+        };
+        flat.apply(context, change).unwrap();
+        let mut fresh = FlatParagraph::new(context, config).unwrap();
+        fresh.set_text(context, &text).unwrap();
+        assert_eq!(measured(&mut flat), measured(&mut fresh), "change {at}");
+    }
+    assert_eq!(widths.len(), 6);
+}
+
+/// A line of two fonts tells the cap and x-height of the one that reaches higher, where neither
+/// makes the line taller.
+#[test]
+fn a_line_of_two_fonts_tells_the_heights_of_both() {
+    let library = library(&["inter", "amiri"]);
+    let session = || Session::with_pages(&library, &[&["inter"], &["amiri"]], 1).unwrap();
+    let text = utf16("small LARGE");
+    let mut own = session();
+    let mut tops = BTreeSet::new();
+    for (first, second) in [(0, 0), (1, 1), (0, 1), (1, 0)] {
+        let span = |id, start, end, stack| Span {
+            id,
+            start,
+            end,
+            style: SpanStyle {
+                font_stack: Some(stack),
+                ..SpanStyle::default()
+            },
+        };
+        let spans = [span(2, 0, 6, first), span(3, 6, 11, second)];
+        let mut cold = session();
+        let model = styled(model(&text, 300.0, (0.0, 0.0), 0), &spans);
+        let output = cold.step(&model, &[], Route::FULL).unwrap();
+        let context = &mut own.flat_context().unwrap();
+        let mut flat = FlatParagraph::new(context, plain_config(300.0)).unwrap();
+        set_whole(&mut flat, context, &text, cold.flat_styles().unwrap()).unwrap();
+        let cold = capture(&cold, &output).unwrap();
+        compare(&mut flat, &cold).unwrap();
+        let mut measured = Vec::new();
+        flat.measure(&mut measured, true).unwrap();
+        tops.insert([measured[1].cap_height_top, measured[1].x_height_top].map(f32::to_bits));
+    }
+    assert!(tops.len() > 1);
+}
+
+/// A label does not split the draw of the labels around it for what it draws with another program.
+#[test]
+fn labels_of_two_programs_are_one_draw_of_each_font() {
+    let library = library(&["inter", "cjk-jp", "amiri"]);
+    let mut own = Session::with_pages(&library, &[&["inter", "cjk-jp", "amiri"]], 1).unwrap();
+    let context = &mut own.flat_context().unwrap();
+    let mut labels: Vec<_> = (0..100)
+        .map(|at| {
+            let mut label = FlatParagraph::new(context, plain_config(300.0)).unwrap();
+            let words = utf16(["over \u{6f22}", "\u{628} \u{6f22}"][at % 2]);
+            label.set_text(context, &words).unwrap();
+            label
+        })
+        .collect();
+    for label in &labels[..2] {
+        let programs: BTreeSet<_> = (label.draws().iter().map(|own| own.program_variant)).collect();
+        assert_eq!(programs.len(), 2);
+    }
+    let mut publisher = FlatPublisher::default();
+    let mut host = HostBuffers::default();
+    let mut all: Vec<_> = (0..).zip(&mut labels).collect();
+    let order: Vec<u32> = (0..100).collect();
+    publisher
+        .publish(context, &mut all, &order, None, false, false)
+        .unwrap();
+    host.receive(&publisher).unwrap();
+    assert_eq!(draws_of(&host).count(), 3);
+}
+
 /// Labels of one font and clip are one draw, whatever font the labels between them have, and a
 /// changed one sends its own rows.
 #[test]

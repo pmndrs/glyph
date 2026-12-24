@@ -661,7 +661,8 @@ impl FlatPublisher {
 
     /// The resources, primitives and draws of all texts, in the order they paint. One draw goes on
     /// over the next text of its table if that one's rows follow, it can draw them, and no text of
-    /// several draws has its place between the two, whose own might have to paint there.
+    /// several draws from this table has its place between the two, whose own might have to paint
+    /// there.
     fn bind(
         &mut self,
         context: &FlatContext<'_>,
@@ -671,19 +672,17 @@ impl FlatPublisher {
         let mut places = Vec::new();
         grow(&mut places, order.len())?;
         places.resize(order.len(), (0, 0, 0));
-        let mut mixed = 0;
-        for (place, at) in (0..).zip(order) {
-            let text = &*texts[*at as usize].1;
-            let [under, over] = text.decoration_layers();
-            let draws = [text.draws(), &under.draws, &over.draws];
-            let before = mixed;
-            mixed += u32::from(draws.iter().any(|draws| draws.len() > 1));
-            places[*at as usize] = (place, before, mixed);
-        }
         let tables = core::mem::take(&mut self.tables);
         let (mut buffer_start, mut stands) = (0, Vec::new());
         let bound = tables.iter().try_for_each(|table| {
             let program = table.program.find(context)?;
+            let mut mixed = 0;
+            for (place, at) in (0..).zip(order) {
+                let mut draws = table.program.draws_of(&texts[*at as usize].1);
+                let before = mixed;
+                mixed += u32::from(draws.nth(1).is_some());
+                places[*at as usize] = (place, before, mixed);
+            }
             let (mut last, mut next) = (None, (0, 0));
             for at in &table.order {
                 let Some((index, block)) = table.blocks.of(*at) else {

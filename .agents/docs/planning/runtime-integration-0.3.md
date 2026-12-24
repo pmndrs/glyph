@@ -79,6 +79,25 @@ dev-dependency for one test of language tags.
 | Fonts baked by earlier versions                                                  | nobody: an error that asks for a new bake                        |
 | Variable fonts, Apple tables                                                     | refused by the baker today; the VM shapes both                   |
 
+### What flat still refuses
+
+In a root of its own flat passes nothing on: a missing option or call is an error with its name.
+
+| Option                                                     | Works     | Missing                                                      |
+| ---------------------------------------------------------- | --------- | ------------------------------------------------------------ |
+| `constraints.width`                                        | `exact`   | `at-most`, no width                                          |
+| `constraints.height`                                       | none      | `exact`, `at-most`                                           |
+| `align`                                                    | `start`   | `center`, `end`, `justify` with `lastLine`; along the height |
+| `overflow`                                                 | `visible` | `clip`, `ellipsis`                                           |
+| `maxLines`, `firstLineIndent`, `spaceBefore`, `spaceAfter` | unset     | set                                                          |
+| `columns`, `dropCap`, `flow`, inline objects               | unset     | set                                                          |
+
+Calls: `caret`, `hitTest`, `move`, `boundary`, `rangeRects`; `glyphs`, `readGlyphs`, glyph origins, `split`. An update that asks
+for `measurement` or `layout-inspection`, and a preparation that asks for `layout-inspection`, fail as `semanticViews`.
+
+Three pieces of work: the lines (the first table's upper half), in the flat agent's line plan; the calls, whose costs are
+written down before their code; then columns, flow, drop caps and inline objects.
+
 ## Steps
 
 1. **First text.** Done. Inter, Amiri and Noto Sans Devanagari, drawn by Three on WebGPU from the flat engine with the VM.
