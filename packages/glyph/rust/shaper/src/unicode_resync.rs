@@ -88,14 +88,6 @@ fn after_paragraph_separator(text: &[u16], position: usize) -> bool {
     }
 }
 
-/// The unit before `position` has Bidi_Class B (UAX #9 P1).
-fn after_bidi_separator(text: &[u16], position: usize) -> bool {
-    matches!(
-        text[position - 1],
-        0x0a | 0x0d | 0x1c..=0x1e | 0x85 | 0x2029
-    )
-}
-
 /// The joint at `position` if `lane` restarts there. The two ends of the text are not asked.
 pub fn restart(lane: Lane, text: &[u16], position: usize) -> Option<Joint> {
     if position == 0 || position >= text.len() {
@@ -110,7 +102,7 @@ pub fn restart(lane: Lane, text: &[u16], position: usize) -> Option<Joint> {
         }
         Lane::Sentence if after_paragraph_separator(text, position) => Some(Joint::Boundary),
         Lane::Sentence if resync => Some(Joint::Continuation),
-        Lane::Bidi if after_bidi_separator(text, position) => Some(Joint::Boundary),
+        Lane::Bidi if crate::bidi::separates(text, position) => Some(Joint::Boundary),
         _ => None,
     }
 }

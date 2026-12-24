@@ -383,7 +383,6 @@ pub(crate) fn count_complex(text: &[u16]) -> usize {
 }
 
 /// Whether a bidi paragraph starts at `position`, which is not the start of the text.
-#[cfg(feature = "flat")]
 pub(crate) fn separates(text: &[u16], position: usize) -> bool {
     is_paragraph_separator(text[position - 1])
 }
