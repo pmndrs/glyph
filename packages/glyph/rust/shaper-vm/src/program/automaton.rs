@@ -115,8 +115,8 @@ pub(super) fn scan(automaton: &Automaton, [before, after]: [Option<u32>; 2], run
     let mut state = outside(START, before).map_or(START, |edge| edge.next.max(START));
     let mut start = following(run, 0);
     let (mut at, mut last) = (start, None);
-    // The longest syllable so far: where it ends, and the edge to its last record.
-    let mut found: Option<(usize, Edge)> = None;
+    // The longest syllable so far: where it ends, its last record, and the edge to that.
+    let mut found: Option<(usize, usize, Edge)> = None;
     let mut serial = 1;
     loop {
         let edge = if at < count {
@@ -157,7 +157,7 @@ pub(super) fn scan(automaton: &Automaton, [before, after]: [Option<u32>; 2], run
             state = next;
             at = following(run, at + 1);
             if accepts {
-                found = Some((at, edge));
+                found = last.map(|last| (at, last, edge));
             }
             continue;
         }
@@ -167,7 +167,7 @@ pub(super) fn scan(automaton: &Automaton, [before, after]: [Option<u32>; 2], run
             // It read on for nothing, and stopped here.
             run.unsafe_to_concat(start, (at + 1).min(count));
         }
-        let Some((end, edge)) = accepted else {
+        let Some((end, last_in, edge)) = accepted else {
             if at < count {
                 // Nothing starts with this record. It is passed over.
                 start = following(run, start + 1);
@@ -181,8 +181,7 @@ pub(super) fn scan(automaton: &Automaton, [before, after]: [Option<u32>; 2], run
         }
         run.unsafe_to_break(start, end);
         if edge.flags & WAITS != 0 {
-            // From its start, which keeps its mark if the syllable becomes one cluster.
-            run.unsafe_to_concat(start, (end + 1).min(count));
+            run.unsafe_to_concat(last_in, (end + 1).min(count));
         }
         serial = serial % 15 + 1;
         (start, at, state, last) = (end, end, START, None);
