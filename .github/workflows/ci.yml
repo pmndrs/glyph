@@ -677,6 +677,11 @@ jobs:
     name: Smoke
     # The last check that the packed package still works in a real application.
     needs: build
+    # Temporary: find a Chrome setup that presents a WebGPU canvas on this runner. The fix removes the matrix.
+    strategy:
+      fail-fast: false
+      matrix:
+        setup: [current, vulkan-compositor, vulkan-all, current-headed, vulkan-headed]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -711,7 +716,45 @@ jobs:
           printf 'PMNDRS_GLYPH_CHROMIUM_EXECUTABLE_PATH=%s\n' "$chromium_executable" >> "$GITHUB_ENV"
 
       - name: Render a packed React Three Fiber app on WebGPU and WebGL2
-        run: pnpm scripts run benchmark:smoke -- --software-gpu
+        shell: bash
+        env:
+          SETUP: ${{ matrix.setup }}
+        run: |
+          chrome="$PMNDRS_GLYPH_CHROMIUM_EXECUTABLE_PATH"
+          vulkan='--enable-features=Vulkan --use-vulkan=swiftshader --disable-vulkan-surface'
+          try() {
+            local name="$1" headed="$2" extra="$3" code=0
+            local wrapper="$RUNNER_TEMP/chrome-$name" log="$RUNNER_TEMP/chrome-$name.log" run="$RUNNER_TEMP/run-$name.log"
+            cat > "$wrapper" <<WRAPPER
+          #!/usr/bin/env bash
+          args=()
+          for arg in "\$@"; do
+            if [[ "$headed" == yes && "\$arg" == --headless* ]]; then continue; fi
+            args+=("\$arg")
+          done
+          exec "$chrome" "\${args[@]}" $extra --enable-logging=stderr 2> "$log"
+          WRAPPER
+            chmod +x "$wrapper"
+            local launch=(env)
+            if [[ "$headed" == yes ]]; then launch=(xvfb-run --auto-servernum); fi
+            PMNDRS_GLYPH_CHROMIUM_EXECUTABLE_PATH="$wrapper" timeout 90 "${launch[@]}" \
+              pnpm scripts run benchmark:smoke -- --software-gpu > "$run" 2>&1 || code=$?
+            echo "::group::$name: exit $code"
+            grep -E '^\[smoke|Error|Message:|Reason:' "$run" || true
+            echo '--- chrome'
+            grep -v CONSOLE "$log" | cut -c1-400 | head -60 || true
+            echo '::endgroup::'
+            echo "RESULT $name exit=$code"
+            return "$code"
+          }
+          case "$SETUP" in
+            current) try "$SETUP" no '' ;;
+            vulkan-compositor) try "$SETUP" no "$vulkan" ;;
+            vulkan-all) try "$SETUP" no "$vulkan --use-angle=vulkan" ;;
+            current-headed) try "$SETUP" yes '' ;;
+            vulkan-headed) try "$SETUP" yes "$vulkan" ;;
+            *) echo "unknown setup $SETUP"; exit 2 ;;
+          esac
 
   # The one status branch protection requires. It runs after a failed or cancelled job too, so a failure anywhere
   # fails it instead of leaving it skipped, which a required check would accept.
