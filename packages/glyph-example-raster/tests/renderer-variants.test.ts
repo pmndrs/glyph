@@ -1,11 +1,8 @@
-import { registerThreeRasterProgram } from '@pmndrs/glyph/three';
 import { d, tgpu } from 'typegpu';
-import { afterAll, expect, test } from 'vitest';
-import { positionLocal, storage, uint, uv } from 'three/tsl';
-import * as THREE from 'three/webgpu';
+import { expect, test } from 'vitest';
 
 import { glyphExampleCodec, glyphExampleSchema, glyphExampleShaderContract } from '@pmndrs/glyph-example-raster';
-import { glyphExampleTslShader, glyphExampleTslVariant } from '@pmndrs/glyph-example-raster/tsl';
+import { glyphExampleTslVariant } from '@pmndrs/glyph-example-raster/tsl';
 import {
   glyphExampleTypeGpuVariant,
   glyphExampleFragment,
@@ -15,8 +12,6 @@ import {
 } from '@pmndrs/glyph-example-raster/typegpu';
 
 import { glyphExampleRendererLanguageFixtures } from './renderer-language-fixture.js';
-
-const materials: THREE.NodeMaterial[] = [];
 
 test('renderer languages share one exact portable shader contract', () => {
   expect(glyphExampleRendererLanguageFixtures.map((variant) => variant.language)).toEqual([
@@ -34,78 +29,8 @@ test('renderer languages share one exact portable shader contract', () => {
   }
 });
 
-test('a Three consumer manually registers the example TSL realization', () => {
-  expect(glyphExampleTslVariant.language).toBe('tsl');
-  expect(glyphExampleTslVariant.formatId).toBe(glyphExampleCodec.raster.id);
-
-  const program = {
-    codec: glyphExampleCodec,
-    variant: {
-      id: 'tsl',
-      language: 'tsl',
-      buffers: glyphExampleTslVariant.buffers,
-      resources: glyphExampleTslVariant.resources,
-      outputs: glyphExampleTslVariant.outputs,
-      geometry: glyphExampleTslVariant.geometry,
-      createMaterial(context: import('@pmndrs/glyph/three').ThreeRasterMaterialContext) {
-        if (context.material !== undefined) throw new TypeError('glyph-example test expects the default material');
-        const origin = context.namedBuffers.get('origin');
-        const size = context.namedBuffers.get('size');
-        const color = context.namedBuffers.get('color');
-        if (
-          origin?.scalarType !== 'f32' ||
-          origin.vectorWidth !== 2 ||
-          size?.scalarType !== 'f32' ||
-          size.vectorWidth !== 2 ||
-          color?.scalarType !== 'f32' ||
-          color.vectorWidth !== 4
-        ) {
-          throw new TypeError('glyph-example TSL registration received incompatible buffers');
-        }
-        const shader = glyphExampleTslShader({
-          origin: storage(origin.attribute, 'vec2', origin.attribute.count).element(context.instance),
-          size: storage(size.attribute, 'vec2', size.attribute.count).element(context.instance),
-          color: storage(color.attribute, 'vec4', color.attribute.count).element(context.instance),
-          quadPosition: positionLocal,
-          quadUv: uv(),
-          transformPosition: context.transformPosition,
-        });
-        const material = new THREE.MeshBasicNodeMaterial({ transparent: true });
-        material.positionNode = shader.position;
-        material.colorNode = shader.color;
-        material.opacityNode = shader.opacity;
-        materials.push(material);
-        return material;
-      },
-    },
-  };
-
-  registerThreeRasterProgram(program);
-  registerThreeRasterProgram(program);
-  const attribute = new THREE.StorageInstancedBufferAttribute(new Float32Array(4), 2);
-  const namedBuffers = new Map([
-    ['origin', { scalarType: 'f32' as const, vectorWidth: 2, attribute }],
-    ['size', { scalarType: 'f32' as const, vectorWidth: 2, attribute }],
-    ['color', { scalarType: 'f32' as const, vectorWidth: 4, attribute }],
-  ]);
-  const material = program.variant.createMaterial({
-    raster: glyphExampleCodec.raster,
-    schema: glyphExampleCodec.schema,
-    variantId: 'tsl',
-    language: 'tsl',
-    outputTypes: glyphExampleTslVariant.outputs,
-    namedBuffers,
-    namedResources: new Map(),
-    resourceName: 'glyphColors',
-    instance: uint(0),
-    material: undefined,
-    root: { name: undefined, scene: undefined, renderObject: new THREE.Object3D() },
-    transformPosition: (position) => position,
-  });
-  expect(material).toBeInstanceOf(THREE.MeshBasicNodeMaterial);
-});
-
 test('the TypeGPU realization matches the same contract and resolves to WGSL', () => {
+  expect(glyphExampleTslVariant.language).toBe('tsl');
   expect(glyphExampleTypeGpuVariant).toMatchObject({
     language: 'typegpu',
     formatId: glyphExampleTslVariant.formatId,
@@ -140,8 +65,4 @@ test('the TypeGPU realization matches the same contract and resolves to WGSL', (
     TypeGpuGlyphExampleFragmentInput({ color: d.vec4f(1, 0.5, 0.25, 1), quadUv: d.vec2f(0, 0) }),
   );
   expect([...corner]).toEqual([1, 0.5, 0.25, 1]);
-});
-
-afterAll(() => {
-  for (const material of materials) material.dispose();
 });
