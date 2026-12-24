@@ -377,15 +377,22 @@ impl Run {
     /// with either end.
     #[inline(never)]
     pub(super) fn merge(&mut self, start: usize, end: usize) {
-        self.merge_from(start, end, 0);
+        self.merge_from(start, end, 0, usize::MAX);
     }
 
     /// The same, but for records before the start, which stay as they are.
     pub(super) fn merge_after(&mut self, start: usize, end: usize) {
-        self.merge_from(start, end, start);
+        self.merge_from(start, end, start, usize::MAX);
     }
 
-    fn merge_from(&mut self, mut start: usize, mut end: usize, first: usize) {
+    /// Merges as well, and leaves marks to records from `ahead` on, which rules have yet to reach.
+    pub(super) fn merge_from(
+        &mut self,
+        mut start: usize,
+        mut end: usize,
+        first: usize,
+        ahead: usize,
+    ) {
         if end - start < 2 {
             return;
         }
@@ -407,8 +414,8 @@ impl Run {
             }
         }
         let beside = [start.saturating_sub(1), end].map(|i| self.place(i));
-        // Glyphs no rule has reached yet still wait for others, and so do those at an end of the text.
-        let waits = |i: &usize| *i >= self.write || *i == 0 || i + 1 == self.len();
+        // What waits at an end of the text for what comes there still does.
+        let waits = |i: &usize| *i >= ahead || *i == 0 || i + 1 == self.len();
         let masks = (start..end)
             .filter(waits)
             .map(|i| self.glyphs[self.place(i)].mask);

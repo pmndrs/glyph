@@ -1044,7 +1044,7 @@ impl<'a> Machine<'a> {
         let program = self.program;
         let gap = self.run.read - self.run.write;
         let from = self.run.write;
-        self.run.merge(from, end - gap);
+        self.run.merge_from(from, end - gap, 0, end - gap);
         let in_set = |run: &Run, place: u32, set: usize| {
             program.has(set as u32, run.glyphs[place as usize].class())
         };
