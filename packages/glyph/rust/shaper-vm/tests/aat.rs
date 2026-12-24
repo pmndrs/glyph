@@ -955,6 +955,79 @@ fn a_mark_is_placed_on_what_a_deleted_glyph_became() {
     panic!("the mark does not follow the glyph: {heights:?}");
 }
 
+/// A ligature of as many letters as a machine remembers, and of one more, which has no meaning: the
+/// place of the last is where that of the first was.
+#[test]
+fn a_ligature_is_no_longer_than_what_is_remembered() {
+    let path = repository("benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
+    let data = std::fs::read(path).unwrap();
+    let base = FontRef::new(&data).unwrap();
+    let [a, b] = ['a', 'b'].map(|c| base.cmap().unwrap().map_codepoint(c).unwrap().to_u32() as u16);
+    let two = |v: &[u16]| -> Vec<u8> { v.iter().flat_map(|v| v.to_be_bytes()).collect() };
+    let four = |v: &[u32]| -> Vec<u8> { v.iter().flat_map(|v| v.to_be_bytes()).collect() };
+    let mut lists = 0;
+    for count in [64, 65] {
+        let mut terms = vec![(a as u32).wrapping_neg() & 0x3FFF_FFFF; count];
+        terms[count - 1] |= 1 << 31;
+        let parts = [
+            // Both letters are remembered, and the second adds all up.
+            two(&[&[6, 4, 2, 0, 0, 0, a, 4, b, 5][..], &[0xFFFF; 2]].concat()),
+            two(&[[0, 0, 0, 0, 1, 2], [0, 0, 0, 0, 1, 2]].concat()),
+            two(&[&[0, 0, 0, 0, 0x8000, 0, 0, 0xA000, 0][..], &[0]].concat()),
+            four(&terms),
+            vec![0; (b - a + 1) as usize * 2 + (b - a + 1) as usize % 2 * 2],
+            two(&[b + 1, 0]),
+        ];
+        let mut place = 28;
+        let mut body = four(&[6]);
+        for part in &parts {
+            body.extend(four(&[place]));
+            place += part.len() as u32;
+        }
+        body.extend(parts.concat());
+        let head = [2 << 16, 1, 1, body.len() as u32 + 28, 0, 1];
+        let table = [four(&head), four(&[body.len() as u32 + 12, 2, 1]), body];
+        let table = table.concat();
+        let changes = [
+            (*b"GSUB", &[][..]),
+            (*b"GPOS", &[]),
+            (*b"kern", &[]),
+            (*b"morx", &table),
+        ];
+        let made = with_tables(&base, &changes);
+        let font = FontRef::new(&made).unwrap();
+        let bytes = pmndrs_glyph_shaper_vm::compiler::program::compile(&font, PROGRAM_OPTIONS);
+        if count > 64 {
+            assert!(bytes.is_err());
+            continue;
+        }
+        let bytes = bytes.unwrap();
+        // The program with one more term, by its bytes.
+        for at in 0..bytes.len() - 65 {
+            let is_list =
+                bytes[at] == 64 && bytes[at + 1..at + 64].iter().all(|b| *b == bytes[at + 1]);
+            if is_list && bytes[at + 64] != bytes[at + 1] {
+                let mut longer = bytes.clone();
+                longer[at] = 65;
+                longer.insert(at + 1, bytes[at + 1]);
+                assert!(program::Program::new(&longer).is_err(), "byte {at}");
+                lists += 1;
+            }
+        }
+        let sides = Sides {
+            font: &base,
+            compiled: program::Program::new(&bytes).unwrap(),
+            reference: harfbuzz::Font::new(&made, 0).unwrap(),
+            maps_end: false,
+        };
+        let r = Request::new(&("a".repeat(count - 1) + "b"), 0, b"Latn");
+        let (expected, actual) = sides.shape(&r, 0, &Notes::default());
+        assert_eq!(expected.glyphs.len(), 1);
+        assert_eq!(difference(&expected, &actual), None);
+    }
+    assert_eq!(lists, 1);
+}
+
 /// The first place a text can be cut, by what its glyphs say, where the parts are not the whole.
 /// Clusters have to be in order.
 fn wrong_break(font: &program::Program, r: &Request, whole: &Shaped) -> Option<(u32, Vec<Glyph>)> {

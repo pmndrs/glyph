@@ -238,6 +238,7 @@ impl Transducer {
                 let n = code[at + 3] as usize;
                 let is_sound = match action {
                     NEEDS..=PUSH => true,
+                    FOLD if n > PLACES => false,
                     FLIP..=FOLD => !moves && (action, code[at + 1]) != (FLIP, 0),
                     SHIFT => moves,
                     HANG => moves && n == 4,
@@ -288,8 +289,6 @@ pub(super) fn find(code: &[u32], number: u32) -> Option<u32> {
     Some(rest[numbers.binary_search(&number).ok()?])
 }
 
-/// Places a transducer remembers.
-const PLACES: usize = 64;
 /// Those of `AMONG_FEW` and `KEEPS`.
 const FEW: usize = 8;
 /// Glyphs a marked range can have to be turned.

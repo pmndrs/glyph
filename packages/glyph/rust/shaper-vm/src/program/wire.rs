@@ -276,6 +276,8 @@ pub const PUT_IN: u32 = 7;
 /// where a sum ends. There the glyph becomes what the map has for the sum, and those remembered
 /// after it are deleted. With `a` the list falls short, and takes one more place back.
 pub const FOLD: u32 = 8;
+/// Places a transducer remembers, and the most that `FOLD` takes back.
+pub const PLACES: usize = 64;
 // Those from here on move glyphs.
 /// Goes back from the last place and moves the glyphs there. With more than `a` places they are all
 /// forgotten instead. Distances are doubled, and one more for one that ends the list where there is

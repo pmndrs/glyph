@@ -10,6 +10,7 @@
 //! to, classes that act alike and states that act alike are gone from the result.
 
 use super::{base, refuse, sound, OrRefuse, Result};
+use crate::program::wire::PLACES;
 use read_fonts::tables::aat::{ExtendedStateTable, Lookup, LookupU16, LookupValue, StateEntry};
 use read_fonts::tables::ankr::Ankr;
 use read_fonts::tables::feat::FeatureName;
@@ -644,11 +645,8 @@ fn position<K: PartialEq>(known: &mut Vec<K>, key: K) -> usize {
     })
 }
 
-/// Terms of the longest list of ligature actions that is taken for one.
-const LONGEST_FOLD: usize = 1024;
-
 /// A list of ligature actions, and whether it ends without its last one: when it runs out of the
-/// table, or outlasts the places that can be remembered.
+/// table.
 fn terms<K: PartialEq>(
     word: impl Fn(usize) -> Option<u32>,
     maps: &mut Vec<K>,
@@ -664,11 +662,11 @@ fn terms<K: PartialEq>(
             map: position(maps, key(offset, ends_sum)),
             ends_sum,
         });
+        if terms.len() > PLACES {
+            return refuse("ligature actions for more glyphs than a machine remembers");
+        }
         if word & LAST != 0 {
             return Ok((terms, false));
-        }
-        if terms.len() > LONGEST_FOLD {
-            return refuse("an endless list of ligature actions");
         }
     }
     Ok((terms, true))
