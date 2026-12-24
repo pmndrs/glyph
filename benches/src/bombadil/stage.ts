@@ -86,6 +86,8 @@ function formatted(model: Pick<TextModel, 'text' | 'spans'>): TextInput<typeof s
 const constraints = (width: number | null): TextProperties['constraints'] =>
   width === null ? {} : { width: { mode: 'exact', size: width } };
 
+/** The width a text without one has on the flat engine. */
+export const FLAT_WIDTH = 520;
 let flat = false;
 /** From now on texts are made of what the flat engine has: one text a root, `wrap`, and a width. */
 export const limitToFlat = (): void => void (flat = true);
@@ -98,7 +100,7 @@ export function properties(model: TextModel, stacks: Stacks): TextProperties {
     style: model.style,
     layout: flat ? { wrap: model.layout.wrap ?? 'word' } : model.layout,
     ...(flat || model.flow === undefined ? {} : { flow: model.flow }),
-    constraints: constraints(flat ? (model.width ?? 520) : model.width),
+    constraints: constraints(flat ? (model.width ?? FLAT_WIDTH) : model.width),
   };
 }
 

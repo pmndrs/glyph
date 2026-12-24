@@ -33,6 +33,7 @@ import type { KnownFault } from './known-faults';
 import { ask, leavesOutBreak, linesOf, marksSpace, QUESTIONS, turnsTab, spoil, type Select } from './lines';
 import { boundaries, editSpans, random, textModel } from './model';
 import {
+  FLAT_WIDTH,
   isFlat,
   limitToFlat,
   patchedProperties,
@@ -500,7 +501,8 @@ function comparable(): TextModel[] {
     .filter(({ model, text }) => {
       if (marksSpace(model.text) && avoids('marked-space-hangs')) return false;
       if (turnsTab(model) && avoids('rtl-space-side')) return false;
-      const read = linesOf(model, text.object.glyphs(), (start, end) => text.object.rangeRects(start, end));
+      const wide = { ...model, width: model.width ?? FLAT_WIDTH };
+      const read = linesOf(wide, text.object.glyphs(), (start, end) => text.object.rangeRects(start, end));
       if (read === undefined) return true;
       if (leavesOutBreak(read) && avoids('kerned-word-never-breaks')) return false;
       let met = false;

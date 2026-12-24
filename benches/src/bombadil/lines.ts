@@ -335,7 +335,7 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
     );
     // Closer letters and words move the last edge, once more for each letter without a glyph of its own.
     const closer = (closerBy(model) + narrowerBy(model)) * (1 + line.end - line.start - seen.length);
-    if (outside <= ROUNDING + closer) continue;
+    if (outside <= ROUNDING + closer + offsets(lines, seen)) continue;
     // Known fault `marked-space-hangs`: a space with a mark on it, which draws, hangs like one without.
     // The line cannot end before what hangs either.
     if (/\s\p{M}/u.test(text.slice(line.start, line.end)) && avoids('marked-space-hangs')) continue;
@@ -372,7 +372,9 @@ function lettersOutsideBoxes(all: Lines, avoids: Avoids): string | null {
     for (const { rect } of columns[line.column]!.boxes) {
       if (rect[3] <= line.top + ROUNDING || rect[1] >= line.bottom - ROUNDING) continue;
       const seen = line.clusters.filter(({ start }) => /\S/u.test(text[start] ?? ''));
-      const inside = seen.filter(({ left, right }) => right > rect[0] + ROUNDING && left < rect[2] - ROUNDING);
+      // Closer letters let the last one of a line reach past its end.
+      const near = ROUNDING + closerBy(all.model);
+      const inside = seen.filter(({ left, right }) => right > rect[0] + near && left < rect[2] - ROUNDING);
       all.checked += seen.length;
       for (const cluster of inside) {
         const before = line.clusters[line.clusters.indexOf(cluster) - 1];
@@ -654,7 +656,7 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
     // space, Firefox counts it and the others do not.
     if (/[ \t\u3000]\p{Default_Ignorable_Code_Point}+[ \t\u3000]*$/u.test(text.slice(line.start, line.end))) continue;
     // Letter spacing is counted for each letter of a cluster.
-    const near = ROUNDING + spacingOf(all) * (1 + line.end - line.start - seen.length);
+    const near = ROUNDING + spacingOf(all) * (1 + line.end - line.start - seen.length) + offsets(all, seen);
     all.checked += 1;
     const next = lines[index + 1];
     const last = next === undefined || HARD_BREAK.test(text.slice(line.start, next.start));
