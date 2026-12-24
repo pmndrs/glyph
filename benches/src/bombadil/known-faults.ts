@@ -48,6 +48,10 @@ export const KNOWN_FAULTS = {
     renderers: EVERY,
     avoids: 'lines in regions were not aligned to their region, because the text has no width',
   },
+  'mark-joins-tab': {
+    renderers: EVERY,
+    avoids: 'a mark after a tab had the cluster of the tab, although it is a character of its own',
+  },
   'gap-under-box': {
     renderers: EVERY,
     avoids: 'a line under a box as wide as its column stood lower than the first place it fits',

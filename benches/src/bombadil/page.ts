@@ -518,7 +518,7 @@ function checkSpaces(): void {
   for (const { model, text } of texts.values()) {
     let layout = text.object.glyphs();
     if (fault === 'boxed-space') layout = { ...layout, glyphInkWidths: layout.glyphInkWidths.map(() => 5) };
-    const found = whiteSpace(layout, model.text, model.layout.overflow === 'ellipsis');
+    const found = whiteSpace(layout, model.text, model.layout.overflow === 'ellipsis', avoids);
     checked += found.checked;
     if (found.problem !== null) problem ??= `text ${String(model.id)} ${JSON.stringify(model.text)}: ${found.problem}`;
   }
