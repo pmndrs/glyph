@@ -55,7 +55,7 @@ impl ShapedBreakCorrections<'_, '_> {
     }
 
     fn is_tab(&self, cluster: usize) -> bool {
-        self.text[self.clusters.starts[cluster] as usize] == u16::from(b'\t')
+        self.clusters.is_tab(self.text, cluster)
     }
 
     /// Shapes clusters `[start, end)` and hands the glyphs to `consume`. `lead`/`trail` say the
