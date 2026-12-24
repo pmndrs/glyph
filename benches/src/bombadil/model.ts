@@ -370,7 +370,7 @@ export function textStyle(choose: Random, format: Format): TextStyle {
     color: choose.pick(COLORS),
     ...(choose.chance(0.3) ? { lineHeight: choose.pick([1, 1.35, 2]) } : {}),
     ...(choose.chance(0.2) ? { letterSpacing: choose.pick([-0.5, 1.25]) } : {}),
-    ...(choose.chance(0.2) ? { wordSpacing: 4 } : {}),
+    ...(choose.chance(0.2) ? { wordSpacing: choose.pick([4, 4, -2, -8]) } : {}),
     ...(choose.chance(0.2) ? { decoration: { underline: true } } : {}),
     ...(choose.chance(0.2) ? { opacity: 0.6 } : {}),
     ...(choose.chance(0.3) ? { direction: choose.pick(['auto', 'ltr', 'rtl'] as const) } : {}),
@@ -384,6 +384,9 @@ export function paragraphLayout(choose: Random): ParagraphLayout {
     ...(choose.chance(0.5) ? { wrap: choose.pick(['none', 'word', 'character'] as const) } : {}),
     ...(choose.chance(0.2)
       ? { maxLines: 1 + choose.below(3), overflow: choose.pick(['visible', 'clip', 'ellipsis'] as const) }
+      : {}),
+    ...(choose.chance(0.2)
+      ? { justify: choose.pick([{ minWordSpaceRatio: 0.5 }, { minWordSpaceRatio: 0.8, maxWordSpaceRatio: 1.5 }]) }
       : {}),
     ...(choose.chance(0.15) ? { firstLineIndent: 12 } : {}),
   };

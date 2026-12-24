@@ -38,10 +38,9 @@ const { values: options } = parseArgs({
 
 /** Without `--strict`, known faults are counted, and do not fail the check. */
 const strict = options.strict;
-if (!strict) await requireKnownFaults(['rtl-space-break', 'kerned-space-break', 'unsafe-line-end']);
+if (!strict) await requireKnownFaults(['rtl-space-break', 'unsafe-line-end']);
 let knownEdges = 0;
 let knownSpaces = 0;
-let knownKerned = 0;
 let moreCircles = 0;
 /** How far a place may be from HarfBuzz's, in pixels: the layout is in 32-bit floats. */
 const PLACE_ROUNDING = 0.02;
@@ -424,15 +423,14 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
       if (outside.length > 0) {
         // Known fault `rtl-space-break`: a line of a right-to-left paragraph does not break at a space when the shaper
         // calls the word after it unsafe to part from it. In a left-to-right one the engine breaks there.
-        // Known fault `kerned-space-break`: with character wrap it does not break there in either direction.
         const spaces = Array.from(content.matchAll(/\s+/gu));
         const refused =
           !strict &&
-          (item.wrap === 'character' ? spaces.length > 0 : item.direction !== 'ltr') &&
+          item.wrap === 'word' &&
+          item.direction !== 'ltr' &&
           spaces.every((space) => unsafe.has(lead + space.index + space[0].length));
         if (refused) {
-          if (item.wrap === 'character') knownKerned += 1;
-          else knownSpaces += 1;
+          knownSpaces += 1;
           continue;
         }
         const worst = outside.map(
@@ -724,11 +722,6 @@ for (const [name, cases] of sets) {
 }
 process.stdout.write(`${String(shaped.size)} runs shaped by HarfBuzz in ${String(processes)} processes\n`);
 handle.dispose();
-if (knownKerned > 0) {
-  process.stdout.write(
-    `known fault kerned-space-break, ${String(knownKerned)} times: a line that wraps between letters did not break at its space\n`,
-  );
-}
 if (knownSpaces > 0) {
   process.stdout.write(
     `known fault rtl-space-break, ${String(knownSpaces)} times: a right-to-left line did not break at its space and left the column\n`,

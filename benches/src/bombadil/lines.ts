@@ -45,7 +45,7 @@ export type Avoids = (
   name:
     | 'rtl-space-break'
     | 'marked-space-hangs'
-    | 'kerned-space-break'
+    | 'last-line-too-wide'
     | 'ellipsis-ignores-indent'
     | 'empty-line-left-out'
     | 'flow-without-width'
@@ -190,6 +190,10 @@ function lineWidth({ columns, model }: Lines): number | undefined {
 const closerBy = ({ style, spans }: TextModel): number =>
   Math.max(0, ...[style, ...spans.map((span) => span.style)].map(({ letterSpacing }) => -(letterSpacing ?? 0)));
 
+/** How much narrower negative word spacing makes a space, in any part of a text. */
+const narrowerBy = ({ style, spans }: TextModel): number =>
+  Math.max(0, ...[style, ...spans.map((span) => span.style)].map(({ wordSpacing }) => -(wordSpacing ?? 0)));
+
 /** Known fault `flow-without-width`: without a width, lines are aligned to the widest place of all regions, not to theirs. */
 const freeFlow = ({ model }: Lines): boolean => model.flow !== undefined && model.width === null;
 
@@ -269,9 +273,14 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
       left - Math.min(...seen.map((one) => one.left)),
       Math.max(...seen.map((one) => one.right)) - right,
     );
-    // Closer letters move the last edge, once more for each letter without a glyph of its own.
-    const closer = closerBy(model) * (1 + line.end - line.start - seen.length);
+    // Closer letters and words move the last edge, once more for each letter without a glyph of its own.
+    const closer = (closerBy(model) + narrowerBy(model)) * (1 + line.end - line.start - seen.length);
     if (outside <= ROUNDING + closer) continue;
+    // Known fault `last-line-too-wide`: the last line of a paragraph is filled as if its spaces could shrink.
+    const next = lines.lines[line.index + 1];
+    const last = next === undefined || HARD_BREAK.test(text.slice(line.start, next.start));
+    const shrinks = model.layout.align === 'justify' && (model.layout.justify?.minWordSpaceRatio ?? 1) < 1;
+    if (last && shrinks && avoids('last-line-too-wide')) continue;
     // Known fault `marked-space-hangs`: a space with a mark on it, which draws, hangs like one without.
     if (MARKED_SPACE.test(text.slice(line.start, inked)) && avoids('marked-space-hangs')) continue;
     const spaces = breaksIn(text.slice(line.start, inked)).map((place) => line.start + place);
@@ -284,8 +293,6 @@ function narrowLines(lines: Lines, avoids: Avoids): string | null {
     const unsafe = places.every((place) => seen.some(({ start, safe }) => start === place && !safe));
     const mixed = turned(lines);
     if (unsafe && mixed && avoids('rtl-space-break')) continue;
-    // Known fault `kerned-space-break`: character wrap does not break at a space when shaping reaches across it.
-    if (unsafe && model.layout.wrap === 'character' && avoids('kerned-space-break')) continue;
     return `line ${String(line.index)} ${quote(text.slice(line.start, line.end))} is ${outside.toFixed(2)} px wider than its column`;
   }
   return null;
@@ -547,6 +554,8 @@ function alignedLines(all: Lines, avoids: Avoids): string | null {
     if (align === 'justify' && rtl && /^[ \t\u00a0]/u.test(text.slice(line.start))) continue;
     if (align === 'justify' && /\u00a0[ \t\u3000]*$/u.test(text.slice(line.start, line.end))) continue;
     if (align === 'justify' && !last) {
+      // With an upper limit for its spaces a line may end early.
+      if (model.layout.justify?.maxWordSpaceRatio !== undefined) continue;
       const spaces = seen.filter(({ start }) => /[ \t\u00a0]/u.test(text[start] ?? ''));
       // Known fault `marked-space-hangs`: a space with a mark on it is not widened either.
       const marked = spaces.some((space) => /^ \p{M}/u.test(text.slice(space.start)));
@@ -608,8 +617,9 @@ function trueSizes(all: Lines, avoids: Avoids): string | null {
     layout.lines.reduce<string | null>((problem, line, index) => {
       if (problem !== null) return problem;
       const seen = drawn(all, lines[index]!);
-      if (MARKED_SPACE.test(all.text.slice(line.textStart, line.textEnd)) && avoids('marked-space-hangs')) return null;
       const part = all.text.slice(line.textStart, line.textEnd);
+      const unwidened = model.layout.align === 'justify' && /\s\p{M}/u.test(part);
+      if ((MARKED_SPACE.test(part) || unwidened) && avoids('marked-space-hangs')) return null;
       // A space hangs only at the very end, and a justified line may widen one at its edge.
       const loose =
         /[ \t\u3000]\p{Default_Ignorable_Code_Point}+[ \t\u3000]*$/u.test(part) ||
@@ -791,11 +801,16 @@ export const QUESTIONS = Object.keys(ASK) as Question[];
 /** Those that ask where lines stand in their column. */
 const PLACED: ReadonlySet<Question> = new Set(['narrow', 'boxes', 'high', 'aligned', 'selected', 'ordered']);
 
-/** Whether letters are set closer than a letter is wide. Then a line has no first or last letter, and no width. */
-const penGoesBack = ({ model, lines, layout }: Lines): boolean =>
-  lines.some(({ clusters }) =>
-    clusters.some(({ glyph }) => layout.glyphAdvances[glyph]! > 0 && layout.glyphAdvances[glyph]! < closerBy(model)),
+/** Whether letters or spaces are set closer than one is wide. Then a line has no first or last letter, and no width. */
+function penGoesBack({ text, model, lines, layout }: Lines): boolean {
+  const words = -narrowerBy(model);
+  return lines.some(({ clusters }) =>
+    clusters.some(({ glyph, start }) => {
+      const own = layout.glyphAdvances[glyph]!;
+      return own > 0 && own + (/[ \t\u00a0]/u.test(text[start] ?? '') ? words : 0) < closerBy(model);
+    }),
   );
+}
 
 export function ask(
   question: Question,

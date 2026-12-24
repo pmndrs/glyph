@@ -22,7 +22,7 @@ const { values: options } = parseArgs({
     known: {
       type: 'string',
       default:
-        'rtl-space-break,marked-space-hangs,kerned-space-break,ellipsis-ignores-indent,empty-line-left-out,flow-without-width,exact-gap,indent-past-place,word-over-box',
+        'rtl-space-break,marked-space-hangs,last-line-too-wide,ellipsis-ignores-indent,empty-line-left-out,flow-without-width,exact-gap,indent-past-place,word-over-box',
     },
     strict: { type: 'boolean', default: false },
     plant: { type: 'string' },
