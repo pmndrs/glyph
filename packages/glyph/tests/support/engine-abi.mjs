@@ -1,4 +1,4 @@
-import { compileCodec } from '../../dist/config/codec.js';
+import { compileCodec, id } from '../../dist/config/codec.js';
 
 export function renderCodecBytes(abi) {
   return codecBytes(abi, {
@@ -315,8 +315,15 @@ function align(value, alignment) {
   return Math.ceil(value / alignment) * alignment;
 }
 
-/** The bytes of a codec with one storage-buffer profile, through the package's own compiler and its check. */
+/**
+ * The bytes of a codec with one storage-buffer profile, through the package's own compiler and its check. Programs
+ * number their buffers; the compiler takes only registered IDs.
+ */
 export function codecBytes(abi, program) {
+  const stores = new Set(
+    Object.entries(abi.codec.opcodes).flatMap(([name, code]) => (/^store/u.test(name) ? code : [])),
+  );
+  const bufferId = (number) => id.buffer(`tests/engine-abi/${number}`);
   const batch = abi.codec.batchFields;
   const storageKeyMask = batch.technique | batch.program | batch.resource | batch.depth;
   return compileCodec({
@@ -334,6 +341,16 @@ export function codecBytes(abi, program) {
         wholeBufferThresholdBasisPoints: 7_500,
       },
     ],
-    programs: [{ storageKeyMask, drawKeyMask: storageKeyMask | batch.order | batch.transform, ...program }],
+    programs: [
+      {
+        storageKeyMask,
+        drawKeyMask: storageKeyMask | batch.order | batch.transform,
+        ...program,
+        buffers: program.buffers.map((buffer) => ({ ...buffer, id: bufferId(buffer.id) })),
+        operations: program.operations.map((operation) =>
+          stores.has(operation.opcode) ? { ...operation, immediate0: bufferId(operation.immediate0) } : operation,
+        ),
+      },
+    ],
   });
 }
