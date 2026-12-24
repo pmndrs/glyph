@@ -11,9 +11,6 @@ use read_fonts::{types::Tag, FontRef};
 use std::{env, fs};
 use support::*;
 
-/// A font of HarfBuzz's own tests with such a format.
-const WIDE: &str = "/context-format6.ttf";
-
 type IsSound = fn(&[u8], usize) -> bool;
 
 const TABLES: [(&[u8; 4], IsSound); 3] = [
@@ -41,6 +38,27 @@ fn font_of(tag: &[u8; 4], table: &[u8], maxp: &[u8]) -> Vec<u8> {
     head
 }
 
+/// Where a table has one or two formats with glyphs of 24 bits that alone decide whether HarfBuzz
+/// reads it: with numbers no format has in their places, which both pass over, it does as `wanted`.
+fn wide_formats(table: &[u8], reads: impl Fn(&[u8]) -> bool, wanted: bool) -> Option<[usize; 2]> {
+    let formats: Vec<_> = (0..table.len() / 2)
+        .map(|word| word * 2)
+        .filter(|at| table[*at] == 0 && (3..=6).contains(&table[*at + 1]))
+        .collect();
+    let all = 0..formats.len();
+    let pairs = all
+        .clone()
+        .map(|i| (i, i))
+        .chain(all.flat_map(|i| (0..i).map(move |j| (i, j))));
+    // The largest tables have millions of pairs.
+    let mut pairs = pairs.map(|(i, j)| [formats[j], formats[i]]).take(100_000);
+    pairs.find(|both| {
+        let mut table = table.to_vec();
+        both.iter().for_each(|at| table[at + 1] = 99);
+        reads(&table) == wanted
+    })
+}
+
 #[test]
 fn broken_tables_are_those_harfbuzz_does_not_read() {
     let faces = match env::var("GLYPH_VM_FACES") {
@@ -49,7 +67,7 @@ fn broken_tables_are_those_harfbuzz_does_not_read() {
     };
     let changes = number("GLYPH_VM_CASES", 400);
     let mut rng = Rng(number("GLYPH_VM_SEED", 1));
-    let (mut wrong, mut wide, mut tried, mut broken) = (0, 0, 0, 0);
+    let (mut wrong, mut wide, mut many, mut tried, mut broken) = (0, 0, 0, 0, 0);
     for face in faces.lines() {
         let (path, index) = face.rsplit_once('#').unwrap_or((face, "0"));
         let data = fs::read(path).unwrap();
@@ -86,8 +104,12 @@ fn broken_tables_are_those_harfbuzz_does_not_read() {
                         table[at..at + 2].copy_from_slice(&new.to_be_bytes());
                     }
                 }
-                let changed = font_of(tag, &table, maxp.as_bytes());
-                let reads = oracle::Font::new(&changed, 0).unwrap().layout_tables()[which];
+                let read = |table: &[u8]| {
+                    let changed = font_of(tag, table, maxp.as_bytes());
+                    let font = oracle::Font::new(&changed, 0).unwrap();
+                    font.layout_tables()[which]
+                };
+                let reads = read(&table);
                 // Classes are what HarfBuzz tells of this table.
                 let has_any = which < 2 || table.get(4..6).is_some_and(|offset| offset != [0; 2]);
                 let glyphs = maxp.as_bytes().get(4..6);
@@ -95,24 +117,27 @@ fn broken_tables_are_those_harfbuzz_does_not_read() {
                 let is_read = is_sound(&table, glyphs as usize) && has_any;
                 tried += 1;
                 broken += !is_read as usize;
-                // A changed number may stand for a format with glyphs of 24 bits, which only
-                // HarfBuzz reads. It leaves out the table if that is broken, not that part alone.
-                if is_read != reads && (change > 0 || path.ends_with(WIDE)) {
+                if is_read == reads {
+                    continue;
+                }
+                let name = face.rsplit('/').next().unwrap();
+                // HarfBuzz leaves out the whole table if such a part is broken, not that alone.
+                if let Some(at) = wide_formats(&table, read, is_read) {
                     wide += 1;
-                } else if is_read != reads {
-                    wrong += 1;
-                    if wrong <= 40 {
-                        let name = face.rsplit('/').next().unwrap();
+                    println!("{name} {which}, {what}: wide formats at {at:?}");
+                } else {
+                    // A changed count or offset can lead to numbers with more of them than two.
+                    let may_have_many = is_read && which < 2 && change > 0;
+                    *if may_have_many { &mut many } else { &mut wrong } += 1;
+                    if wrong + many <= 40 {
                         println!("{name} {which}, {what}: HarfBuzz {reads}, not {is_read}");
                     }
                 }
             }
         }
     }
-    println!("{tried} tables, {broken} broken, {wide} perhaps wide, {wrong} wrong");
+    println!("{tried} tables, {broken} broken, {wide} by wide formats, {many} maybe by more than two, {wrong} wrong");
     assert_eq!(wrong, 0);
-    assert!(
-        wide * 1000 <= tried,
-        "{wide} of {tried} tables are read otherwise"
-    );
+    // A HarfBuzz built without such formats, by `HB_NO_BEYOND_64K`, reads each of these.
+    assert!(many * 5000 <= tried, "{many} of {tried}");
 }

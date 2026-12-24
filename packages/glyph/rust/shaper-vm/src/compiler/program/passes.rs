@@ -457,8 +457,7 @@ pub fn legacy(
     let mut edges = Pool::new();
     let cells: Vec<usize> = entries
         .iter()
-        .enumerate()
-        .map(|(cell, (next, flags, values))| {
+        .map(|(next, flags, values)| {
             let is = |bit: u16| flags & bit != 0;
             let mut actions = Vec::new();
             if is(KERN_ENTRY_PUSH) {
@@ -473,7 +472,7 @@ pub fn legacy(
                 next: *next as usize,
                 halts: is(KERN_ENTRY_INVALID),
                 stays: is(KERN_ENTRY_STAY),
-                cuts: !is(KERN_ENTRY_SAFE) && cell % classes as usize != aat::END,
+                cuts: !is(KERN_ENTRY_SAFE),
                 actions,
             })
         })

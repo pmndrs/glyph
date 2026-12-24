@@ -1103,6 +1103,51 @@ fn own_programs_know_what_the_font_maps() {
     println!("{texts} texts");
 }
 
+/// Marks are placed by boxes on characters of no script too, where rules place them for another
+/// script alone.
+#[test]
+fn marks_are_placed_on_characters_of_no_script() {
+    let path = repository("benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
+    let data = fs::read(path).unwrap();
+    let base = FontRef::new(&data).unwrap();
+    let words = |v: &[u16]| -> Vec<u8> { v.iter().flat_map(|v| v.to_be_bytes()).collect() };
+    let tag = |t: &[u8; 4]| [0, 2].map(|i| u16::from_be_bytes([t[i], t[i + 1]]));
+    let ([c, y], [m, a]) = (tag(b"cyrl"), tag(b"mark"));
+    // One script with one feature, which has no rules.
+    let rules = [
+        &[1, 0, 10, 30, 42][..],
+        &[1, c, y, 8, 4, 0, 0, 0xFFFF, 1, 0],
+        &[1, m, a, 8, 0, 0],
+        &[0],
+    ];
+    let made = with_tables(&base, &[(*b"GPOS", &words(&rules.concat()))]);
+    let font = FontRef::new(&made).unwrap();
+    let reference = oracle::Font::new(&made, 0).unwrap();
+    let program = load_with(&font, false).unwrap();
+    let is_private = |c: &char| matches!(*c as u32, 0xE000..=0xF8FF);
+    let mapped = read_fonts_charmap(&font);
+    let mut texts = 0;
+    for c in mapped
+        .iter()
+        .copied()
+        .filter(is_private)
+        .take(20)
+        .chain(['x'])
+    {
+        for script in [b"Latn", b"Cyrl", b"Zyyy"] {
+            let r = Request::new(&format!("{c}\u{301}\u{323}"), 0, script);
+            let plan = program_plan(&program, &r).unwrap();
+            let mut run = program::Run::default();
+            program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+            let actual = program_shaped(&run);
+            let expected = harfbuzz(&reference, &r, &actual);
+            assert_eq!(shortfall(&expected, &actual), None, "{r:?}");
+            texts += 1;
+        }
+    }
+    assert!(texts > 30);
+}
+
 /// Text beside words of a script the font lacks counts as that script, and runs its way.
 #[test]
 fn scripts_a_font_lacks_run_their_way() {

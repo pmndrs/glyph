@@ -78,6 +78,21 @@ pub enum Action {
     Hang(Hang),
 }
 
+impl Action {
+    /// Whether it can change or move a glyph. One that puts glyphs back on the line cannot alone.
+    fn happens(&self) -> bool {
+        match self {
+            Self::NeedsMark | Self::Mark | Self::Close | Self::Push(_) | Self::Clear => false,
+            Self::Shift(by) | Self::Retrace(by) => {
+                let last = by.iter().position(|by| by & 1 != 0);
+                let by = &by[..last.map_or(by.len(), |last| last + 1)];
+                by.iter().any(|by| !matches!(by & !1, 0 | i16::MIN))
+            }
+            _ => true,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Push {
     Always,
@@ -238,7 +253,12 @@ impl<T: FixedSize + bytemuck::AnyBitPattern> States<T> for ExtendedStateTable<'_
         self.n_classes
     }
     fn classes(&self, glyphs: u32) -> Map {
-        values(&self.class_table, glyphs)
+        let mut classes = values(&self.class_table, glyphs);
+        // Those with a value of a width nobody reads are listed all the same.
+        for glyph in all_listed::<u16>(&self.class_table.lookup, glyphs) {
+            classes.entry(glyph).or_insert(OUTSIDE);
+        }
+        classes
     }
     fn entry(&self, state: u16, class: u16) -> Option<StateEntry<T>> {
         ExtendedStateTable::entry(self, state, class).ok()
@@ -421,7 +441,8 @@ fn machine<T, L: Lower<T>>(table: &impl States<T>, glyphs: u32, lower: &mut L) -
                 next,
                 halts: false,
                 stays: stays && goes_on,
-                cuts: !is_safe && !at_end,
+                // At the end, whether something is done there.
+                cuts: if at_end { !end_is_safe } else { !is_safe },
                 actions,
             });
         }
@@ -805,9 +826,29 @@ impl Lower<BigEndian<u16>> for Anchors<'_> {
     }
 }
 
-pub fn starts_of(machine: &Machine) -> BTreeSet<u16> {
-    let all = 0..=DELETED;
-    all.filter(|glyph| machine.starts_at(*glyph)).collect()
+/// The glyphs a machine is run for: all that start it, or where any does, listed ones that start it
+/// and those where something happens. Text without either stays as it is, and so do its parts, and
+/// breaks would be forbidden there for nothing. One that moves glyphs across the line may also put
+/// back what one before it `crossed`.
+pub fn starts_of(machine: &Machine, crossed: Option<&mut BTreeSet<u16>>) -> BTreeSet<u16> {
+    let happens = |column: usize| {
+        let edges = machine.table.iter().map(|row| &machine.edges[row[column]]);
+        edges.flat_map(|edge| &edge.actions).any(Action::happens)
+    };
+    let any_starts = machine.starts[machine.outside as usize];
+    let happens: Vec<bool> = (0..machine.starts.len()).map(happens).collect();
+    let is_wanted = |glyph: &u16| {
+        let is_listed = !any_starts || happens[END] || machine.class_of.contains_key(glyph);
+        is_listed && machine.starts_at(*glyph) || any_starts && happens[machine.column(*glyph)]
+    };
+    let mut starts: BTreeSet<u16> = (0..=DELETED).filter(is_wanted).collect();
+    if let Some(crossed) = crossed {
+        if any_starts {
+            starts.extend(&*crossed);
+        }
+        crossed.extend(&starts);
+    }
+    starts
 }
 
 /// The chains of the table that substitutes glyphs, or nothing without one.
@@ -932,7 +973,7 @@ fn rewrite<'a>(kind: &'a morx::SubtableKind<'a>, glyphs: u32) -> Result<(Machine
             machine(&table.state_table, glyphs, &mut lower)?
         }
     };
-    let starts = starts_of(&machine);
+    let starts = starts_of(&machine, None);
     Ok((machine, starts))
 }
 
@@ -945,6 +986,7 @@ pub fn placements(font: &FontRef) -> Result<Vec<Placement>> {
     let glyphs = base::glyph_count(font);
     let ankr = sound::table(font, b"ankr", sound::has_ankr).and(font.ankr().ok());
     let (mut start, mut left) = (8, table.n_tables());
+    let mut crossed = BTreeSet::new();
     let mut all = Vec::new();
     for subtable in table.subtables().iter().take(left as usize) {
         let Ok(subtable) = subtable else {
@@ -975,13 +1017,14 @@ pub fn placements(font: &FontRef) -> Result<Vec<Placement>> {
                 pairs.cells.iter_mut().flatten().for_each(|cell| *cell = 0);
             }
         }
+        let crosses = subtable.is_cross_stream();
         let starts = match &kerning {
             Kerning::Pairs(pairs) => pairs.rows.keys().copied().collect(),
-            Kerning::Machine(machine) => starts_of(machine),
+            Kerning::Machine(machine) => starts_of(machine, crosses.then_some(&mut crossed)),
         };
         all.push(Placement {
             horizontal: subtable.is_horizontal(),
-            crosses: subtable.is_cross_stream(),
+            crosses,
             is_unasked,
             backward: [false, true].map(|backward| subtable.process_direction() != backward),
             kerning,

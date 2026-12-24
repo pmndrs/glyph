@@ -360,12 +360,7 @@ pub(super) fn act(
             .automaton
             .edge(state, read.map_or(0, |glyph| transducer.class(glyph)));
         // Where it is shut, the text before could end, and something be done there.
-        let cuts = if is_open {
-            edge.flags & CUTS
-        } else {
-            edge.operand
-        };
-        if cuts != 0 && run.write > 0 && !is_over {
+        if edge.flags & CUTS != 0 && run.write > 0 && !is_over {
             run.unsafe_to_break(run.write - 1, run.read + 1);
         }
         if !is_open {
@@ -435,6 +430,7 @@ impl Acting<'_> {
                 PUSH => {
                     let last = self.places[self.depth.wrapping_sub(1) % PLACES];
                     if a == AMONG_FEW && self.depth == FEW {
+                        self.recall(self.places[0]);
                         self.depth = 0;
                     } else if a != ONCE || self.depth == 0 || last != here {
                         self.places[self.depth % PLACES] = here;
@@ -485,7 +481,10 @@ impl Acting<'_> {
     /// Takes note that a glyph here is changed or moved by what was remembered of another.
     fn recall(&mut self, place: usize) {
         let end = (self.run.read + 1).min(self.run.glyphs.len());
-        self.run.unsafe_to_break(place, end);
+        // One glyph has no inside.
+        if place + 1 < end {
+            self.run.unsafe_to_break(place, end);
+        }
     }
 
     fn flip(&mut self, least: usize, parts: &[u32]) {
@@ -592,6 +591,7 @@ impl Acting<'_> {
     fn shift(&mut self, most: u32, distances: &[u32]) {
         let keeps = most == KEEPS;
         if self.depth > most as usize {
+            self.recall(self.places[0]);
             self.depth = 0;
         }
         let (top, count) = (self.depth, self.run.glyphs.len());

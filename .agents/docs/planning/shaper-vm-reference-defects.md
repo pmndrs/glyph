@@ -121,6 +121,14 @@ The VM does not leave such a machine out, by the owner's decision. Core Text doe
 that it draws with the font alone. Of 476 faces of macOS and of tests, the programs of 34 change; in the other 29, no glyph did in
 300,000 random texts for each. The checks compare such texts with HarfBuzz with only this corrected, by
 `checks/scripts/harfbuzz-7031.sh`, and their kept cases fail once HarfBuzz itself has the correction.
+The VM still leaves such a machine out where the text has no glyph that is listed to start it and none at which it changes or
+moves anything, since nothing can happen then. It forbade breaks there for nothing before: at every letter of English text in
+Diwan Thuluth, which has no Latin letters.
+
+**Fixed: breaks around what older kerning machines remember.** The ninth place such a machine remembers makes it forget all of
+them, and so does an action with fewer distances than places. A break before that changes what is forgotten, and is forbidden
+now, as it is at a letter whose class is that of the end of the text. HarfBuzz forbids the second as well, but not the first. The test is
+`older_kerning_says_where_its_places_reach`, "aaaaaaaaab" before 7 and "acbd".
 
 ## Turned text
 
