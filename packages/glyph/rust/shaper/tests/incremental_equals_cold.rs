@@ -810,10 +810,24 @@ fn edits_and_moves_around_an_exclusion_equal_a_cold_layout() {
             },
             ..Model::default()
         };
+        if rng.chance(1, 3) {
+            let block_start = 8.0 * rng.below(16) as f32;
+            model.layout.last_exclusion = Some(Exclusion {
+                inline_start: 0.0,
+                inline_end: width - [0.0, 30.0][rng.below(2)],
+                block_start,
+                block_end: block_start + 20.0,
+                polygon: false,
+            });
+        }
         if rng.chance(1, 2) {
             model.layout.width *= 2.0;
             model.layout.height = 150.0;
             model.layout.regions = Regions::Columns { count: 2, gap: 8.0 };
+            if let Some(exclusion) = model.layout.last_exclusion.as_mut() {
+                exclusion.inline_start += width + 4.0;
+                exclusion.inline_end += width + 4.0;
+            }
         }
         let mut warm = Session::new(&library, &[&["inter"]]).expect("warm session");
         warm.step(&model, &[], Route::FULL).expect("cold layout");
@@ -822,10 +836,20 @@ fn edits_and_moves_around_an_exclusion_equal_a_cold_layout() {
             let mut edits = Vec::new();
             let mut next = model.clone();
             if rng.chance(1, 3) {
-                let exclusion = next.layout.exclusion.as_mut().expect("an exclusion");
+                let layout = &mut next.layout;
+                let exclusion = match layout.last_exclusion.as_mut() {
+                    Some(exclusion) if rng.chance(1, 2) => exclusion,
+                    _ => layout.exclusion.as_mut().expect("an exclusion"),
+                };
                 let moved = 8.0 * rng.below(12) as f32 - exclusion.block_start;
                 exclusion.block_start += moved;
                 exclusion.block_end += moved;
+                if rng.chance(1, 3) {
+                    let moved = 10.0 * rng.below(5) as f32 - 20.0;
+                    exclusion.inline_start += moved;
+                    exclusion.inline_end += moved + 10.0 * rng.below(3) as f32;
+                    exclusion.block_end += 8.0 * rng.below(3) as f32;
+                }
             } else if model.text[at] != u16::from(b' ') && model.text[at] != u16::from(b'\n') {
                 edits.push(replace(at as u32, 1, ["i", "n", "W"][rng.below(3)]));
                 next = edited(&model, &edits);

@@ -191,9 +191,9 @@ impl FlowLayoutArena {
                     if rejoin.complete && rejoin.text_end >= dirty_end {
                         converged = Some(rejoin.line_index);
                     }
-                    // Below a line that moved, the others mostly have too: a full layout costs less
-                    // than looking for one that has not.
-                    Ok(converged.is_some() || !rejoin.in_place)
+                    // Below the change, a line that moved mostly moves the others too: a full layout
+                    // costs less than looking for one that has not.
+                    Ok(converged.is_some() || !rejoin.in_place && rejoin.text_end >= dirty_end)
                 }),
             )?;
             let Some(converged) = converged else {
