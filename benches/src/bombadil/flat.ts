@@ -45,8 +45,8 @@ const FAMILIES: Readonly<Partial<Record<FontOrder, string>>> = {
   indic: 'NotoSansDevanagari',
   cjk: 'NotoSansCJKjp-Showcase',
 };
-/** What only the two other faces have. */
-const ELSEWHERE = /[\p{sc=Beng}\p{sc=Hang}]/u;
+/** What only the other faces have: Bengali, Hangul and the icons. */
+const ELSEWHERE = /[\p{sc=Beng}\p{sc=Hang}\p{Co}]/u;
 const HARD_BREAK = /[\n\v\f\r\u0085\u2028\u2029]/u;
 /** The compared texts whose line ends Chromium was asked for, and those where it has others than today's engine. */
 export const chromium = {
