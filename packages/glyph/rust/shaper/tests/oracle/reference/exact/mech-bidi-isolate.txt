@@ -47,7 +47,7 @@ class identity 22 b68c9c50546b7f69
 class repr 41 0a0e176223d7dd7f
 class wire 1 28779e83052365c1
 step 05 add span 1..5 + delete 18 at 9
-class value 242 347f74a326fa0d61
+class value 242 0aa8ea77d406aed9
 class identity 22 54b4fba87b8707fd
 class repr 41 e1c8b154f56431bf
-class wire 1 9571f862ebfd66a9
+class wire 1 5bbc8758b50b1743

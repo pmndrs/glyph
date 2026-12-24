@@ -77,14 +77,14 @@ stage p4:positioned repr 17 8c210f22071deb69
 stage p4:public value 13 6fc9f8cf40db7dc6
 stage p4:public identity 1 5a55660de27ede9e
 stage view identity 4 7c2df5b20c13a7fe
-stage view value 40 12e412860b18a91f
+stage view value 40 fbca1285d9b6e60d
 stage p2:view identity 2 26aadf75667673ca
-stage p2:view value 20 5305a2ca5a49e774
+stage p2:view value 20 698430a03e8bcf76
 stage p3:view identity 2 50e1ce189416d6bc
-stage p3:view value 20 099c253c9d893c81
+stage p3:view value 20 3666e7c55ea9509a
 stage p4:view identity 2 95324d148e0bf5d1
 stage p4:view value 20 02afabd07155934e
-stage wire wire 1 ce460ccd42a02b39
+stage wire wire 1 2a1ed307022d1876
 stage gather identity 7 cc25a53272dfb63c
 stage gather value 36 94b2a9861795b691
 stage gpu identity 2 3a14348736b20ffc
@@ -93,31 +93,31 @@ stage plan value 23 f7322922f7feb908
 stage plan identity 7 68fc13aebb961467
 stage doc value 3 bc50abe8ec8b3781
 step 01 edit paragraph 2 alone
-class value 804 e4cd6bd92da521c0
+class value 804 5bc34b862b8c2c57
 class identity 64 9a8acd9bb286dcce
 class repr 193 e1d217b92df23ae1
 class cache 5 e7ec200ce8b8908d
 class wire 1 55d8bd791a6212aa
 step 02 edit all four
-class value 804 cd3faa4b86c29dc2
+class value 804 2c9d5c72eff883d8
 class identity 64 01f1fb47f9832f9f
 class repr 193 ae24c8ffdf1d8ba3
 class cache 5 4cb87809ff087c60
 class wire 1 6b1c3af11717640d
 step 03 narrow paragraph 3, edit paragraph 4
-class value 804 18fc652698f6db2a
+class value 804 c18308f7abebff44
 class identity 64 2c32b1f57e99a2b9
 class repr 193 28c364bc196c28b0
 class cache 5 72ec9ccf70f4b2d6
 class wire 1 fc8afa4aa28c114c
 step 04 move paragraph 1 last
-class value 804 12b02648d9fa6316
+class value 804 ccb705fc398203a5
 class identity 64 8edac552ff0e2d48
 class repr 193 28c364bc196c28b0
 class cache 5 72ec9ccf70f4b2d6
 class wire 1 a78cb64cb6b42d8f
 step 05 rank paragraphs 1 and 4 in a scope
-class value 804 12b02648d9fa6316
+class value 804 ccb705fc398203a5
 class identity 64 8edac552ff0e2d48
 class repr 193 28c364bc196c28b0
 class cache 5 72ec9ccf70f4b2d6

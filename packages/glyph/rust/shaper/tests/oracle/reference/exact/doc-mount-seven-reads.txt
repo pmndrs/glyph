@@ -130,20 +130,20 @@ stage p7:positioned repr 17 a0c110015caaa8b1
 stage p7:public value 13 7dfb07e8b1c03822
 stage p7:public identity 1 603b10da88429bf6
 stage view identity 4 6ff3dbd82138e613
-stage view value 40 99985a25ccb055c9
+stage view value 40 075cd40b7c770a8e
 stage p2:view identity 2 e49feed775e6513d
-stage p2:view value 20 fd79a0ab2525f226
+stage p2:view value 20 b9c5506b17e0656b
 stage p3:view identity 2 2c6eb913310d35da
 stage p3:view value 20 c960788bad1af165
 stage p4:view identity 2 051d4c8b861ce30f
 stage p4:view value 20 146bce9b51fc84ed
 stage p5:view identity 2 d05705c29b4d61d7
-stage p5:view value 20 b8cd966857c3a7a3
+stage p5:view value 20 7e4b69574fe773f1
 stage p6:view identity 2 a349f9f33910dc1b
-stage p6:view value 20 e9f66094c129f9a4
+stage p6:view value 20 d055185cf8a38ba3
 stage p7:view identity 2 786ff284d7c62606
 stage p7:view value 20 57337c8d8bf47332
-stage wire wire 1 82813488a4adbdaf
+stage wire wire 1 7a9ee4b10008e03b
 stage gather identity 7 57287c188202ff41
 stage gather value 36 8dc240123e7a60ec
 stage gpu identity 2 fd9cbe8b80572f9f
@@ -152,13 +152,13 @@ stage plan value 23 866f1876e7ca7b94
 stage plan identity 7 c87e13a8ad54591c
 stage doc value 3 bb52517d84517a30
 step 01 edit the last paragraph
-class value 1282 6bc6ff9d824892d3
+class value 1282 aa45f762121b6fa0
 class identity 95 f5ced4495947da84
 class repr 302 e6ce20aee88d9adb
 class cache 8 725dae21fd26b934
 class wire 1 3094a373fa99cf26
 step 02 nothing changes
-class value 1282 ca323825527d018a
+class value 1282 d8424f736396b52b
 class identity 95 9e38bbf6b58c5a0a
 class repr 302 e6ce20aee88d9adb
 class cache 8 725dae21fd26b934

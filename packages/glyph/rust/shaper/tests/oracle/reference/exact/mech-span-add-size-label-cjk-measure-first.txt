@@ -20,19 +20,19 @@ stage positioned repr 17 11a885964f28f70c
 stage public value 13 e39b810f1c17cf70
 stage public identity 1 d806bb9141990d15
 stage view identity 4 5f9d55898d267255
-stage view value 40 22421afc30929c54
-stage wire wire 1 b7e26b10d0480f10
+stage view value 40 3c251b30e0296991
+stage wire wire 1 e63a9af4a0f10487
 stage gather identity 7 b48367d5fdfb988d
 stage gather value 36 1e14fc1c2a1ffc46
 stage gpu identity 2 37519f6fab1b8bf7
 stage gpu value 3 cbf1e67a12b1af9d
 step 01 change the span
-class value 210 6d4ba508d35387e5
+class value 210 ff20fe49dfd60193
 class identity 20 3ac0031a15921e2d
 class repr 41 f4d817bccd1b64df
 class wire 1 5c1f3c6dc23508a3
 step 02 restore
-class value 210 bd53c0d244e81c3b
+class value 210 fe39a70d57181f23
 class identity 20 cb8d1d0ca45e69f9
 class repr 41 eaeb10b80b01da74
 class wire 1 561ae332c5f33948
