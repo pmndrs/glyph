@@ -953,26 +953,6 @@ const HEAD: [u16; 22] = [
     1, half(b"ca"), half(b"lt"), 8, 0, 1, 0,
 ];
 
-/// A lookup that only a rule of an unreadable subtable names is left out with it.
-#[test]
-fn lookups_of_unreadable_subtables_are_left_out() {
-    let data = inter_file();
-    let font = FontRef::new(&data).unwrap();
-    let program = |added| {
-        // Of two glyphs the first has a rule that names the second lookup, the other a rule nowhere.
-        #[rustfmt::skip]
-        let lookups = [
-            2, 6, 48,
-            5, 0, 1, 8, 1, 10, 2, 18, 30, 1, 2, 1, 2, 1, 4, 1, 1, 0, 1, 1, 0,
-            1, 0, 1, 8, 1, 6, added, 1, 1, 1,
-        ];
-        let gsub = big_endian(&[&HEAD[..], &lookups].concat());
-        let changed = with_tables(&font, &[(*b"GSUB", &gsub)]);
-        compile(&FontRef::new(&changed).unwrap(), PROGRAM_OPTIONS).unwrap()
-    };
-    assert!(program(1) == program(2));
-}
-
 /// Glyph 65535, which some fonts name for one they lost, is as empty as the one before it.
 #[test]
 fn the_last_glyph_there_can_be_is_empty() {
@@ -2023,6 +2003,7 @@ fn rules_apply_without_their_classes() {
         (1, 2, 1, true),
         (1, 0, 1, true),
         (1, 9, 1, true),
+        (1, 5, 1, true),
         (1, 2, 0, true),
         (9, 2, 1, false),
     ] {
@@ -2043,6 +2024,54 @@ fn rules_apply_without_their_classes() {
             let glyphs: Vec<_> = run.glyphs().iter().map(|g| g.glyph()).collect();
             let first = if applies { x } else { a };
             assert_eq!(glyphs, [first, b], "{kind} {covers} {classes} {at}");
+        }
+    }
+}
+
+/// A place in a list of rules that has none ends the search where it stands, and takes no other rule
+/// away.
+#[test]
+fn a_missing_rule_ends_the_search() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let charmap = font.cmap().unwrap();
+    let [a, b, x] = ['a', 'b', 'x'].map(|c| charmap.map_codepoint(c).unwrap().to_u32() as u16);
+    let single = vec![1, 0, 1, 8, 1, 6, x.wrapping_sub(a), 1, 1, a];
+    // Rules for `a` in the order of their places: missing ones, and one before `b`.
+    for (places, applies) in [
+        (vec![true], true),
+        (vec![true, false], true),
+        (vec![false, true], false),
+        (vec![true, false, false, false, false], true),
+        (vec![false, false, false, false, true], false),
+    ] {
+        let count = places.len() as u16;
+        for kind in [5, 6] {
+            let rule: &[u16] = if kind == 5 {
+                &[2, 1, b, 0, 1]
+            } else {
+                &[0, 2, b, 0, 1, 0, 1]
+            };
+            let mut words = vec![kind, 0, 1, 8, 1, 8, 1, 14, 1, 1, a, count];
+            words.extend(
+                places
+                    .iter()
+                    .map(|is_there| if *is_there { 2 + 2 * count } else { 0 }),
+            );
+            words.extend(rule);
+            let gsub = with_lookups(b"calt", 1, &[words, single.clone()]);
+            let changed = with_tables(&font, &[(*b"GSUB", &gsub), (*b"GPOS", &[])]);
+            let program = load_program(&FontRef::new(&changed).unwrap()).unwrap();
+            let r = Request::new("ab", 0, b"Latn");
+            let mut run = program::Run::default();
+            let plan = program_plan(&program, &r).unwrap();
+            program::shape(&program, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+            let glyphs: Vec<_> = run.glyphs().iter().map(|g| g.glyph()).collect();
+            assert_eq!(
+                glyphs,
+                [if applies { x } else { a }, b],
+                "{kind} {places:?}"
+            );
         }
     }
 }

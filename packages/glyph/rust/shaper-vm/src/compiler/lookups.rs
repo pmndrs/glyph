@@ -130,10 +130,8 @@ impl<'a> LookupSource<'a> {
             deltas,
             nested: BTreeSet::new(),
         };
-        let mut nested = BTreeSet::new();
         let mut lists: BTreeMap<u16, Vec<u32>> = BTreeMap::new();
         for offset in &offsets {
-            compiler.nested.clear();
             let subtable = match self.subtable(&mut compiler, *offset, kind, false) {
                 Ok(subtable) => subtable,
                 // What HarfBuzz reads and this does not: fonts of more than 65,535 glyphs. Others it
@@ -147,12 +145,13 @@ impl<'a> LookupSource<'a> {
                 Err(Refused::Unreadable(_)) => continue,
                 Err(limit) => return Err(limit),
             };
-            nested.append(&mut compiler.nested);
             let at = compiler.out.blob(subtable.words);
             for g in subtable.glyphs {
                 lists.entry(g).or_default().push(at);
             }
         }
+
+        let nested = compiler.nested;
 
         // Each glyph dispatches straight to the subtables that cover it, in order.
         let mut digest = hb_set_digest_t::new();
@@ -416,11 +415,30 @@ macro_rules! values {
         $values.iter().map(|v| word(v.get())).collect()
     };
 }
+/// All glyphs are of class zero where there is no table, or one of a form there is not.
+fn given_classes(table: std::result::Result<ClassDef, ReadError>) -> Result<Map> {
+    match table {
+        Err(ReadError::NullOffset | ReadError::InvalidFormat(0 | 5..)) => Ok(Map::new()),
+        table => Ok(classes(&table?)),
+    }
+}
+
+/// A rule, if there is one at its place. A place without one applies to every glyph and does nothing.
+fn given<T>(rule: std::result::Result<T, ReadError>) -> Result<Option<T>> {
+    match rule {
+        Err(ReadError::NullOffset) => Ok(None),
+        rule => Ok(Some(rule?)),
+    }
+}
+
 macro_rules! rules {
     ($set:expr) => {{
         let mut rules = Vec::new();
         for rule in $set.iter() {
-            let r = rule?;
+            let Some(r) = given(rule)? else {
+                rules.push(Rule::default());
+                continue;
+            };
             rules.push(Rule {
                 input: values!(r.input_sequence()),
                 records: records(r.seq_lookup_records()),
@@ -434,7 +452,10 @@ macro_rules! chain_rules {
     ($set:expr) => {{
         let mut rules = Vec::new();
         for rule in $set.iter() {
-            let r = rule?;
+            let Some(r) = given(rule)? else {
+                rules.push(Rule::default());
+                continue;
+            };
             rules.push(Rule {
                 back: values!(r.backtrack_sequence()),
                 input: values!(r.input_sequence()),
@@ -628,12 +649,7 @@ impl Compiler<'_, '_> {
     }
 
     fn class_map(&mut self, table: std::result::Result<ClassDef, ReadError>) -> Result<(Map, u32)> {
-        let map = match table {
-            Ok(table) => classes(&table),
-            // All glyphs are of class zero.
-            Err(ReadError::NullOffset | ReadError::InvalidFormat(0 | 7..)) => Map::new(),
-            Err(e) => return Err(e.into()),
-        };
+        let map = given_classes(table)?;
         let at = self.out.map(&map)?;
         Ok((map, at))
     }
@@ -901,8 +917,8 @@ impl Compiler<'_, '_> {
         let size = size1 + format2.record_byte_len();
         let start = t.class1_records_byte_range().start;
         let stride = t.class2_count() as usize;
-        let first = t.class_def1().map(|c| classes(&c)).unwrap_or_default();
-        let second = t.class_def2().map(|c| classes(&c)).unwrap_or_default();
+        let first = given_classes(t.class_def1())?;
+        let second = given_classes(t.class_def2())?;
 
         // Column zero is class zero, the class of every glyph the map misses.
         let mut columns: Vec<u16> = second.values().copied().chain([0]).collect();
