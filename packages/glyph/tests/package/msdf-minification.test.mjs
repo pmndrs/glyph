@@ -121,11 +121,16 @@ async function loadFace(t) {
   return face;
 }
 
+const anySample = /\b(?:textureSample\w*|texture|textureLod|textureGrad)\s*\(/g;
+/** Samples that name their mip level: the only kind WGSL accepts in a branch that depends on the pixel. */
+const explicitSample = /\b(?:textureSampleLevel|textureLod)\s*\(/g;
+const count = (source, pattern) => source.match(pattern)?.length ?? 0;
+const filterBranch = (fragment) =>
+  fragment.match(/^([ \t]*)if \([^\n]*> 0(?:\.0|f)[^\n]*\{\n([\s\S]+?)^\1\}/m)?.[2] ?? '';
+
 /** The atlas samples of one fragment shader, and those of them inside the filter's branch. */
 function fragmentSamples(fragment) {
-  const sample = /\b(?:textureSample\w*|texture|textureLod|textureGrad|sampleAtlas)\s*\(/g;
-  const branch = fragment.match(/^([ \t]*)if \([^\n]*> 0(?:\.0|f)[^\n]*\{\n([\s\S]+?)^\1\}/m)?.[2] ?? '';
-  return { total: fragment.match(sample)?.length ?? 0, branch: branch.match(sample)?.length ?? 0 };
+  return { total: count(fragment, anySample), branch: count(filterBranch(fragment), anySample) };
 }
 
 /** The compiled programs of one drawn Three text, per backend. */
@@ -174,8 +179,14 @@ for (const [entry, three] of [
             // Four more samples than the unfiltered program on both backends.
             assert.equal(fragmentSamples(on[backend].fragment).total, 5 + shadow, context);
           }
-          assert.equal(fragmentSamples(on.webgpu.fragment).branch, 4);
-          assert.equal(fragmentSamples(on.webgl2.fragment).branch, 4);
+          for (const backend of ['webgpu', 'webgl2']) {
+            const { fragment } = on[backend];
+            const branch = filterBranch(fragment);
+            assert.equal(count(branch, anySample), 4, backend);
+            assert.equal(count(branch, explicitSample), 4, backend);
+            assert.equal(count(fragment, explicitSample), 5 + shadow, `${backend} reads one level throughout`);
+            assert.doesNotMatch(branch, /\b(?:dpd[xy]|dFd[xy]|fwidth)\w*\s*\(/, backend);
+          }
         }
       }
     }
@@ -223,15 +234,18 @@ test('every built-in TypeGPU MSDF program filters only under msdfMinification', 
         handle.createText({ font: face, text: 'Hi', style });
         glyph.shape();
         handle.draw(device.pass, { width: 640, height: 240 });
-        modules.push(device.modules.join('\n'));
+        modules.push(device.modules);
       }
-      const [off, on] = modules;
-      assert.doesNotMatch(off, /msdfMinif/);
-      // The plain program is built with the resource, so the last module holds the program this text draws with.
+      const [off, on] = modules.map((programs) => programs.filter((code) => code.includes('@fragment')));
       const context = `style ${String(index)} info=${String(glyphInfo)}`;
-      const branch = on.match(/if \(\(weight > 0f\)\) \{([\s\S]+?)\n {2}\}/)[1];
-      assert.equal(branch.match(/\bsampleAtlas\(/g).length, 4, context);
-      assert.equal(on.match(/@fragment/g).length, off.match(/@fragment/g).length, context);
+      // The plain program is built with the resource; a styled text compiles its own beside it. Both must filter.
+      assert.equal(on.length, index === 0 ? 1 : 2, context);
+      assert.equal(off.length, on.length, context);
+      for (const code of off) assert.doesNotMatch(code, /msdfMinif/, context);
+      for (const code of on) {
+        const branch = code.match(/if \(\(weight > 0f\)\) \{([\s\S]+?)\n {2}\}/)?.[1];
+        assert.equal(branch?.match(/\bsampleAtlas\(/g).length, 4, context);
+      }
     }
   }
 });
