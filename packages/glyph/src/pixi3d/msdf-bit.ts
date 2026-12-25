@@ -132,6 +132,6 @@ function msdfBit(minified: boolean): ShaderBit {
   };
 }
 
-export const glyphMsdfBit: ShaderBit = msdfBit(false);
+export const glyphMsdfBit: ShaderBit = /* @__PURE__ */ msdfBit(false);
 /** `glyphMsdfBit` with the small-text filter, for a handle configured with `msdfMinification`. */
-export const glyphMinifiedMsdfBit: ShaderBit = msdfBit(true);
+export const glyphMinifiedMsdfBit: ShaderBit = /* @__PURE__ */ msdfBit(true);
