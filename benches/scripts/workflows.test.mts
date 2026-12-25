@@ -28,6 +28,7 @@ import {
   previousStableRelease,
   selectPackageLabsSuite,
   shardMinutes,
+  isFullShard,
   PULL_REQUEST_BUDGET_MINUTES,
 } from './support/package-labs-suite.mts';
 import { affectedBenchmarks, benchmarkSources } from './support/package-labs-affected.mts';
@@ -346,17 +347,17 @@ test('follows export conditions, self references and dependency names through a 
   );
 });
 
-test('runs affected files within the pull-request budget and names what it defers or skips', () => {
+test('runs affected files within the pull-request budget and names what it defers or skips', async () => {
   const benchFiles = [
     'package/adapters.bench.ts',
     'package/common.bench.ts',
     'package/edit-sized.bench.ts',
     'package/lifecycle.bench.ts',
   ];
-  const plan = (files: string[]) =>
+  const plan = (files: string[], all = benchFiles) =>
     planPackageLabs({
       suite: undefined,
-      benchFiles,
+      benchFiles: all,
       affected: new Map(files.map((file) => [file, ['packages/glyph/src/x.ts']])),
     });
 
@@ -374,9 +375,43 @@ test('runs affected files within the pull-request budget and names what it defer
   ]);
   assert.match(narrow.report, /\| package\/edit-sized\.bench\.ts \| skipped \|/u);
 
+  // Adapters runs beside the other job, so its 10 minutes do not push these over the budget.
+  assert.deepEqual(
+    plan(['package/edit-sized.bench.ts', 'package/adapters.bench.ts']).shards.map((shard) => shard.name),
+    ['affected', 'adapters'],
+  );
+
   const broad = plan(['package/edit-sized.bench.ts', 'package/lifecycle.bench.ts']);
-  assert.deepEqual(broad.shards, [{ name: 'smoke', suite: 'smoke', files: '' }]);
-  assert.match(broad.report, /\| package\/edit-sized\.bench\.ts \| deferred \| `packages\/glyph\/src\/x\.ts` \|/u);
+  assert.deepEqual(broad.shards, [
+    { name: 'affected-1', suite: 'full', files: 'package/edit-sized.bench.ts' },
+    { name: 'affected-2', suite: 'full', files: 'package/lifecycle.bench.ts' },
+  ]);
+  assert.match(broad.report, /^Runs the 2 affected bench files \(in 2 parts, longest about 12 min compared\)\./u);
+
+  const real = await labsBenchFiles();
+  const every = plan(real, real).shards;
+  assert.deepEqual(
+    every
+      .flatMap((shard) => (shard.suite === 'adapters' ? ['package/adapters.bench.ts'] : shard.files.split(' ')))
+      .sort(),
+    [...real].sort(),
+  );
+  for (const shard of every) {
+    assert.ok(shardMinutes(shard) <= PULL_REQUEST_BUDGET_MINUTES, `${shard.name} is over the budget`);
+    assert.equal(isFullShard(shard), false, `${shard.name} would have to hold every case of full`);
+  }
+  assert.deepEqual(
+    every.map((shard) => shard.name),
+    ['affected-1', 'affected-2', 'affected-3', 'affected-4', 'adapters'],
+  );
+
+  // An unknown file counts 5 minutes per version: two per part fit the budget, three do not.
+  const unknown = Array.from({ length: 9 }, (_, index) => `package/new-${index}.bench.ts`);
+  assert.equal(plan(unknown.slice(1), unknown).shards.length, 4);
+  const over = plan(unknown, unknown);
+  assert.deepEqual(over.shards, [{ name: 'smoke', suite: 'smoke', files: '' }]);
+  assert.match(over.report, /^9 bench files are affected \(in 4 parts, longest about 30 min compared\), over/u);
+  assert.match(over.report, /\| package\/new-0\.bench\.ts \| deferred \| `packages\/glyph\/src\/x\.ts` \|/u);
 });
 
 async function labsBenchFiles(): Promise<string[]> {

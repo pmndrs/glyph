@@ -1059,12 +1059,12 @@ messages are not comparison benchmarks.
 
 CI routes the installed-package lane by event, and `benches/scripts/select-package-labs-suite.mts` plans it.
 
-| Event                                                         | Runs                                                                                                              | Compared with                 |
-| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------- |
-| Pull request                                                  | Affected bench files when the comparison fits 20 minutes, `smoke` when it does not, nothing when none is affected | canary                        |
-| Pull request labelled `benchmark:<suite>`, or manual dispatch | That suite; `full` splits into four jobs by bench file                                                            | canary, or `baseline_version` |
-| Push to `main`                                                | Nothing: it has no baseline                                                                                       |                               |
-| Release tag `v*`                                              | `full` in four jobs plus `adapters`                                                                               | previous stable release       |
+| Event                                                         | Runs                                                                                                        | Compared with                 |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| Pull request                                                  | Affected bench files, in up to four parts when over 20 minutes; `smoke` if a part still is; nothing if none | canary                        |
+| Pull request labelled `benchmark:<suite>`, or manual dispatch | That suite; `full` splits into four jobs by bench file                                                      | canary, or `baseline_version` |
+| Push to `main`                                                | Nothing: it has no baseline                                                                                 |                               |
+| Release tag `v*`                                              | `full` in four jobs plus `adapters`                                                                         | previous stable release       |
 
 "Affected" is decided from the two packages Labs would measure (`support/package-labs-affected.mts`): the plan job packs
 the baseline, walks each package's shipped import graph, including the `new URL` Wasm and worker references, from the
@@ -1072,15 +1072,17 @@ entries a bench names, and selects the bench when a reachable file differs or it
 declared version changed. Lockfile, toolchain, build-script, comment and type-only changes therefore count exactly when
 they change what ships. A change to a bench's own files or fixtures selects it; a runner change that selects nothing
 runs `smoke`; when the packages cannot be compared, every bench is selected. Both arms install the same pinned peers.
-Every benchmark loads the core engine, so a core change affects all of them and a pull request measures `smoke`; the
-release run is what covers the rest. Every CI comparison, on a pull request or a release, measures 4 blocks per side.
-The minute table in `support/package-labs-suite.mts` holds each file's time at that count and names the run it came
-from; `adapters` was never measured on CI. A release and `benchmark:full` split `full` into four parts of about 13
-minutes of comparison each, and no file exceeds a pull request's 20-minute budget alone. All of them together take about
-50, so a change that affects every benchmark still measures `smoke`. The job limit in `package-performance.yml` is 30
-minutes, which leaves a quarter over every release shard's estimate and over the pull-request budget;
-`benchmark:workflow-check` checks both against the table. The job summary and the pull-request comment list each bench
-file as run, deferred or skipped, with what selected it.
+Every benchmark loads the core engine, so a core change affects all of them. A pull request whose affected files,
+`adapters` aside, compare within 20 minutes runs them in one `affected` job; a larger set is split like `full` into
+`affected-1` to `affected-4`. `adapters` is always its own job, so its minutes count against no other. Only when the
+longest job is over the 20-minute budget, which no selection of the current files is, does the pull request measure
+`smoke` and report its files as deferred to the release run. Every CI comparison, on a pull request or a release,
+measures 4 blocks per side. The minute table in `support/package-labs-suite.mts` holds each file's time at that count and
+names the run it came from; `adapters` was never measured on CI. A release and `benchmark:full` split `full` into four
+parts of about 13 minutes of comparison each, and no file exceeds the pull-request budget alone. The job limit in
+`package-performance.yml` is 30 minutes, which leaves a quarter over every release shard's estimate and over the
+pull-request budget; `benchmark:workflow-check` checks both against the table. The job summary and the pull-request
+comment list each bench file as run, deferred or skipped, with what selected it.
 
 Labs runs every case in a fresh process. The runner gives each run a fixture directory inside its temporary directory:
 the first process to need a font bakes it with its own installed package, and later ones read that file. Running `labs`
