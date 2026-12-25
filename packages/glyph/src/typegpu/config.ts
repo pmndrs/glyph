@@ -89,10 +89,11 @@ export interface TypeGpuConfigOptions {
    */
   readonly msdfAtlas?: 'msdf' | 'sdf';
   /**
-   * Filters small MSDF text. Off by default: an app that already supersamples its scene does not need it. Between one
-   * and two atlas texels per screen pixel the fill fades from the RGB median to true distance, and four extra samples
-   * fade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single center
-   * sample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample.
+   * Steadies small MSDF text that moves, as in a 3D scene or VR, with less shimmer. Still text gets softer, and a pixel
+   * takes up to four more samples. Off by default: still text is sharper without it, and an app that supersamples its
+   * scene does not need it. Between one and two atlas texels per screen pixel the fill fades from the RGB median to true
+   * distance, and the samples fade into fill and outline coverage. Text facing the viewer at or above the atlas size
+   * keeps the single center sample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample.
    */
   readonly msdfMinification?: boolean;
   /**

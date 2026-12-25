@@ -365,8 +365,9 @@ export function msdfMinifiedRender(input: MsdfRenderInput, pageIndex: number): d
 }
 
 /**
- * `msdfFragment` with the small-text filter, for minified MSDF text: the same input and output, the same single sample
- * at or above the atlas size, and up to four more below it. Those four are taken inside a branch, so the source bound
+ * `msdfFragment` with the small-text filter, which steadies small text that moves (less shimmer) and makes still text
+ * softer: the same input and output, the same single sample at or above the atlas size, and up to four more below it.
+ * Prefer `msdfFragment` for still text or a supersampled scene. The four samples are taken inside a branch, so the source bound
  * to `msdfSampleSlot` must read an explicit level (`textureSampleLevel`), never an implicit-derivative
  * `textureSample`, which WGSL rejects there.
  */

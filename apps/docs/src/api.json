@@ -4839,7 +4839,7 @@
     "kind": "type",
     "doc": "The effects one MSDF graph composes over the fill.",
     "signature": "interface TslMsdfEffects {\n  readonly outline: boolean;\n  readonly shadow: boolean;\n}",
-    "source": "src/shaders/tsl/msdf-shader.ts:81",
+    "source": "src/shaders/tsl/msdf-shader.ts:82",
     "members": [
       { "name": "outline", "signature": "readonly outline: boolean", "doc": "" },
       { "name": "shadow", "signature": "readonly shadow: boolean", "doc": "" }
@@ -4907,7 +4907,7 @@
     "kind": "type",
     "doc": "What the vertex stage needs to size the antialiasing margin of a trimmed quad in screen pixels.",
     "signature": "interface TslMsdfQuadTrim {\n  /**\n   * Maps a position in the space of the shader's `position` output to clip space. It must be affine in the\n   * position; a material that displaces glyphs nonlinearly afterwards should render untrimmed.\n   */\n  project(position: Node<'vec3'>): Node<'vec4'>;\n}",
-    "source": "src/shaders/tsl/msdf-shader.ts:87",
+    "source": "src/shaders/tsl/msdf-shader.ts:88",
     "members": [
       {
         "name": "project",
@@ -4921,13 +4921,13 @@
     "from": "@pmndrs/glyph/shaders/tsl",
     "kind": "type",
     "doc": "Sampling choices for a custom TSL material.",
-    "signature": "interface TslMsdfShaderOptions {\n  /**\n   * Filter small text. Between one and two atlas texels per screen pixel the fill fades from the RGB median to\n   * true distance, and four extra samples fade into fill and outline coverage. Text facing the viewer at or above\n   * the atlas size keeps the single center sample; larger text seen at a steep angle can still be filtered. Omit\n   * for the single center sample at every size.\n   *\n   * Works with or without mipmaps. The atlas's `minFilter` and mip levels are read when the graph is built: a\n   * mipmapped atlas is filtered through its mips, and any other is read at its base level with the samples spread\n   * wider. The caller owns mipmap generation; rebuild the material after changing it.\n   */\n  readonly minification?: boolean;\n}",
+    "signature": "interface TslMsdfShaderOptions {\n  /**\n   * Steady small text that moves, with less shimmer, at the cost of softer still text and up to four more samples per\n   * pixel. Between one and two atlas texels per screen pixel the fill fades from the RGB median to true distance, and\n   * the samples fade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single\n   * center sample; larger text seen at a steep angle can still be filtered. Omit for the single center sample at every\n   * size, which is sharper in still text.\n   *\n   * Works with or without mipmaps. The atlas's `minFilter` and mip levels are read when the graph is built: a\n   * mipmapped atlas is filtered through its mips, and any other is read at its base level with the samples spread\n   * wider. The caller owns mipmap generation; rebuild the material after changing it.\n   */\n  readonly minification?: boolean;\n}",
     "source": "src/shaders/tsl/msdf-shader.ts:66",
     "members": [
       {
         "name": "minification",
         "signature": "readonly minification?: boolean",
-        "doc": "Filter small text. Between one and two atlas texels per screen pixel the fill fades from the RGB median to\ntrue distance, and four extra samples fade into fill and outline coverage. Text facing the viewer at or above\nthe atlas size keeps the single center sample; larger text seen at a steep angle can still be filtered. Omit\nfor the single center sample at every size.\n\nWorks with or without mipmaps. The atlas's `minFilter` and mip levels are read when the graph is built: a\nmipmapped atlas is filtered through its mips, and any other is read at its base level with the samples spread\nwider. The caller owns mipmap generation; rebuild the material after changing it."
+        "doc": "Steady small text that moves, with less shimmer, at the cost of softer still text and up to four more samples per\npixel. Between one and two atlas texels per screen pixel the fill fades from the RGB median to true distance, and\nthe samples fade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single\ncenter sample; larger text seen at a steep angle can still be filtered. Omit for the single center sample at every\nsize, which is sharper in still text.\n\nWorks with or without mipmaps. The atlas's `minFilter` and mip levels are read when the graph is built: a\nmipmapped atlas is filtered through its mips, and any other is read at its base level with the samples spread\nwider. The caller owns mipmap generation; rebuild the material after changing it."
       }
     ]
   },
@@ -4937,7 +4937,7 @@
     "kind": "type",
     "doc": "Unlike Bitmap, publishes no `clipPosition`: a distance field reconstructs its edge from the screen-space gradient, so it must keep the default projection rather than snap to the pixel grid.",
     "signature": "interface TslMsdfShaderOutput {\n  readonly position: Node<'vec3'>;\n  /** Unclamped atlas coordinate the glyph cell is sampled at. */\n  readonly atlasUv: Node<'vec2'>;\n  /** Corner-preserving RGB-median distance in normalized atlas units; negative outside, zero on the edge. */\n  readonly fillDistance: Node<'float'>;\n  /** Smooth alpha-channel distance in the same units, for glows and bevels; limited by the baked field range. */\n  readonly trueDistance: Node<'float'>;\n  /** Screen pixels per normalized distance unit. Multiply either distance by this value for signed screen pixels. */\n  readonly pixelRange: Node<'float'>;\n  readonly fillCoverage: Node<'float'>;\n  /** Outline ring coverage with the fill already subtracted, so the two never double-count a fragment. */\n  readonly outlineCoverage: Node<'float'>;\n  /** Coverage of the displaced fill; zero for an instance whose shadow color is fully transparent. */\n  readonly shadowCoverage: Node<'float'>;\n  /** Unpremultiplied composite of fill, outline, and shadow. */\n  readonly color: Node<'vec3'>;\n  readonly opacity: Node<'float'>;\n}",
-    "source": "src/shaders/tsl/msdf-shader.ts:96",
+    "source": "src/shaders/tsl/msdf-shader.ts:97",
     "members": [
       { "name": "position", "signature": "readonly position: Node<'vec3'>", "doc": "" },
       {
@@ -5164,7 +5164,7 @@
     "kind": "function",
     "doc": "Builds the canonical MSDF graph the executor renders; composing over it inherits median decode, screen-space range,\nand layer compositing. Reads `uv()` from a `[0, 1]` unit quad, origin at upper-left.\n\nWhat is constant across one glyph is resolved in the vertex stage, so a fragment decodes no packed color and reads\ninstance storage only for the fill color.",
     "signature": "function msdfShader( instance: TslMsdfInstanceNodes, resources: TslMsdfShaderResources, options: TslMsdfShaderOptions = {}, ): TslMsdfShaderOutput",
-    "source": "src/shaders/tsl/msdf-shader.ts:123",
+    "source": "src/shaders/tsl/msdf-shader.ts:124",
     "members": []
   },
   {
@@ -5430,7 +5430,7 @@
     "kind": "function",
     "doc": "Composite canonical coverages into unpremultiplied RGB and opacity.",
     "signature": "function msdfComposite(input: MsdfCompositeInput): d.v4f",
-    "source": "src/shaders/typegpu/msdf-shader.ts:412",
+    "source": "src/shaders/typegpu/msdf-shader.ts:416",
     "members": []
   },
   {
@@ -5439,7 +5439,7 @@
     "kind": "function",
     "doc": "Fill, outline-only, and shadow coverages packed for node-system adapters.",
     "signature": "function msdfCoverage(input: MsdfCoverageInput): d.v3f",
-    "source": "src/shaders/typegpu/msdf-shader.ts:405",
+    "source": "src/shaders/typegpu/msdf-shader.ts:409",
     "members": []
   },
   {
@@ -5448,16 +5448,16 @@
     "kind": "constant",
     "doc": "Reconstruct and composite one filtered MTSDF fragment from the configured semantic resources.",
     "signature": "msdfFragment: TgpuFn<(input: typeof TypeGpuMsdfFragmentInput) => typeof TypeGpuMsdfFragmentOutput> = /* @__PURE__ */ tgpu.fn( [TypeGpuMsdfFragmentInput], TypeGpuMsdfFragmentOutput, )((input) => { 'use gpu'; const atlasSize = msdfAtlasSizeAccessor.$; const coordinates = msdfClampedCoordinates( input.atlasCoordinate, input.shadowCoordinate, input.uvBounds, atlasSize, ); const baseSample = msdfSampleSlot.$(coordinates.xy, input.pageIndex); const shadowSample = msdfSampleSlot.$(coordinates.zw, input.pageIndex); return msdfRenderDetailed( MsdfRenderInput({ atlasCoordinate: input.atlasCoordinate, shadowCoordinate: input.shadowCoordinate, uvBounds: input.uvBounds, atlasSize, pixelRange: msdfPixelRangeAccessor.$, baseSample, shadowSample, fillColor: input.fillColor, outlineColor: input.outlineColor, outlineWidth: input.outlineWidth, shadowColor: input.shadowColor, }), ); })",
-    "source": "src/shaders/typegpu/msdf-shader.ts:210",
+    "source": "src/shaders/typegpu/msdf-shader.ts:215",
     "members": []
   },
   {
     "name": "msdfMinifiedFragment",
     "from": "@pmndrs/glyph/shaders/typegpu",
     "kind": "constant",
-    "doc": "`msdfFragment` with the small-text filter, for minified MSDF text: the same input and output, the same single sample\nat or above the atlas size, and up to four more below it. Those four are taken inside a branch, so the source bound\nto `msdfSampleSlot` must read an explicit level (`textureSampleLevel`), never an implicit-derivative\n`textureSample`, which WGSL rejects there.",
+    "doc": "`msdfFragment` with the small-text filter, which steadies small text that moves (less shimmer) and makes still text\nsofter: the same input and output, the same single sample at or above the atlas size, and up to four more below it.\nPrefer `msdfFragment` for still text or a supersampled scene. The four samples are taken inside a branch, so the source bound\nto `msdfSampleSlot` must read an explicit level (`textureSampleLevel`), never an implicit-derivative\n`textureSample`, which WGSL rejects there.",
     "signature": "msdfMinifiedFragment: TgpuFn< (input: typeof TypeGpuMsdfFragmentInput) => typeof TypeGpuMsdfFragmentOutput > = /* @__PURE__ */ tgpu.fn( [TypeGpuMsdfFragmentInput], TypeGpuMsdfFragmentOutput, )((input) => { 'use gpu'; const atlasSize = msdfAtlasSizeAccessor.$; const coordinates = msdfClampedCoordinates(input.atlasCoordinate, input.shadowCoordinate, input.uvBounds, atlasSize); return msdfMinifiedRenderDetailed( MsdfRenderInput({ atlasCoordinate: input.atlasCoordinate, shadowCoordinate: input.shadowCoordinate, uvBounds: input.uvBounds, atlasSize, pixelRange: msdfPixelRangeAccessor.$, baseSample: msdfSampleSlot.$(coordinates.xy, input.pageIndex), shadowSample: msdfSampleSlot.$(coordinates.zw, input.pageIndex), fillColor: input.fillColor, outlineColor: input.outlineColor, outlineWidth: input.outlineWidth, shadowColor: input.shadowColor, }), input.pageIndex, ); })",
-    "source": "src/shaders/typegpu/msdf-shader.ts:370",
+    "source": "src/shaders/typegpu/msdf-shader.ts:374",
     "members": []
   },
   {
@@ -5475,7 +5475,7 @@
     "kind": "function",
     "doc": "Detailed MTSDF reconstruction for hosts whose own texture system supplies the two filtered samples.",
     "signature": "function msdfRenderDetailed(input: MsdfRenderInput): TypeGpuMsdfFragmentOutput",
-    "source": "src/shaders/typegpu/msdf-shader.ts:243",
+    "source": "src/shaders/typegpu/msdf-shader.ts:248",
     "members": []
   },
   {
@@ -5493,7 +5493,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "msdfVertex: TgpuFn<(input: typeof TypeGpuMsdfVertexInput) => typeof TypeGpuMsdfVertexOutput> = /* @__PURE__ */ tgpu.fn( [TypeGpuMsdfVertexInput], TypeGpuMsdfVertexOutput, )((input) => { 'use gpu'; const instance = input.instance; const atlasCoordinate = msdfAtlasCoordinate(instance.uvOrigin, instance.uvSize, input.unitUv); return TypeGpuMsdfVertexOutput({ position: msdfPosition(instance.origin, instance.size, input.unitPosition), atlasCoordinate, shadowCoordinate: atlasCoordinate.sub(instance.shadowOffset), uvBounds: instance.uvBounds, fillColor: instance.fillColor, outlineColor: instance.outlineColor, shadowColor: instance.shadowColor, outlineWidth: instance.outlineWidth, pageIndex: instance.pageIndex, }); })",
-    "source": "src/shaders/typegpu/msdf-shader.ts:188",
+    "source": "src/shaders/typegpu/msdf-shader.ts:193",
     "members": []
   },
   {
@@ -6368,7 +6368,7 @@
     "kind": "type",
     "doc": "Exact public Codec value created once for one Three handle.",
     "signature": "type ThreeCodec = Codec;",
-    "source": "src/three/schema.ts:152",
+    "source": "src/three/schema.ts:153",
     "members": []
   },
   {
@@ -6405,7 +6405,7 @@
     "from": "@pmndrs/glyph/three",
     "kind": "type",
     "doc": "",
-    "signature": "interface ThreeConfigOptions extends ThreeRootOptions {\n  readonly transformMode?: ThreeTransformMode;\n  readonly defaultFontFormat?: keyof ThreeFontFormats;\n  /** Renderer-wide fallback after span, Text, TextGroup, and root material selection. */\n  readonly material?: ThreeTextMaterial;\n  /**\n   * What the GPU atlas keeps of an MSDF font. `'msdf'` (default) keeps all four channels. `'sdf'` keeps only the\n   * true distance: a quarter of the atlas memory, with corners rounded where the multi-channel field keeps them\n   * sharp (visible at large sizes).\n   */\n  readonly msdfAtlas?: 'msdf' | 'sdf';\n  /**\n   * Filters small MSDF text. Off by default: an app that already supersamples its scene does not need it. Between one\n   * and two atlas texels per screen pixel the fill fades from the RGB median to true distance, and four extra samples\n   * fade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single center\n   * sample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample.\n   */\n  readonly msdfMinification?: boolean;\n  /**\n   * How every Bitmap text of the handle samples its strike pages. `'linear'` (default) interpolates neighbouring\n   * texels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,\n   * with no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. The strike chosen\n   * for a size is the same under both, and the filter is independent of `pixelSnapping`: a strike drawn at its own\n   * size on the pixel grid reads the same texels either way. The pages carry the filter, so `'linear'` compiles the\n   * programs it always has; for `'nearest'` pages Three's WebGPU backend reads the texel with `textureLoad` instead\n   * of a sampler, and WebGL2 samples them through a nearest sampler.\n   */\n  readonly bitmapFilter?: 'linear' | 'nearest';\n  /**\n   * Publishes each glyph's layout index and pen origin, which a text material reads as `glyphIndex` and `glyphOrigin`.\n   * Off by default, and a material of a handle without it throws when it reads either: the two values are one record of 16\n   * bytes per glyph that the engine gathers and this renderer keeps for every text of the handle, whatever its\n   * material. Only a material that reads them uploads the record to the GPU, as one more vertex-stage st",
+    "signature": "interface ThreeConfigOptions extends ThreeRootOptions {\n  readonly transformMode?: ThreeTransformMode;\n  readonly defaultFontFormat?: keyof ThreeFontFormats;\n  /** Renderer-wide fallback after span, Text, TextGroup, and root material selection. */\n  readonly material?: ThreeTextMaterial;\n  /**\n   * What the GPU atlas keeps of an MSDF font. `'msdf'` (default) keeps all four channels. `'sdf'` keeps only the\n   * true distance: a quarter of the atlas memory, with corners rounded where the multi-channel field keeps them\n   * sharp (visible at large sizes).\n   */\n  readonly msdfAtlas?: 'msdf' | 'sdf';\n  /**\n   * Steadies small MSDF text that moves, as in a 3D scene or VR, with less shimmer. Still text gets softer, and a pixel\n   * takes up to four more samples. Off by default: still text is sharper without it, and an app that supersamples its\n   * scene does not need it. Between one and two atlas texels per screen pixel the fill fades from the RGB median to true\n   * distance, and the samples fade into fill and outline coverage. Text facing the viewer at or above the atlas size\n   * keeps the single center sample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample.\n   */\n  readonly msdfMinification?: boolean;\n  /**\n   * How every Bitmap text of the handle samples its strike pages. `'linear'` (default) interpolates neighbouring\n   * texels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,\n   * with no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. The strike chosen\n   * for a size is the same under both, and the filter is independent of `pixelSnapping`: a strike drawn at its own\n   * size on the pixel grid reads the same texels either way. The pages carry the filter, so `'linear'` compiles the\n   * programs it always has; for `'nearest'` pages Three's WebGPU backend reads the texel with `textureLoad` instead\n   * of a sampler, and WebGL2 samples them through a nearest sampler.\n   */\n  readonly bitmapFilter?: 'linear' | 'nearest';\n  /**\n   * Publishes each glyph's layout index and pen origin, which a text material reads as `glyphIndex` and `glyphOrigin`.\n   * Off by default, and a material of a handle without it throws when it reads either: the two values are one record of 16\n   * bytes per glyph that the engine gathers and this renderer keep",
     "source": "src/three/schema.ts:99",
     "members": [
       { "name": "transformMode", "signature": "readonly transformMode?: ThreeTransformMode", "doc": "" },
@@ -6423,7 +6423,7 @@
       {
         "name": "msdfMinification",
         "signature": "readonly msdfMinification?: boolean",
-        "doc": "Filters small MSDF text. Off by default: an app that already supersamples its scene does not need it. Between one\nand two atlas texels per screen pixel the fill fades from the RGB median to true distance, and four extra samples\nfade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single center\nsample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample."
+        "doc": "Steadies small MSDF text that moves, as in a 3D scene or VR, with less shimmer. Still text gets softer, and a pixel\ntakes up to four more samples. Off by default: still text is sharper without it, and an app that supersamples its\nscene does not need it. Between one and two atlas texels per screen pixel the fill fades from the RGB median to true\ndistance, and the samples fade into fill and outline coverage. Text facing the viewer at or above the atlas size\nkeeps the single center sample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample."
       },
       {
         "name": "bitmapFilter",
@@ -6448,7 +6448,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface ThreeFontFormats {\n  readonly bitmap: typeof bitmap;\n  readonly msdf: typeof msdf;\n  readonly slug: typeof slug;\n}",
-    "source": "src/three/schema.ts:145",
+    "source": "src/three/schema.ts:146",
     "members": [
       { "name": "bitmap", "signature": "readonly bitmap: typeof bitmap", "doc": "" },
       { "name": "msdf", "signature": "readonly msdf: typeof msdf", "doc": "" },
@@ -6461,7 +6461,7 @@
     "kind": "type",
     "doc": "",
     "signature": "type ThreeGlyphConfig = GlyphConfigFor<typeof ThreeSchema, ThreeRoot, void, ThreeCodec, ThreeFontFormats>;",
-    "source": "src/three/schema.ts:171",
+    "source": "src/three/schema.ts:172",
     "members": []
   },
   {
@@ -8497,7 +8497,7 @@
     "from": "@pmndrs/glyph/typegpu",
     "kind": "type",
     "doc": "",
-    "signature": "interface TypeGpuConfigOptions {\n  /** Caller-owned TypeGPU root. Disposing Glyph leaves this root and its device alive. */\n  readonly root: TgpuRoot;\n  /**\n   * Color attachment format of the passes used with draw(). Text is written as linear color, so give an sRGB format,\n   * such as `bgra8unorm-srgb`, for the colors a style names; a plain format shows them darker. A canvas takes one\n   * through its context's `viewFormats` and a view of its current texture in that format.\n   */\n  readonly format: GPUTextureFormat;\n  readonly sampleCount?: 1 | 4;\n  /** Optional depth state. The caller must supply a matching depth attachment in draw(). */\n  readonly depthStencil?: GPUDepthStencilState;\n  /** Optional 'use gpu' function replacing the default 2D pixel projection. Fixed for this config's lifetime. */\n  readonly transformPosition?: TypeGpuPositionTransform;\n  /** Optional 'use gpu' function transforming the final fragment color. Fixed for this config's lifetime. */\n  readonly transformColor?: TypeGpuColorTransform;\n  /**\n   * Publishes each glyph's layout index and pen origin and passes them to `transformPosition` and `transformColor`\n   * as their third and fourth arguments. Off by default: the two values are 16 more bytes per glyph that the engine\n   * gathers and this renderer uploads for every text of the config, and its programs gain one vertex input and two\n   * flat varyings. A config without it compiles the programs it would without glyph info, and a callback that\n   * declares the glyph parameters there throws.\n   */\n  readonly glyphInfo?: boolean;\n  readonly defaultFontFormat?: 'bitmap' | 'msdf' | 'slug';\n  /**\n   * What the GPU atlas keeps of an MSDF font. `'msdf'` (default) keeps all four channels. `'sdf'` keeps only the\n   * true distance: a quarter of the atlas memory, with corners rounded where the multi-channel field keeps them\n   * sharp (visible at large sizes). Either way only glyphs that have been drawn are resident.\n   */\n  readonly msdfAtlas?: 'msdf' | 'sdf';\n  /**\n   * Filters small MSDF text. Off by default: an app that already supersamples its scene does not need it. Between one\n   * and two atlas texels per screen pixel the fill fades from the RGB median to true distance, and four extra samples\n   * fade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single center\n   * sample; larger text s",
+    "signature": "interface TypeGpuConfigOptions {\n  /** Caller-owned TypeGPU root. Disposing Glyph leaves this root and its device alive. */\n  readonly root: TgpuRoot;\n  /**\n   * Color attachment format of the passes used with draw(). Text is written as linear color, so give an sRGB format,\n   * such as `bgra8unorm-srgb`, for the colors a style names; a plain format shows them darker. A canvas takes one\n   * through its context's `viewFormats` and a view of its current texture in that format.\n   */\n  readonly format: GPUTextureFormat;\n  readonly sampleCount?: 1 | 4;\n  /** Optional depth state. The caller must supply a matching depth attachment in draw(). */\n  readonly depthStencil?: GPUDepthStencilState;\n  /** Optional 'use gpu' function replacing the default 2D pixel projection. Fixed for this config's lifetime. */\n  readonly transformPosition?: TypeGpuPositionTransform;\n  /** Optional 'use gpu' function transforming the final fragment color. Fixed for this config's lifetime. */\n  readonly transformColor?: TypeGpuColorTransform;\n  /**\n   * Publishes each glyph's layout index and pen origin and passes them to `transformPosition` and `transformColor`\n   * as their third and fourth arguments. Off by default: the two values are 16 more bytes per glyph that the engine\n   * gathers and this renderer uploads for every text of the config, and its programs gain one vertex input and two\n   * flat varyings. A config without it compiles the programs it would without glyph info, and a callback that\n   * declares the glyph parameters there throws.\n   */\n  readonly glyphInfo?: boolean;\n  readonly defaultFontFormat?: 'bitmap' | 'msdf' | 'slug';\n  /**\n   * What the GPU atlas keeps of an MSDF font. `'msdf'` (default) keeps all four channels. `'sdf'` keeps only the\n   * true distance: a quarter of the atlas memory, with corners rounded where the multi-channel field keeps them\n   * sharp (visible at large sizes). Either way only glyphs that have been drawn are resident.\n   */\n  readonly msdfAtlas?: 'msdf' | 'sdf';\n  /**\n   * Steadies small MSDF text that moves, as in a 3D scene or VR, with less shimmer. Still text gets softer, and a pixel\n   * takes up to four more samples. Off by default: still text is sharper without it, and an app that supersamples its\n   * scene does not need it. Between one and two atlas texels per screen pixel the fill fades from the RGB median to true\n   * distance, and",
     "source": "src/typegpu/config.ts:60",
     "members": [
       {
@@ -8544,7 +8544,7 @@
       {
         "name": "msdfMinification",
         "signature": "readonly msdfMinification?: boolean",
-        "doc": "Filters small MSDF text. Off by default: an app that already supersamples its scene does not need it. Between one\nand two atlas texels per screen pixel the fill fades from the RGB median to true distance, and four extra samples\nfade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single center\nsample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample."
+        "doc": "Steadies small MSDF text that moves, as in a 3D scene or VR, with less shimmer. Still text gets softer, and a pixel\ntakes up to four more samples. Off by default: still text is sharper without it, and an app that supersamples its\nscene does not need it. Between one and two atlas texels per screen pixel the fill fades from the RGB median to true\ndistance, and the samples fade into fill and outline coverage. Text facing the viewer at or above the atlas size\nkeeps the single center sample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample."
       },
       {
         "name": "bitmapFilter",
@@ -8559,7 +8559,7 @@
     "kind": "type",
     "doc": "Reusable draw bindings for a TypeGPU text root. The originating handle owns the text and its lifetime.",
     "signature": "interface TypeGpuDraw {\n  /** Returns a new draw view; the last group for a layout wins. Does not mutate this view or own caller resources. */\n  with(bindGroup: TgpuBindGroup): TypeGpuDraw;\n  /**\n   * Records current accepted text with these bindings. Never submits or ends the caller-owned pass. After\n   * recording, throws once what the root's texts failed with since its last draw: a refused paragraph or an\n   * exception from a layout callback (an `AggregateError` when there are several). A failed text records nothing\n   * until its input changes.\n   */\n  draw(\n    pass: TgpuRenderPass | GPURenderPassEncoder,\n    viewport: { readonly width: number; readonly height: number },\n  ): void;\n}",
-    "source": "src/typegpu/config.ts:112",
+    "source": "src/typegpu/config.ts:113",
     "members": [
       {
         "name": "with",
@@ -8579,7 +8579,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface TypeGpuFontFormats {\n  readonly bitmap: typeof bitmap;\n  readonly msdf: typeof msdf;\n  readonly slug: typeof slug;\n}",
-    "source": "src/typegpu/config.ts:106",
+    "source": "src/typegpu/config.ts:107",
     "members": [
       { "name": "bitmap", "signature": "readonly bitmap: typeof bitmap", "doc": "" },
       { "name": "msdf", "signature": "readonly msdf: typeof msdf", "doc": "" },
@@ -8601,7 +8601,7 @@
     "kind": "type",
     "doc": "",
     "signature": "type TypeGpuGlyphConfig = GlyphConfigFor<typeof schema, TypeGpuRoot, void, Codec, TypeGpuFontFormats>;",
-    "source": "src/typegpu/config.ts:130",
+    "source": "src/typegpu/config.ts:131",
     "members": []
   },
   {
@@ -8610,7 +8610,7 @@
     "kind": "type",
     "doc": "",
     "signature": "type TypeGpuHandle = GlyphHandle<TypeGpuRoot>;",
-    "source": "src/typegpu/config.ts:129",
+    "source": "src/typegpu/config.ts:130",
     "members": []
   },
   {
@@ -8637,7 +8637,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface TypeGpuRoot extends GlyphRoot, TypeGpuDraw {\n  createText<Selection extends TypeGpuFontSelection>(options: TypeGpuTextOptions<Selection>): TypeGpuText<Selection>;\n}",
-    "source": "src/typegpu/config.ts:126",
+    "source": "src/typegpu/config.ts:127",
     "members": [
       {
         "name": "createText",
@@ -8756,7 +8756,7 @@
     "kind": "function",
     "doc": "A renderer integration using the shared bitmap, MSDF, and Slug shader functions.",
     "signature": "function defineTypeGpuConfig(options: TypeGpuConfigOptions): TypeGpuGlyphConfig",
-    "source": "src/typegpu/config.ts:148",
+    "source": "src/typegpu/config.ts:149",
     "members": []
   },
   {
@@ -8785,7 +8785,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "Pixi3DConfig: Pixi3DGlyphConfig = definePixi3DConfig()",
-    "source": "src/pixi3d/config.ts:161",
+    "source": "src/pixi3d/config.ts:162",
     "members": []
   },
   {
@@ -8793,7 +8793,7 @@
     "from": "@pmndrs/glyph/pixi3d",
     "kind": "type",
     "doc": "",
-    "signature": "interface Pixi3DConfigOptions {\n  /**\n   * Publishes each glyph's layout index and pen origin for shader bits that declare the `aGlyphInfo` attribute\n   * (`float32x4`: the origin's x and y, then the index). The index is the one `Pixi3DText.glyphs()` reports the glyph\n   * at, counting every glyph of the text in the order it is drawn, blanks included; it is a position, not an identity,\n   * and an edit before a glyph shifts it. The origin is `glyphs().x`, `-glyphs().y` at that index: the pen origin on\n   * the baseline in the paragraph space of the vertex `position` the Glyph raster bit writes, so `position.xy -\n   * aGlyphInfo.xy` is a vertex's offset from its own glyph. Off by default, and a material of a handle without it\n   * throws when a bit declares the attribute: the info is 16 more bytes per glyph that the engine gathers for every\n   * text of the handle. Only a material whose bits declare the attribute carries it per vertex.\n   */\n  readonly glyphInfo?: boolean;\n  /**\n   * How every Bitmap text of the handle samples its strike pages. `'linear'` (default) interpolates neighbouring\n   * texels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,\n   * with no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. The strike chosen\n   * for a size is the same under both. Only the page textures' `scaleMode` differs; shader bits do not.\n   */\n  readonly bitmapFilter?: 'linear' | 'nearest';\n  /**\n   * Filters small MSDF text. Off by default: an app that already supersamples its scene does not need it. Between one\n   * and two atlas texels per screen pixel the fill fades from the RGB median to true distance, and four extra samples\n   * fade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single center\n   * sample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample.\n   */\n  readonly msdfMinification?: boolean;\n}",
+    "signature": "interface Pixi3DConfigOptions {\n  /**\n   * Publishes each glyph's layout index and pen origin for shader bits that declare the `aGlyphInfo` attribute\n   * (`float32x4`: the origin's x and y, then the index). The index is the one `Pixi3DText.glyphs()` reports the glyph\n   * at, counting every glyph of the text in the order it is drawn, blanks included; it is a position, not an identity,\n   * and an edit before a glyph shifts it. The origin is `glyphs().x`, `-glyphs().y` at that index: the pen origin on\n   * the baseline in the paragraph space of the vertex `position` the Glyph raster bit writes, so `position.xy -\n   * aGlyphInfo.xy` is a vertex's offset from its own glyph. Off by default, and a material of a handle without it\n   * throws when a bit declares the attribute: the info is 16 more bytes per glyph that the engine gathers for every\n   * text of the handle. Only a material whose bits declare the attribute carries it per vertex.\n   */\n  readonly glyphInfo?: boolean;\n  /**\n   * How every Bitmap text of the handle samples its strike pages. `'linear'` (default) interpolates neighbouring\n   * texels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,\n   * with no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. The strike chosen\n   * for a size is the same under both. Only the page textures' `scaleMode` differs; shader bits do not.\n   */\n  readonly bitmapFilter?: 'linear' | 'nearest';\n  /**\n   * Steadies small MSDF text that moves, as in a 3D scene or VR, with less shimmer. Still text gets softer, and a pixel\n   * takes up to four more samples. Off by default: still text is sharper without it, and an app that supersamples its\n   * scene does not need it. Between one and two atlas texels per screen pixel the fill fades from the RGB median to true\n   * distance, and the samples fade into fill and outline coverage. Text facing the viewer at or above the atlas size\n   * keeps the single center sample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample.\n   */\n  readonly msdfMinification?: boolean;\n}",
     "source": "src/pixi3d/config.ts:33",
     "members": [
       {
@@ -8809,7 +8809,7 @@
       {
         "name": "msdfMinification",
         "signature": "readonly msdfMinification?: boolean",
-        "doc": "Filters small MSDF text. Off by default: an app that already supersamples its scene does not need it. Between one\nand two atlas texels per screen pixel the fill fades from the RGB median to true distance, and four extra samples\nfade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single center\nsample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample."
+        "doc": "Steadies small MSDF text that moves, as in a 3D scene or VR, with less shimmer. Still text gets softer, and a pixel\ntakes up to four more samples. Off by default: still text is sharper without it, and an app that supersamples its\nscene does not need it. Between one and two atlas texels per screen pixel the fill fades from the RGB median to true\ndistance, and the samples fade into fill and outline coverage. Text facing the viewer at or above the atlas size\nkeeps the single center sample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample."
       }
     ]
   },
@@ -9404,7 +9404,7 @@
     "kind": "function",
     "doc": "",
     "signature": "function definePixi3DConfig(config: Pixi3DConfigOptions = {}): Pixi3DGlyphConfig",
-    "source": "src/pixi3d/config.ts:72",
+    "source": "src/pixi3d/config.ts:73",
     "members": []
   },
   {
@@ -9421,7 +9421,7 @@
     "from": "@pmndrs/glyph/pixi3d",
     "kind": "constant",
     "doc": "",
-    "signature": "glyphMsdfBit: ShaderBit = msdfBit(false)",
+    "signature": "glyphMsdfBit: ShaderBit = /* @__PURE__ */ msdfBit(false)",
     "source": "src/pixi3d/msdf-bit.ts:135",
     "members": []
   },
@@ -10650,7 +10650,7 @@
     "kind": "type",
     "doc": "Exact public Codec value created once for one Three handle.",
     "signature": "type ThreeCodec = Codec;",
-    "source": "src/three/schema.ts:152",
+    "source": "src/three/schema.ts:153",
     "members": []
   },
   {
@@ -10687,7 +10687,7 @@
     "from": "@pmndrs/glyph/three/typegpu",
     "kind": "type",
     "doc": "",
-    "signature": "interface ThreeConfigOptions extends ThreeRootOptions {\n  readonly transformMode?: ThreeTransformMode;\n  readonly defaultFontFormat?: keyof ThreeFontFormats;\n  /** Renderer-wide fallback after span, Text, TextGroup, and root material selection. */\n  readonly material?: ThreeTextMaterial;\n  /**\n   * What the GPU atlas keeps of an MSDF font. `'msdf'` (default) keeps all four channels. `'sdf'` keeps only the\n   * true distance: a quarter of the atlas memory, with corners rounded where the multi-channel field keeps them\n   * sharp (visible at large sizes).\n   */\n  readonly msdfAtlas?: 'msdf' | 'sdf';\n  /**\n   * Filters small MSDF text. Off by default: an app that already supersamples its scene does not need it. Between one\n   * and two atlas texels per screen pixel the fill fades from the RGB median to true distance, and four extra samples\n   * fade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single center\n   * sample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample.\n   */\n  readonly msdfMinification?: boolean;\n  /**\n   * How every Bitmap text of the handle samples its strike pages. `'linear'` (default) interpolates neighbouring\n   * texels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,\n   * with no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. The strike chosen\n   * for a size is the same under both, and the filter is independent of `pixelSnapping`: a strike drawn at its own\n   * size on the pixel grid reads the same texels either way. The pages carry the filter, so `'linear'` compiles the\n   * programs it always has; for `'nearest'` pages Three's WebGPU backend reads the texel with `textureLoad` instead\n   * of a sampler, and WebGL2 samples them through a nearest sampler.\n   */\n  readonly bitmapFilter?: 'linear' | 'nearest';\n  /**\n   * Publishes each glyph's layout index and pen origin, which a text material reads as `glyphIndex` and `glyphOrigin`.\n   * Off by default, and a material of a handle without it throws when it reads either: the two values are one record of 16\n   * bytes per glyph that the engine gathers and this renderer keeps for every text of the handle, whatever its\n   * material. Only a material that reads them uploads the record to the GPU, as one more vertex-stage st",
+    "signature": "interface ThreeConfigOptions extends ThreeRootOptions {\n  readonly transformMode?: ThreeTransformMode;\n  readonly defaultFontFormat?: keyof ThreeFontFormats;\n  /** Renderer-wide fallback after span, Text, TextGroup, and root material selection. */\n  readonly material?: ThreeTextMaterial;\n  /**\n   * What the GPU atlas keeps of an MSDF font. `'msdf'` (default) keeps all four channels. `'sdf'` keeps only the\n   * true distance: a quarter of the atlas memory, with corners rounded where the multi-channel field keeps them\n   * sharp (visible at large sizes).\n   */\n  readonly msdfAtlas?: 'msdf' | 'sdf';\n  /**\n   * Steadies small MSDF text that moves, as in a 3D scene or VR, with less shimmer. Still text gets softer, and a pixel\n   * takes up to four more samples. Off by default: still text is sharper without it, and an app that supersamples its\n   * scene does not need it. Between one and two atlas texels per screen pixel the fill fades from the RGB median to true\n   * distance, and the samples fade into fill and outline coverage. Text facing the viewer at or above the atlas size\n   * keeps the single center sample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample.\n   */\n  readonly msdfMinification?: boolean;\n  /**\n   * How every Bitmap text of the handle samples its strike pages. `'linear'` (default) interpolates neighbouring\n   * texels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,\n   * with no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. The strike chosen\n   * for a size is the same under both, and the filter is independent of `pixelSnapping`: a strike drawn at its own\n   * size on the pixel grid reads the same texels either way. The pages carry the filter, so `'linear'` compiles the\n   * programs it always has; for `'nearest'` pages Three's WebGPU backend reads the texel with `textureLoad` instead\n   * of a sampler, and WebGL2 samples them through a nearest sampler.\n   */\n  readonly bitmapFilter?: 'linear' | 'nearest';\n  /**\n   * Publishes each glyph's layout index and pen origin, which a text material reads as `glyphIndex` and `glyphOrigin`.\n   * Off by default, and a material of a handle without it throws when it reads either: the two values are one record of 16\n   * bytes per glyph that the engine gathers and this renderer keep",
     "source": "src/three/schema.ts:99",
     "members": [
       { "name": "transformMode", "signature": "readonly transformMode?: ThreeTransformMode", "doc": "" },
@@ -10705,7 +10705,7 @@
       {
         "name": "msdfMinification",
         "signature": "readonly msdfMinification?: boolean",
-        "doc": "Filters small MSDF text. Off by default: an app that already supersamples its scene does not need it. Between one\nand two atlas texels per screen pixel the fill fades from the RGB median to true distance, and four extra samples\nfade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single center\nsample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample."
+        "doc": "Steadies small MSDF text that moves, as in a 3D scene or VR, with less shimmer. Still text gets softer, and a pixel\ntakes up to four more samples. Off by default: still text is sharper without it, and an app that supersamples its\nscene does not need it. Between one and two atlas texels per screen pixel the fill fades from the RGB median to true\ndistance, and the samples fade into fill and outline coverage. Text facing the viewer at or above the atlas size\nkeeps the single center sample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample."
       },
       {
         "name": "bitmapFilter",
@@ -10730,7 +10730,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface ThreeFontFormats {\n  readonly bitmap: typeof bitmap;\n  readonly msdf: typeof msdf;\n  readonly slug: typeof slug;\n}",
-    "source": "src/three/schema.ts:145",
+    "source": "src/three/schema.ts:146",
     "members": [
       { "name": "bitmap", "signature": "readonly bitmap: typeof bitmap", "doc": "" },
       { "name": "msdf", "signature": "readonly msdf: typeof msdf", "doc": "" },
@@ -10743,7 +10743,7 @@
     "kind": "type",
     "doc": "",
     "signature": "type ThreeGlyphConfig = GlyphConfigFor<typeof ThreeSchema, ThreeRoot, void, ThreeCodec, ThreeFontFormats>;",
-    "source": "src/three/schema.ts:171",
+    "source": "src/three/schema.ts:172",
     "members": []
   },
   {
