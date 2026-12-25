@@ -960,6 +960,39 @@ mod tests {
     /// Chains of random single edits over the resync alphabet: the windowed analysis of each
     /// edited text equals its cold analysis, and fails exactly when the cold one does.
     #[test]
+    fn a_line_never_parts_an_operator() {
+        let breaks = |text: &str, scalar: bool| {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            let mut analysis = UnicodeAnalysis::default();
+            let analyze = if scalar {
+                UnicodeAnalysis::analyze_scalar
+            } else {
+                UnicodeAnalysis::analyze
+            };
+            analyze(&mut analysis, &units).unwrap();
+            let inner = analysis.line_breaks().iter();
+            inner
+                .map(|line_break| line_break.position)
+                .filter(|position| (*position as usize) < units.len())
+                .collect::<Vec<_>>()
+        };
+        for scalar in [false, true] {
+            for text in [
+                "a!=b", "a!==b", "a|>b", "a++b", "a->b", "a-->b", "a<->b", "a+++b",
+            ] {
+                assert_eq!(breaks(text, scalar), [0_u32; 0], "{text}");
+            }
+            // The rest keeps the breaks of UAX #14.
+            assert_eq!(breaks("well-known", scalar), [5]);
+            assert_eq!(breaks("a - > b", scalar), [2, 4, 6]);
+            assert_eq!(breaks("no!yes|or", scalar), [3, 7]);
+            assert_eq!(breaks("a -> b", scalar), [2, 5]);
+            // Beside a combining mark, which the scalar rules decide.
+            assert_eq!(breaks("e\u{301}->e\u{301} b", scalar), [7]);
+        }
+    }
+
+    #[test]
     fn windowed_analysis_of_an_edit_equals_the_cold_analysis() {
         use resync::tests::ALPHABET;
         let mut state = 0x9e37_79b9_7f4a_7c15u64;
