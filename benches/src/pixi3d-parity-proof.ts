@@ -52,6 +52,8 @@ interface Scene {
   readonly widenedFrom?: number;
   /** Both renderers sample Bitmap pages with the nearest texel (`bitmapFilter: 'nearest'`). */
   readonly nearest?: boolean;
+  /** Both renderers draw MSDF text with the small-text filter (`msdfMinification: true`). */
+  readonly minification?: boolean;
   /** Every text of both renderers is constructed with `pixelSnapping: true`. */
   readonly snapped?: boolean;
 }
@@ -180,6 +182,22 @@ function effects(): Scene {
   return { technique: 'msdf', items };
 }
 
+/** Fill and outline at the sizes the small-text MSDF filter is for, all below the atlas size. */
+function small(): Scene {
+  const items: Item[] = [];
+  // Off the pixel grid: at whole positions some of these quads' edges fall exactly on pixel centres, which PixiJS 3D's
+  // y-flipped WebGL path gives to the other row.
+  let y = 8.3;
+  for (const size of [8, 12, 16, 20]) {
+    // An outline inside the baked distance range: a wider one paints the whole quad at these sizes.
+    const outline = { color: '#ff3030', width: size / 32 };
+    items.push({ text: SAMPLE, x: 8, y, style: { fontSize: size, color: '#ffffff' } });
+    items.push({ text: SAMPLE, x: 8 + size * 11, y, style: { fontSize: size, color: '#ffffff', outline } });
+    y += size * 1.5 + 4;
+  }
+  return { technique: 'msdf', items, minification: true };
+}
+
 function labels(technique: Technique, count = 200): Scene {
   return {
     technique,
@@ -286,6 +304,7 @@ function decorated(technique: Technique): Scene {
 const scenes: Readonly<Record<string, Scene>> = {
   'msdf-sizes': sizes('msdf'),
   'msdf-effects': effects(),
+  'msdf-small': small(),
   'msdf-paragraph': paragraph('msdf', 380),
   'msdf-labels': labels('msdf'),
   'msdf-devanagari': sizes('msdf', 'devanagari'),
@@ -384,6 +403,7 @@ async function start(): Promise<Pixi3DParityProof> {
   renderer.setClearColor(0x000000, 1);
   const threeHandle = glyph.handle('pixi3d-parity:three', defineThreeConfig({}));
   const threeNearest = glyph.handle('pixi3d-parity:three-nearest', defineThreeConfig({ bitmapFilter: 'nearest' }));
+  const threeMinified = glyph.handle('pixi3d-parity:three-minified', defineThreeConfig({ msdfMinification: true }));
   const pixelCamera = new THREE.OrthographicCamera(0, WIDTH, 0, -HEIGHT, 0.1, 10);
   pixelCamera.position.z = 1;
   const perspectiveCamera = new THREE.PerspectiveCamera(50, WIDTH / HEIGHT, 10, 4000);
@@ -409,6 +429,12 @@ async function start(): Promise<Pixi3DParityProof> {
   app.stage.addChild(view);
   const pixiHandle = glyph.handle('pixi3d-parity:pixi', definePixi3DConfig());
   const pixiNearest = glyph.handle('pixi3d-parity:pixi-nearest', definePixi3DConfig({ bitmapFilter: 'nearest' }));
+  const pixiMinified = glyph.handle('pixi3d-parity:pixi-minified', definePixi3DConfig({ msdfMinification: true }));
+  /** The handle whose config suits the scene. */
+  const threeFor = (scene: Scene) =>
+    scene.minification === true ? threeMinified : scene.nearest === true ? threeNearest : threeHandle;
+  const pixiFor = (scene: Scene) =>
+    scene.minification === true ? pixiMinified : scene.nearest === true ? pixiNearest : pixiHandle;
   const unlit = new Pixi3DTextMaterial({
     shared: true,
     nativeRecords: true,
@@ -447,7 +473,7 @@ async function start(): Promise<Pixi3DParityProof> {
     const texts: { removeFromParent(): unknown; dispose(): void }[] = [];
     try {
       for (const item of scene.items) {
-        const handle = scene.nearest === true ? threeNearest : threeHandle;
+        const handle = threeFor(scene);
         const text = handle.createText(textOptions(scene, item) as Parameters<typeof handle.createText>[0]);
         text.position.set(item.x, -item.y, 0);
         sheet.add(text);
@@ -519,7 +545,7 @@ async function start(): Promise<Pixi3DParityProof> {
             : scene.edited === true
               ? `Label ${String(index)}`
               : item.text;
-        const handle = scene.nearest === true ? pixiNearest : pixiHandle;
+        const handle = pixiFor(scene);
         const created = handle.createText({
           ...textOptions(scene, item, text, scene.widenedFrom ?? item.width),
           material: unlit,
@@ -581,7 +607,7 @@ async function start(): Promise<Pixi3DParityProof> {
     const texts: Pixi3DText[] = [];
     try {
       for (const item of scene.items) {
-        const handle = scene.nearest === true ? pixiNearest : pixiHandle;
+        const handle = pixiFor(scene);
         const text = handle.createText({ ...textOptions(scene, item), material: unlit } as Parameters<
           typeof handle.createText
         >[0]);
@@ -680,7 +706,7 @@ async function start(): Promise<Pixi3DParityProof> {
     };
     const mountScene = (scene: Scene, options: { material?: Pixi3DTextMaterial }) => (sheet: Container3D) =>
       scene.items.map((item) => {
-        const handle = scene.nearest === true ? pixiNearest : pixiHandle;
+        const handle = pixiFor(scene);
         const text = handle.createText({
           ...textOptions(scene, item),
           material: options.material ?? unlit,
@@ -1039,7 +1065,7 @@ async function start(): Promise<Pixi3DParityProof> {
   /** Mounts every item of a scene in `sheet` through the page's handle, with an unlit material. */
   const mountItems = (scene: Scene, sheet: Container3D, material = unlit) =>
     scene.items.map((item) => {
-      const handle = scene.nearest === true ? pixiNearest : pixiHandle;
+      const handle = pixiFor(scene);
       const text = handle.createText({ ...textOptions(scene, item), material } as Parameters<
         typeof handle.createText
       >[0]);

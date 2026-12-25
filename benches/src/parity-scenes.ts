@@ -77,6 +77,8 @@ export interface Scene {
   readonly sdf?: boolean;
   /** Both renderers sample Bitmap pages with the nearest texel (`bitmapFilter: 'nearest'`). */
   readonly nearest?: boolean;
+  /** Both renderers draw MSDF text with the small-text filter (`msdfMinification: true`). */
+  readonly minification?: boolean;
   /** Every text of both renderers is constructed with `pixelSnapping: true`. */
   readonly snapped?: boolean;
 }
@@ -101,7 +103,8 @@ function fxScene(only?: 'plain' | 'outline' | 'shadow' | 'both'): Scene {
   const items: Item[] = [];
   let y = 6;
   for (const size of [6, 9, 12, 16, 24, 40, 64]) {
-    const outline = { color: '#ff3030', width: size / 16 };
+    // An outline inside the baked distance range: a wider one paints the whole quad at these sizes.
+    const outline = { color: '#ff3030', width: size / 32 };
     const thin = { color: '#ffb000', width: size / 40 };
     const near = { color: '#3060ff', offset: [size / 20, size / 24] as const };
     const far = { color: '#30c060', offset: [-size / 6, size / 5] as const };
@@ -130,6 +133,28 @@ function fxScene(only?: 'plain' | 'outline' | 'shadow' | 'both'): Scene {
     y += size * 1.5 + 4;
   }
   return { items };
+}
+
+/** Fill and outline at the sizes the small-text MSDF filter is for, all below the atlas size. */
+function smallScene(): Scene {
+  const items: Item[] = [];
+  // Off the pixel grid: at whole positions some of these quads' edges fall exactly on pixel centres, which PixiJS 3D's
+  // y-flipped WebGL path gives to the other row.
+  let y = 8.3;
+  for (const size of [8, 12, 16, 20]) {
+    // An outline inside the baked distance range: a wider one paints the whole quad at these sizes.
+    const outline = { color: '#ff3030', width: size / 32 };
+    items.push({ font: 'inter', text: SAMPLE, x: 8, y, style: { fontSize: size, color: '#ffffff' } });
+    items.push({
+      font: 'inter',
+      text: SAMPLE,
+      x: 8 + size * 11,
+      y,
+      style: { fontSize: size, color: '#ffffff', outline },
+    });
+    y += size * 1.5 + 4;
+  }
+  return { items, minification: true };
 }
 
 export function labelScene(count: number, font: FontName = 'inter'): Scene {
@@ -423,6 +448,8 @@ export const scenes: Readonly<Record<string, Scene>> = {
   },
   // Glyphs with a curve that ends on the last texel of a curve row. The driver holds Slug to MSDF on this pair.
   'msdf-row-end': rowEndScene('inter'),
+  'msdf-small': smallScene(),
+  'msdf-small-sdf': { ...smallScene(), sdf: true },
   'slug-row-end': rowEndScene('slug'),
   // Glyphs arrive over six frames, fill only (Slug draws no effects): band curves become resident across frames and grow past several
   // doublings of the resident texture.
