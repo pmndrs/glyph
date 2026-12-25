@@ -957,8 +957,6 @@ mod kernel_tests;
 mod tests {
     use super::*;
 
-    /// Chains of random single edits over the resync alphabet: the windowed analysis of each
-    /// edited text equals its cold analysis, and fails exactly when the cold one does.
     #[test]
     fn a_line_never_parts_an_operator() {
         let breaks = |text: &str, scalar: bool| {
@@ -992,6 +990,8 @@ mod tests {
         }
     }
 
+    /// Chains of random single edits over the resync alphabet: the windowed analysis of each
+    /// edited text equals its cold analysis, and fails exactly when the cold one does.
     #[test]
     fn windowed_analysis_of_an_edit_equals_the_cold_analysis() {
         use resync::tests::ALPHABET;
