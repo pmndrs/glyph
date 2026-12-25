@@ -108,6 +108,14 @@ impl LineBreakAnalysis {
     }
 }
 
+/// UAX #14 offers a break inside the operators `!=`, `|>`, `++` and `->`. No line takes it.
+pub(crate) fn parts_operator(before: u32, after: u32) -> bool {
+    matches!(
+        (char::from_u32(before), char::from_u32(after)),
+        (Some('!'), Some('=')) | (Some('|' | '-'), Some('>')) | (Some('+'), Some('+'))
+    )
+}
+
 struct BreakState<'a> {
     source: &'a [BreakChar],
     previous: BreakChar,
@@ -145,10 +153,11 @@ impl<'a> BreakState<'a> {
     }
 
     /// The UAX #14 decision between `current` and `next`, in rule order; LB31
-    /// breaks everywhere no earlier rule decided.
+    /// breaks everywhere no earlier rule decided, except inside an operator.
     fn decide(&mut self) -> Option<LineBreak> {
         match self.decide_by_rule() {
             Break(decision) => decision,
+            Continue(()) if parts_operator(self.current.code_point, self.next.code_point) => None,
             Continue(()) => self.emit(false),
         }
     }

@@ -20,7 +20,7 @@
 //! The exhaustive and fuzz tests in `unicode_kernel_tests.rs` are the proof of both the rules
 //! and the cuts.
 
-use crate::cold_growth::ColdGrowth as _;
+use crate::{cold_growth::ColdGrowth as _, line_break::parts_operator};
 
 use alloc::vec::Vec;
 
@@ -119,6 +119,8 @@ struct Carry {
 
 struct Decision {
     allowed: u64,
+    /// Boundaries with the classes of an operator's two signs around them.
+    operators: u64,
     required: u64,
     safe: u64,
 }
@@ -137,7 +139,7 @@ impl Kernel {
     /// Classifies `text`, decides every boundary it can, and lists the scalar windows.
     pub(crate) fn run(&mut self, text: &[u16]) {
         self.classify(text);
-        self.decide(text.len());
+        self.decide(text);
         self.find_windows(text.len());
     }
 
@@ -165,7 +167,8 @@ impl Kernel {
         }
     }
 
-    pub(crate) fn decide(&mut self, units: usize) {
+    pub(crate) fn decide(&mut self, text: &[u16]) {
+        let units = text.len();
         let blocks = units / BLOCK + 1;
         self.allowed.clear();
         self.required.clear();
@@ -200,7 +203,16 @@ impl Kernel {
                 block == 0,
                 last_unit,
             );
-            self.allowed.push(decision.allowed & boundary_mask);
+            let mut allowed = decision.allowed & boundary_mask;
+            let mut operators = allowed & decision.operators;
+            while operators != 0 {
+                let at = base + operators.trailing_zeros() as usize;
+                if parts_operator(text[at - 1].into(), text[at].into()) {
+                    allowed &= !(operators & operators.wrapping_neg());
+                }
+                operators &= operators - 1;
+            }
+            self.allowed.push(allowed);
             self.required.push(decision.required & boundary_mask);
             self.safe.push(decision.safe & boundary_mask);
             self.dirty.push(current[RESIDUE] & unit_mask);
@@ -646,6 +658,7 @@ fn decide_block(
 
     Decision {
         allowed: !no_break & !required,
+        operators: was(&[K_EX, K_BA, K_PR, K_HY]) & is(&[K_AL, K_PR]),
         required,
         safe,
     }

@@ -3015,7 +3015,7 @@ shrink budget used by justification. This fixes the case where an early positive
 shaping adjustment incorrectly pushed a word to the next line even though the completed word fit. It does not reshape
 or split a previously shaped word.
 
-The legal stream begins with Unicode 17 UAX #14 opportunities, discards any optional opportunity that falls inside a
+The legal stream begins with Unicode 17 UAX #14 opportunities, without those inside `!=`, `|>`, `++` and `->` (`parts_operator` in `line_break.rs`), discards any optional opportunity that falls inside a
 UAX #29 extended grapheme, and intersects the result with HarfRust unsafe-to-break shaping boundaries. The default has
 no dictionary segmentation, language-specific hyphenation, or locale tailoring. A Unicode-legal break that HarfRust
 marks unsafe stays allowed within one run, binding, and font, as in browser line breaking: the line fitter prices it
