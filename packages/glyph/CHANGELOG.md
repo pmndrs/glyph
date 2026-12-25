@@ -2,6 +2,12 @@
 
 This file records user-facing package changes. It is hand-authored and intentionally omits CI, benchmark-harness, and commit-history details.
 
+## Unreleased
+
+### Fixed
+
+- An MSDF outline wider than the baked distance field holds no longer fills each glyph's rectangle. It was half filled at exactly the limit, `fontSize × pixelRange / (2 × emSize)`, and for a 1 px outline on text under 24 px with the default bake. The outline now fades out at the limit and wider ones stop there; an outline at least half a physical pixel inside the limit draws as before. A `pixel-range` bake wider than the default 8 allows wider outlines. Custom materials' `outlineCoverage` follows the same rule.
+
 ## 0.2.0 — 2026-12-18
 
 0.2.0 is a breaking release with no compatibility aliases. The [0.2 migration guide](./MIGRATION-0.2.md) has a step for every breaking change below, with before/after examples and `npx glyph migrate`, which reports the uses of removed and changed APIs it can recognise in a project's source without type information, rewrites the mechanical ones, and prints the 0.1 names to search for by hand.

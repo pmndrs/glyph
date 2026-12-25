@@ -1613,6 +1613,13 @@ mips, since it only binds Glyph's one-level atlas. Public `/shaders/typegpu` hos
 `msdfSampleSlot` must read an explicit level because the four taps sit in a non-uniform branch. With the option off,
 every program is the one compiled before. The shadow keeps one sample.
 
+The field saturates half `pixelRange` texels outside the ink, so it cannot place an outline edge beyond that. Outline
+coverage is therefore the smaller of the plain edge and a ramp from zero at the saturated distance to one half a screen
+pixel inside it, `outlineOuterCoverage` in the same file and its TSL form. An outline whose edge stays half a pixel
+inside the range is unchanged; a wider one stops at the range instead of covering the whole glyph quad. A wider
+`pixel-range` bake allows a wider outline. Where a flat side of a glyph sits at the cell padding, the outermost atlas
+texel is half a texel inside saturation, so a full-width outline ends there without antialiasing.
+
 The filter is for small text that moves, as in a 3D scene or VR; it does not sharpen still text, which is why it is off
 by default. Measured once on still fill text (TypeGPU on WebGPU, Inter at 64 px/em, 16 subpixel offsets), the mean
 absolute error over inked pixels against a 16x box-filtered reference at 8 to 20 px was 3 to 8 of 255 with the filter
