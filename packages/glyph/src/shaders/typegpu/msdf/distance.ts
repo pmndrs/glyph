@@ -21,7 +21,7 @@ export function msdfCoverageFromDistances(input: MsdfCoverageInput, distances: d
   'use gpu';
   const baseInside = insideRectangle(input.atlasCoordinate, input.uvBounds);
   const fillCoverage = distanceCoverage(distances.x, distances.z) * baseInside;
-  const outlineCoverage = distanceCoverage(distances.y + input.outlineWidth, distances.z) * baseInside;
+  const outlineCoverage = outlineOuterCoverage(distances.y, input.outlineWidth, distances.z) * baseInside;
   const outlineOnly = std.max(outlineCoverage - fillCoverage, 0);
   const shadowCoverage =
     distanceCoverage(input.shadowSample.a - 0.5, distances.z) * insideRectangle(input.shadowCoordinate, input.uvBounds);
@@ -41,7 +41,7 @@ export function msdfFillCoverage(distances: d.v3f): number {
 export function msdfOutlineCoverage(distances: d.v3f, outlineWidth: number): number {
   'use gpu';
   return std.max(
-    distanceCoverage(distances.y + outlineWidth, distances.z) - distanceCoverage(distances.x, distances.z),
+    outlineOuterCoverage(distances.y, outlineWidth, distances.z) - distanceCoverage(distances.x, distances.z),
     0,
   );
 }
@@ -88,7 +88,7 @@ export function msdfSampleCoverage(sample: d.v4f, weight: number, pixelRange: nu
   const median = std.max(std.min(rgb.r, rgb.g), std.min(std.max(rgb.r, rgb.g), rgb.b));
   return d.vec2f(
     distanceCoverage(std.mix(median, sample.a, weight) - 0.5, pixelRange),
-    distanceCoverage(sample.a - 0.5 + outlineWidth, pixelRange),
+    outlineOuterCoverage(sample.a - 0.5, outlineWidth, pixelRange),
   );
 }
 
@@ -97,6 +97,18 @@ export function msdfFilteredCoverage(center: d.v2f, grid: d.v2f, weight: number)
   'use gpu';
   const coverage = std.mix(center, grid, weight);
   return d.vec2f(coverage.x, std.max(coverage.y - coverage.x, 0));
+}
+
+/**
+ * Coverage out to the outline's outer edge. The stored distance saturates half a unit outside the glyph, so an edge
+ * reaching past that cannot be placed: coverage fades out over the last half pixel and a saturated texel stays bare.
+ */
+function outlineOuterCoverage(trueDistance: number, outlineWidth: number, pixelRange: number): number {
+  'use gpu';
+  return std.min(
+    distanceCoverage(trueDistance + outlineWidth, pixelRange),
+    std.clamp(2 * (trueDistance + 0.5) * pixelRange, 0, 1),
+  );
 }
 
 function distanceCoverage(distance: number, pixelsPerDistanceUnit: number): number {
