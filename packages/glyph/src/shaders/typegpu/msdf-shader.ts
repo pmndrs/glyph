@@ -1,5 +1,13 @@
 import tgpu, { d, std, type TgpuAccessor, type TgpuFn, type TgpuSlot } from 'typegpu';
-import { msdfCoverageFromDistances, msdfDistances } from './msdf/distance.js';
+import {
+  insideRectangle,
+  msdfCoverageFromDistances,
+  msdfDistances,
+  msdfFilteredCoverage,
+  msdfMinificationOffsets,
+  msdfMinificationWeight,
+  msdfSampleCoverage,
+} from './msdf/distance.js';
 
 export const TypeGpuMsdfInstance: d.WgslStruct<{
   origin: d.Vec2f;
@@ -151,6 +159,11 @@ export const msdfPixelRangeAccessor: TgpuAccessor<d.F32> = /* @__PURE__ */ tgpu.
 export type MsdfSampleSource = (atlasCoordinate: d.v2f, pageIndex: number) => d.v4f;
 /** A host supplies texture sampling, a procedural field, or any other semantic sample source. */
 export const msdfSampleSlot: TgpuSlot<MsdfSampleSource> = /* @__PURE__ */ tgpu.slot<MsdfSampleSource>();
+/**
+ * The sign that points the backend's `y` derivative up the screen, as Three's `dFdy` does: -1 for WGSL, whose
+ * framebuffer runs down, and 1 for GLSL. Not on the public entry; the PixiJS 3D GLSL generator binds it.
+ */
+export const msdfDerivativeUpSlot: TgpuSlot<number> = /* @__PURE__ */ tgpu.slot(-1);
 
 /** Position one unit-quad vertex in paragraph space, converting the engine's downward y to Three's upward y. */
 export function msdfPosition(origin: d.v2f, size: d.v2f, unitPosition: d.v3f): d.v3f {
@@ -265,6 +278,125 @@ export function msdfRenderDetailed(input: MsdfRenderInput): TypeGpuMsdfFragmentO
     opacity: composite.a,
   });
 }
+
+/**
+ * Fill and outline-ring coverage of the small-text filter at one fragment. `center` is the sample already taken at the
+ * pixel's own coordinate. The four further taps read `msdfSampleSlot` inside a branch, so that source must read an
+ * explicit level.
+ */
+export function msdfMinifiedCoverage(
+  center: d.v4f,
+  atlasCoordinate: d.v2f,
+  uvBounds: d.v4f,
+  atlasSize: d.v2f,
+  pageIndex: number,
+  pixelRange: number,
+  outlineWidth: number,
+): d.v2f {
+  'use gpu';
+  // Derivatives are taken here, in uniform control flow, rather than inside the branch.
+  const dx = std.dpdx(atlasCoordinate);
+  // Up the screen, not toward the glyph's top, so mirrored or turned text takes the same taps as the TSL shader.
+  const dy = std.dpdy(atlasCoordinate).mul(msdfDerivativeUpSlot.$);
+  const weight = msdfMinificationWeight(dx, dy, atlasSize);
+  const centerCoverage = msdfSampleCoverage(center, weight, pixelRange, outlineWidth);
+  let grid = d.vec2f(centerCoverage);
+  if (weight > 0) {
+    const offsets = msdfMinificationOffsets(dx, dy);
+    const first = msdfClampedCoordinates(
+      atlasCoordinate.add(offsets.xy),
+      atlasCoordinate.sub(offsets.xy),
+      uvBounds,
+      atlasSize,
+    );
+    const second = msdfClampedCoordinates(
+      atlasCoordinate.add(offsets.zw),
+      atlasCoordinate.sub(offsets.zw),
+      uvBounds,
+      atlasSize,
+    );
+    grid = msdfSampleCoverage(msdfSampleSlot.$(first.xy, pageIndex), weight, pixelRange, outlineWidth)
+      .add(msdfSampleCoverage(msdfSampleSlot.$(first.zw, pageIndex), weight, pixelRange, outlineWidth))
+      .add(msdfSampleCoverage(msdfSampleSlot.$(second.xy, pageIndex), weight, pixelRange, outlineWidth))
+      .add(msdfSampleCoverage(msdfSampleSlot.$(second.zw, pageIndex), weight, pixelRange, outlineWidth))
+      .mul(0.25);
+  }
+  return msdfFilteredCoverage(centerCoverage, grid, weight);
+}
+
+/** `msdfRenderDetailed` with the fill and outline coverage of the small-text filter; the shadow keeps one sample. */
+export function msdfMinifiedRenderDetailed(input: MsdfRenderInput, pageIndex: number): TypeGpuMsdfFragmentOutput {
+  'use gpu';
+  const center = msdfRenderDetailed(input);
+  const coverage = msdfMinifiedCoverage(
+    input.baseSample,
+    input.atlasCoordinate,
+    input.uvBounds,
+    input.atlasSize,
+    pageIndex,
+    center.pixelRange,
+    input.outlineWidth,
+  ).mul(insideRectangle(input.atlasCoordinate, input.uvBounds));
+  const composite = msdfComposite(
+    MsdfCompositeInput({
+      coverage: d.vec3f(coverage, center.shadowCoverage),
+      fillColor: input.fillColor,
+      outlineColor: input.outlineColor,
+      shadowColor: input.shadowColor,
+    }),
+  );
+  return TypeGpuMsdfFragmentOutput({
+    fillDistance: center.fillDistance,
+    trueDistance: center.trueDistance,
+    pixelRange: center.pixelRange,
+    fillCoverage: coverage.x,
+    outlineCoverage: coverage.y,
+    shadowCoverage: center.shadowCoverage,
+    color: composite.rgb,
+    opacity: composite.a,
+  });
+}
+
+/** Unpremultiplied RGBA of `msdfMinifiedRenderDetailed`, for hosts that resolve the shader to text. */
+export function msdfMinifiedRender(input: MsdfRenderInput, pageIndex: number): d.v4f {
+  'use gpu';
+  const output = msdfMinifiedRenderDetailed(input, pageIndex);
+  return d.vec4f(output.color, output.opacity);
+}
+
+/**
+ * `msdfFragment` with the small-text filter, which steadies small text that moves (less shimmer) and makes still text
+ * softer: the same input and output, the same single sample at or above the atlas size, and up to four more below it.
+ * Prefer `msdfFragment` for still text or a supersampled scene. The four samples are taken inside a branch, so the source bound
+ * to `msdfSampleSlot` must read an explicit level (`textureSampleLevel`), never an implicit-derivative
+ * `textureSample`, which WGSL rejects there.
+ */
+export const msdfMinifiedFragment: TgpuFn<
+  (input: typeof TypeGpuMsdfFragmentInput) => typeof TypeGpuMsdfFragmentOutput
+> = /* @__PURE__ */ tgpu.fn(
+  [TypeGpuMsdfFragmentInput],
+  TypeGpuMsdfFragmentOutput,
+)((input) => {
+  'use gpu';
+  const atlasSize = msdfAtlasSizeAccessor.$;
+  const coordinates = msdfClampedCoordinates(input.atlasCoordinate, input.shadowCoordinate, input.uvBounds, atlasSize);
+  return msdfMinifiedRenderDetailed(
+    MsdfRenderInput({
+      atlasCoordinate: input.atlasCoordinate,
+      shadowCoordinate: input.shadowCoordinate,
+      uvBounds: input.uvBounds,
+      atlasSize,
+      pixelRange: msdfPixelRangeAccessor.$,
+      baseSample: msdfSampleSlot.$(coordinates.xy, input.pageIndex),
+      shadowSample: msdfSampleSlot.$(coordinates.zw, input.pageIndex),
+      fillColor: input.fillColor,
+      outlineColor: input.outlineColor,
+      outlineWidth: input.outlineWidth,
+      shadowColor: input.shadowColor,
+    }),
+    input.pageIndex,
+  );
+});
 
 /** Backward-compatible unpremultiplied RGBA result over renderer-supplied filtered samples. */
 export function msdfRender(input: MsdfRenderInput): d.v4f {

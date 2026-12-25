@@ -24,6 +24,9 @@ definePixi3DConfig({ glyphInfo: 'yes' });
 void glyph.handle('pixi3d:nearest', definePixi3DConfig({ bitmapFilter: 'nearest' }));
 // @ts-expect-error Only 'linear' and 'nearest' are page filters.
 definePixi3DConfig({ bitmapFilter: 'point' });
+void glyph.handle('pixi3d:minified', definePixi3DConfig({ msdfMinification: true }));
+// @ts-expect-error the option is a boolean
+definePixi3DConfig({ msdfMinification: 'on' });
 const font = glyph.fontFace('/inter.font.glb', { format: slug });
 const text = handle.createText({ font, text: 'Hello', style: { fontSize: 0.5, color: '#ffffff' } });
 

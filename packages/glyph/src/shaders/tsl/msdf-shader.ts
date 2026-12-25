@@ -9,6 +9,7 @@ import {
   scalar,
   trimmedCell,
 } from '../shared/msdf-quad-tsl.js';
+import { MSDF_BASE_LEVEL_SPREAD, MSDF_GRID_FAR, MSDF_GRID_NEAR } from '../shared/msdf-minification.js';
 import { unpackSrgbRgba } from './packed-color.js';
 
 /** One glyph instance's canonical MSDF fields, resolved to nodes; the technique schema owns lane meaning/packing, the target owns GPU storage. */
@@ -64,10 +65,11 @@ export interface TslMsdfShaderResources {
 /** Sampling choices for a custom TSL material. */
 export interface TslMsdfShaderOptions {
   /**
-   * Filter small text. Between one and two atlas texels per screen pixel the fill fades from the RGB median to
-   * true distance, and four extra samples fade into fill and outline coverage. Text facing the viewer at or above
-   * the atlas size keeps the single center sample; larger text seen at a steep angle can still be filtered. Omit
-   * for the single center sample at every size.
+   * Steady small text that moves, with less shimmer, at the cost of softer still text and up to four more samples per
+   * pixel. Between one and two atlas texels per screen pixel the fill fades from the RGB median to true distance, and
+   * the samples fade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single
+   * center sample; larger text seen at a steep angle can still be filtered. Omit for the single center sample at every
+   * size, which is sharper in still text.
    *
    * Works with or without mipmaps. The atlas's `minFilter` and mip levels are read when the graph is built: a
    * mipmapped atlas is filtered through its mips, and any other is read at its base level with the samples spread
@@ -245,9 +247,9 @@ function sampleField(
       TSL.If(weight.greaterThan(0), () => {
         const tap = (offset: Node<'vec2'>) => coverage(sample(atlas.add(offset)).toVar());
         // Mips already widen the filter; without them the samples spread to steady text in motion.
-        const spread = mipmapped ? 1 : 1.5;
-        const a = dx.mul(0.125 * spread).add(dy.mul(0.375 * spread));
-        const b = dx.mul(0.375 * spread).sub(dy.mul(0.125 * spread));
+        const spread = mipmapped ? 1 : MSDF_BASE_LEVEL_SPREAD;
+        const a = dx.mul(MSDF_GRID_NEAR * spread).add(dy.mul(MSDF_GRID_FAR * spread));
+        const b = dx.mul(MSDF_GRID_FAR * spread).sub(dy.mul(MSDF_GRID_NEAR * spread));
         const grid = tap(a).add(tap(a.negate())).add(tap(b)).add(tap(b.negate())).mul(0.25);
         result.assign(TSL.mix(result, grid, weight));
       });

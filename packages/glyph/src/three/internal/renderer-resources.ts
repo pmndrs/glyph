@@ -78,6 +78,7 @@ export function createThreeCodec(
   shaders: ThreeShaderSet,
   msdfSingleChannel = false,
   bitmapFilter: BitmapFilter = 'linear',
+  msdfMinification = false,
 ): ThreeCodec {
   const programs = compiledThreeRasterPrograms(ids, transformMode);
   const resources = new ThreeRendererResources(
@@ -86,6 +87,7 @@ export function createThreeCodec(
     shaders,
     msdfSingleChannel,
     bitmapFilter,
+    msdfMinification,
   );
   let disposed = false;
   const codec: ThreeCodec = Object.freeze({
@@ -127,6 +129,8 @@ export class ThreeRendererResources {
     readonly msdfSingleChannel = false,
     /** The filter of every Bitmap page texture this handle creates: a Three texture carries its own sampler. */
     readonly bitmapFilter: BitmapFilter = 'linear',
+    /** MSDF text of this handle is drawn with the small-text filter. */
+    readonly msdfMinification = false,
   ) {
     this.programs = programs;
     this.material = material;

@@ -1,7 +1,13 @@
 import tgpu, { d, std, type TgpuBindGroup, type TgpuRenderPipeline, type TgpuSampler } from 'typegpu';
 import type { CodecBufferId, PortableLeafResource } from '../../index.js';
 import { MSDF_GLYPH_TABLE_LAYER_STEP, msdfSchema } from '../../raster/msdf.js';
-import { MsdfCompositeInput, msdfComposite, msdfPosition } from '../../shaders/typegpu/msdf-shader.js';
+import {
+  MsdfCompositeInput,
+  msdfComposite,
+  msdfMinifiedCoverage,
+  msdfPosition,
+  msdfSampleSlot,
+} from '../../shaders/typegpu/msdf-shader.js';
 import {
   msdfDistances,
   msdfFillCoverage,
@@ -439,6 +445,62 @@ const bothGlyphFragment = tgpu.fragmentFn({
   const shadow = shadowCoverage(input.shadowUv, input.bounds, input.layer, input.shadow.a, field);
   return composeEffects(field, input.color, input.outline, input.width, input.shadow, shadow, input.position);
 });
+type EveryVarying = { readonly position: typeof d.builtin.position } & typeof fillVaryings &
+  typeof glyphVaryings &
+  typeof outlineVaryings &
+  typeof shadowVaryings;
+/**
+ * The fragment a config with `msdfMinification` draws a program's vertices with: the varyings of `key` and `info`, its
+ * fill and outline coverage from the small-text filter. `key` and `info` are constants of the compiled shader, so a
+ * branch on them leaves no trace of a varying the program does not have. The types check only the inputs every vertex
+ * program writes: the body reads the effect and glyph info varyings by the same `key` and `info` that choose the vertex
+ * program, and only compiling a pipeline catches a mismatch.
+ */
+function minifiedFragment(key: EffectKey, info: boolean): typeof plainFragment {
+  const outlined = (key & OUTLINE) !== 0;
+  const shadowed = (key & SHADOW) !== 0;
+  const varyings = {
+    position: d.builtin.position,
+    ...fillVaryings,
+    ...(info ? glyphVaryings : {}),
+    ...(outlined ? outlineVaryings : {}),
+    ...(shadowed ? shadowVaryings : {}),
+  } as EveryVarying;
+  return tgpu.fragmentFn({ in: varyings, out: d.vec4f })((input) => {
+    'use gpu';
+    if (info) {
+      drawGlyph(input.glyphIndex, input.glyphOrigin);
+    }
+    const atlas = atlasSize();
+    const halfTexel = d.vec2f(0.5).div(atlas);
+    const clamped = std.clamp(input.uv, input.bounds.xy.add(halfTexel), input.bounds.zw.sub(halfTexel));
+    const sample = sampleAtlas(clamped, input.layer);
+    const field = msdfDistances(sample, input.uv, atlas, fieldRange());
+    let width = d.f32(0);
+    let outline = d.vec4f(0);
+    if (outlined) {
+      width = input.width;
+      outline = d.vec4f(input.outline);
+    }
+    let shadow = d.vec4f(0);
+    let shadowFill = d.f32(0);
+    if (shadowed) {
+      shadow = d.vec4f(input.shadow);
+      shadowFill = shadowCoverage(input.shadowUv, input.bounds, input.layer, input.shadow.a, field);
+    }
+    const coverage = msdfMinifiedCoverage(sample, input.uv, input.bounds, atlas, input.layer, field.z, width);
+    const composite = msdfComposite(
+      MsdfCompositeInput({
+        coverage: d.vec3f(coverage, shadowFill),
+        fillColor: input.color,
+        outlineColor: outline,
+        shadowColor: shadow,
+      }),
+    );
+    return colorTransform.$(composite, input.position);
+  }) as unknown as typeof plainFragment;
+}
+
 function scalar(payload: PortableLeafResource, index = 0): number {
   if (payload.kind !== 'buffer') throw new Error('Expected a raster constant');
   return new DataView(payload.bytes.buffer, payload.bytes.byteOffset, payload.bytes.byteLength).getFloat32(
@@ -456,7 +518,7 @@ const programsByConfig = new WeakMap<PipelineOptions, MsdfPrograms>();
 function msdfPrograms(options: PipelineOptions): MsdfPrograms {
   const cached = programsByConfig.get(options);
   if (cached !== undefined) return cached;
-  const configured = shaderRoot(options);
+  const configured = shaderRoot(options).with(msdfSampleSlot, sampleAtlas);
   const info = publishesGlyphInfo(options);
   const common = {
     attribs: {
@@ -470,6 +532,7 @@ function msdfPrograms(options: PipelineOptions): MsdfPrograms {
     depthStencil: options.depthStencil,
   };
   const create = (key: EffectKey): TgpuRenderPipeline => {
+    const minified = options.msdfMinification === true ? minifiedFragment(key, info) : undefined;
     if (info) {
       const glyphCommon = {
         ...common,
@@ -479,38 +542,46 @@ function msdfPrograms(options: PipelineOptions): MsdfPrograms {
         case 0:
           return configured.createRenderPipeline({
             vertex: plainGlyphVertex,
-            fragment: plainGlyphFragment,
+            fragment: minified ?? plainGlyphFragment,
             ...glyphCommon,
           });
         case OUTLINE:
           return configured.createRenderPipeline({
             vertex: outlineGlyphVertex,
-            fragment: outlineGlyphFragment,
+            fragment: minified ?? outlineGlyphFragment,
             ...glyphCommon,
           });
         case SHADOW:
           return configured.createRenderPipeline({
             vertex: shadowGlyphVertex,
-            fragment: shadowGlyphFragment,
+            fragment: minified ?? shadowGlyphFragment,
             ...glyphCommon,
           });
         default:
           return configured.createRenderPipeline({
             vertex: bothGlyphVertex,
-            fragment: bothGlyphFragment,
+            fragment: minified ?? bothGlyphFragment,
             ...glyphCommon,
           });
       }
     }
     switch (key) {
       case 0:
-        return configured.createRenderPipeline({ vertex: plainVertex, fragment: plainFragment, ...common });
+        return configured.createRenderPipeline({ vertex: plainVertex, fragment: minified ?? plainFragment, ...common });
       case OUTLINE:
-        return configured.createRenderPipeline({ vertex: outlineVertex, fragment: outlineFragment, ...common });
+        return configured.createRenderPipeline({
+          vertex: outlineVertex,
+          fragment: minified ?? outlineFragment,
+          ...common,
+        });
       case SHADOW:
-        return configured.createRenderPipeline({ vertex: shadowVertex, fragment: shadowFragment, ...common });
+        return configured.createRenderPipeline({
+          vertex: shadowVertex,
+          fragment: minified ?? shadowFragment,
+          ...common,
+        });
       default:
-        return configured.createRenderPipeline({ vertex: bothVertex, fragment: bothFragment, ...common });
+        return configured.createRenderPipeline({ vertex: bothVertex, fragment: minified ?? bothFragment, ...common });
     }
   };
   // Most text never needs an effect program.

@@ -90,6 +90,7 @@ function cases(): Readonly<Record<string, Case>> {
       options: {
         ...(scene.sdf === true ? { msdfAtlas: 'sdf' } : {}),
         ...(scene.nearest === true ? { bitmapFilter: 'nearest' } : {}),
+        ...(scene.minification === true ? { msdfMinification: true } : {}),
       },
     };
   }
