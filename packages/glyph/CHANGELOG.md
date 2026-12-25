@@ -2,12 +2,6 @@
 
 This file records user-facing package changes. It is hand-authored and intentionally omits CI, benchmark-harness, and commit-history details.
 
-## Unreleased
-
-### Fixed
-
-- An MSDF outline wider than the baked distance field holds no longer fills each glyph's rectangle. It was half filled at exactly the limit, `fontSize × pixelRange / (2 × emSize)`, and for a 1 px outline on text under 24 px with the default bake. The outline now fades out at the limit and wider ones stop there; an outline at least half a physical pixel inside the limit draws as before. A `pixel-range` bake wider than the default 8 allows wider outlines. Custom materials' `outlineCoverage` follows the same rule.
-
 ## 0.2.0 — 2026-12-18
 
 0.2.0 is a breaking release with no compatibility aliases. The [0.2 migration guide](./MIGRATION-0.2.md) has a step for every breaking change below, with before/after examples and `npx glyph migrate`, which reports the uses of removed and changed APIs it can recognise in a project's source without type information, rewrites the mechanical ones, and prints the 0.1 names to search for by hand.
@@ -168,6 +162,7 @@ These affect code written against `@pmndrs/glyph/core` or the shader subpaths, n
 - A `glyph bake --unicodes` subset keeps the font's `.notdef` outline, so a missing glyph draws the font's box as in a full bake; it drew nothing.
 - Baking no longer drops layout rules of some fonts without saying so. A Korean subset of Noto Sans CJK lost the wide space between words, and prepared Times New Roman Italic lost the width of `"`. A default bake of Noto Sans CJK or Noto Nastaliq now reduces the font to the features a bake keeps; it kept the whole font. A font with a `GDEF`, `GSUB` or `GPOS` that cannot be read is kept whole with a `LAYOUT_FEATURES_KEPT` warning, and a bake that names ranges or features fails for it. Bake affected fonts again from the original files.
 - A `glyph bake --unicodes` subset now keeps the glyphs that shaping draws for its characters under other code points. `Ĭ` drew the missing glyph where the font builds it from `I` and a breve, as did an em space, Thai sara am, Indic vowels in two parts, and `é` typed as `e` and U+0301. A subset with combining marks grows by the accented letters they make. Bake affected subsets again.
+- An MSDF outline wider than the baked distance field holds no longer fills each glyph's rectangle. It was half filled at exactly the limit, `fontSize × pixelRange / (2 × emSize)`, and for a 1 px outline on text under 24 px with the default bake. The outline now fades out at the limit and wider ones stop there; an outline at least half a physical pixel inside the limit draws as before. A `pixel-range` bake wider than the default 8 allows wider outlines. Custom materials' `outlineCoverage` follows the same rule.
 - Word wrap no longer breaks a line inside the operators `!=`, `!==`, `|>`, `++` and `->`, in any font and with ligatures on or off. Unicode allows a break there, so `a->b` could end a line after the `-`. `wrap: 'character'`, and a box too narrow for the word, can still part them.
 - A Hebrew yod with patah is no longer drawn as two yods in fonts that have the Yiddish double yod with patah but cannot place marks.
 - `glyph bake` prints a failure reported by a baker, such as an unparsable font (`INVALID_FONT`) or `--layout-features -mark` removing a feature script shaping needs (`INVALID_SELECTION`), as one `REASON: message (path)` line and exits 1, as it already did for output and `--check` failures. It printed a stack trace.
