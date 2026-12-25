@@ -42,6 +42,8 @@ interface Scene {
   readonly items: readonly Item[];
   /** A perspective camera over a rotated page instead of the pixel-aligned orthographic view. */
   readonly perspective?: boolean;
+  /** Under `perspective`, the page's turn about its centre in place of the usual one, and whether it is mirrored in x. */
+  readonly pose?: { readonly rotation: readonly [number, number, number]; readonly mirrored?: boolean };
   /** Pixi only: mount this many items and draw, then add the rest 16 at a time with a shape and a frame each. */
   readonly grownFrom?: number;
   /** Pixi only: mount each item with its first character, then reveal it over 6 shaped frames. */
@@ -182,20 +184,29 @@ function effects(): Scene {
   return { technique: 'msdf', items };
 }
 
-/** Fill and outline at the sizes the small-text MSDF filter is for, all below the atlas size. */
-function small(): Scene {
+/** Fill, outline and shadow at the sizes the small-text MSDF filter is for, all below the atlas size. */
+function small(left = 8, top = 8.3): Scene {
   const items: Item[] = [];
   // Off the pixel grid: at whole positions some of these quads' edges fall exactly on pixel centres, which PixiJS 3D's
   // y-flipped WebGL path gives to the other row.
-  let y = 8.3;
+  let y = top;
   for (const size of [8, 12, 16, 20]) {
     // An outline inside the baked distance range: a wider one paints the whole quad at these sizes.
     const outline = { color: '#ff3030', width: size / 32 };
-    items.push({ text: SAMPLE, x: 8, y, style: { fontSize: size, color: '#ffffff' } });
-    items.push({ text: SAMPLE, x: 8 + size * 11, y, style: { fontSize: size, color: '#ffffff', outline } });
+    items.push({ text: SAMPLE, x: left, y, style: { fontSize: size, color: '#ffffff' } });
+    items.push({ text: SAMPLE, x: left + size * 11, y, style: { fontSize: size, color: '#ffffff', outline } });
+    y += size * 1.5 + 4;
+    const shadow = { color: '#3060ff', offset: [size / 20, size / 24] as const };
+    items.push({ text: SAMPLE, x: left, y, style: { fontSize: size, color: '#ffffff', shadow } });
+    items.push({ text: SAMPLE, x: left + size * 11, y, style: { fontSize: size, color: '#ffffff', outline, shadow } });
     y += size * 1.5 + 4;
   }
   return { technique: 'msdf', items, minification: true };
+}
+
+/** The small text near the page centre, turned about it, so every turn keeps it on screen. */
+function posed(pose: NonNullable<Scene['pose']>): Scene {
+  return { ...small(200, 230), perspective: true, pose };
 }
 
 function labels(technique: Technique, count = 200): Scene {
@@ -305,6 +316,9 @@ const scenes: Readonly<Record<string, Scene>> = {
   'msdf-sizes': sizes('msdf'),
   'msdf-effects': effects(),
   'msdf-small': small(),
+  'msdf-small-tilted': posed({ rotation: [-1.1, 0.5, 0] }),
+  'msdf-small-turned': posed({ rotation: [0, 0, 0.5] }),
+  'msdf-small-mirrored': posed({ rotation: [0, 0, 0], mirrored: true }),
   'msdf-paragraph': paragraph('msdf', 380),
   'msdf-labels': labels('msdf'),
   'msdf-devanagari': sizes('msdf', 'devanagari'),
@@ -459,7 +473,8 @@ async function start(): Promise<Pixi3DParityProof> {
     if (scene.perspective !== true) return world;
     const plane = new THREE.Group();
     plane.position.set(WIDTH / 2, -HEIGHT / 2, 0);
-    plane.rotation.set(-0.5, 0.45, 0.08);
+    plane.rotation.set(...(scene.pose?.rotation ?? [-0.5, 0.45, 0.08]));
+    if (scene.pose?.mirrored === true) plane.scale.x = -1;
     const sheet = new THREE.Group();
     sheet.position.set(-WIDTH / 2, HEIGHT / 2, 0);
     plane.add(sheet);
@@ -508,7 +523,8 @@ async function start(): Promise<Pixi3DParityProof> {
     camera.lookAt({ x: WIDTH / 2, y: -HEIGHT / 2, z: 0 });
     const plane = new Container3D();
     plane.position.set(WIDTH / 2, -HEIGHT / 2, 0);
-    plane.rotation.set(-0.5, 0.45, 0.08);
+    plane.rotation.set(...(scene.pose?.rotation ?? [-0.5, 0.45, 0.08]));
+    if (scene.pose?.mirrored === true) plane.scale.set(-1, 1, 1);
     const sheet = new Container3D();
     sheet.position.set(-WIDTH / 2, HEIGHT / 2, 0);
     plane.addChild(sheet);

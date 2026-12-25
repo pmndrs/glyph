@@ -58,6 +58,8 @@ export interface Scene {
   readonly items: readonly Item[];
   /** A perspective camera over a rotated plane instead of the pixel-aligned orthographic view. */
   readonly perspective?: boolean;
+  /** Under `perspective`, the page's turn about its centre in place of the usual one, and whether it is mirrored in x. */
+  readonly pose?: { readonly rotation: readonly [number, number, number]; readonly mirrored?: boolean };
   /**
    * TypeGPU only: mount this many items and draw, then add the rest 16 at a time with a shape and a frame after
    * each group, crossing every capacity step on the way. Three renders the final set.
@@ -79,6 +81,8 @@ export interface Scene {
   readonly nearest?: boolean;
   /** Both renderers draw MSDF text with the small-text filter (`msdfMinification: true`). */
   readonly minification?: boolean;
+  /** TypeGPU only: draw through the programs that publish glyph info. */
+  readonly glyphInfo?: boolean;
   /** Every text of both renderers is constructed with `pixelSnapping: true`. */
   readonly snapped?: boolean;
 }
@@ -134,26 +138,41 @@ function fxScene(only?: 'plain' | 'outline' | 'shadow' | 'both'): Scene {
   return { items };
 }
 
-/** Fill and outline at the sizes the small-text MSDF filter is for, all below the atlas size. */
-function smallScene(): Scene {
+/** Fill, outline and shadow at the sizes the small-text MSDF filter is for, all below the atlas size. */
+function smallScene(left = 8, top = 8.3): Scene {
   const items: Item[] = [];
   // Off the pixel grid: at whole positions some of these quads' edges fall exactly on pixel centres, which PixiJS 3D's
   // y-flipped WebGL path gives to the other row.
-  let y = 8.3;
+  let y = top;
   for (const size of [8, 12, 16, 20]) {
     // An outline inside the baked distance range: a wider one paints the whole quad at these sizes.
     const outline = { color: '#ff3030', width: size / 32 };
-    items.push({ font: 'inter', text: SAMPLE, x: 8, y, style: { fontSize: size, color: '#ffffff' } });
+    items.push({ font: 'inter', text: SAMPLE, x: left, y, style: { fontSize: size, color: '#ffffff' } });
     items.push({
       font: 'inter',
       text: SAMPLE,
-      x: 8 + size * 11,
+      x: left + size * 11,
       y,
       style: { fontSize: size, color: '#ffffff', outline },
     });
     y += size * 1.5 + 4;
+    const shadow = { color: '#3060ff', offset: [size / 20, size / 24] as const };
+    items.push({ font: 'inter', text: SAMPLE, x: left, y, style: { fontSize: size, color: '#ffffff', shadow } });
+    items.push({
+      font: 'inter',
+      text: SAMPLE,
+      x: left + size * 11,
+      y,
+      style: { fontSize: size, color: '#ffffff', outline, shadow },
+    });
+    y += size * 1.5 + 4;
   }
   return { items, minification: true };
+}
+
+/** The small text near the page centre, turned about it, so every turn keeps it on screen. */
+function posedScene(pose: NonNullable<Scene['pose']>): Scene {
+  return { ...smallScene(200, 230), perspective: true, pose };
 }
 
 export function labelScene(count: number, font: FontName = 'inter'): Scene {
@@ -449,6 +468,10 @@ export const scenes: Readonly<Record<string, Scene>> = {
   'msdf-row-end': rowEndScene('inter'),
   'msdf-small': smallScene(),
   'msdf-small-sdf': { ...smallScene(), sdf: true },
+  'msdf-small-info': { ...smallScene(), glyphInfo: true },
+  'msdf-small-tilted': posedScene({ rotation: [-1.1, 0.5, 0] }),
+  'msdf-small-turned': posedScene({ rotation: [0, 0, 0.5] }),
+  'msdf-small-mirrored': posedScene({ rotation: [0, 0, 0], mirrored: true }),
   'slug-row-end': rowEndScene('slug'),
   // Glyphs arrive over six frames, fill only (Slug draws no effects): band curves become resident across frames and grow past several
   // doublings of the resident texture.
@@ -585,7 +608,8 @@ export async function createThreeSceneRenderer(
     if (scene.perspective !== true) return world;
     const plane = new THREE.Group();
     plane.position.set(WIDTH / 2, -HEIGHT / 2, 0);
-    plane.rotation.set(-0.5, 0.45, 0.08);
+    plane.rotation.set(...(scene.pose?.rotation ?? [-0.5, 0.45, 0.08]));
+    if (scene.pose?.mirrored === true) plane.scale.x = -1;
     const sheet = new THREE.Group();
     sheet.position.set(-WIDTH / 2, HEIGHT / 2, 0);
     plane.add(sheet);
