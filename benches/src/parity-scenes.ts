@@ -103,8 +103,7 @@ function fxScene(only?: 'plain' | 'outline' | 'shadow' | 'both'): Scene {
   const items: Item[] = [];
   let y = 6;
   for (const size of [6, 9, 12, 16, 24, 40, 64]) {
-    // An outline inside the baked distance range: a wider one paints the whole quad at these sizes.
-    const outline = { color: '#ff3030', width: size / 32 };
+    const outline = { color: '#ff3030', width: size / 16 };
     const thin = { color: '#ffb000', width: size / 40 };
     const near = { color: '#3060ff', offset: [size / 20, size / 24] as const };
     const far = { color: '#30c060', offset: [-size / 6, size / 5] as const };
