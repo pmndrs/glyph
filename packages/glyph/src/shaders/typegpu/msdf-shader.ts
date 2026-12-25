@@ -159,6 +159,11 @@ export const msdfPixelRangeAccessor: TgpuAccessor<d.F32> = /* @__PURE__ */ tgpu.
 export type MsdfSampleSource = (atlasCoordinate: d.v2f, pageIndex: number) => d.v4f;
 /** A host supplies texture sampling, a procedural field, or any other semantic sample source. */
 export const msdfSampleSlot: TgpuSlot<MsdfSampleSource> = /* @__PURE__ */ tgpu.slot<MsdfSampleSource>();
+/**
+ * The sign that points the backend's `y` derivative up the screen, as Three's `dFdy` does: -1 for WGSL, whose
+ * framebuffer runs down, and 1 for GLSL. Not on the public entry; the PixiJS 3D GLSL generator binds it.
+ */
+export const msdfDerivativeUpSlot: TgpuSlot<number> = /* @__PURE__ */ tgpu.slot(-1);
 
 /** Position one unit-quad vertex in paragraph space, converting the engine's downward y to Three's upward y. */
 export function msdfPosition(origin: d.v2f, size: d.v2f, unitPosition: d.v3f): d.v3f {
@@ -291,10 +296,8 @@ export function msdfMinifiedCoverage(
   'use gpu';
   // Derivatives are taken here, in uniform control flow, rather than inside the branch.
   const dx = std.dpdx(atlasCoordinate);
-  const along = std.dpdy(atlasCoordinate);
-  // Framebuffers disagree on which way `y` runs. Turning `dy` toward the glyph's top lays the rotated grid the same
-  // way round on every backend, the way the TSL shader lays it for text facing the viewer.
-  const dy = along.mul(std.select(d.f32(1), -1, dx.x * along.y - dx.y * along.x > 0));
+  // Up the screen, not toward the glyph's top, so mirrored or turned text takes the same taps as the TSL shader.
+  const dy = std.dpdy(atlasCoordinate).mul(msdfDerivativeUpSlot.$);
   const weight = msdfMinificationWeight(dx, dy, atlasSize);
   const centerCoverage = msdfSampleCoverage(center, weight, pixelRange, outlineWidth);
   let grid = d.vec2f(centerCoverage);
