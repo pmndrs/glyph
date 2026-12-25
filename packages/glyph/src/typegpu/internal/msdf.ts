@@ -445,18 +445,16 @@ const bothGlyphFragment = tgpu.fragmentFn({
   const shadow = shadowCoverage(input.shadowUv, input.bounds, input.layer, input.shadow.a, field);
   return composeEffects(field, input.color, input.outline, input.width, input.shadow, shadow, input.position);
 });
-const everyVarying = {
-  position: d.builtin.position,
-  ...fillVaryings,
-  ...glyphVaryings,
-  ...outlineVaryings,
-  ...shadowVaryings,
-};
+type EveryVarying = { readonly position: typeof d.builtin.position } & typeof fillVaryings &
+  typeof glyphVaryings &
+  typeof outlineVaryings &
+  typeof shadowVaryings;
 /**
  * The fragment a config with `msdfMinification` draws a program's vertices with: the varyings of `key` and `info`, its
  * fill and outline coverage from the small-text filter. `key` and `info` are constants of the compiled shader, so a
- * branch on them leaves no trace of a varying the program does not have. It is typed by the inputs every vertex program
- * writes, which each pipeline pairing checks.
+ * branch on them leaves no trace of a varying the program does not have. The types check only the inputs every vertex
+ * program writes: the body reads the effect and glyph info varyings by the same `key` and `info` that choose the vertex
+ * program, and only compiling a pipeline catches a mismatch.
  */
 function minifiedFragment(key: EffectKey, info: boolean): typeof plainFragment {
   const outlined = (key & OUTLINE) !== 0;
@@ -467,7 +465,7 @@ function minifiedFragment(key: EffectKey, info: boolean): typeof plainFragment {
     ...(info ? glyphVaryings : {}),
     ...(outlined ? outlineVaryings : {}),
     ...(shadowed ? shadowVaryings : {}),
-  } as typeof everyVarying;
+  } as EveryVarying;
   return tgpu.fragmentFn({ in: varyings, out: d.vec4f })((input) => {
     'use gpu';
     if (info) {
