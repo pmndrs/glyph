@@ -1601,7 +1601,16 @@ distances to coverage and custom effects. `msdfCoverage()` retains its coverage-
 than one atlas texel, fill and outline coverage average four more samples and the fill fades to true distance. A
 mipmapped atlas is sampled through its mips; any other is sampled at level 0 with the four samples spread 1.5 times
 wider. The choice is made while building the graph, from the texture's mip levels and `minFilter`. Glyph's own atlas
-stays level 0 only (D-108), and its `Text` materials do not enable the option.
+stays level 0 only (D-108).
+
+`Text` materials take the same filter from `msdfMinification: boolean` (default `false`) on `defineThreeConfig`,
+`defineTypeGpuConfig` and `definePixi3DConfig`, for MSDF and `'sdf'` atlases. The footprint weight, coverage and tap
+offsets are stated once in `src/shaders/typegpu/msdf/distance.ts` for both TypeGPU paths and the generated PixiJS 3D
+shaders; the tap constants are shared with the TSL shader from `src/shaders/shared/msdf-minification.ts`. Every
+TypeGPU-based path reads level 0 only. `/three/typegpu` accepts the TSL `msdfShader` options but does not look for
+mips, since it only binds Glyph's one-level atlas. Public `/shaders/typegpu` hosts use `msdfMinifiedFragment`; its
+`msdfSampleSlot` must read an explicit level because the four taps sit in a non-uniform branch. With the option off,
+every program is the one compiled before. The shadow keeps one sample.
 
 Slug material shaders publish `coverageAt(coordinate)` beside `coverage`: the same analytic integral at an em-space
 coordinate the material chooses, so a material can bend the letterform by integrating at the inverse of a warp.
@@ -3587,7 +3596,7 @@ same fills as triangulated Three meshes.
 ## TypeGPU application integration
 
 `defineTypeGpuConfig({ root, format, sampleCount?, depthStencil?, transformPosition?, transformColor?, glyphInfo?,
-defaultFontFormat?, msdfAtlas?, bitmapFilter? })` accepts a caller-owned TypeGPU root and attachment settings, with
+defaultFontFormat?, msdfAtlas?, msdfMinification?, bitmapFilter? })` accepts a caller-owned TypeGPU root and attachment settings, with
 optional GPU callbacks and the handle-wide glyph info and Bitmap filter options described above.
 `glyph.handle(name, config)` exposes `createText()` and `draw(pass, { width, height })`; named roots retain independent
 publications. The adapter uses public GlyphConfig services and portable bitmap, MSDF, and Slug codecs with direct,

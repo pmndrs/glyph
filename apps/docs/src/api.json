@@ -121,7 +121,7 @@
     "kind": "type",
     "doc": "",
     "signature": "type BitmapDescriptor = Readonly<{\n  readonly generatorVersion: typeof BITMAP_GENERATOR_VERSION;\n  readonly strikes: readonly number[];\n  readonly coverage?: RasterCoverage;\n}>;",
-    "source": "src/internal/bitmap-contract.ts:17",
+    "source": "src/internal/bitmap-contract.ts:19",
     "members": [
       {
         "name": "generatorVersion",
@@ -150,7 +150,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface BitmapOptions<Strikes extends readonly [number, ...number[]]> {\n  readonly strikes: StaticNumberTuple<Strikes>;\n  readonly coverage?: RasterCoverage;\n}",
-    "source": "src/internal/bitmap-contract.ts:12",
+    "source": "src/internal/bitmap-contract.ts:14",
     "members": [
       { "name": "strikes", "signature": "readonly strikes: StaticNumberTuple<Strikes>", "doc": "" },
       { "name": "coverage", "signature": "readonly coverage?: RasterCoverage", "doc": "" }
@@ -1027,14 +1027,14 @@
     "from": "@pmndrs/glyph",
     "kind": "type",
     "doc": "",
-    "signature": "interface DisplayListTransform<Transform extends object> {\n  readonly value: Transform;\n  /** Physical transform-table record selected by the Codec. */\n  readonly recordIndex: number;\n}",
+    "signature": "interface DisplayListTransform<Transform extends object> {\n  readonly value: Transform;\n  /** Physical record in this root's transform table, selected by the Codec. */\n  readonly recordIndex: number;\n}",
     "source": "src/config/glyph.ts:340",
     "members": [
       { "name": "value", "signature": "readonly value: Transform", "doc": "" },
       {
         "name": "recordIndex",
         "signature": "readonly recordIndex: number",
-        "doc": "Physical transform-table record selected by the Codec."
+        "doc": "Physical record in this root's transform table, selected by the Codec."
       }
     ]
   },
@@ -1354,14 +1354,18 @@
     "from": "@pmndrs/glyph",
     "kind": "type",
     "doc": "",
-    "signature": "interface Glyph {\n  readonly initialized: boolean;\n  /**\n   * Starts the engine once. Callers during an attempt share its promise. An attempt that rejects (a failed Wasm\n   * request, compilation or ABI check) is forgotten, so the next call starts a new attempt with that call's options;\n   * the rejected promise stays rejected. Once an attempt succeeds every call returns its fulfilled promise.\n   */\n  init(options?: GlyphEngineOptions): Promise<void>;\n  /**\n   * Prepares every text a setter left dirty, across all handles, in one engine call, without publishing, and\n   * keeps each one's measurement so a following `measure()` does not enter the engine again. Call it before\n   * reading many texts between frames; `shape()` and every read prepare on their own otherwise.\n   */\n  prepare(): void;\n  /** Prepares whatever is still dirty, then publishes every dirty root to its renderer. */\n  shape(): void;\n  handle<\n    Root extends GlyphRoot,\n    Bindings extends GlyphBindingSet,\n    RendererResult,\n    FontFormats extends object,\n    Boundary,\n    CodecValue extends Codec,\n  >(\n    name: string,\n    config: GlyphConfig<Root, Bindings, RendererResult, FontFormats, Boundary, CodecValue>,\n  ): GlyphHandle<Root>;\n  fontFace(source: FontFaceSource): FontFace<never>;\n  fontFace(source: FontFaceSource, config: FontFaceConfig<never>): FontFace<never>;\n  fontFace<const Declaration>(\n    source: FontFaceSource,\n    config: FontFaceConfig<Declaration> & { readonly format: Declaration },\n  ): FontFace<FontFaceDeclaredFormat<Declaration>>;\n}",
-    "source": "src/glyph.ts:23",
+    "signature": "interface Glyph {\n  /** Whether an `init()` has succeeded. It stays true while an engine that stopped is restarted. */\n  readonly initialized: boolean;\n  /**\n   * Starts the engine once. Callers during an attempt share its promise. An attempt that rejects (a failed Wasm\n   * request, compilation or ABI check) is forgotten, so the next call starts a new attempt with that call's options;\n   * the rejected promise stays rejected. Once an attempt succeeds every call returns its fulfilled promise.\n   *\n   * An engine that stops later (a `GlyphError` with `code: 'engine-failed'`) restarts itself. While it does, `init()` returns the restart\n   * in flight; if that fails, the next `init()` tries it again, with the module the engine started from. Handles, fonts\n   * and texts stay valid, and a dirty text is drawn by the next render.\n   */\n  init(options?: GlyphEngineOptions): Promise<void>;\n  /**\n   * Prepares every text a setter left dirty, across all handles, in one engine call, without publishing, and\n   * keeps each one's measurement so a following `measure()` does not enter the engine again. Call it before\n   * reading many texts between frames; `shape()` and every read prepare on their own otherwise.\n   */\n  prepare(): void;\n  /** Prepares whatever is still dirty, then publishes every dirty root to its renderer. */\n  shape(): void;\n  handle<\n    Root extends GlyphRoot,\n    Bindings extends GlyphBindingSet,\n    RendererResult,\n    FontFormats extends object,\n    Boundary,\n    CodecValue extends Codec,\n  >(\n    name: string,\n    config: GlyphConfig<Root, Bindings, RendererResult, FontFormats, Boundary, CodecValue>,\n  ): GlyphHandle<Root>;\n  fontFace(source: FontFaceSource): FontFace<never>;\n  fontFace(source: FontFaceSource, config: FontFaceConfig<never>): FontFace<never>;\n  fontFace<const Declaration>(\n    source: FontFaceSource,\n    config: FontFaceConfig<Declaration> & { readonly format: Declaration },\n  ): FontFace<FontFaceDeclaredFormat<Declaration>>;\n}",
+    "source": "src/glyph.ts:24",
     "members": [
-      { "name": "initialized", "signature": "readonly initialized: boolean", "doc": "" },
+      {
+        "name": "initialized",
+        "signature": "readonly initialized: boolean",
+        "doc": "Whether an `init()` has succeeded. It stays true while an engine that stopped is restarted."
+      },
       {
         "name": "init",
         "signature": "init(options?: GlyphEngineOptions): Promise<void>",
-        "doc": "Starts the engine once. Callers during an attempt share its promise. An attempt that rejects (a failed Wasm\nrequest, compilation or ABI check) is forgotten, so the next call starts a new attempt with that call's options;\nthe rejected promise stays rejected. Once an attempt succeeds every call returns its fulfilled promise."
+        "doc": "Starts the engine once. Callers during an attempt share its promise. An attempt that rejects (a failed Wasm\nrequest, compilation or ABI check) is forgotten, so the next call starts a new attempt with that call's options;\nthe rejected promise stays rejected. Once an attempt succeeds every call returns its fulfilled promise.\n\nAn engine that stops later (a `GlyphError` with `code: 'engine-failed'`) restarts itself. While it does, `init()` returns the restart\nin flight; if that fails, the next `init()` tries it again, with the module the engine started from. Handles, fonts\nand texts stay valid, and a dirty text is drawn by the next render."
       },
       {
         "name": "prepare",
@@ -1632,11 +1636,15 @@
     "from": "@pmndrs/glyph",
     "kind": "type",
     "doc": "Stable diagnostic details associated with a {@link GlyphEngineStatusError}.",
-    "signature": "interface GlyphEngineStatusDetails {\n  readonly requiredRequestCapacity: number;\n  readonly requiredResultCapacity: number;\n  readonly fault: GlyphEngineFault;\n}",
+    "signature": "interface GlyphEngineStatusDetails {\n  readonly requiredRequestCapacity: number;\n  /** What `commands.limits.maxOutputBytes` would have to be for the refused result, else 0. */\n  readonly requiredResultCapacity: number;\n  readonly fault: GlyphEngineFault;\n}",
     "source": "src/engine-error.ts:74",
     "members": [
       { "name": "requiredRequestCapacity", "signature": "readonly requiredRequestCapacity: number", "doc": "" },
-      { "name": "requiredResultCapacity", "signature": "readonly requiredResultCapacity: number", "doc": "" },
+      {
+        "name": "requiredResultCapacity",
+        "signature": "readonly requiredResultCapacity: number",
+        "doc": "What `commands.limits.maxOutputBytes` would have to be for the refused result, else 0."
+      },
       { "name": "fault", "signature": "readonly fault: GlyphEngineFault", "doc": "" }
     ]
   },
@@ -2412,7 +2420,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface MsdfConfiguration {\n  readonly emSize: number;\n  readonly pixelRange: number;\n  readonly planeUnitsPerEm: number;\n}",
-    "source": "src/internal/msdf-contract.ts:25",
+    "source": "src/internal/msdf-contract.ts:27",
     "members": [
       { "name": "emSize", "signature": "readonly emSize: number", "doc": "" },
       { "name": "pixelRange", "signature": "readonly pixelRange: number", "doc": "" },
@@ -2443,7 +2451,7 @@
     "kind": "type",
     "doc": "",
     "signature": "type MsdfDescriptor = DefaultMsdfDescriptor | ConfiguredMsdfDescriptor;",
-    "source": "src/internal/msdf-contract.ts:43",
+    "source": "src/internal/msdf-contract.ts:45",
     "members": []
   },
   {
@@ -2452,7 +2460,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface MsdfOptions {\n  /** Atlas texels per font em. Defaults to 64. */\n  readonly emSize?: number;\n  /** Full encoded signed-distance range in atlas pixels. Defaults to 8. */\n  readonly pixelRange?: number;\n  readonly coverage?: RasterCoverage;\n}",
-    "source": "src/internal/msdf-contract.ts:17",
+    "source": "src/internal/msdf-contract.ts:19",
     "members": [
       { "name": "emSize", "signature": "readonly emSize?: number", "doc": "Atlas texels per font em. Defaults to 64." },
       {
@@ -3801,7 +3809,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface SlugDescriptor {\n  readonly [key: string]: JsonValue;\n  readonly generatorVersion: typeof SLUG_GENERATOR_VERSION;\n}",
-    "source": "src/internal/slug-contract.ts:22",
+    "source": "src/internal/slug-contract.ts:24",
     "members": [
       { "name": "generatorVersion", "signature": "readonly generatorVersion: typeof SLUG_GENERATOR_VERSION", "doc": "" }
     ]
@@ -3812,7 +3820,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface SlugOptions {\n  /** Quadratics per CFF cubic; defaults to 4 and scales payload and shader work. */\n  readonly cubicSubdivisions?: number;\n}",
-    "source": "src/internal/slug-contract.ts:17",
+    "source": "src/internal/slug-contract.ts:19",
     "members": [
       {
         "name": "cubicSubdivisions",
@@ -4600,7 +4608,7 @@
     "from": "@pmndrs/glyph",
     "kind": "constant",
     "doc": "Renderer-neutral Bitmap identity, decoding, and ownership.",
-    "signature": "bitmap: RasterFormat< RasterFormatId & 'pmndrs.bitmap', typeof BITMAP_KIND, BitmapFormatOptions, BitmapDescriptor, BitmapData > = defineRasterFormat({ id: 'pmndrs.bitmap', kind: BITMAP_KIND, extension: BITMAP_EXTENSION, version: BITMAP_FORMAT_VERSION, textEffects: [], runtimeBaker: () => import('../runtime-bakers/bitmap.js'), descriptor(options: BitmapFormatOptions): BitmapDescriptor { const normalized = normalizeBitmapOptions(options); return canonicalizeBitmapDescriptor(normalized.strikes, normalized.coverage); }, async decode(font, raster, signal): Promise<BitmapData> { signal?.throwIfAborted(); const { decodeBitmapData } = await import('./internal/bitmap-decoder.js'); const data = await decodeBitmapData(font, raster); signal?.throwIfAborted(); return data; }, dispose() {}, })",
+    "signature": "bitmap: RasterFormat< RasterFormatId & 'pmndrs.bitmap', typeof BITMAP_KIND, BitmapFormatOptions, BitmapDescriptor, BitmapData > = defineRasterFormat({ id: 'pmndrs.bitmap', kind: BITMAP_KIND, extension: BITMAP_EXTENSION, version: BITMAP_FORMAT_VERSION, textEffects: [], runtimeBaker: () => import('../runtime-bakers/bitmap.js'), descriptor(options: BitmapFormatOptions): BitmapDescriptor { const normalized = normalizeBitmapOptions(options); return canonicalizeBitmapDescriptor(normalized.strikes, normalized.coverage); }, async decode(font, raster, signal): Promise<BitmapData> { signal?.throwIfAborted(); const { decodeBitmapData } = await import('./internal/bitmap-decoder.js'); const data = await decodeBitmapData(font, raster, signal); signal?.throwIfAborted(); return data; }, dispose() {}, })",
     "source": "src/raster/bitmap.ts:66",
     "members": []
   },
@@ -4637,7 +4645,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "glyph: Glyph = glyphRuntime",
-    "source": "src/glyph.ts:218",
+    "source": "src/glyph.ts:243",
     "members": []
   },
   {
@@ -4646,7 +4654,7 @@
     "kind": "function",
     "doc": "Reads semantic diagnostic details retained on an engine status error.",
     "signature": "function glyphEngineStatusErrorDetails(error: GlyphEngineStatusError): GlyphEngineStatusDetails",
-    "source": "src/engine-error.ts:83",
+    "source": "src/engine-error.ts:84",
     "members": []
   },
   {
@@ -4663,7 +4671,7 @@
     "from": "@pmndrs/glyph",
     "kind": "constant",
     "doc": "Renderer-neutral MSDF identity, decoding, and ownership.",
-    "signature": "msdf: RasterFormat< RasterFormatId & 'pmndrs.msdf', typeof MSDF_KIND, MsdfOptions | undefined, MsdfDescriptor, MsdfData > = defineRasterFormat({ id: 'pmndrs.msdf', kind: MSDF_KIND, extension: MSDF_EXTENSION, version: MSDF_FORMAT_VERSION, textEffects: ['outline', 'shadow'], runtimeBaker: () => import('../runtime-bakers/msdf.js'), descriptor(options: MsdfOptions | undefined): MsdfDescriptor { return msdfDescriptor(options); }, async decode(font, raster, signal): Promise<MsdfData> { signal?.throwIfAborted(); const { decodeMsdfData } = await import('./internal/msdf-decoder.js'); const data = await decodeMsdfData(font, raster); signal?.throwIfAborted(); return data; }, dispose(data) { releaseMsdfBakedPages(data); }, })",
+    "signature": "msdf: RasterFormat< RasterFormatId & 'pmndrs.msdf', typeof MSDF_KIND, MsdfOptions | undefined, MsdfDescriptor, MsdfData > = defineRasterFormat({ id: 'pmndrs.msdf', kind: MSDF_KIND, extension: MSDF_EXTENSION, version: MSDF_FORMAT_VERSION, textEffects: ['outline', 'shadow'], runtimeBaker: () => import('../runtime-bakers/msdf.js'), descriptor(options: MsdfOptions | undefined): MsdfDescriptor { return msdfDescriptor(options); }, async decode(font, raster, signal): Promise<MsdfData> { signal?.throwIfAborted(); const { decodeMsdfData } = await import('./internal/msdf-decoder.js'); const data = await decodeMsdfData(font, raster, signal); signal?.throwIfAborted(); return data; }, dispose(data) { releaseMsdfBakedPages(data); }, })",
     "source": "src/raster/msdf.ts:50",
     "members": []
   },
@@ -4831,7 +4839,7 @@
     "kind": "type",
     "doc": "The effects one MSDF graph composes over the fill.",
     "signature": "interface TslMsdfEffects {\n  readonly outline: boolean;\n  readonly shadow: boolean;\n}",
-    "source": "src/shaders/tsl/msdf-shader.ts:65",
+    "source": "src/shaders/tsl/msdf-shader.ts:81",
     "members": [
       { "name": "outline", "signature": "readonly outline: boolean", "doc": "" },
       { "name": "shadow", "signature": "readonly shadow: boolean", "doc": "" }
@@ -4843,7 +4851,7 @@
     "kind": "type",
     "doc": "One glyph instance's canonical MSDF fields, resolved to nodes; the technique schema owns lane meaning/packing, the target owns GPU storage.",
     "signature": "interface TslMsdfInstanceNodes {\n  /** Paragraph-local glyph origin, with y measured downward. */\n  readonly origin: Node<'vec2'>;\n  /** Glyph quad extent in paragraph-local units. */\n  readonly size: Node<'vec2'>;\n  /** Upper-left atlas coordinate of the glyph's distance rectangle. */\n  readonly uvOrigin: Node<'vec2'>;\n  /** Atlas extent of the glyph's distance rectangle. */\n  readonly uvSize: Node<'vec2'>;\n  /** Sampling clamp for the glyph's atlas cell as `(minimumU, minimumV, maximumU, maximumV)`. */\n  readonly uvBounds: Node<'vec4'>;\n  readonly fillColor: Node<'vec4'>;\n  /** Packed little-endian sRGB outline and shadow colors from the technique's `effectColor` buffer. */\n  readonly effectColor: Node<'uvec2'>;\n  /** Shadow displacement in atlas units, subtracted from the sampled coordinate. */\n  readonly shadowOffset: Node<'vec2'>;\n  /** Outline half-width in signed-distance units. */\n  readonly outlineWidth: Node<'float'>;\n  /** Atlas layer holding this glyph, carried as a float and narrowed to an integer layer index. */\n  readonly pageIndex: Node<'float'>;\n}",
-    "source": "src/shaders/tsl/msdf-shader.ts:15",
+    "source": "src/shaders/tsl/msdf-shader.ts:16",
     "members": [
       {
         "name": "origin",
@@ -4899,7 +4907,7 @@
     "kind": "type",
     "doc": "What the vertex stage needs to size the antialiasing margin of a trimmed quad in screen pixels.",
     "signature": "interface TslMsdfQuadTrim {\n  /**\n   * Maps a position in the space of the shader's `position` output to clip space. It must be affine in the\n   * position; a material that displaces glyphs nonlinearly afterwards should render untrimmed.\n   */\n  project(position: Node<'vec3'>): Node<'vec4'>;\n}",
-    "source": "src/shaders/tsl/msdf-shader.ts:71",
+    "source": "src/shaders/tsl/msdf-shader.ts:87",
     "members": [
       {
         "name": "project",
@@ -4909,12 +4917,27 @@
     ]
   },
   {
+    "name": "TslMsdfShaderOptions",
+    "from": "@pmndrs/glyph/shaders/tsl",
+    "kind": "type",
+    "doc": "Sampling choices for a custom TSL material.",
+    "signature": "interface TslMsdfShaderOptions {\n  /**\n   * Filter small text. Between one and two atlas texels per screen pixel the fill fades from the RGB median to\n   * true distance, and four extra samples fade into fill and outline coverage. Text facing the viewer at or above\n   * the atlas size keeps the single center sample; larger text seen at a steep angle can still be filtered. Omit\n   * for the single center sample at every size.\n   *\n   * Works with or without mipmaps. The atlas's `minFilter` and mip levels are read when the graph is built: a\n   * mipmapped atlas is filtered through its mips, and any other is read at its base level with the samples spread\n   * wider. The caller owns mipmap generation; rebuild the material after changing it.\n   */\n  readonly minification?: boolean;\n}",
+    "source": "src/shaders/tsl/msdf-shader.ts:66",
+    "members": [
+      {
+        "name": "minification",
+        "signature": "readonly minification?: boolean",
+        "doc": "Filter small text. Between one and two atlas texels per screen pixel the fill fades from the RGB median to\ntrue distance, and four extra samples fade into fill and outline coverage. Text facing the viewer at or above\nthe atlas size keeps the single center sample; larger text seen at a steep angle can still be filtered. Omit\nfor the single center sample at every size.\n\nWorks with or without mipmaps. The atlas's `minFilter` and mip levels are read when the graph is built: a\nmipmapped atlas is filtered through its mips, and any other is read at its base level with the samples spread\nwider. The caller owns mipmap generation; rebuild the material after changing it."
+      }
+    ]
+  },
+  {
     "name": "TslMsdfShaderOutput",
     "from": "@pmndrs/glyph/shaders/tsl",
     "kind": "type",
     "doc": "Unlike Bitmap, publishes no `clipPosition`: a distance field reconstructs its edge from the screen-space gradient, so it must keep the default projection rather than snap to the pixel grid.",
     "signature": "interface TslMsdfShaderOutput {\n  readonly position: Node<'vec3'>;\n  /** Unclamped atlas coordinate the glyph cell is sampled at. */\n  readonly atlasUv: Node<'vec2'>;\n  /** Corner-preserving RGB-median distance in normalized atlas units; negative outside, zero on the edge. */\n  readonly fillDistance: Node<'float'>;\n  /** Smooth alpha-channel distance in the same units, for glows and bevels; limited by the baked field range. */\n  readonly trueDistance: Node<'float'>;\n  /** Screen pixels per normalized distance unit. Multiply either distance by this value for signed screen pixels. */\n  readonly pixelRange: Node<'float'>;\n  readonly fillCoverage: Node<'float'>;\n  /** Outline ring coverage with the fill already subtracted, so the two never double-count a fragment. */\n  readonly outlineCoverage: Node<'float'>;\n  /** Coverage of the displaced fill; zero for an instance whose shadow color is fully transparent. */\n  readonly shadowCoverage: Node<'float'>;\n  /** Unpremultiplied composite of fill, outline, and shadow. */\n  readonly color: Node<'vec3'>;\n  readonly opacity: Node<'float'>;\n}",
-    "source": "src/shaders/tsl/msdf-shader.ts:80",
+    "source": "src/shaders/tsl/msdf-shader.ts:96",
     "members": [
       { "name": "position", "signature": "readonly position: Node<'vec3'>", "doc": "" },
       {
@@ -4962,7 +4985,7 @@
     "kind": "type",
     "doc": "The GPU resources one MSDF glyph batch binds, plus the baked constants its distance field was generated with.",
     "signature": "interface TslMsdfShaderResources {\n  /** Layered atlas whose RGB channels carry the multi-channel field and whose alpha carries the true distance. */\n  readonly atlas: Texture;\n  /** Atlas extent in texels. A node keeps the generated program independent of the font. */\n  readonly atlasWidth: number | Node<'float'>;\n  readonly atlasHeight: number | Node<'float'>;\n  /** Distance-field range, in atlas texels, the baker generated the field with. */\n  readonly pixelRange: number | Node<'float'>;\n  /**\n   * Shrinks each quad from its baked atlas cell to the glyph's ink box grown by what the instance can draw outside\n   * it: one screen pixel of antialiasing, the outline width and the shadow displacement. Omitted, the quad covers\n   * the whole cell.\n   */\n  readonly trim?: TslMsdfQuadTrim;\n  /**\n   * Which effects the instances this graph draws can have. An effect left out is neither read nor interpolated, so\n   * its output is zero whatever the instance says; omitted, both are composed.\n   */\n  readonly effects?: TslMsdfEffects;\n  /**\n   * The atlas holds only the true distance, in its red channel. The fill is then reconstructed from that distance,\n   * which rounds corners the multi-channel field keeps sharp, for a quarter of the atlas memory.\n   */\n  readonly singleChannel?: boolean;\n}",
-    "source": "src/shaders/tsl/msdf-shader.ts:38",
+    "source": "src/shaders/tsl/msdf-shader.ts:39",
     "members": [
       {
         "name": "atlas",
@@ -5140,8 +5163,8 @@
     "from": "@pmndrs/glyph/shaders/tsl",
     "kind": "function",
     "doc": "Builds the canonical MSDF graph the executor renders; composing over it inherits median decode, screen-space range,\nand layer compositing. Reads `uv()` from a `[0, 1]` unit quad, origin at upper-left.\n\nWhat is constant across one glyph is resolved in the vertex stage, so a fragment decodes no packed color and reads\ninstance storage only for the fill color.",
-    "signature": "function msdfShader(instance: TslMsdfInstanceNodes, resources: TslMsdfShaderResources): TslMsdfShaderOutput",
-    "source": "src/shaders/tsl/msdf-shader.ts:107",
+    "signature": "function msdfShader( instance: TslMsdfInstanceNodes, resources: TslMsdfShaderResources, options: TslMsdfShaderOptions = {}, ): TslMsdfShaderOutput",
+    "source": "src/shaders/tsl/msdf-shader.ts:123",
     "members": []
   },
   {
@@ -5168,7 +5191,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "MsdfCompositeInput: d.WgslStruct<{ coverage: d.Vec3f; fillColor: d.Vec4f; outlineColor: d.Vec4f; shadowColor: d.Vec4f; }> = /* @__PURE__ */ d.struct({ coverage: d.vec3f, fillColor: d.vec4f, outlineColor: d.vec4f, shadowColor: d.vec4f })",
-    "source": "src/shaders/typegpu/msdf-shader.ts:139",
+    "source": "src/shaders/typegpu/msdf-shader.ts:147",
     "members": []
   },
   {
@@ -5177,7 +5200,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "MsdfCoverageInput: d.WgslStruct<{ atlasCoordinate: d.Vec2f; shadowCoordinate: d.Vec2f; uvBounds: d.Vec4f; atlasSize: d.Vec2f; pixelRange: d.F32; baseSample: d.Vec4f; shadowSample: d.Vec4f; outlineWidth: d.F32; }> = /* @__PURE__ */ d.struct({ atlasCoordinate: d.vec2f, shadowCoordinate: d.vec2f, uvBounds: d.vec4f, atlasSize: d.vec2f, pixelRange: d.f32, baseSample: d.vec4f, shadowSample: d.vec4f, outlineWidth: d.f32, })",
-    "source": "src/shaders/typegpu/msdf-shader.ts:118",
+    "source": "src/shaders/typegpu/msdf-shader.ts:126",
     "members": []
   },
   {
@@ -5186,7 +5209,7 @@
     "kind": "type",
     "doc": "",
     "signature": "type MsdfSampleSource = (atlasCoordinate: d.v2f, pageIndex: number) => d.v4f;",
-    "source": "src/shaders/typegpu/msdf-shader.ts:151",
+    "source": "src/shaders/typegpu/msdf-shader.ts:159",
     "members": []
   },
   {
@@ -5290,7 +5313,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "TypeGpuMsdfFragmentInput: typeof TypeGpuMsdfVertexOutput = TypeGpuMsdfVertexOutput",
-    "source": "src/shaders/typegpu/msdf-shader.ts:64",
+    "source": "src/shaders/typegpu/msdf-shader.ts:72",
     "members": []
   },
   {
@@ -5299,7 +5322,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "TypeGpuMsdfFragmentOutput: d.WgslStruct<{ fillCoverage: d.F32; outlineCoverage: d.F32; shadowCoverage: d.F32; color: d.Vec3f; opacity: d.F32; /** Corner-preserving RGB-median distance in normalized atlas units; negative outside, zero on the edge. */ fillDistance: d.F32; /** Smooth alpha-channel distance in the same units, for glows and bevels; limited by the baked field range. */ trueDistance: d.F32; /** Screen pixels per normalized distance unit. Multiply either distance by this value for signed screen pixels. */ pixelRange: d.F32; }> = /* @__PURE__ */ d.struct({ fillCoverage: d.f32, outlineCoverage: d.f32, shadowCoverage: d.f32, color: d.vec3f, opacity: d.f32, fillDistance: d.f32, trueDistance: d.f32, pixelRange: d.f32, })",
-    "source": "src/shaders/typegpu/msdf-shader.ts:67",
+    "source": "src/shaders/typegpu/msdf-shader.ts:75",
     "members": []
   },
   {
@@ -5308,7 +5331,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "TypeGpuMsdfInstance: d.WgslStruct<{ origin: d.Vec2f; size: d.Vec2f; uvOrigin: d.Vec2f; uvSize: d.Vec2f; uvBounds: d.Vec4f; fillColor: d.Vec4f; outlineColor: d.Vec4f; shadowColor: d.Vec4f; shadowOffset: d.Vec2f; outlineWidth: d.F32; pageIndex: d.U32; }> = /* @__PURE__ */ d.struct({ origin: d.vec2f, size: d.vec2f, uvOrigin: d.vec2f, uvSize: d.vec2f, uvBounds: d.vec4f, fillColor: d.vec4f, outlineColor: d.vec4f, shadowColor: d.vec4f, shadowOffset: d.vec2f, outlineWidth: d.f32, pageIndex: d.u32, })",
-    "source": "src/shaders/typegpu/msdf-shader.ts:4",
+    "source": "src/shaders/typegpu/msdf-shader.ts:12",
     "members": []
   },
   {
@@ -5317,7 +5340,7 @@
     "kind": "type",
     "doc": "",
     "signature": "MsdfRenderInput: d.WgslStruct<{ atlasCoordinate: d.Vec2f; shadowCoordinate: d.Vec2f; uvBounds: d.Vec4f; atlasSize: d.Vec2f; pixelRange: d.F32; baseSample: d.Vec4f; shadowSample: d.Vec4f; fillColor: d.Vec4f; outlineColor: d.Vec4f; outlineWidth: d.F32; shadowColor: d.Vec4f; }> = /* @__PURE__ */ d.struct({ atlasCoordinate: d.vec2f, shadowCoordinate: d.vec2f, uvBounds: d.vec4f, atlasSize: d.vec2f, pixelRange: d.f32, baseSample: d.vec4f, shadowSample: d.vec4f, fillColor: d.vec4f, outlineColor: d.vec4f, outlineWidth: d.f32, shadowColor: d.vec4f, })",
-    "source": "src/shaders/typegpu/msdf-shader.ts:91",
+    "source": "src/shaders/typegpu/msdf-shader.ts:99",
     "members": []
   },
   {
@@ -5326,7 +5349,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "TypeGpuMsdfVertexInput: d.WgslStruct<{ unitPosition: d.Vec3f; unitUv: d.Vec2f; instance: typeof TypeGpuMsdfInstance; }> = /* @__PURE__ */ d.struct({ unitPosition: d.vec3f, unitUv: d.vec2f, instance: TypeGpuMsdfInstance, })",
-    "source": "src/shaders/typegpu/msdf-shader.ts:31",
+    "source": "src/shaders/typegpu/msdf-shader.ts:39",
     "members": []
   },
   {
@@ -5335,7 +5358,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "TypeGpuMsdfVertexOutput: d.WgslStruct<{ position: d.Vec3f; atlasCoordinate: d.Vec2f; shadowCoordinate: d.Vec2f; uvBounds: d.Vec4f; fillColor: d.Vec4f; outlineColor: d.Vec4f; shadowColor: d.Vec4f; outlineWidth: d.F32; pageIndex: d.U32; }> = /* @__PURE__ */ d.struct({ position: d.vec3f, atlasCoordinate: d.vec2f, shadowCoordinate: d.vec2f, uvBounds: d.vec4f, fillColor: d.vec4f, outlineColor: d.vec4f, shadowColor: d.vec4f, outlineWidth: d.f32, pageIndex: d.u32, })",
-    "source": "src/shaders/typegpu/msdf-shader.ts:42",
+    "source": "src/shaders/typegpu/msdf-shader.ts:50",
     "members": []
   },
   {
@@ -5398,7 +5421,7 @@
     "kind": "constant",
     "doc": "Atlas constants can be literals, uniforms, buffers, or GPU functions.",
     "signature": "msdfAtlasSizeAccessor: TgpuAccessor<d.Vec2f> = /* @__PURE__ */ tgpu.accessor(d.vec2f)",
-    "source": "src/shaders/typegpu/msdf-shader.ts:148",
+    "source": "src/shaders/typegpu/msdf-shader.ts:156",
     "members": []
   },
   {
@@ -5407,7 +5430,7 @@
     "kind": "function",
     "doc": "Composite canonical coverages into unpremultiplied RGB and opacity.",
     "signature": "function msdfComposite(input: MsdfCompositeInput): d.v4f",
-    "source": "src/shaders/typegpu/msdf-shader.ts:284",
+    "source": "src/shaders/typegpu/msdf-shader.ts:412",
     "members": []
   },
   {
@@ -5416,7 +5439,7 @@
     "kind": "function",
     "doc": "Fill, outline-only, and shadow coverages packed for node-system adapters.",
     "signature": "function msdfCoverage(input: MsdfCoverageInput): d.v3f",
-    "source": "src/shaders/typegpu/msdf-shader.ts:277",
+    "source": "src/shaders/typegpu/msdf-shader.ts:405",
     "members": []
   },
   {
@@ -5425,7 +5448,16 @@
     "kind": "constant",
     "doc": "Reconstruct and composite one filtered MTSDF fragment from the configured semantic resources.",
     "signature": "msdfFragment: TgpuFn<(input: typeof TypeGpuMsdfFragmentInput) => typeof TypeGpuMsdfFragmentOutput> = /* @__PURE__ */ tgpu.fn( [TypeGpuMsdfFragmentInput], TypeGpuMsdfFragmentOutput, )((input) => { 'use gpu'; const atlasSize = msdfAtlasSizeAccessor.$; const coordinates = msdfClampedCoordinates( input.atlasCoordinate, input.shadowCoordinate, input.uvBounds, atlasSize, ); const baseSample = msdfSampleSlot.$(coordinates.xy, input.pageIndex); const shadowSample = msdfSampleSlot.$(coordinates.zw, input.pageIndex); return msdfRenderDetailed( MsdfRenderInput({ atlasCoordinate: input.atlasCoordinate, shadowCoordinate: input.shadowCoordinate, uvBounds: input.uvBounds, atlasSize, pixelRange: msdfPixelRangeAccessor.$, baseSample, shadowSample, fillColor: input.fillColor, outlineColor: input.outlineColor, outlineWidth: input.outlineWidth, shadowColor: input.shadowColor, }), ); })",
-    "source": "src/shaders/typegpu/msdf-shader.ts:202",
+    "source": "src/shaders/typegpu/msdf-shader.ts:210",
+    "members": []
+  },
+  {
+    "name": "msdfMinifiedFragment",
+    "from": "@pmndrs/glyph/shaders/typegpu",
+    "kind": "constant",
+    "doc": "`msdfFragment` with the small-text filter, for minified MSDF text: the same input and output, the same single sample\nat or above the atlas size, and up to four more below it. Those four are taken inside a branch, so the source bound\nto `msdfSampleSlot` must read an explicit level (`textureSampleLevel`), never an implicit-derivative\n`textureSample`, which WGSL rejects there.",
+    "signature": "msdfMinifiedFragment: TgpuFn< (input: typeof TypeGpuMsdfFragmentInput) => typeof TypeGpuMsdfFragmentOutput > = /* @__PURE__ */ tgpu.fn( [TypeGpuMsdfFragmentInput], TypeGpuMsdfFragmentOutput, )((input) => { 'use gpu'; const atlasSize = msdfAtlasSizeAccessor.$; const coordinates = msdfClampedCoordinates(input.atlasCoordinate, input.shadowCoordinate, input.uvBounds, atlasSize); return msdfMinifiedRenderDetailed( MsdfRenderInput({ atlasCoordinate: input.atlasCoordinate, shadowCoordinate: input.shadowCoordinate, uvBounds: input.uvBounds, atlasSize, pixelRange: msdfPixelRangeAccessor.$, baseSample: msdfSampleSlot.$(coordinates.xy, input.pageIndex), shadowSample: msdfSampleSlot.$(coordinates.zw, input.pageIndex), fillColor: input.fillColor, outlineColor: input.outlineColor, outlineWidth: input.outlineWidth, shadowColor: input.shadowColor, }), input.pageIndex, ); })",
+    "source": "src/shaders/typegpu/msdf-shader.ts:370",
     "members": []
   },
   {
@@ -5434,7 +5466,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "msdfPixelRangeAccessor: TgpuAccessor<d.F32> = /* @__PURE__ */ tgpu.accessor(d.f32)",
-    "source": "src/shaders/typegpu/msdf-shader.ts:149",
+    "source": "src/shaders/typegpu/msdf-shader.ts:157",
     "members": []
   },
   {
@@ -5443,7 +5475,7 @@
     "kind": "function",
     "doc": "Detailed MTSDF reconstruction for hosts whose own texture system supplies the two filtered samples.",
     "signature": "function msdfRenderDetailed(input: MsdfRenderInput): TypeGpuMsdfFragmentOutput",
-    "source": "src/shaders/typegpu/msdf-shader.ts:235",
+    "source": "src/shaders/typegpu/msdf-shader.ts:243",
     "members": []
   },
   {
@@ -5452,7 +5484,7 @@
     "kind": "constant",
     "doc": "A host supplies texture sampling, a procedural field, or any other semantic sample source.",
     "signature": "msdfSampleSlot: TgpuSlot<MsdfSampleSource> = /* @__PURE__ */ tgpu.slot<MsdfSampleSource>()",
-    "source": "src/shaders/typegpu/msdf-shader.ts:153",
+    "source": "src/shaders/typegpu/msdf-shader.ts:161",
     "members": []
   },
   {
@@ -5461,7 +5493,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "msdfVertex: TgpuFn<(input: typeof TypeGpuMsdfVertexInput) => typeof TypeGpuMsdfVertexOutput> = /* @__PURE__ */ tgpu.fn( [TypeGpuMsdfVertexInput], TypeGpuMsdfVertexOutput, )((input) => { 'use gpu'; const instance = input.instance; const atlasCoordinate = msdfAtlasCoordinate(instance.uvOrigin, instance.uvSize, input.unitUv); return TypeGpuMsdfVertexOutput({ position: msdfPosition(instance.origin, instance.size, input.unitPosition), atlasCoordinate, shadowCoordinate: atlasCoordinate.sub(instance.shadowOffset), uvBounds: instance.uvBounds, fillColor: instance.fillColor, outlineColor: instance.outlineColor, shadowColor: instance.shadowColor, outlineWidth: instance.outlineWidth, pageIndex: instance.pageIndex, }); })",
-    "source": "src/shaders/typegpu/msdf-shader.ts:180",
+    "source": "src/shaders/typegpu/msdf-shader.ts:188",
     "members": []
   },
   {
@@ -5901,7 +5933,7 @@
     "kind": "class",
     "doc": "",
     "signature": "class Text<Format extends RasterFormatMetadata> extends THREE.Object3D",
-    "source": "src/three/text.ts:1408",
+    "source": "src/three/text.ts:1450",
     "members": [
       {
         "name": "onLayout",
@@ -6086,7 +6118,7 @@
     "kind": "class",
     "doc": "",
     "signature": "class TextGroup extends THREE.Object3D",
-    "source": "src/three/text.ts:1955",
+    "source": "src/three/text.ts:2029",
     "members": [
       { "name": "textCount", "signature": "get textCount(): number", "doc": "" },
       { "name": "pixelSnapping", "signature": "get pixelSnapping(): boolean | undefined", "doc": "" },
@@ -6140,7 +6172,7 @@
     "kind": "type",
     "doc": "A layout callback: the Text and what its `measure()` returns.",
     "signature": "type TextLayoutCallback = (text: Text<RasterFormatMetadata>, layout: ParagraphLayoutSummary) => void;",
-    "source": "src/three/text.ts:285",
+    "source": "src/three/text.ts:292",
     "members": []
   },
   {
@@ -6336,7 +6368,7 @@
     "kind": "type",
     "doc": "Exact public Codec value created once for one Three handle.",
     "signature": "type ThreeCodec = Codec;",
-    "source": "src/three/schema.ts:145",
+    "source": "src/three/schema.ts:152",
     "members": []
   },
   {
@@ -6373,7 +6405,7 @@
     "from": "@pmndrs/glyph/three",
     "kind": "type",
     "doc": "",
-    "signature": "interface ThreeConfigOptions extends ThreeRootOptions {\n  readonly transformMode?: ThreeTransformMode;\n  readonly defaultFontFormat?: keyof ThreeFontFormats;\n  /** Renderer-wide fallback after span, Text, TextGroup, and root material selection. */\n  readonly material?: ThreeTextMaterial;\n  /**\n   * What the GPU atlas keeps of an MSDF font. `'msdf'` (default) keeps all four channels. `'sdf'` keeps only the\n   * true distance: a quarter of the atlas memory, with corners rounded where the multi-channel field keeps them\n   * sharp (visible at large sizes).\n   */\n  readonly msdfAtlas?: 'msdf' | 'sdf';\n  /**\n   * How every Bitmap text of the handle samples its strike pages. `'linear'` (default) interpolates neighbouring\n   * texels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,\n   * with no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. The strike chosen\n   * for a size is the same under both, and the filter is independent of `pixelSnapping`: a strike drawn at its own\n   * size on the pixel grid reads the same texels either way. The pages carry the filter, so `'linear'` compiles the\n   * programs it always has; for `'nearest'` pages Three's WebGPU backend reads the texel with `textureLoad` instead\n   * of a sampler, and WebGL2 samples them through a nearest sampler.\n   */\n  readonly bitmapFilter?: 'linear' | 'nearest';\n  /**\n   * Publishes each glyph's layout index and pen origin, which a text material reads as `glyphIndex` and `glyphOrigin`.\n   * Off by default, and a material of a handle without it throws when it reads either: the two values are one record of 16\n   * bytes per glyph that the engine gathers and this renderer keeps for every text of the handle, whatever its\n   * material. Only a material that reads them uploads the record to the GPU, as one more vertex-stage storage buffer\n   * (8 at most, for MSDF in indexed transform mode: WebGPU's default limit). The index travels as a float, exact up\n   * to 16,777,216 glyphs in one text. A decoration rectangle carries the same record for the glyphs it runs under\n   * (16 bytes per underline, overline or line-through of a run on a line), and a material's decoration context then\n   * has `glyphIndex` and `glyphOrigin` too.\n   */\n  readonly glyphInfo?: boolean;\n  /**\n   * The most UTF-16 units one Text may hold; assig",
+    "signature": "interface ThreeConfigOptions extends ThreeRootOptions {\n  readonly transformMode?: ThreeTransformMode;\n  readonly defaultFontFormat?: keyof ThreeFontFormats;\n  /** Renderer-wide fallback after span, Text, TextGroup, and root material selection. */\n  readonly material?: ThreeTextMaterial;\n  /**\n   * What the GPU atlas keeps of an MSDF font. `'msdf'` (default) keeps all four channels. `'sdf'` keeps only the\n   * true distance: a quarter of the atlas memory, with corners rounded where the multi-channel field keeps them\n   * sharp (visible at large sizes).\n   */\n  readonly msdfAtlas?: 'msdf' | 'sdf';\n  /**\n   * Filters small MSDF text. Off by default: an app that already supersamples its scene does not need it. Between one\n   * and two atlas texels per screen pixel the fill fades from the RGB median to true distance, and four extra samples\n   * fade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single center\n   * sample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample.\n   */\n  readonly msdfMinification?: boolean;\n  /**\n   * How every Bitmap text of the handle samples its strike pages. `'linear'` (default) interpolates neighbouring\n   * texels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,\n   * with no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. The strike chosen\n   * for a size is the same under both, and the filter is independent of `pixelSnapping`: a strike drawn at its own\n   * size on the pixel grid reads the same texels either way. The pages carry the filter, so `'linear'` compiles the\n   * programs it always has; for `'nearest'` pages Three's WebGPU backend reads the texel with `textureLoad` instead\n   * of a sampler, and WebGL2 samples them through a nearest sampler.\n   */\n  readonly bitmapFilter?: 'linear' | 'nearest';\n  /**\n   * Publishes each glyph's layout index and pen origin, which a text material reads as `glyphIndex` and `glyphOrigin`.\n   * Off by default, and a material of a handle without it throws when it reads either: the two values are one record of 16\n   * bytes per glyph that the engine gathers and this renderer keeps for every text of the handle, whatever its\n   * material. Only a material that reads them uploads the record to the GPU, as one more vertex-stage st",
     "source": "src/three/schema.ts:99",
     "members": [
       { "name": "transformMode", "signature": "readonly transformMode?: ThreeTransformMode", "doc": "" },
@@ -6387,6 +6419,11 @@
         "name": "msdfAtlas",
         "signature": "readonly msdfAtlas?: 'msdf' | 'sdf'",
         "doc": "What the GPU atlas keeps of an MSDF font. `'msdf'` (default) keeps all four channels. `'sdf'` keeps only the\ntrue distance: a quarter of the atlas memory, with corners rounded where the multi-channel field keeps them\nsharp (visible at large sizes)."
+      },
+      {
+        "name": "msdfMinification",
+        "signature": "readonly msdfMinification?: boolean",
+        "doc": "Filters small MSDF text. Off by default: an app that already supersamples its scene does not need it. Between one\nand two atlas texels per screen pixel the fill fades from the RGB median to true distance, and four extra samples\nfade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single center\nsample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample."
       },
       {
         "name": "bitmapFilter",
@@ -6411,7 +6448,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface ThreeFontFormats {\n  readonly bitmap: typeof bitmap;\n  readonly msdf: typeof msdf;\n  readonly slug: typeof slug;\n}",
-    "source": "src/three/schema.ts:138",
+    "source": "src/three/schema.ts:145",
     "members": [
       { "name": "bitmap", "signature": "readonly bitmap: typeof bitmap", "doc": "" },
       { "name": "msdf", "signature": "readonly msdf: typeof msdf", "doc": "" },
@@ -6424,7 +6461,7 @@
     "kind": "type",
     "doc": "",
     "signature": "type ThreeGlyphConfig = GlyphConfigFor<typeof ThreeSchema, ThreeRoot, void, ThreeCodec, ThreeFontFormats>;",
-    "source": "src/three/schema.ts:164",
+    "source": "src/three/schema.ts:171",
     "members": []
   },
   {
@@ -6782,7 +6819,7 @@
     "kind": "type",
     "doc": "Public terminal root selected from a Three handle.",
     "signature": "interface ThreeRoot extends GlyphRoot {\n  readonly handle: import('./schema.js').ThreeHandle;\n  readonly textCount: number;\n  readonly gpuBytes: number;\n  material: ThreeTextMaterial | undefined;\n  createText<Format extends RasterFormatMetadata>(properties: StandaloneTextProperties<Format>): Text<Format>;\n  createText<const Selection extends FontFaceSelection | string>(\n    properties: Omit<StandaloneTextProperties<FontFaceRasterOf<Selection>>, 'font'> & { readonly font: Selection },\n  ): Text<FontFaceRasterOf<Selection>>;\n  /** Another text's {@link Text.font}, passed back as it was read. */\n  createText<Format extends RasterFormatMetadata>(\n    properties: Omit<StandaloneTextProperties<Format>, 'font'> & { readonly font: TextFont<Format> },\n  ): Text<Format>;\n  createTextGroup(options?: TextGroupOptions): TextGroup;\n  /** Runs when a setter leaves this root needing a frame; an on-demand render loop requests one here. */\n  onInvalidate: (() => void) | undefined;\n  /**\n   * Tells the root which Scene its text lives in before the first traversal finds out, so the first frame is\n   * prepared at the front of that Scene like every later one. Optional: without it the first frame is still\n   * exact, at the cost of computing the Scene's matrices twice when a layout callback runs in it.\n   */\n  attach(scene: THREE.Scene): void;\n}",
-    "source": "src/three/text.ts:288",
+    "source": "src/three/text.ts:295",
     "members": [
       { "name": "handle", "signature": "readonly handle: import('./schema.js').ThreeHandle", "doc": "" },
       { "name": "textCount", "signature": "readonly textCount: number", "doc": "" },
@@ -6962,9 +6999,9 @@
     "name": "GlyphErrorBoundary",
     "from": "@pmndrs/glyph/react",
     "kind": "class",
-    "doc": "An error boundary to place inside a canvas, around Text. A prop that is not valid input throws from the\nText's setter while React commits; without a boundary inside the canvas that error unmounts the whole canvas.\nWith this one, only the subtree it wraps is replaced by `fallback`.\n\nA failed `glyph.init()` that Text started itself also lands here, once: re-rendering keeps showing `fallback`\nwithout retrying, and `reset` starts one new attempt. An application with its own boundary retries by awaiting\n`glyph.init()` itself before remounting the subtree.",
+    "doc": "An error boundary to place inside the canvas or `<Application>`, around Text. It catches every error of the subtree it\nwraps and renders `fallback` in its place: a refused prop, a failed font load, a failed `glyph.init()`. Without a\nboundary inside the canvas such an error unmounts the whole canvas.\n\nRendering again shows the same failure and starts nothing. `reset` mounts the children again and lets what failed be\ntried once more: a `glyph.init()` that a component started, and every font a component asked for. An engine that\nstopped is restarted first, with `fallback` shown until it answers. An application with its own boundary awaits\n`glyph.init()`, and its fonts' `load()`, before it mounts the subtree again.",
     "signature": "class GlyphErrorBoundary extends Component< GlyphErrorBoundaryProps, { readonly failure: { error: unknown } | undefined } >",
-    "source": "src/react.ts:480",
+    "source": "src/internal/react/error-boundaries.ts:26",
     "members": [
       {
         "name": "state",
@@ -6986,7 +7023,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface GlyphErrorBoundaryProps {\n  /** What to render instead of the failed subtree: canvas elements, or `null`. `reset` mounts the children again. */\n  readonly fallback: ReactNode | ((error: unknown, reset: () => void) => ReactNode);\n  readonly onError?: (error: unknown) => void;\n  readonly children?: ReactNode;\n}",
-    "source": "src/react.ts:464",
+    "source": "src/internal/react/error-boundaries.ts:9",
     "members": [
       {
         "name": "fallback",
@@ -7003,7 +7040,7 @@
     "kind": "function",
     "doc": "Optional immutable handle override and scoped string-FontFace table for R3F descendants.",
     "signature": "function GlyphProvider({ handle, fontFaces, fallback, errorFallback, children, }: GlyphProviderProps): ReactElement",
-    "source": "src/react.ts:275",
+    "source": "src/react.ts:230",
     "members": []
   },
   {
@@ -7011,20 +7048,17 @@
     "from": "@pmndrs/glyph/react",
     "kind": "type",
     "doc": "",
-    "signature": "type GlyphProviderFontFace =\n  | FontFaceSource\n  | FontFace\n  | Readonly<{ src: FontFaceSource; format?: FontFaceConfig['format'] }>;",
-    "source": "src/react.ts:258",
-    "members": [
-      { "name": "src", "signature": "src: FontFaceSource", "doc": "" },
-      { "name": "format", "signature": "format?: FontFaceConfig['format']", "doc": "" }
-    ]
+    "signature": "type GlyphProviderFontFace = ProviderFontFaceDeclaration;",
+    "source": "src/react.ts:216",
+    "members": []
   },
   {
     "name": "GlyphProviderProps",
     "from": "@pmndrs/glyph/react",
     "kind": "type",
     "doc": "",
-    "signature": "interface GlyphProviderProps {\n  /** Select a Three handle/root, or a named root on R3F's built-in default handle. */\n  readonly handle?: ThreeHandle | ThreeRoot | string;\n  /** Add immutable scoped family aliases from sources, source configs, or existing FontFace declarations. */\n  readonly fontFaces?: Readonly<Record<string, GlyphProviderFontFace>>;\n  readonly fallback?: ReactNode;\n  /** Render recoverable Glyph font failures. Call dismiss only after repairing the underlying failure. */\n  readonly errorFallback?: ReactNode | ((error: GlyphFontError, dismiss: () => void) => ReactNode);\n  readonly children?: ReactNode;\n}",
-    "source": "src/react.ts:263",
+    "signature": "interface GlyphProviderProps {\n  /** Select a Three handle/root, or a named root on R3F's built-in default handle. */\n  readonly handle?: ThreeHandle | ThreeRoot | string;\n  /** Add immutable scoped family aliases from sources, source configs, or existing FontFace declarations. */\n  readonly fontFaces?: Readonly<Record<string, GlyphProviderFontFace>>;\n  readonly fallback?: ReactNode;\n  /** Render recoverable Glyph font failures. `dismiss` renders the children again and loads failed fonts once more. */\n  readonly errorFallback?: ReactNode | ((error: GlyphFontError, dismiss: () => void) => ReactNode);\n  readonly children?: ReactNode;\n}",
+    "source": "src/react.ts:218",
     "members": [
       {
         "name": "handle",
@@ -7040,7 +7074,7 @@
       {
         "name": "errorFallback",
         "signature": "readonly errorFallback?: ReactNode | ((error: GlyphFontError, dismiss: () => void) => ReactNode)",
-        "doc": "Render recoverable Glyph font failures. Call dismiss only after repairing the underlying failure."
+        "doc": "Render recoverable Glyph font failures. `dismiss` renders the children again and loads failed fonts once more."
       },
       { "name": "children", "signature": "readonly children?: ReactNode", "doc": "" }
     ]
@@ -7051,7 +7085,7 @@
     "kind": "type",
     "doc": "",
     "signature": "type R3fTextChild<Technique extends RasterFormatMetadata> =\n  | string\n  | number\n  | null\n  | false\n  | ReactElement<R3fTextProps<Technique>>\n  | readonly R3fTextChild<Technique>[];",
-    "source": "src/react.ts:85",
+    "source": "src/react.ts:92",
     "members": []
   },
   {
@@ -7060,7 +7094,7 @@
     "kind": "type",
     "doc": "",
     "signature": "type R3fTextGroupProps = Object3DProps &\n  TextGroupOptions & {\n    readonly children?: ReactNode;\n    readonly ref?: Ref<ThreeTextGroup>;\n  };",
-    "source": "src/react.ts:135",
+    "source": "src/react.ts:142",
     "members": [
       { "name": "children", "signature": "readonly children?: ReactNode", "doc": "" },
       { "name": "ref", "signature": "readonly ref?: Ref<ThreeTextGroup>", "doc": "" }
@@ -7072,7 +7106,7 @@
     "kind": "type",
     "doc": "",
     "signature": "type R3fTextProps<Technique extends RasterFormatMetadata> = Object3DProps & {\n  readonly font?: R3fFontSelection<Technique>;\n  readonly children?: R3fTextChild<Technique>;\n  /** Text shaping and presentation properties inherited by nested Text spans. */\n  readonly style?: PropertyList<TextStyle>;\n  /** Paragraph flow properties; nested Text spans cannot set this property. */\n  readonly layout?: PropertyList<ParagraphLayout>;\n  /** Bounds imposed on this root Text paragraph. */\n  readonly constraints?: PropertyList<Constraints>;\n  /** Explicit sequential 2D flow regions and exclusions. */\n  readonly flow?: TextFlow;\n  readonly rasterPixelRatio?: number;\n  readonly material?: ThreeTextMaterial;\n  readonly pixelSnapping?: boolean;\n  /**\n   * Called with the Text and what its `measure()` returns, after it is first prepared and whenever that summary\n   * changes, before the frame that draws it. Move other objects from it here, imperatively, and the first frame\n   * is exact; `setState` from here re-renders after that frame. Writing a layout input of any Text throws.\n   */\n  readonly onLayout?: ((text: ThreeText<Technique>, layout: ParagraphLayoutSummary) => void) | undefined;\n  readonly ref?: Ref<ThreeText<Technique>>;\n};",
-    "source": "src/react.ts:112",
+    "source": "src/react.ts:119",
     "members": [
       { "name": "font", "signature": "readonly font?: R3fFontSelection<Technique>", "doc": "" },
       { "name": "children", "signature": "readonly children?: R3fTextChild<Technique>", "doc": "" },
@@ -7113,7 +7147,7 @@
     "kind": "constant",
     "doc": "R3F paragraph component backed by one retained Three text instance.",
     "signature": "Text = forwardRef(function Text( properties: Omit<R3fTextProps<RasterFormatMetadata>, 'ref'>, forwardedRef: Ref<ThreeText<RasterFormatMetadata>>, ): ReactElement | null { assertNoHandleProp(properties, 'Text'); const context = useSelectedGlyphContext(); const handle = context.handle; const root = context.root; const selected = resolveReactTextFont(properties.font, context); const flattened = useMemo(() => flattenText(properties.children, context), [context, properties.children]); const fontFaces = useMemo(() => collectTextFontFaces(selected, flattened.fontFaces), [flattened.fontFaces, selected]); // The host object is published by its ref, which attaches in the commit's layout phase before this component's own // layout work, so the caller's ref holds it from the first commit. A remount under a new key publishes a new object. const [store] = useState(() => createObjectStore<ThreeText<RasterFormatMetadata>>()); const object = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot); useImperativeHandle(forwardedRef, () => object ?? store.getSnapshot()!, [object, store]); return createElement(ResolvedTextObject, { key: `${rootId(root)}:${properties.pixelSnapping ==",
-    "source": "src/react.ts:588",
+    "source": "src/react.ts:291",
     "members": []
   },
   {
@@ -7122,7 +7156,7 @@
     "kind": "constant",
     "doc": "R3F retained batching boundary for descendant Text components.",
     "signature": "TextGroup: (input: R3fTextGroupProps) => ReactElement | null = forwardRef(function TextGroup( properties: Omit<R3fTextGroupProps, 'ref'>, forwardedRef: Ref<ThreeTextGroup>, ): ReactElement | null { assertNoHandleProp(properties, 'TextGroup'); const context = useSelectedGlyphContext(); const root = context.root; // As for Text: the host ref publishes the group before this component's layout work in the first commit. const [store] = useState(() => createObjectStore<ThreeTextGroup>()); const object = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot); useImperativeHandle(forwardedRef, () => object ?? store.getSnapshot()!, [object, store]); return createElement(TextGroupObject, { key: `${rootId(root)}:${properties.pixelSnapping === true ? 'pixel-snapped' : 'unsnapped'}`, root, object: groupObjectProperties(properties), options: properties, store, }); }) as (input: R3fTextGroupProps) => ReactElement | null",
-    "source": "src/react.ts:835",
+    "source": "src/react.ts:560",
     "members": []
   },
   {
@@ -7131,7 +7165,7 @@
     "kind": "type",
     "doc": "Bitmap convenience hook over the shared `useFont` Suspense resource.",
     "signature": "interface UseBitmap {\n  (input: FontFaceSource, options: BitmapFormatOptions): Font<typeof bitmap>;\n  /** Start the same cached Bitmap load before a component requests it. */\n  preload(input: FontFaceSource, options: BitmapFormatOptions): Promise<void>;\n  /** Release the cached Bitmap lease without invalidating mounted consumers. */\n  clear(input: FontFaceSource, options: BitmapFormatOptions): void;\n}",
-    "source": "src/react/bitmap.ts:7",
+    "source": "src/internal/react/font-hooks.ts:54",
     "members": [
       {
         "name": "preload",
@@ -7149,9 +7183,9 @@
     "name": "UseFont",
     "from": "@pmndrs/glyph/react",
     "kind": "type",
-    "doc": "Generic R3F hook for one source and optional raster-format declaration.",
-    "signature": "interface UseFont {\n  /** Load and retain one immutable mounted Font lease through the selected R3F handle. */\n  (input: FontFaceSource): Font<RasterFormatMetadata>;\n  <const Format>(input: FontFaceSource, config: SelectedHookFontConfig<Format>): Font<TechniqueOfHookFormat<Format>>;\n  /** Start the same stable default-handle Suspense load before a component requests it. */\n  preload(input: FontFaceSource): Promise<void>;\n  preload<const Format>(input: FontFaceSource, config: SelectedHookFontConfig<Format>): Promise<void>;\n  /** Release a preloaded default-handle resource without invalidating mounted Font leases. */\n  clear(input: FontFaceSource): void;\n  clear<const Format>(input: FontFaceSource, config: SelectedHookFontConfig<Format>): void;\n}",
-    "source": "src/react.ts:198",
+    "doc": "Generic hook for one source and optional raster-format declaration.",
+    "signature": "interface UseFont {\n  /** Load and retain one immutable mounted Font lease through the selected handle. */\n  (input: FontFaceSource): Font<RasterFormatMetadata>;\n  <const Format>(input: FontFaceSource, config: SelectedHookFontConfig<Format>): Font<TechniqueOfHookFormat<Format>>;\n  /** Start the same stable default-handle Suspense load before a component requests it. */\n  preload(input: FontFaceSource): Promise<void>;\n  preload<const Format>(input: FontFaceSource, config: SelectedHookFontConfig<Format>): Promise<void>;\n  /** Release a preloaded default-handle resource without invalidating mounted Font leases. */\n  clear(input: FontFaceSource): void;\n  clear<const Format>(input: FontFaceSource, config: SelectedHookFontConfig<Format>): void;\n}",
+    "source": "src/internal/react/font-hooks.ts:32",
     "members": [
       {
         "name": "preload",
@@ -7181,7 +7215,7 @@
     "kind": "type",
     "doc": "MSDF convenience hook over the shared `useFont` Suspense resource.",
     "signature": "interface UseMsdf {\n  (input: FontFaceSource, options?: MsdfOptions): Font<typeof msdf>;\n  /** Start the same cached MSDF load before a component requests it. */\n  preload(input: FontFaceSource, options?: MsdfOptions): Promise<void>;\n  /** Release the cached MSDF lease without invalidating mounted consumers. */\n  clear(input: FontFaceSource, options?: MsdfOptions): void;\n}",
-    "source": "src/react/msdf.ts:7",
+    "source": "src/internal/react/font-hooks.ts:45",
     "members": [
       {
         "name": "preload",
@@ -7201,7 +7235,7 @@
     "kind": "type",
     "doc": "Slug convenience hook over the shared `useFont` Suspense resource.",
     "signature": "interface UseSlug {\n  (input: FontFaceSource, options?: SlugOptions): Font<typeof slug>;\n  /** Start the same cached Slug load before a component requests it. */\n  preload(input: FontFaceSource, options?: SlugOptions): Promise<void>;\n  /** Release the cached Slug lease without invalidating mounted consumers. */\n  clear(input: FontFaceSource, options?: SlugOptions): void;\n}",
-    "source": "src/react/slug.ts:7",
+    "source": "src/internal/react/font-hooks.ts:63",
     "members": [
       {
         "name": "preload",
@@ -7219,36 +7253,36 @@
     "name": "useBitmap",
     "from": "@pmndrs/glyph/react",
     "kind": "constant",
-    "doc": "Load one Bitmap font through the shared React Suspense resource.",
-    "signature": "useBitmap: UseBitmap = Object.assign( function useBitmap(input: FontFaceSource, options: BitmapFormatOptions): Font<typeof bitmap> { return useFont(input, { format: bitmap(options) }); }, { preload: (input: FontFaceSource, options: BitmapFormatOptions) => useFont.preload(input, { format: bitmap(options) }), clear: (input: FontFaceSource, options: BitmapFormatOptions) => useFont.clear(input, { format: bitmap(options) }), }, )",
-    "source": "src/react/bitmap.ts:16",
+    "doc": "Load one Bitmap font through the shared `useFont` Suspense resource.",
+    "signature": "useBitmap: UseBitmap = createFormatHook(useFont, (options: BitmapFormatOptions) => bitmap(options))",
+    "source": "src/react/bitmap.ts:9",
     "members": []
   },
   {
     "name": "useFont",
     "from": "@pmndrs/glyph/react",
     "kind": "constant",
-    "doc": "",
-    "signature": "useFont: UseFont = Object.assign(useFontHook, { preload: preloadFont, clear: clearFont })",
-    "source": "src/react.ts:972",
+    "doc": "Load one FontFace through the selected Three handle and hold its `Font` while the component is mounted.",
+    "signature": "useFont: UseFont = createUseFont({ defaultHandle: defaultThreeHandle, fontsOf, useSelectedFonts: () => fontsOf(useSelectedGlyphContext().handle), useHold, })",
+    "source": "src/react/fonts.ts:23",
     "members": []
   },
   {
     "name": "useMsdf",
     "from": "@pmndrs/glyph/react",
     "kind": "constant",
-    "doc": "Load one MSDF font through the shared React Suspense resource.",
-    "signature": "useMsdf: UseMsdf = Object.assign( function useMsdf(input: FontFaceSource, options?: MsdfOptions): Font<typeof msdf> { return useFont(input, { format: options === undefined ? msdf : msdf(options) }); }, { preload: (input: FontFaceSource, options?: MsdfOptions) => useFont.preload(input, { format: options === undefined ? msdf : msdf(options) }), clear: (input: FontFaceSource, options?: MsdfOptions) => useFont.clear(input, { format: options === undefined ? msdf : msdf(options) }), }, )",
-    "source": "src/react/msdf.ts:16",
+    "doc": "Load one MSDF font through the shared `useFont` Suspense resource.",
+    "signature": "useMsdf: UseMsdf = createFormatHook(useFont, (options?: MsdfOptions) => options === undefined ? msdf : msdf(options), )",
+    "source": "src/react/msdf.ts:9",
     "members": []
   },
   {
     "name": "useSlug",
     "from": "@pmndrs/glyph/react",
     "kind": "constant",
-    "doc": "Load one Slug font through the shared React Suspense resource.",
-    "signature": "useSlug: UseSlug = Object.assign( function useSlug(input: FontFaceSource, options?: SlugOptions): Font<typeof slug> { return useFont(input, { format: options === undefined ? slug : slug(options) }); }, { preload: (input: FontFaceSource, options?: SlugOptions) => useFont.preload(input, { format: options === undefined ? slug : slug(options) }), clear: (input: FontFaceSource, options?: SlugOptions) => useFont.clear(input, { format: options === undefined ? slug : slug(options) }), }, )",
-    "source": "src/react/slug.ts:16",
+    "doc": "Load one Slug font through the shared `useFont` Suspense resource.",
+    "signature": "useSlug: UseSlug = createFormatHook(useFont, (options?: SlugOptions) => options === undefined ? slug : slug(options), )",
+    "source": "src/react/slug.ts:9",
     "members": []
   },
   {
@@ -7257,7 +7291,7 @@
     "kind": "constant",
     "doc": "Optional immutable handle override and scoped string-FontFace table for Tres descendants.",
     "signature": "GlyphProvider: GlyphProviderComponent = defineComponent({ name: 'GlyphProvider', props: { handle: { type: null as unknown as PropType<ThreeHandle | ThreeRoot | string>, required: false }, fontFaces: { type: null as unknown as PropType<Readonly<Record<string, GlyphProviderFontFace>>>, required: false, }, }, setup(props, { slots }) { const initial = Object.freeze({ handle: props.handle, fontFaces: props.fontFaces }); watch( () => [props.handle, props.fontFaces] as const, ([handle, fontFaces]) => { if (handle !== initial.handle || !sameProviderFontFaceTable(fontFaces, initial.fontFaces)) { throw new Error('GlyphProvider handle and fontFaces are immutable; remount the provider to replace them'); } }, ); const faces = providerFontFaces(initial.fontFaces); onScopeDispose(faces.retain()); const context = shallowRef<GlyphVueContext | undefined>(); const publish = (selection: Readonly<{ handle: ThreeHandle; root: ThreeRoot }>): void => { assertUsableHandle(selection.handle); assertUsableRoot(selection.root); context.value = Object.freeze({ handle: selection.handle, root: selection.root, fontFaces: faces.byName }); }; if (initial.handle === undefined) { const tres = useTresContext(); const h",
-    "source": "src/vue.ts:435",
+    "source": "src/vue.ts:412",
     "members": []
   },
   {
@@ -7266,7 +7300,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface GlyphProviderComponent {\n  new (props: GlyphProviderProps): ComponentPublicInstance & { $props: GlyphProviderProps };\n}",
-    "source": "src/vue.ts:179",
+    "source": "src/vue.ts:184",
     "members": []
   },
   {
@@ -7275,7 +7309,7 @@
     "kind": "type",
     "doc": "",
     "signature": "type GlyphProviderFontFace =\n  | FontFaceSource\n  | FontFace\n  | Readonly<{ src: FontFaceSource; format?: FontFaceConfig['format'] }>;",
-    "source": "src/vue.ts:167",
+    "source": "src/vue.ts:172",
     "members": [
       { "name": "src", "signature": "src: FontFaceSource", "doc": "" },
       { "name": "format", "signature": "format?: FontFaceConfig['format']", "doc": "" }
@@ -7287,7 +7321,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface GlyphProviderProps {\n  /** Select a Three handle/root, or a named root on the built-in default handle. */\n  readonly handle?: ThreeHandle | ThreeRoot | string;\n  /** Add immutable scoped family aliases from sources, source configs, or existing FontFace declarations. */\n  readonly fontFaces?: Readonly<Record<string, GlyphProviderFontFace>>;\n}",
-    "source": "src/vue.ts:172",
+    "source": "src/vue.ts:177",
     "members": [
       {
         "name": "handle",
@@ -7306,8 +7340,8 @@
     "from": "@pmndrs/glyph/vue",
     "kind": "constant",
     "doc": "Vue paragraph component backed by one retained Three text instance. Nested `Text` children are inline runs.",
-    "signature": "Text: TextComponent = defineComponent({ name: 'GlyphText', inheritAttrs: false, props: textPropDefinitions, emits: { /** * The text and what its `measure()` returns, after it is first prepared and whenever that summary changes, * before the frame that draws it. A handler may move other objects; writing a layout input of any text throws. */ layout: (_text: ThreeText<RasterFormatMetadata>, _layout: ParagraphLayoutSummary) => true, }, setup(props, { slots, attrs, emit, expose }) { const context = useSelectedGlyphContext(); const tres = useTresContext(); const { invalidate } = tres.renderer; const instance = shallowRef<ThreeText<RasterFormatMetadata> | undefined>(); const reportLayout = (text: ThreeText<RasterFormatMetadata>, layout: ParagraphLayoutSummary): void => emit('layout', text, layout); // Only a text someone listens to keeps its summary current and waits for its handler before it is drawn. const component = getCurrentInstance(); const observesLayout = (): boolean => component?.vnode.props?.['onLayout'] !== undefined; let releaseFrame: (() => void) | undefined; onMounted(() => { const root = context.value?.root; if (root !== undefined) releaseFrame = retainGlyphFrame(root, tre",
-    "source": "src/vue.ts:664",
+    "signature": "Text: TextComponent = defineComponent({ name: 'GlyphText', inheritAttrs: false, props: textPropDefinitions, emits: { /** * The text and what its `measure()` returns, after it is first prepared and whenever that summary changes, * before the frame that draws it. A handler may move other objects; writing a layout input of any text throws. */ layout: (_text: ThreeText<RasterFormatMetadata>, _layout: ParagraphLayoutSummary) => true, }, setup(props, { slots, attrs, emit, expose }) { const context = useSelectedGlyphContext(); const tres = useTresContext(); const { invalidate } = tres.renderer; const instance = shallowRef<ThreeText<RasterFormatMetadata> | undefined>(); const reportLayout = (text: ThreeText<RasterFormatMetadata>, layout: ParagraphLayoutSummary): void => emit('layout', text, layout); // Only a text someone listens to keeps its summary current and waits for its handler before it is drawn. const component = getCurrentInstance(); const observesLayout = (): boolean => component?.vnode.props?.['onLayout'] !== undefined; let releaseFrame: (() => void) | undefined; const joinCanvas = (): void => { releaseFrame?.(); const root = context.value?.root; releaseFrame = root === undefine",
+    "source": "src/vue.ts:654",
     "members": []
   },
   {
@@ -7316,7 +7350,7 @@
     "kind": "type",
     "doc": "Generic constructor typing so `font` infers the raster technique in TSX and Volar templates.",
     "signature": "interface TextComponent {\n  new <const Selection extends VueFontSelection<RasterFormatMetadata> | undefined = undefined>(\n    props: VueTextElementProps<Selection>,\n  ): VueTextInstance<InferredTextTechnique<Selection>> & {\n    $props: VueTextSharedProps & { readonly font?: Selection };\n  };\n}",
-    "source": "src/vue.ts:155",
+    "source": "src/vue.ts:160",
     "members": []
   },
   {
@@ -7324,8 +7358,8 @@
     "from": "@pmndrs/glyph/vue",
     "kind": "constant",
     "doc": "Vue retained batching boundary for descendant Text components.",
-    "signature": "TextGroup: TextGroupComponent = defineComponent({ name: 'GlyphTextGroup', inheritAttrs: false, props: { batching: { type: String as PropType<TextGroupOptions['batching']>, required: false }, renderOrder: { type: Number, required: false }, material: { type: null as unknown as PropType<ThreeTextMaterial>, required: false }, pixelSnapping: { type: null as unknown as PropType<boolean>, required: false }, }, setup(props, { slots, attrs, expose }) { const context = useSelectedGlyphContext(); const { invalidate } = useTresContext().renderer; const instance = shallowRef<ThreeTextGroup | undefined>(); let publication: Readonly<{ key: string; args: TextGroupConstructorArguments }> | undefined; expose({ instance }); const apply = (): void => { const object = instance.value; if (object === undefined) return; if (applyTextGroupOptions(object, props)) invalidate(); }; onMounted(apply); onUpdated(apply); return (): VNode | null => { assertNoHandleAttribute(attrs, 'TextGroup'); const selected = context.value; if (selected === undefined) return null; const { handle, root } = selected; assertUsableHandle(handle); assertUsableRoot(root); const key = `${rootId(root)}:${props.pixelSnapping === true ? '",
-    "source": "src/vue.ts:810",
+    "signature": "TextGroup: TextGroupComponent = defineComponent({ name: 'GlyphTextGroup', inheritAttrs: false, props: { batching: { type: String as PropType<TextGroupOptions['batching']>, required: false }, renderOrder: { type: Number, required: false }, material: { type: null as unknown as PropType<ThreeTextMaterial>, required: false }, pixelSnapping: { type: null as unknown as PropType<boolean>, required: false }, }, setup(props, { slots, attrs, expose }) { const context = useSelectedGlyphContext(); const { invalidate } = useTresContext().renderer; const instance = shallowRef<ThreeTextGroup | undefined>(); expose({ instance }); // Constructed again for another root or `pixelSnapping`, which a mounted group cannot change. const publication = shallowRef<{ readonly key: string; readonly args: ConstructorParameters<typeof ThreeTextGroup>; }>(); watch( [ () => context.value?.root, () => props.pixelSnapping, () => props.batching, () => props.material, () => props.renderOrder, instance, ], ([root]) => { if (root === undefined) return; assertUsableRoot(root); const key = `${rootId(root)}:${props.pixelSnapping === true ? 'pixel-snapped' : 'unsnapped'}`; if (publication.value?.key !== key) { publication.v",
+    "source": "src/vue.ts:836",
     "members": []
   },
   {
@@ -7334,7 +7368,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface TextGroupComponent {\n  new (props: VueTextGroupProps): VueTextGroupInstance & { $props: VueTextGroupProps };\n}",
-    "source": "src/vue.ts:163",
+    "source": "src/vue.ts:168",
     "members": []
   },
   {
@@ -7342,15 +7376,15 @@
     "from": "@pmndrs/glyph/vue",
     "kind": "type",
     "doc": "",
-    "signature": "interface UseFontResult<Technique extends RasterFormatMetadata> {\n  readonly font: Readonly<ShallowRef<Font<Technique> | undefined>>;\n  readonly error: Readonly<ShallowRef<unknown>>;\n  /** Resolves with the mounted lease; `await` it in an async setup to integrate with `<Suspense>`. */\n  readonly ready: Promise<Font<Technique>>;\n}",
-    "source": "src/vue.ts:883",
+    "signature": "interface UseFontResult<Technique extends RasterFormatMetadata> {\n  readonly font: Readonly<ShallowRef<Font<Technique> | undefined>>;\n  readonly error: Readonly<ShallowRef<unknown>>;\n  /**\n   * Resolves with the mounted lease; `await` it in an async setup to integrate with `<Suspense>`. It rejects with a\n   * failed font load. A failed `glyph.init()` is thrown to `onErrorCaptured` instead, and `ready` keeps waiting for the\n   * one that succeeds.\n   */\n  readonly ready: Promise<Font<Technique>>;\n}",
+    "source": "src/vue.ts:907",
     "members": [
       { "name": "font", "signature": "readonly font: Readonly<ShallowRef<Font<Technique> | undefined>>", "doc": "" },
       { "name": "error", "signature": "readonly error: Readonly<ShallowRef<unknown>>", "doc": "" },
       {
         "name": "ready",
         "signature": "readonly ready: Promise<Font<Technique>>",
-        "doc": "Resolves with the mounted lease; `await` it in an async setup to integrate with `<Suspense>`."
+        "doc": "Resolves with the mounted lease; `await` it in an async setup to integrate with `<Suspense>`. It rejects with a\nfailed font load. A failed `glyph.init()` is thrown to `onErrorCaptured` instead, and `ready` keeps waiting for the\none that succeeds."
       }
     ]
   },
@@ -7360,7 +7394,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface VueTextGroupInstance extends ComponentPublicInstance {\n  readonly instance: ThreeTextGroup | undefined;\n}",
-    "source": "src/vue.ts:150",
+    "source": "src/vue.ts:155",
     "members": [{ "name": "instance", "signature": "readonly instance: ThreeTextGroup | undefined", "doc": "" }]
   },
   {
@@ -7369,7 +7403,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface VueTextGroupProps extends TextGroupOptions {\n  readonly [passThrough: string]: unknown;\n}",
-    "source": "src/vue.ts:141",
+    "source": "src/vue.ts:146",
     "members": []
   },
   {
@@ -7378,7 +7412,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface VueTextInstance<Technique extends RasterFormatMetadata> extends ComponentPublicInstance {\n  /** The retained Three `Text`, or `undefined` until every font selection has loaded. */\n  readonly instance: ThreeText<Technique> | undefined;\n}",
-    "source": "src/vue.ts:145",
+    "source": "src/vue.ts:150",
     "members": [
       {
         "name": "instance",
@@ -7393,7 +7427,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface VueTextProps<Technique extends RasterFormatMetadata> extends VueTextSharedProps {\n  readonly font?: VueFontSelection<Technique>;\n}",
-    "source": "src/vue.ts:129",
+    "source": "src/vue.ts:134",
     "members": [{ "name": "font", "signature": "readonly font?: VueFontSelection<Technique>", "doc": "" }]
   },
   {
@@ -7402,7 +7436,7 @@
     "kind": "function",
     "doc": "Release a preloaded default-handle resource without invalidating mounted Font leases.",
     "signature": "function clearFont(input: FontFaceSource): void;",
-    "source": "src/vue.ts:985",
+    "source": "src/vue.ts:1014",
     "members": []
   },
   {
@@ -7411,7 +7445,7 @@
     "kind": "function",
     "doc": "Start the same default-handle load before a component requests it.",
     "signature": "function preloadFont(input: FontFaceSource): Promise<void>;",
-    "source": "src/vue.ts:959",
+    "source": "src/vue.ts:987",
     "members": []
   },
   {
@@ -7420,7 +7454,7 @@
     "kind": "function",
     "doc": "Load and retain one immutable mounted Font lease through the selected handle for the component scope.",
     "signature": "function useFont(input: FontFaceSource): UseFontResult<RasterFormatMetadata>;",
-    "source": "src/vue.ts:909",
+    "source": "src/vue.ts:937",
     "members": []
   },
   {
@@ -7507,7 +7541,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "bitmapBaker: RasterBakerModule<'bitmap', BitmapBakerOptions, BitmapDescriptor> = { kind: BITMAP_KIND, extension: BITMAP_EXTENSION, version: BITMAP_FORMAT_VERSION, descriptor: bitmapDescriptor, async bake(request) { return (await defaultBitmapBaker()).bake(request); }, }",
-    "source": "src/bakers/bitmap.ts:142",
+    "source": "src/bakers/bitmap.ts:133",
     "members": []
   },
   {
@@ -7636,7 +7670,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "msdfBaker: RasterBakerModule<'msdf', MsdfBakerOptions, MsdfDescriptor> = { kind: MSDF_KIND, extension: MSDF_EXTENSION, version: MSDF_FORMAT_VERSION, descriptor: msdfDescriptor, async bake(request) { return (await defaultMsdfBaker()).bake(request); }, }",
-    "source": "src/bakers/msdf.ts:175",
+    "source": "src/bakers/msdf.ts:166",
     "members": []
   },
   {
@@ -7751,7 +7785,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "slugBaker: RasterBakerModule<typeof SLUG_KIND, SlugBakerOptions, SlugDescriptor> = { kind: SLUG_KIND, extension: SLUG_EXTENSION, version: SLUG_FORMAT_VERSION, descriptor: slugDescriptor, async bake(request) { return (await defaultSlugBaker()).bake(request); }, }",
-    "source": "src/bakers/slug.ts:146",
+    "source": "src/bakers/slug.ts:137",
     "members": []
   },
   {
@@ -8021,6 +8055,15 @@
     "members": []
   },
   {
+    "name": "Compression",
+    "from": "@pmndrs/glyph/bake",
+    "kind": "type",
+    "doc": "How a built-in raster's payloads are stored: `payloadEncoding` names their arrangement and `compression` the\nalgorithm applied to each. They are written in pairs, and a file with neither predates them: KTX2 data, uncompressed.",
+    "signature": "type Compression = 'deflate' | 'zstd' | 'none';",
+    "source": "src/internal/raster-storage.ts:9",
+    "members": []
+  },
+  {
     "name": "FontArtifactValidationError",
     "from": "@pmndrs/glyph/bake",
     "kind": "class",
@@ -8125,7 +8168,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface FontFreshness {\n  readonly fresh: boolean;\n  readonly reason: string;\n}",
-    "source": "src/node/bake.ts:472",
+    "source": "src/node/bake.ts:486",
     "members": [
       { "name": "fresh", "signature": "readonly fresh: boolean", "doc": "" },
       { "name": "reason", "signature": "readonly reason: string", "doc": "" }
@@ -8181,7 +8224,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface NodeBakeExecutionReport {\n  readonly timingsMs: {\n    readonly read: number;\n    readonly coreBake: number;\n    readonly rasterBake: number;\n    readonly compose: number;\n    readonly validate: number;\n    readonly transport: number;\n    readonly write: number;\n    readonly total: number;\n  };\n  readonly memory: {\n    readonly rssBeforeBytes: number;\n    readonly rssAfterBytes: number;\n    /** Process-lifetime peak reported by Node, not an isolated-operation allocation claim. */\n    readonly processMaxRssBytes: number;\n  };\n  readonly outputs: readonly {\n    readonly role: BakeArtifact['role'];\n    readonly file: string;\n    readonly bytes: number;\n    readonly fingerprint: Fingerprint;\n  }[];\n}",
-    "source": "src/node/bake.ts:85",
+    "source": "src/node/bake.ts:94",
     "members": [
       {
         "name": "timingsMs",
@@ -8205,8 +8248,8 @@
     "from": "@pmndrs/glyph/bake",
     "kind": "type",
     "doc": "",
-    "signature": "interface NodeBakeOptions<Rasters extends readonly object[] = readonly []> {\n  readonly input: string | URL;\n  readonly output: string | URL;\n  readonly font: Omit<FontBakeDescriptor, 'formatVersion'>;\n  readonly unicodeRanges?: readonly UnicodeRange[];\n  /**\n   * The OpenType layout features the bake keeps, as `--layout-features` tokens. Omitted, a bake keeps hb-subset's\n   * default list (what shaping applies unasked, `frac numr dnom`, vertical, direction and complex-script features),\n   * with or without `unicodeRanges`. `'*'`, only as the first token, starts from every feature instead; `'smcp'` or\n   * `'+smcp'` adds and `'-liga'` removes. Features script shaping needs (`ccmp`, `locl`, `mark`, `mkmk`, `curs`,\n   * `rlig`, the complex-script features, ...) cannot be removed. Glyphs reachable only through a dropped feature are\n   * not baked, and text that enables a dropped feature throws `GlyphInputError` where it is bound to the font.\n   */\n  readonly layoutFeatures?: readonly string[];\n  readonly rasters?: Rasters;\n  readonly signal?: AbortSignal;\n}",
-    "source": "src/node/bake.ts:59",
+    "signature": "interface NodeBakeOptions<Rasters extends readonly object[] = readonly []> {\n  readonly input: string | URL;\n  readonly output: string | URL;\n  readonly font: Omit<FontBakeDescriptor, 'formatVersion'>;\n  readonly unicodeRanges?: readonly UnicodeRange[];\n  /**\n   * The OpenType layout features the bake keeps, as `--layout-features` tokens. Omitted, a bake keeps hb-subset's\n   * default list (what shaping applies unasked, `frac numr dnom`, vertical, direction and complex-script features),\n   * with or without `unicodeRanges`. `'*'`, only as the first token, starts from every feature instead; `'smcp'` or\n   * `'+smcp'` adds and `'-liga'` removes. Features script shaping needs (`ccmp`, `locl`, `mark`, `mkmk`, `curs`,\n   * `rlig`, the complex-script features, ...) cannot be removed. Glyphs reachable only through a dropped feature are\n   * not baked, and text that enables a dropped feature throws `GlyphInputError` where it is bound to the font.\n   */\n  readonly layoutFeatures?: readonly string[];\n  readonly rasters?: Rasters;\n  /**\n   * Lossless compression of the built-in rasters. `'deflate'`, the default, writes a smaller file that loads as the\n   * same data. `'zstd'` writes a smaller one still: loading it fetches a small decoder, and baking it needs Node 22.15.\n   * `'none'` writes them uncompressed. A third-party raster is unchanged.\n   */\n  readonly compression?: Compression;\n  readonly signal?: AbortSignal;\n}",
+    "source": "src/node/bake.ts:62",
     "members": [
       { "name": "input", "signature": "readonly input: string | URL", "doc": "" },
       { "name": "output", "signature": "readonly output: string | URL", "doc": "" },
@@ -8218,6 +8261,11 @@
         "doc": "The OpenType layout features the bake keeps, as `--layout-features` tokens. Omitted, a bake keeps hb-subset's\ndefault list (what shaping applies unasked, `frac numr dnom`, vertical, direction and complex-script features),\nwith or without `unicodeRanges`. `'*'`, only as the first token, starts from every feature instead; `'smcp'` or\n`'+smcp'` adds and `'-liga'` removes. Features script shaping needs (`ccmp`, `locl`, `mark`, `mkmk`, `curs`,\n`rlig`, the complex-script features, ...) cannot be removed. Glyphs reachable only through a dropped feature are\nnot baked, and text that enables a dropped feature throws `GlyphInputError` where it is bound to the font."
       },
       { "name": "rasters", "signature": "readonly rasters?: Rasters", "doc": "" },
+      {
+        "name": "compression",
+        "signature": "readonly compression?: Compression",
+        "doc": "Lossless compression of the built-in rasters. `'deflate'`, the default, writes a smaller file that loads as the\nsame data. `'zstd'` writes a smaller one still: loading it fetches a small decoder, and baking it needs Node 22.15.\n`'none'` writes them uncompressed. A third-party raster is unchanged."
+      },
       { "name": "signal", "signature": "readonly signal?: AbortSignal", "doc": "" }
     ]
   },
@@ -8227,7 +8275,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface NodeFontBakeReport extends FontPayloadReport {\n  /** Absent when the source could not be prepared and the bake kept it as it is; `warnings` says why. */\n  readonly preparation?: PreparedFontReport;\n  readonly warnings?: readonly BakeWarning[];\n  readonly execution: NodeBakeExecutionReport;\n}",
-    "source": "src/node/bake.ts:110",
+    "source": "src/node/bake.ts:119",
     "members": [
       {
         "name": "preparation",
@@ -8244,7 +8292,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface NodeFontInspectOptions {\n  readonly input: string | URL;\n  readonly fontFaceIndex?: number;\n}",
-    "source": "src/node/bake.ts:117",
+    "source": "src/node/bake.ts:126",
     "members": [
       { "name": "input", "signature": "readonly input: string | URL", "doc": "" },
       { "name": "fontFaceIndex", "signature": "readonly fontFaceIndex?: number", "doc": "" }
@@ -8256,7 +8304,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface ProjectBakeDiagnostic extends BakeWarning {\n  readonly sourceFile: string;\n  readonly expression: string;\n}",
-    "source": "src/node/bake.ts:134",
+    "source": "src/node/bake.ts:145",
     "members": [
       { "name": "sourceFile", "signature": "readonly sourceFile: string", "doc": "" },
       { "name": "expression", "signature": "readonly expression: string", "doc": "" }
@@ -8268,7 +8316,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface ProjectBakeMapping {\n  readonly expression: string;\n  readonly sourceFile: string;\n  readonly assetRoot: string;\n  readonly publicPathname: string;\n  readonly outputFile: string;\n}",
-    "source": "src/node/bake.ts:126",
+    "source": "src/node/bake.ts:137",
     "members": [
       { "name": "expression", "signature": "readonly expression: string", "doc": "" },
       { "name": "sourceFile", "signature": "readonly sourceFile: string", "doc": "" },
@@ -8282,9 +8330,16 @@
     "from": "@pmndrs/glyph/bake",
     "kind": "type",
     "doc": "",
-    "signature": "interface ProjectBakeOptions extends DiscoveryOptions {\n  readonly outputRoot?: string | URL;\n}",
-    "source": "src/node/bake.ts:122",
-    "members": [{ "name": "outputRoot", "signature": "readonly outputRoot?: string | URL", "doc": "" }]
+    "signature": "interface ProjectBakeOptions extends DiscoveryOptions {\n  readonly outputRoot?: string | URL;\n  /** Lossless compression of the built-in rasters of every discovered font; see {@link NodeBakeOptions}. */\n  readonly compression?: Compression;\n}",
+    "source": "src/node/bake.ts:131",
+    "members": [
+      { "name": "outputRoot", "signature": "readonly outputRoot?: string | URL", "doc": "" },
+      {
+        "name": "compression",
+        "signature": "readonly compression?: Compression",
+        "doc": "Lossless compression of the built-in rasters of every discovered font; see {@link NodeBakeOptions}."
+      }
+    ]
   },
   {
     "name": "ProjectBakeReport",
@@ -8292,7 +8347,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface ProjectBakeReport {\n  readonly fonts: readonly NodeFontBakeReport[];\n  readonly mappings: readonly ProjectBakeMapping[];\n  readonly diagnostics: readonly ProjectBakeDiagnostic[];\n}",
-    "source": "src/node/bake.ts:139",
+    "source": "src/node/bake.ts:150",
     "members": [
       { "name": "fonts", "signature": "readonly fonts: readonly NodeFontBakeReport[]", "doc": "" },
       { "name": "mappings", "signature": "readonly mappings: readonly ProjectBakeMapping[]", "doc": "" },
@@ -8336,7 +8391,7 @@
     "kind": "function",
     "doc": "",
     "signature": "async function bakeFont<const Rasters extends readonly object[]>( options: NodeBakeOptions<Rasters> & { readonly rasters?: Rasters & CheckedRasterPlans<Rasters> }, ): Promise<NodeFontBakeReport>",
-    "source": "src/node/bake.ts:149",
+    "source": "src/node/bake.ts:160",
     "members": []
   },
   {
@@ -8345,7 +8400,7 @@
     "kind": "function",
     "doc": "",
     "signature": "async function bakeProject(options: ProjectBakeOptions = {}): Promise<ProjectBakeReport>",
-    "source": "src/node/bake.ts:248",
+    "source": "src/node/bake.ts:260",
     "members": []
   },
   {
@@ -8380,8 +8435,8 @@
     "from": "@pmndrs/glyph/bake",
     "kind": "function",
     "doc": "Checks source and raster fingerprints before paying the rasterization cost again.",
-    "signature": "async function fontIsUpToDate(request: { readonly output: string; readonly input: string; readonly fontFaceIndex: number; /** Whether the bake also keeps glyph outlines. Defaults to `false`. */ readonly outlines?: boolean; readonly unicodeRanges?: readonly UnicodeRange[]; readonly layoutFeatures?: readonly string[]; readonly rasters: readonly { readonly rasterKey: string; readonly kind: string; readonly version: number }[]; /** A split bake writes companions beside the core, so the same rasters are a different result. */ readonly split: boolean; }): Promise<FontFreshness>",
-    "source": "src/node/bake.ts:478",
+    "signature": "async function fontIsUpToDate(request: { readonly output: string; readonly input: string; readonly fontFaceIndex: number; /** Whether the bake also keeps glyph outlines. Defaults to `false`. */ readonly outlines?: boolean; readonly unicodeRanges?: readonly UnicodeRange[]; readonly layoutFeatures?: readonly string[]; readonly rasters: readonly { readonly rasterKey: string; readonly kind: string; readonly version: number; /** The storage a built-in raster is to declare; a file that declares another, or none, is stale. */ readonly storage?: { readonly payloadEncoding: string; readonly compression: string } | undefined; }[]; /** A split bake writes companions beside the core, so the same rasters are a different result. */ readonly split: boolean; }): Promise<FontFreshness>",
+    "source": "src/node/bake.ts:492",
     "members": []
   },
   {
@@ -8390,7 +8445,7 @@
     "kind": "function",
     "doc": "",
     "signature": "async function inspectFont(options: NodeFontInspectOptions): Promise<FontInspection>",
-    "source": "src/node/bake.ts:155",
+    "source": "src/node/bake.ts:166",
     "members": []
   },
   {
@@ -8408,7 +8463,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "bakeFontInWorker: RuntimeFontBake = (request) => { request.onProgress?.({ stage: 'font', phase: 'queued', completed: 0, total: 1 }); return host.run(request, request.signal); }",
-    "source": "src/runtime-bake.ts:57",
+    "source": "src/runtime-bake.ts:61",
     "members": []
   },
   {
@@ -8442,7 +8497,7 @@
     "from": "@pmndrs/glyph/typegpu",
     "kind": "type",
     "doc": "",
-    "signature": "interface TypeGpuConfigOptions {\n  /** Caller-owned TypeGPU root. Disposing Glyph leaves this root and its device alive. */\n  readonly root: TgpuRoot;\n  /**\n   * Color attachment format of the passes used with draw(). Text is written as linear color, so give an sRGB format,\n   * such as `bgra8unorm-srgb`, for the colors a style names; a plain format shows them darker. A canvas takes one\n   * through its context's `viewFormats` and a view of its current texture in that format.\n   */\n  readonly format: GPUTextureFormat;\n  readonly sampleCount?: 1 | 4;\n  /** Optional depth state. The caller must supply a matching depth attachment in draw(). */\n  readonly depthStencil?: GPUDepthStencilState;\n  /** Optional 'use gpu' function replacing the default 2D pixel projection. Fixed for this config's lifetime. */\n  readonly transformPosition?: TypeGpuPositionTransform;\n  /** Optional 'use gpu' function transforming the final fragment color. Fixed for this config's lifetime. */\n  readonly transformColor?: TypeGpuColorTransform;\n  /**\n   * Publishes each glyph's layout index and pen origin and passes them to `transformPosition` and `transformColor`\n   * as their third and fourth arguments. Off by default: the two values are 16 more bytes per glyph that the engine\n   * gathers and this renderer uploads for every text of the config, and its programs gain one vertex input and two\n   * flat varyings. A config without it compiles the programs it would without glyph info, and a callback that\n   * declares the glyph parameters there throws.\n   */\n  readonly glyphInfo?: boolean;\n  readonly defaultFontFormat?: 'bitmap' | 'msdf' | 'slug';\n  /**\n   * What the GPU atlas keeps of an MSDF font. `'msdf'` (default) keeps all four channels. `'sdf'` keeps only the\n   * true distance: a quarter of the atlas memory, with corners rounded where the multi-channel field keeps them\n   * sharp (visible at large sizes). Either way only glyphs that have been drawn are resident.\n   */\n  readonly msdfAtlas?: 'msdf' | 'sdf';\n  /**\n   * How every Bitmap text of the config samples its strike pages. `'linear'` (default) interpolates neighbouring\n   * texels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,\n   * with no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. The strike chosen\n   * for a size is the same under",
+    "signature": "interface TypeGpuConfigOptions {\n  /** Caller-owned TypeGPU root. Disposing Glyph leaves this root and its device alive. */\n  readonly root: TgpuRoot;\n  /**\n   * Color attachment format of the passes used with draw(). Text is written as linear color, so give an sRGB format,\n   * such as `bgra8unorm-srgb`, for the colors a style names; a plain format shows them darker. A canvas takes one\n   * through its context's `viewFormats` and a view of its current texture in that format.\n   */\n  readonly format: GPUTextureFormat;\n  readonly sampleCount?: 1 | 4;\n  /** Optional depth state. The caller must supply a matching depth attachment in draw(). */\n  readonly depthStencil?: GPUDepthStencilState;\n  /** Optional 'use gpu' function replacing the default 2D pixel projection. Fixed for this config's lifetime. */\n  readonly transformPosition?: TypeGpuPositionTransform;\n  /** Optional 'use gpu' function transforming the final fragment color. Fixed for this config's lifetime. */\n  readonly transformColor?: TypeGpuColorTransform;\n  /**\n   * Publishes each glyph's layout index and pen origin and passes them to `transformPosition` and `transformColor`\n   * as their third and fourth arguments. Off by default: the two values are 16 more bytes per glyph that the engine\n   * gathers and this renderer uploads for every text of the config, and its programs gain one vertex input and two\n   * flat varyings. A config without it compiles the programs it would without glyph info, and a callback that\n   * declares the glyph parameters there throws.\n   */\n  readonly glyphInfo?: boolean;\n  readonly defaultFontFormat?: 'bitmap' | 'msdf' | 'slug';\n  /**\n   * What the GPU atlas keeps of an MSDF font. `'msdf'` (default) keeps all four channels. `'sdf'` keeps only the\n   * true distance: a quarter of the atlas memory, with corners rounded where the multi-channel field keeps them\n   * sharp (visible at large sizes). Either way only glyphs that have been drawn are resident.\n   */\n  readonly msdfAtlas?: 'msdf' | 'sdf';\n  /**\n   * Filters small MSDF text. Off by default: an app that already supersamples its scene does not need it. Between one\n   * and two atlas texels per screen pixel the fill fades from the RGB median to true distance, and four extra samples\n   * fade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single center\n   * sample; larger text s",
     "source": "src/typegpu/config.ts:60",
     "members": [
       {
@@ -8487,6 +8542,11 @@
         "doc": "What the GPU atlas keeps of an MSDF font. `'msdf'` (default) keeps all four channels. `'sdf'` keeps only the\ntrue distance: a quarter of the atlas memory, with corners rounded where the multi-channel field keeps them\nsharp (visible at large sizes). Either way only glyphs that have been drawn are resident."
       },
       {
+        "name": "msdfMinification",
+        "signature": "readonly msdfMinification?: boolean",
+        "doc": "Filters small MSDF text. Off by default: an app that already supersamples its scene does not need it. Between one\nand two atlas texels per screen pixel the fill fades from the RGB median to true distance, and four extra samples\nfade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single center\nsample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample."
+      },
+      {
         "name": "bitmapFilter",
         "signature": "readonly bitmapFilter?: 'linear' | 'nearest'",
         "doc": "How every Bitmap text of the config samples its strike pages. `'linear'` (default) interpolates neighbouring\ntexels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,\nwith no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. The strike chosen\nfor a size is the same under both. Only the pages' sampler differs; the WGSL does not."
@@ -8499,7 +8559,7 @@
     "kind": "type",
     "doc": "Reusable draw bindings for a TypeGPU text root. The originating handle owns the text and its lifetime.",
     "signature": "interface TypeGpuDraw {\n  /** Returns a new draw view; the last group for a layout wins. Does not mutate this view or own caller resources. */\n  with(bindGroup: TgpuBindGroup): TypeGpuDraw;\n  /**\n   * Records current accepted text with these bindings. Never submits or ends the caller-owned pass. After\n   * recording, throws once what the root's texts failed with since its last draw: a refused paragraph or an\n   * exception from a layout callback (an `AggregateError` when there are several). A failed text records nothing\n   * until its input changes.\n   */\n  draw(\n    pass: TgpuRenderPass | GPURenderPassEncoder,\n    viewport: { readonly width: number; readonly height: number },\n  ): void;\n}",
-    "source": "src/typegpu/config.ts:105",
+    "source": "src/typegpu/config.ts:112",
     "members": [
       {
         "name": "with",
@@ -8519,7 +8579,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface TypeGpuFontFormats {\n  readonly bitmap: typeof bitmap;\n  readonly msdf: typeof msdf;\n  readonly slug: typeof slug;\n}",
-    "source": "src/typegpu/config.ts:99",
+    "source": "src/typegpu/config.ts:106",
     "members": [
       { "name": "bitmap", "signature": "readonly bitmap: typeof bitmap", "doc": "" },
       { "name": "msdf", "signature": "readonly msdf: typeof msdf", "doc": "" },
@@ -8541,7 +8601,7 @@
     "kind": "type",
     "doc": "",
     "signature": "type TypeGpuGlyphConfig = GlyphConfigFor<typeof schema, TypeGpuRoot, void, Codec, TypeGpuFontFormats>;",
-    "source": "src/typegpu/config.ts:123",
+    "source": "src/typegpu/config.ts:130",
     "members": []
   },
   {
@@ -8550,7 +8610,7 @@
     "kind": "type",
     "doc": "",
     "signature": "type TypeGpuHandle = GlyphHandle<TypeGpuRoot>;",
-    "source": "src/typegpu/config.ts:122",
+    "source": "src/typegpu/config.ts:129",
     "members": []
   },
   {
@@ -8577,7 +8637,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface TypeGpuRoot extends GlyphRoot, TypeGpuDraw {\n  createText<Selection extends TypeGpuFontSelection>(options: TypeGpuTextOptions<Selection>): TypeGpuText<Selection>;\n}",
-    "source": "src/typegpu/config.ts:119",
+    "source": "src/typegpu/config.ts:126",
     "members": [
       {
         "name": "createText",
@@ -8696,7 +8756,7 @@
     "kind": "function",
     "doc": "A renderer integration using the shared bitmap, MSDF, and Slug shader functions.",
     "signature": "function defineTypeGpuConfig(options: TypeGpuConfigOptions): TypeGpuGlyphConfig",
-    "source": "src/typegpu/config.ts:141",
+    "source": "src/typegpu/config.ts:148",
     "members": []
   },
   {
@@ -8725,7 +8785,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "Pixi3DConfig: Pixi3DGlyphConfig = definePixi3DConfig()",
-    "source": "src/pixi3d/config.ts:152",
+    "source": "src/pixi3d/config.ts:161",
     "members": []
   },
   {
@@ -8733,7 +8793,7 @@
     "from": "@pmndrs/glyph/pixi3d",
     "kind": "type",
     "doc": "",
-    "signature": "interface Pixi3DConfigOptions {\n  /**\n   * Publishes each glyph's layout index and pen origin for shader bits that declare the `aGlyphInfo` attribute\n   * (`float32x4`: the origin's x and y, then the index). The index is the one `Pixi3DText.glyphs()` reports the glyph\n   * at, counting every glyph of the text in the order it is drawn, blanks included; it is a position, not an identity,\n   * and an edit before a glyph shifts it. The origin is `glyphs().x`, `-glyphs().y` at that index: the pen origin on\n   * the baseline in the paragraph space of the vertex `position` the Glyph raster bit writes, so `position.xy -\n   * aGlyphInfo.xy` is a vertex's offset from its own glyph. Off by default, and a material of a handle without it\n   * throws when a bit declares the attribute: the info is 16 more bytes per glyph that the engine gathers for every\n   * text of the handle. Only a material whose bits declare the attribute carries it per vertex.\n   */\n  readonly glyphInfo?: boolean;\n  /**\n   * How every Bitmap text of the handle samples its strike pages. `'linear'` (default) interpolates neighbouring\n   * texels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,\n   * with no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. The strike chosen\n   * for a size is the same under both. Only the page textures' `scaleMode` differs; shader bits do not.\n   */\n  readonly bitmapFilter?: 'linear' | 'nearest';\n}",
+    "signature": "interface Pixi3DConfigOptions {\n  /**\n   * Publishes each glyph's layout index and pen origin for shader bits that declare the `aGlyphInfo` attribute\n   * (`float32x4`: the origin's x and y, then the index). The index is the one `Pixi3DText.glyphs()` reports the glyph\n   * at, counting every glyph of the text in the order it is drawn, blanks included; it is a position, not an identity,\n   * and an edit before a glyph shifts it. The origin is `glyphs().x`, `-glyphs().y` at that index: the pen origin on\n   * the baseline in the paragraph space of the vertex `position` the Glyph raster bit writes, so `position.xy -\n   * aGlyphInfo.xy` is a vertex's offset from its own glyph. Off by default, and a material of a handle without it\n   * throws when a bit declares the attribute: the info is 16 more bytes per glyph that the engine gathers for every\n   * text of the handle. Only a material whose bits declare the attribute carries it per vertex.\n   */\n  readonly glyphInfo?: boolean;\n  /**\n   * How every Bitmap text of the handle samples its strike pages. `'linear'` (default) interpolates neighbouring\n   * texels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,\n   * with no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. The strike chosen\n   * for a size is the same under both. Only the page textures' `scaleMode` differs; shader bits do not.\n   */\n  readonly bitmapFilter?: 'linear' | 'nearest';\n  /**\n   * Filters small MSDF text. Off by default: an app that already supersamples its scene does not need it. Between one\n   * and two atlas texels per screen pixel the fill fades from the RGB median to true distance, and four extra samples\n   * fade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single center\n   * sample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample.\n   */\n  readonly msdfMinification?: boolean;\n}",
     "source": "src/pixi3d/config.ts:33",
     "members": [
       {
@@ -8745,6 +8805,11 @@
         "name": "bitmapFilter",
         "signature": "readonly bitmapFilter?: 'linear' | 'nearest'",
         "doc": "How every Bitmap text of the handle samples its strike pages. `'linear'` (default) interpolates neighbouring\ntexels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,\nwith no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. The strike chosen\nfor a size is the same under both. Only the page textures' `scaleMode` differs; shader bits do not."
+      },
+      {
+        "name": "msdfMinification",
+        "signature": "readonly msdfMinification?: boolean",
+        "doc": "Filters small MSDF text. Off by default: an app that already supersamples its scene does not need it. Between one\nand two atlas texels per screen pixel the fill fades from the RGB median to true distance, and four extra samples\nfade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single center\nsample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample."
       }
     ]
   },
@@ -9339,7 +9404,7 @@
     "kind": "function",
     "doc": "",
     "signature": "function definePixi3DConfig(config: Pixi3DConfigOptions = {}): Pixi3DGlyphConfig",
-    "source": "src/pixi3d/config.ts:65",
+    "source": "src/pixi3d/config.ts:72",
     "members": []
   },
   {
@@ -9355,9 +9420,9 @@
     "name": "glyphMsdfBit",
     "from": "@pmndrs/glyph/pixi3d",
     "kind": "constant",
-    "doc": "Pixi-owned attributes, constants, and texture access around Glyph's generated TypeGPU MTSDF math.\n\nIt places vertices, so it is needed at `level: 'shape'`: a pass that declares a level (outline and wireframe at\n`'shape'`, shadow at `'cutout'`) draws only the bits at or under it, and a bit with no level counts as `'color'`, which\nwould leave every glyph as the unplaced unit quad there.",
-    "signature": "glyphMsdfBit: ShaderBit = { level: 'shape', name: 'pmndrsGlyphMsdfTypeGpu', attributes: { aGlyphRect: 'float32x4', aGlyphUvRect: 'float32x4', aGlyphUvBounds: 'float32x4', aGlyphColor: 'float32x4', aGlyphEffectColor: 'uint32x2', aGlyphPage: 'float32x4', }, interStage: { vGlyphShadowUv: 'vec2<f32>', vGlyphUvBounds: 'vec4<f32>', vGlyphFillColor: 'vec4<f32>', vGlyphOutlineColor: 'vec4<f32>', vGlyphShadowColor: 'vec4<f32>', vGlyphOutlineWidth: 'f32', vGlyphLayer: 'f32', }, bindings: { material: { uGlyphAtlasSize: 'vec2<f32>', uGlyphPixelRange: 'f32', uGlyphEffectScale: 'vec3<f32>', }, }, textures: [{ name: 'glyphMsdfAtlas', type: 'texture_2d_array<f32>' }], gpu: { header: msdfWgsl, vertex: { beforeTransform: ` position = vec4<f32>(glyphMsdfPosition(input.aGlyphRect.xy, input.aGlyphRect.zw, input.aPosition), 1.0); `, end: ` uv = glyphMsdfAtlasCoordinate(input.aGlyphUvRect.xy, input.aGlyphUvRect.zw, input.aUV); output.vGlyphShadowUv = uv - input.aGlyphPage.xy * material.uGlyphEffectScale.xy; output.vGlyphUvBounds = input.aGlyphUvBounds; output.vGlyphFillColor = input.aGlyphColor; output.vGlyphOutlineColor = glyphDecorationPaint(vec2<u32>(input.aGlyphEffectColor.x, 0u)); output.vGlyphShado",
-    "source": "src/pixi3d/msdf-bit.ts:11",
+    "doc": "",
+    "signature": "glyphMsdfBit: ShaderBit = msdfBit(false)",
+    "source": "src/pixi3d/msdf-bit.ts:135",
     "members": []
   },
   {
@@ -9366,7 +9431,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "msdfFragmentGlsl = \"vec4 glyphMsdfClampedCoordinates(vec2 atlasCoordinate, vec2 shadowCoordinate, vec4 uvBounds, vec2 atlasSize) {\\n vec2 halfTexel = (vec2(0.5) / atlasSize);\\n vec2 minimum = (uvBounds.xy + halfTexel);\\n vec2 maximum = (uvBounds.zw - halfTexel);\\n return vec4(clamp(atlasCoordinate, minimum, maximum), clamp(shadowCoordinate, minimum, maximum));\\n}\\n\\nstruct MsdfCoverageInput {\\n vec2 atlasCoordinate;\\n vec2 shadowCoordinate;\\n vec4 uvBounds;\\n vec2 atlasSize;\\n float pixelRange;\\n vec4 baseSample;\\n vec4 shadowSample;\\n float outlineWidth;\\n};\\n\\nvec3 msdfDistances(vec4 baseSample, vec2 atlasCoordinate, vec2 atlasSize, float range) {\\n vec3 rgb = baseSample.rgb;\\n float fillDistance = (max(min(rgb.r, rgb.g), min(max(rgb.r, rgb.g), rgb.b)) - 0.5);\\n float trueDistance = (baseSample.a - 0.5);\\n vec2 dx = dFdx(atlasCoordinate);\\n vec2 dy = dFdy(atlasCoordinate);\\n vec2 screenTexels = inversesqrt(max(((dx * dx) + (dy * dy)), vec2(9.999999960041972e-13)));\\n float pixelRange = max((0.5 * dot((vec2(range) / atlasSize), screenTexels)), 1.0);\\n return vec3(fillDistance, trueDistance, pixelRange);\\n}\\n\\nfloat insideRectangle(vec2 point, vec4 bounds) {\\n vec2 inside = (step(b",
-    "source": "src/pixi3d/generated/shaders.ts:11",
+    "source": "src/pixi3d/generated/shaders.ts:13",
     "members": []
   },
   {
@@ -9375,7 +9440,7 @@
     "kind": "constant",
     "doc": "GLSL for both stages; `msdfFragmentGlsl` holds what only the fragment stage may compile.",
     "signature": "msdfGlsl = \"float srgbChannelToLinear(float encoded) {\\n if ((encoded <= 0.04045)) {\\n return (encoded / 12.92);\\n }\\n return pow(((encoded + 0.055) / 1.055), 2.4);\\n}\\n\\nvec4 glyphDecorationPaint(uvec2 packed) {\\n float byte = 0.00392156862745098;\\n vec3 encoded = vec3((float((packed.x & 255u)) * byte), (float(((packed.x >> 8u) & 255u)) * byte), (float(((packed.x >> 16u) & 255u)) * byte));\\n return vec4(srgbChannelToLinear(encoded.x), srgbChannelToLinear(encoded.y), srgbChannelToLinear(encoded.z), (float(((packed.x >> 24u) & 255u)) * byte));\\n}\\n\\nvec2 glyphMsdfAtlasCoordinate(vec2 uvOrigin, vec2 uvSize, vec2 unitUv) {\\n return (uvOrigin + (unitUv * uvSize));\\n}\\n\\nvec3 glyphMsdfPosition(vec2 origin, vec2 size, vec3 unitPosition) {\\n return vec3((origin.x + (unitPosition.x * size.x)), -((origin.y + (unitPosition.y * size.y))), 0.0);\\n}\"",
-    "source": "src/pixi3d/generated/shaders.ts:10",
+    "source": "src/pixi3d/generated/shaders.ts:12",
     "members": []
   },
   {
@@ -9393,7 +9458,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "slugFragmentGlsl = \"struct SlugShaderGlyph {\\n uint curveBaseTexel;\\n uint horizontalHeaderBase;\\n uint verticalHeaderBase;\\n uint referenceBase;\\n uint horizontalBandCount;\\n uint verticalBandCount;\\n vec4 bandTransform;\\n};\\n\\nvec3 slugPixelsPerEm(vec2 renderCoordinate) {\\n vec2 emsPerPixel = fwidth(renderCoordinate);\\n float pixelsPerEmX = (1.0 / max(emsPerPixel.x, 1.52587890625e-5));\\n float pixelsPerEmY = (1.0 / max(emsPerPixel.y, 1.52587890625e-5));\\n return vec3(pixelsPerEmX, pixelsPerEmY, ((pixelsPerEmX + pixelsPerEmY) * 0.5));\\n}\\n\\nfloat slugThickenFactor(float thicken, float pixelsPerEm) {\\n return (1.0 + (thicken * max(0.0, (1.0 - (pixelsPerEm / 24.0)))));\\n}\\n\\nuint slugBandIndex(float coordinate, float scale, float offset, uint declaredBandCount) {\\n return uint(clamp(((coordinate * scale) + offset), 0.0, (float(declaredBandCount) - 1.0)));\\n}\\n\\nivec2 gridCoordinate(uint index, uint width) {\\n return ivec2(int((index % width)), int((index / width)));\\n}\\n\\nuint glyphSlugWord(vec4 texel) {\\n uvec4 bytes = uvec4(floor(((texel * 255.0) + 0.5)));\\n return (((bytes.x | (bytes.y << 8u)) | (bytes.z << 16u)) | (bytes.w << 24u));\\n}\\n\\nuvec4 glyphSlugLoadHeader(ivec2 coords) ",
-    "source": "src/pixi3d/generated/shaders.ts:15",
+    "source": "src/pixi3d/generated/shaders.ts:19",
     "members": []
   },
   {
@@ -9402,7 +9467,7 @@
     "kind": "constant",
     "doc": "GLSL for both stages; `slugFragmentGlsl` holds what only the fragment stage may compile.",
     "signature": "slugGlsl = \"vec4 slugDilate(vec2 position, vec2 outwardNormal, vec2 textureCoordinate, float inverseScale, vec4 mvpRow0, vec4 mvpRow1, vec4 mvpRow3, vec2 viewport) {\\n vec2 corner = sign(outwardNormal);\\n float homogeneousW = (dot(mvpRow3.xy, position) + mvpRow3.w);\\n float clipX = (dot(mvpRow0.xy, position) + mvpRow0.w);\\n float clipY = (dot(mvpRow1.xy, position) + mvpRow1.w);\\n vec2 xTangent = vec2((((homogeneousW * mvpRow0.x) - (clipX * mvpRow3.x)) * viewport.x), (((homogeneousW * mvpRow1.x) - (clipY * mvpRow3.x)) * viewport.y));\\n vec2 yTangent = vec2((((homogeneousW * mvpRow0.y) - (clipX * mvpRow3.y)) * viewport.x), (((homogeneousW * mvpRow1.y) - (clipY * mvpRow3.y)) * viewport.y));\\n float xTangentL1 = (abs(xTangent.x) + abs(xTangent.y));\\n float yTangentL1 = (abs(yTangent.x) + abs(yTangent.y));\\n float area = abs(((xTangent.x * yTangent.y) - (xTangent.y * yTangent.x)));\\n float squaredW = (homogeneousW * homogeneousW);\\n float denominator = max(max((area - (homogeneousW * (((corner.x * mvpRow3.x) * yTangentL1) + ((corner.y * mvpRow3.y) * xTangentL1)))), (area * 0.5)), 1e-30);\\n float xStep = ((yTangentL1 * squaredW) / denominator);\\n float yStep = ((xTangentL1 * squaredW) / ",
-    "source": "src/pixi3d/generated/shaders.ts:14",
+    "source": "src/pixi3d/generated/shaders.ts:18",
     "members": []
   },
   {
@@ -9411,8 +9476,47 @@
     "kind": "constant",
     "doc": "",
     "signature": "slugWgsl = \"struct SlugShaderGlyph {\\n curveBaseTexel: u32,\\n horizontalHeaderBase: u32,\\n verticalHeaderBase: u32,\\n referenceBase: u32,\\n horizontalBandCount: u32,\\n verticalBandCount: u32,\\n bandTransform: vec4f,\\n}\\n\\nfn slugPixelsPerEm(renderCoordinate: vec2f) -> vec3f {\\n let emsPerPixel = fwidth(renderCoordinate);\\n let pixelsPerEmX = (1f / max(emsPerPixel.x, 1.52587890625e-5f));\\n let pixelsPerEmY = (1f / max(emsPerPixel.y, 1.52587890625e-5f));\\n return vec3f(pixelsPerEmX, pixelsPerEmY, ((pixelsPerEmX + pixelsPerEmY) * 0.5f));\\n}\\n\\nfn slugThickenFactor(thicken: f32, pixelsPerEm: f32) -> f32 {\\n return (1f + (thicken * max(0f, (1f - (pixelsPerEm / 24f)))));\\n}\\n\\nfn slugBandIndex(coordinate: f32, scale: f32, offset: f32, declaredBandCount: u32) -> u32 {\\n return u32(clamp(((coordinate * scale) + offset), 0f, (f32(declaredBandCount) - 1f)));\\n}\\n\\nfn gridCoordinate(index: u32, width: u32) -> vec2i {\\n return vec2i(i32((index % width)), i32((index / width)));\\n}\\n\\nfn glyphSlugWord(texel: vec4f) -> u32 {\\n let bytes = vec4u(floor(((texel * 255f) + 0.5f)));\\n return (((bytes.x | (bytes.y << 8u)) | (bytes.z << 16u)) | (bytes.w << 24u));\\n}\\n\\nfn glyphSlugLoadHeader(coords: vec2",
-    "source": "src/pixi3d/generated/shaders.ts:12",
+    "source": "src/pixi3d/generated/shaders.ts:16",
     "members": []
+  },
+  {
+    "name": "GlyphErrorBoundary",
+    "from": "@pmndrs/glyph/pixi3d/react",
+    "kind": "class",
+    "doc": "An error boundary to place inside the canvas or `<Application>`, around Text. It catches every error of the subtree it\nwraps and renders `fallback` in its place: a refused prop, a failed font load, a failed `glyph.init()`. Without a\nboundary inside the canvas such an error unmounts the whole canvas.\n\nRendering again shows the same failure and starts nothing. `reset` mounts the children again and lets what failed be\ntried once more: a `glyph.init()` that a component started, and every font a component asked for. An engine that\nstopped is restarted first, with `fallback` shown until it answers. An application with its own boundary awaits\n`glyph.init()`, and its fonts' `load()`, before it mounts the subtree again.",
+    "signature": "class GlyphErrorBoundary extends Component< GlyphErrorBoundaryProps, { readonly failure: { error: unknown } | undefined } >",
+    "source": "src/internal/react/error-boundaries.ts:26",
+    "members": [
+      {
+        "name": "state",
+        "signature": "override state: { readonly failure: { error: unknown } | undefined }",
+        "doc": ""
+      },
+      {
+        "name": "getDerivedStateFromError",
+        "signature": "static getDerivedStateFromError(error: unknown): { readonly failure: { error: unknown } }",
+        "doc": ""
+      },
+      { "name": "componentDidCatch", "signature": "override componentDidCatch(error: unknown): void", "doc": "" },
+      { "name": "render", "signature": "override render(): ReactNode", "doc": "" }
+    ]
+  },
+  {
+    "name": "GlyphErrorBoundaryProps",
+    "from": "@pmndrs/glyph/pixi3d/react",
+    "kind": "type",
+    "doc": "",
+    "signature": "interface GlyphErrorBoundaryProps {\n  /** What to render instead of the failed subtree: canvas elements, or `null`. `reset` mounts the children again. */\n  readonly fallback: ReactNode | ((error: unknown, reset: () => void) => ReactNode);\n  readonly onError?: (error: unknown) => void;\n  readonly children?: ReactNode;\n}",
+    "source": "src/internal/react/error-boundaries.ts:9",
+    "members": [
+      {
+        "name": "fallback",
+        "signature": "readonly fallback: ReactNode | ((error: unknown, reset: () => void) => ReactNode)",
+        "doc": "What to render instead of the failed subtree: canvas elements, or `null`. `reset` mounts the children again."
+      },
+      { "name": "onError", "signature": "readonly onError?: (error: unknown) => void", "doc": "" },
+      { "name": "children", "signature": "readonly children?: ReactNode", "doc": "" }
+    ]
   },
   {
     "name": "GlyphProvider",
@@ -9420,7 +9524,7 @@
     "kind": "function",
     "doc": "Selects the handle or root that descendant {@link Text} components draw through, and the font names they may use.\nWithout a provider, or without `handle`, texts draw through a default handle with `Pixi3DConfig`, and suspend while\n`glyph.init()` runs. The default handle and its named roots live as long as the page. `handle` and `fontFaces` are\nimmutable: remount the provider to replace them. A nested provider replaces the outer one's handle and aliases.",
     "signature": "function GlyphProvider({ handle, fontFaces, fallback, errorFallback, children, }: GlyphProviderProps): ReactElement",
-    "source": "src/pixi3d/react.ts:127",
+    "source": "src/pixi3d/react.ts:128",
     "members": []
   },
   {
@@ -9428,20 +9532,17 @@
     "from": "@pmndrs/glyph/pixi3d/react",
     "kind": "type",
     "doc": "One entry of {@link GlyphProviderProps.fontFaces}: a source, a source with its format, or a FontFace to borrow.",
-    "signature": "type GlyphProviderFontFace =\n  | FontFaceSource\n  | FontFace\n  | Readonly<{ src: FontFaceSource; format?: FontFaceConfig['format'] }>;",
-    "source": "src/pixi3d/react.ts:98",
-    "members": [
-      { "name": "src", "signature": "src: FontFaceSource", "doc": "" },
-      { "name": "format", "signature": "format?: FontFaceConfig['format']", "doc": "" }
-    ]
+    "signature": "type GlyphProviderFontFace = ProviderFontFaceDeclaration;",
+    "source": "src/pixi3d/react.ts:100",
+    "members": []
   },
   {
     "name": "GlyphProviderProps",
     "from": "@pmndrs/glyph/pixi3d/react",
     "kind": "type",
     "doc": "",
-    "signature": "interface GlyphProviderProps {\n  /**\n   * The handle or root descendant texts draw through, or the name of a root of this entry's default handle. Left out,\n   * they draw through the default handle, as texts with no provider do.\n   */\n  readonly handle?: Pixi3DHandle | Pixi3DRoot | string;\n  /**\n   * Family aliases a descendant `Text` names as its `font`. A source or `{ src, format }` declares a FontFace the\n   * provider disposes when it unmounts; a FontFace is borrowed. An alias shadows a global family of the same name.\n   */\n  readonly fontFaces?: Readonly<Record<string, GlyphProviderFontFace>>;\n  /** Shown while descendants suspend on a font. Given, or with `fontFaces`, the provider is a Suspense boundary. */\n  readonly fallback?: ReactNode;\n  /** Render recoverable Glyph font failures. Call dismiss only after repairing the underlying failure. */\n  readonly errorFallback?: ReactNode | ((error: GlyphFontError, dismiss: () => void) => ReactNode);\n  readonly children?: ReactNode;\n}",
-    "source": "src/pixi3d/react.ts:103",
+    "signature": "interface GlyphProviderProps {\n  /**\n   * The handle or root descendant texts draw through, or the name of a root of this entry's default handle. Left out,\n   * they draw through the default handle, as texts with no provider do.\n   */\n  readonly handle?: Pixi3DHandle | Pixi3DRoot | string;\n  /**\n   * Family aliases a descendant `Text` names as its `font`. A source or `{ src, format }` declares a FontFace the\n   * provider disposes when it unmounts; a FontFace is borrowed. An alias shadows a global family of the same name.\n   */\n  readonly fontFaces?: Readonly<Record<string, GlyphProviderFontFace>>;\n  /** Shown while descendants suspend on a font. Given, or with `fontFaces`, the provider is a Suspense boundary. */\n  readonly fallback?: ReactNode;\n  /** Render recoverable Glyph font failures. `dismiss` renders the children again and loads failed fonts once more. */\n  readonly errorFallback?: ReactNode | ((error: GlyphFontError, dismiss: () => void) => ReactNode);\n  readonly children?: ReactNode;\n}",
+    "source": "src/pixi3d/react.ts:102",
     "members": [
       {
         "name": "handle",
@@ -9461,7 +9562,7 @@
       {
         "name": "errorFallback",
         "signature": "readonly errorFallback?: ReactNode | ((error: GlyphFontError, dismiss: () => void) => ReactNode)",
-        "doc": "Render recoverable Glyph font failures. Call dismiss only after repairing the underlying failure."
+        "doc": "Render recoverable Glyph font failures. `dismiss` renders the children again and loads failed fonts once more."
       },
       { "name": "children", "signature": "readonly children?: ReactNode", "doc": "" }
     ]
@@ -9472,7 +9573,7 @@
     "kind": "type",
     "doc": "Plain content, or one formatted text from `txt`. Strings and numbers of one JSX body are joined.",
     "signature": "type Pixi3DReactTextChild<Selection extends Pixi3DFontInput = Pixi3DFontInput> =\n  | PlainChild\n  | FormattedText<Pixi3DFontRasterOf<Selection>>;",
-    "source": "src/pixi3d/react.ts:64",
+    "source": "src/pixi3d/react.ts:66",
     "members": []
   },
   {
@@ -9480,13 +9581,13 @@
     "from": "@pmndrs/glyph/pixi3d/react",
     "kind": "type",
     "doc": "Props of {@link Text}. Every other prop is a `Container3D` prop of the node that holds the text: `position`,\n`rotation`, `visible`, pointer handlers.",
-    "signature": "type Pixi3DReactTextProps<Selection extends Pixi3DFontInput = Pixi3DFontInput> = Omit<\n  Container3DProps,\n  keyof TextOptionProps<Selection> | 'font'\n> &\n  TextOptionProps<Selection> & {\n    /**\n     * What `root.createText()` takes: a loaded `Font` or `FontStack` (from `useFont`, say), which stays the caller's;\n     * a FontFace selection, or a font stack naming faces; or a family name: an alias of the nearest\n     * {@link GlyphProvider}'s `fontFaces`, else a live FontFace family. A name neither defines throws a\n     * `GlyphFontError`. The component suspends until every face it names, here or in a span of its formatted text, has\n     * loaded. A failed load stays failed until the application's own `font.load()` succeeds.\n     */\n    readonly font: Selection;\n    readonly children?: Pixi3DReactTextChild<Selection>;\n    /** The retained text while it is shown: measure, hit-test and edit through it. */\n    readonly ref?: Ref<Pixi3DText<Selection>>;\n  };",
-    "source": "src/pixi3d/react.ts:79",
+    "signature": "type Pixi3DReactTextProps<Selection extends Pixi3DFontInput = Pixi3DFontInput> = Omit<\n  Container3DProps,\n  keyof TextOptionProps<Selection> | 'font'\n> &\n  TextOptionProps<Selection> & {\n    /**\n     * What `root.createText()` takes: a loaded `Font` or `FontStack` (from `useFont`, say), which stays the caller's;\n     * a FontFace selection, or a font stack naming faces; or a family name: an alias of the nearest\n     * {@link GlyphProvider}'s `fontFaces`, else a live FontFace family. A name neither defines throws a\n     * `GlyphFontError`. The component suspends until every face it names, here or in a span of its formatted text, has\n     * loaded. A failed load stays failed until a boundary's `reset`, or the application's own `font.load()`.\n     */\n    readonly font: Selection;\n    readonly children?: Pixi3DReactTextChild<Selection>;\n    /** The retained text while it is shown: measure, hit-test and edit through it. */\n    readonly ref?: Ref<Pixi3DText<Selection>>;\n  };",
+    "source": "src/pixi3d/react.ts:81",
     "members": [
       {
         "name": "font",
         "signature": "readonly font: Selection",
-        "doc": "What `root.createText()` takes: a loaded `Font` or `FontStack` (from `useFont`, say), which stays the caller's;\na FontFace selection, or a font stack naming faces; or a family name: an alias of the nearest\n{@link GlyphProvider}'s `fontFaces`, else a live FontFace family. A name neither defines throws a\n`GlyphFontError`. The component suspends until every face it names, here or in a span of its formatted text, has\nloaded. A failed load stays failed until the application's own `font.load()` succeeds."
+        "doc": "What `root.createText()` takes: a loaded `Font` or `FontStack` (from `useFont`, say), which stays the caller's;\na FontFace selection, or a font stack naming faces; or a family name: an alias of the nearest\n{@link GlyphProvider}'s `fontFaces`, else a live FontFace family. A name neither defines throws a\n`GlyphFontError`. The component suspends until every face it names, here or in a span of its formatted text, has\nloaded. A failed load stays failed until a boundary's `reset`, or the application's own `font.load()`."
       },
       { "name": "children", "signature": "readonly children?: Pixi3DReactTextChild<Selection>", "doc": "" },
       {
@@ -9501,8 +9602,8 @@
     "from": "@pmndrs/glyph/pixi3d/react",
     "kind": "constant",
     "doc": "One retained `Pixi3DText` from `createText()`, held by a `Container3D` that takes every prop the text does not.\nIt suspends until its font has loaded, and is published as every `Pixi3DText` is: by the next render after a change.\nA failed font load or refused input reaches the nearest error boundary inside the Application.",
-    "signature": "Text: TextComponent = forwardRef(function Text( properties: Omit<Pixi3DReactTextProps, 'ref'>, forwardedRef: Ref<Pixi3DText>, ): ReactElement | null { const { font: named, children, style, layout, constraints, flow, rasterPixelRatio, material, pixelSnapping, cullable, receiveShadow, ...container } = properties; const provided = use(GlyphContext); const root = provided?.root ?? use(defaultHandle()); const font = selectedFont(named, provided?.fontFaces ?? emptyFontFaces); const text = textOf(children); for (const face of textFontFaces(font, text)) if (!face.isLoaded()) use(fontLoad(face)); const desired = useMemo<Pixi3DTextOptions>( () => ({ font, text, ...(style === undefined ? {} : { style }), ...(layout === undefined ? {} : { layout }), ...(constraints === undefined ? {} : { constraints }), ...(flow === undefined ? {} : { flow }), ...(rasterPixelRatio === undefined ? {} : { rasterPixelRatio }), ...(material === undefined ? {} : { material }), ...(pixelSnapping === undefined ? {} : { pixelSnapping }), ...(cullable === undefined ? {} : { cullable }), ...(receiveShadow === undefined ? {} : { receiveShadow }), }), [constraints, cullable, flow, font, layout, material, pixelSnapping, ra",
-    "source": "src/pixi3d/react.ts:365",
+    "signature": "Text: TextComponent = forwardRef(function Text( properties: Omit<Pixi3DReactTextProps, 'ref'>, forwardedRef: Ref<Pixi3DText>, ): ReactElement | null { const { font: named, children, style, layout, constraints, flow, rasterPixelRatio, material, pixelSnapping, cullable, receiveShadow, ...container } = properties; const provided = use(GlyphContext); const root = provided?.root ?? use(defaultHandle.load()); const font = selectedFont(named, provided?.fontFaces ?? emptyFontFaces); const text = textOf(children); const desired = useMemo<Pixi3DTextOptions>( () => ({ font, text, ...(style === undefined ? {} : { style }), ...(layout === undefined ? {} : { layout }), ...(constraints === undefined ? {} : { constraints }), ...(flow === undefined ? {} : { flow }), ...(rasterPixelRatio === undefined ? {} : { rasterPixelRatio }), ...(material === undefined ? {} : { material }), ...(pixelSnapping === undefined ? {} : { pixelSnapping }), ...(cullable === undefined ? {} : { cullable }), ...(receiveShadow === undefined ? {} : { receiveShadow }), }), [constraints, cullable, flow, font, layout, material, pixelSnapping, rasterPixelRatio, receiveShadow, style, text], ); const owner = useMemo(() => createTe",
+    "source": "src/pixi3d/react.ts:286",
     "members": []
   },
   {
@@ -9511,7 +9612,7 @@
     "kind": "type",
     "doc": "Bitmap convenience hook over the shared `useFont` Suspense resource.",
     "signature": "interface UseBitmap {\n  (input: FontFaceSource, options: BitmapFormatOptions): Font<typeof bitmap>;\n  /** Start the same cached Bitmap load before a component requests it. */\n  preload(input: FontFaceSource, options: BitmapFormatOptions): Promise<void>;\n  /** Release the cached Bitmap lease without invalidating mounted consumers. */\n  clear(input: FontFaceSource, options: BitmapFormatOptions): void;\n}",
-    "source": "src/pixi3d/react/fonts.ts:53",
+    "source": "src/internal/react/font-hooks.ts:54",
     "members": [
       {
         "name": "preload",
@@ -9529,9 +9630,9 @@
     "name": "UseFont",
     "from": "@pmndrs/glyph/pixi3d/react",
     "kind": "type",
-    "doc": "Generic PixiJS 3D hook for one source and optional raster-format declaration.",
-    "signature": "interface UseFont {\n  /** Load and retain one immutable mounted Font lease through the selected PixiJS 3D handle. */\n  (input: FontFaceSource): Font<RasterFormatMetadata>;\n  <const Format>(input: FontFaceSource, config: SelectedHookFontConfig<Format>): Font<TechniqueOfHookFormat<Format>>;\n  /** Start the same stable default-handle Suspense load before a component requests it. */\n  preload(input: FontFaceSource): Promise<void>;\n  preload<const Format>(input: FontFaceSource, config: SelectedHookFontConfig<Format>): Promise<void>;\n  /** Release a preloaded default-handle resource without invalidating mounted Font leases. */\n  clear(input: FontFaceSource): void;\n  clear<const Format>(input: FontFaceSource, config: SelectedHookFontConfig<Format>): void;\n}",
-    "source": "src/pixi3d/react/fonts.ts:31",
+    "doc": "Generic hook for one source and optional raster-format declaration.",
+    "signature": "interface UseFont {\n  /** Load and retain one immutable mounted Font lease through the selected handle. */\n  (input: FontFaceSource): Font<RasterFormatMetadata>;\n  <const Format>(input: FontFaceSource, config: SelectedHookFontConfig<Format>): Font<TechniqueOfHookFormat<Format>>;\n  /** Start the same stable default-handle Suspense load before a component requests it. */\n  preload(input: FontFaceSource): Promise<void>;\n  preload<const Format>(input: FontFaceSource, config: SelectedHookFontConfig<Format>): Promise<void>;\n  /** Release a preloaded default-handle resource without invalidating mounted Font leases. */\n  clear(input: FontFaceSource): void;\n  clear<const Format>(input: FontFaceSource, config: SelectedHookFontConfig<Format>): void;\n}",
+    "source": "src/internal/react/font-hooks.ts:32",
     "members": [
       {
         "name": "preload",
@@ -9561,7 +9662,7 @@
     "kind": "type",
     "doc": "MSDF convenience hook over the shared `useFont` Suspense resource.",
     "signature": "interface UseMsdf {\n  (input: FontFaceSource, options?: MsdfOptions): Font<typeof msdf>;\n  /** Start the same cached MSDF load before a component requests it. */\n  preload(input: FontFaceSource, options?: MsdfOptions): Promise<void>;\n  /** Release the cached MSDF lease without invalidating mounted consumers. */\n  clear(input: FontFaceSource, options?: MsdfOptions): void;\n}",
-    "source": "src/pixi3d/react/fonts.ts:44",
+    "source": "src/internal/react/font-hooks.ts:45",
     "members": [
       {
         "name": "preload",
@@ -9581,7 +9682,7 @@
     "kind": "type",
     "doc": "Slug convenience hook over the shared `useFont` Suspense resource.",
     "signature": "interface UseSlug {\n  (input: FontFaceSource, options?: SlugOptions): Font<typeof slug>;\n  /** Start the same cached Slug load before a component requests it. */\n  preload(input: FontFaceSource, options?: SlugOptions): Promise<void>;\n  /** Release the cached Slug lease without invalidating mounted consumers. */\n  clear(input: FontFaceSource, options?: SlugOptions): void;\n}",
-    "source": "src/pixi3d/react/fonts.ts:62",
+    "source": "src/internal/react/font-hooks.ts:63",
     "members": [
       {
         "name": "preload",
@@ -9600,17 +9701,17 @@
     "from": "@pmndrs/glyph/pixi3d/react",
     "kind": "constant",
     "doc": "Load one Bitmap font through the shared `useFont` Suspense resource.",
-    "signature": "useBitmap: UseBitmap = Object.assign( function useBitmap(input: FontFaceSource, options: BitmapFormatOptions): Font<typeof bitmap> { return useFont(input, { format: bitmap(options) }); }, { preload: (input: FontFaceSource, options: BitmapFormatOptions) => useFont.preload(input, { format: bitmap(options) }), clear: (input: FontFaceSource, options: BitmapFormatOptions) => useFont.clear(input, { format: bitmap(options) }), }, )",
-    "source": "src/pixi3d/react/fonts.ts:191",
+    "signature": "useBitmap: UseBitmap = createFormatHook(useFont, (options: BitmapFormatOptions) => bitmap(options))",
+    "source": "src/pixi3d/react/fonts.ts:27",
     "members": []
   },
   {
     "name": "useFont",
     "from": "@pmndrs/glyph/pixi3d/react",
     "kind": "constant",
-    "doc": "Loads one FontFace through the selected handle and returns a `Font` lease this component holds while it is\nmounted. Every caller of one handle with the same source and format shares one declaration and one load. The\ncomponent suspends until the face has loaded; a failed load reaches the nearest error boundary, and again on every\nrender, until `useFont.preload` or `useFont.clear` is called.",
-    "signature": "useFont: UseFont = Object.assign(useFontHook, { preload: preloadFont, clear: clearFont })",
-    "source": "src/pixi3d/react/fonts.ts:174",
+    "doc": "Load one FontFace through the selected PixiJS 3D handle and hold its `Font` while the component is mounted.",
+    "signature": "useFont: UseFont = createUseFont({ defaultHandle, fontsOf: pixi3dRootFonts, useSelectedFonts: () => pixi3dRootFonts(useSelectedRoot()), useHold, })",
+    "source": "src/pixi3d/react/fonts.ts:14",
     "members": []
   },
   {
@@ -9618,8 +9719,8 @@
     "from": "@pmndrs/glyph/pixi3d/react",
     "kind": "constant",
     "doc": "Load one MSDF font through the shared `useFont` Suspense resource.",
-    "signature": "useMsdf: UseMsdf = Object.assign( function useMsdf(input: FontFaceSource, options?: MsdfOptions): Font<typeof msdf> { return useFont(input, { format: msdfFormat(options) }); }, { preload: (input: FontFaceSource, options?: MsdfOptions) => useFont.preload(input, { format: msdfFormat(options) }), clear: (input: FontFaceSource, options?: MsdfOptions) => useFont.clear(input, { format: msdfFormat(options) }), }, )",
-    "source": "src/pixi3d/react/fonts.ts:180",
+    "signature": "useMsdf: UseMsdf = createFormatHook(useFont, (options?: MsdfOptions) => options === undefined ? msdf : msdf(options), )",
+    "source": "src/pixi3d/react/fonts.ts:22",
     "members": []
   },
   {
@@ -9627,8 +9728,8 @@
     "from": "@pmndrs/glyph/pixi3d/react",
     "kind": "constant",
     "doc": "Load one Slug font through the shared `useFont` Suspense resource.",
-    "signature": "useSlug: UseSlug = Object.assign( function useSlug(input: FontFaceSource, options?: SlugOptions): Font<typeof slug> { return useFont(input, { format: slugFormat(options) }); }, { preload: (input: FontFaceSource, options?: SlugOptions) => useFont.preload(input, { format: slugFormat(options) }), clear: (input: FontFaceSource, options?: SlugOptions) => useFont.clear(input, { format: slugFormat(options) }), }, )",
-    "source": "src/pixi3d/react/fonts.ts:203",
+    "signature": "useSlug: UseSlug = createFormatHook(useFont, (options?: SlugOptions) => options === undefined ? slug : slug(options), )",
+    "source": "src/pixi3d/react/fonts.ts:30",
     "members": []
   },
   {
@@ -9694,7 +9795,7 @@
     "kind": "class",
     "doc": "An SVG document as one mesh, in the document's units with its view box's top-left corner at the origin. Its shapes\npaint in the document's order at any distance and from either side.",
     "signature": "class Pixi3DSvg extends ShapeMesh",
-    "source": "src/pixi3d/shape.ts:104",
+    "source": "src/pixi3d/shape.ts:108",
     "members": [
       { "name": "document", "signature": "readonly document: SvgDocument", "doc": "" },
       {
@@ -9711,7 +9812,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface Pixi3DSvgOptions {\n  /** What `currentColor` stands for. Default black. */\n  readonly currentColor?: string;\n  /** The material of the whole drawing. Default an unlit `FlatMaterial`. */\n  readonly material?: Pixi3DShapeMaterial;\n}",
-    "source": "src/pixi3d/shape.ts:84",
+    "source": "src/pixi3d/shape.ts:88",
     "members": [
       {
         "name": "currentColor",
@@ -9731,7 +9832,7 @@
     "kind": "type",
     "doc": "One painted element of a drawing.",
     "signature": "interface Pixi3DSvgShape {\n  /** Changes the named properties; undefined restores a default. The next render shows them. */\n  update(options: Partial<Pixi3DSvgShapeOptions>): void;\n}",
-    "source": "src/pixi3d/shape.ts:95",
+    "source": "src/pixi3d/shape.ts:99",
     "members": [
       {
         "name": "update",
@@ -9746,7 +9847,7 @@
     "kind": "type",
     "doc": "Its `transform` takes path units to those of the drawing.",
     "signature": "interface Pixi3DSvgShapeOptions extends ShapeStyle<ColorSource>, ShapePlacement {}",
-    "source": "src/pixi3d/shape.ts:92",
+    "source": "src/pixi3d/shape.ts:96",
     "members": []
   },
   {
@@ -10114,7 +10215,7 @@
     "kind": "class",
     "doc": "",
     "signature": "class Text<Format extends RasterFormatMetadata> extends THREE.Object3D",
-    "source": "src/three/text.ts:1408",
+    "source": "src/three/text.ts:1450",
     "members": [
       {
         "name": "onLayout",
@@ -10299,7 +10400,7 @@
     "kind": "class",
     "doc": "",
     "signature": "class TextGroup extends THREE.Object3D",
-    "source": "src/three/text.ts:1955",
+    "source": "src/three/text.ts:2029",
     "members": [
       { "name": "textCount", "signature": "get textCount(): number", "doc": "" },
       { "name": "pixelSnapping", "signature": "get pixelSnapping(): boolean | undefined", "doc": "" },
@@ -10353,7 +10454,7 @@
     "kind": "type",
     "doc": "A layout callback: the Text and what its `measure()` returns.",
     "signature": "type TextLayoutCallback = (text: Text<RasterFormatMetadata>, layout: ParagraphLayoutSummary) => void;",
-    "source": "src/three/text.ts:285",
+    "source": "src/three/text.ts:292",
     "members": []
   },
   {
@@ -10549,7 +10650,7 @@
     "kind": "type",
     "doc": "Exact public Codec value created once for one Three handle.",
     "signature": "type ThreeCodec = Codec;",
-    "source": "src/three/schema.ts:145",
+    "source": "src/three/schema.ts:152",
     "members": []
   },
   {
@@ -10586,7 +10687,7 @@
     "from": "@pmndrs/glyph/three/typegpu",
     "kind": "type",
     "doc": "",
-    "signature": "interface ThreeConfigOptions extends ThreeRootOptions {\n  readonly transformMode?: ThreeTransformMode;\n  readonly defaultFontFormat?: keyof ThreeFontFormats;\n  /** Renderer-wide fallback after span, Text, TextGroup, and root material selection. */\n  readonly material?: ThreeTextMaterial;\n  /**\n   * What the GPU atlas keeps of an MSDF font. `'msdf'` (default) keeps all four channels. `'sdf'` keeps only the\n   * true distance: a quarter of the atlas memory, with corners rounded where the multi-channel field keeps them\n   * sharp (visible at large sizes).\n   */\n  readonly msdfAtlas?: 'msdf' | 'sdf';\n  /**\n   * How every Bitmap text of the handle samples its strike pages. `'linear'` (default) interpolates neighbouring\n   * texels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,\n   * with no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. The strike chosen\n   * for a size is the same under both, and the filter is independent of `pixelSnapping`: a strike drawn at its own\n   * size on the pixel grid reads the same texels either way. The pages carry the filter, so `'linear'` compiles the\n   * programs it always has; for `'nearest'` pages Three's WebGPU backend reads the texel with `textureLoad` instead\n   * of a sampler, and WebGL2 samples them through a nearest sampler.\n   */\n  readonly bitmapFilter?: 'linear' | 'nearest';\n  /**\n   * Publishes each glyph's layout index and pen origin, which a text material reads as `glyphIndex` and `glyphOrigin`.\n   * Off by default, and a material of a handle without it throws when it reads either: the two values are one record of 16\n   * bytes per glyph that the engine gathers and this renderer keeps for every text of the handle, whatever its\n   * material. Only a material that reads them uploads the record to the GPU, as one more vertex-stage storage buffer\n   * (8 at most, for MSDF in indexed transform mode: WebGPU's default limit). The index travels as a float, exact up\n   * to 16,777,216 glyphs in one text. A decoration rectangle carries the same record for the glyphs it runs under\n   * (16 bytes per underline, overline or line-through of a run on a line), and a material's decoration context then\n   * has `glyphIndex` and `glyphOrigin` too.\n   */\n  readonly glyphInfo?: boolean;\n  /**\n   * The most UTF-16 units one Text may hold; assig",
+    "signature": "interface ThreeConfigOptions extends ThreeRootOptions {\n  readonly transformMode?: ThreeTransformMode;\n  readonly defaultFontFormat?: keyof ThreeFontFormats;\n  /** Renderer-wide fallback after span, Text, TextGroup, and root material selection. */\n  readonly material?: ThreeTextMaterial;\n  /**\n   * What the GPU atlas keeps of an MSDF font. `'msdf'` (default) keeps all four channels. `'sdf'` keeps only the\n   * true distance: a quarter of the atlas memory, with corners rounded where the multi-channel field keeps them\n   * sharp (visible at large sizes).\n   */\n  readonly msdfAtlas?: 'msdf' | 'sdf';\n  /**\n   * Filters small MSDF text. Off by default: an app that already supersamples its scene does not need it. Between one\n   * and two atlas texels per screen pixel the fill fades from the RGB median to true distance, and four extra samples\n   * fade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single center\n   * sample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample.\n   */\n  readonly msdfMinification?: boolean;\n  /**\n   * How every Bitmap text of the handle samples its strike pages. `'linear'` (default) interpolates neighbouring\n   * texels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,\n   * with no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. The strike chosen\n   * for a size is the same under both, and the filter is independent of `pixelSnapping`: a strike drawn at its own\n   * size on the pixel grid reads the same texels either way. The pages carry the filter, so `'linear'` compiles the\n   * programs it always has; for `'nearest'` pages Three's WebGPU backend reads the texel with `textureLoad` instead\n   * of a sampler, and WebGL2 samples them through a nearest sampler.\n   */\n  readonly bitmapFilter?: 'linear' | 'nearest';\n  /**\n   * Publishes each glyph's layout index and pen origin, which a text material reads as `glyphIndex` and `glyphOrigin`.\n   * Off by default, and a material of a handle without it throws when it reads either: the two values are one record of 16\n   * bytes per glyph that the engine gathers and this renderer keeps for every text of the handle, whatever its\n   * material. Only a material that reads them uploads the record to the GPU, as one more vertex-stage st",
     "source": "src/three/schema.ts:99",
     "members": [
       { "name": "transformMode", "signature": "readonly transformMode?: ThreeTransformMode", "doc": "" },
@@ -10600,6 +10701,11 @@
         "name": "msdfAtlas",
         "signature": "readonly msdfAtlas?: 'msdf' | 'sdf'",
         "doc": "What the GPU atlas keeps of an MSDF font. `'msdf'` (default) keeps all four channels. `'sdf'` keeps only the\ntrue distance: a quarter of the atlas memory, with corners rounded where the multi-channel field keeps them\nsharp (visible at large sizes)."
+      },
+      {
+        "name": "msdfMinification",
+        "signature": "readonly msdfMinification?: boolean",
+        "doc": "Filters small MSDF text. Off by default: an app that already supersamples its scene does not need it. Between one\nand two atlas texels per screen pixel the fill fades from the RGB median to true distance, and four extra samples\nfade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single center\nsample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample."
       },
       {
         "name": "bitmapFilter",
@@ -10624,7 +10730,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface ThreeFontFormats {\n  readonly bitmap: typeof bitmap;\n  readonly msdf: typeof msdf;\n  readonly slug: typeof slug;\n}",
-    "source": "src/three/schema.ts:138",
+    "source": "src/three/schema.ts:145",
     "members": [
       { "name": "bitmap", "signature": "readonly bitmap: typeof bitmap", "doc": "" },
       { "name": "msdf", "signature": "readonly msdf: typeof msdf", "doc": "" },
@@ -10637,7 +10743,7 @@
     "kind": "type",
     "doc": "",
     "signature": "type ThreeGlyphConfig = GlyphConfigFor<typeof ThreeSchema, ThreeRoot, void, ThreeCodec, ThreeFontFormats>;",
-    "source": "src/three/schema.ts:164",
+    "source": "src/three/schema.ts:171",
     "members": []
   },
   {
@@ -10995,7 +11101,7 @@
     "kind": "type",
     "doc": "Public terminal root selected from a Three handle.",
     "signature": "interface ThreeRoot extends GlyphRoot {\n  readonly handle: import('./schema.js').ThreeHandle;\n  readonly textCount: number;\n  readonly gpuBytes: number;\n  material: ThreeTextMaterial | undefined;\n  createText<Format extends RasterFormatMetadata>(properties: StandaloneTextProperties<Format>): Text<Format>;\n  createText<const Selection extends FontFaceSelection | string>(\n    properties: Omit<StandaloneTextProperties<FontFaceRasterOf<Selection>>, 'font'> & { readonly font: Selection },\n  ): Text<FontFaceRasterOf<Selection>>;\n  /** Another text's {@link Text.font}, passed back as it was read. */\n  createText<Format extends RasterFormatMetadata>(\n    properties: Omit<StandaloneTextProperties<Format>, 'font'> & { readonly font: TextFont<Format> },\n  ): Text<Format>;\n  createTextGroup(options?: TextGroupOptions): TextGroup;\n  /** Runs when a setter leaves this root needing a frame; an on-demand render loop requests one here. */\n  onInvalidate: (() => void) | undefined;\n  /**\n   * Tells the root which Scene its text lives in before the first traversal finds out, so the first frame is\n   * prepared at the front of that Scene like every later one. Optional: without it the first frame is still\n   * exact, at the cost of computing the Scene's matrices twice when a layout callback runs in it.\n   */\n  attach(scene: THREE.Scene): void;\n}",
-    "source": "src/three/text.ts:288",
+    "source": "src/three/text.ts:295",
     "members": [
       { "name": "handle", "signature": "readonly handle: import('./schema.js').ThreeHandle", "doc": "" },
       { "name": "textCount", "signature": "readonly textCount: number", "doc": "" },
@@ -11976,14 +12082,14 @@
     "from": "@pmndrs/glyph/core",
     "kind": "type",
     "doc": "",
-    "signature": "interface DisplayListTransform<Transform extends object> {\n  readonly value: Transform;\n  /** Physical transform-table record selected by the Codec. */\n  readonly recordIndex: number;\n}",
+    "signature": "interface DisplayListTransform<Transform extends object> {\n  readonly value: Transform;\n  /** Physical record in this root's transform table, selected by the Codec. */\n  readonly recordIndex: number;\n}",
     "source": "src/config/glyph.ts:340",
     "members": [
       { "name": "value", "signature": "readonly value: Transform", "doc": "" },
       {
         "name": "recordIndex",
         "signature": "readonly recordIndex: number",
-        "doc": "Physical transform-table record selected by the Codec."
+        "doc": "Physical record in this root's transform table, selected by the Codec."
       }
     ]
   },
@@ -12894,7 +13000,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "MSDF_EM_SIZE = 64 as const",
-    "source": "src/internal/msdf-contract.ts:9",
+    "source": "src/internal/msdf-contract.ts:11",
     "members": []
   },
   {
@@ -12930,7 +13036,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "MSDF_PIXEL_RANGE = 8 as const",
-    "source": "src/internal/msdf-contract.ts:10",
+    "source": "src/internal/msdf-contract.ts:12",
     "members": []
   },
   {
@@ -13556,7 +13662,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "SLUG_GLYPH_RECORD_STRIDE = 40 as const",
-    "source": "src/internal/slug-contract.ts:10",
+    "source": "src/internal/slug-contract.ts:12",
     "members": []
   },
   {
@@ -13574,7 +13680,7 @@
     "kind": "constant",
     "doc": "",
     "signature": "SLUG_PLANE_UNITS_PER_EM = 2048 as const",
-    "source": "src/internal/slug-contract.ts:9",
+    "source": "src/internal/slug-contract.ts:11",
     "members": []
   },
   {
@@ -14481,7 +14587,7 @@
     "from": "@pmndrs/glyph/shape",
     "kind": "type",
     "doc": "An SVG document as painted paths, back to front, in its own units with y down.",
-    "signature": "interface SvgDocument {\n  readonly viewBox: Readonly<{ x: number; y: number; width: number; height: number }>;\n  readonly shapes: readonly SvgShape[];\n  /** The names of elements and paints the document uses that are not drawn, each once. */\n  readonly unsupported: readonly string[];\n}",
+    "signature": "interface SvgDocument {\n  readonly viewBox: Readonly<{ x: number; y: number; width: number; height: number }>;\n  readonly shapes: readonly SvgShape[];\n  /** What the document uses that is not drawn as it says, each once: elements, properties and paints. */\n  readonly unsupported: readonly string[];\n}",
     "source": "src/shape/svg.ts:37",
     "members": [
       {
@@ -14493,7 +14599,7 @@
       {
         "name": "unsupported",
         "signature": "readonly unsupported: readonly string[]",
-        "doc": "The names of elements and paints the document uses that are not drawn, each once."
+        "doc": "What the document uses that is not drawn as it says, each once: elements, properties and paints."
       }
     ]
   },
@@ -14564,9 +14670,9 @@
     "name": "parseSvg",
     "from": "@pmndrs/glyph/shape",
     "kind": "function",
-    "doc": "Reads the shapes of an SVG document: `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `g`, `use`\nand nested `svg`, with presentation attributes, inline `style` and `transform`. Text, images, gradients, filters,\nmasks, clip paths and style sheets are not drawn; {@link SvgDocument.unsupported} names those that were met.\nIt needs no DOM, so it also runs in a worker or on a server.",
+    "doc": "Reads the shapes of an SVG document: `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `g`, `use`,\n`symbol` and nested `svg`, with presentation attributes, inline `style` and `transform`. Text, images, gradients,\nfilters, masks, clip paths and style sheets are not drawn; {@link SvgDocument.unsupported} names those that were met.\nAn element with a mistake in it is drawn as far as it goes, as a browser does, and named there too. It needs no DOM,\nso it also runs in a worker or on a server.",
     "signature": "function parseSvg(source: string, options: { readonly currentColor?: string } = {}): SvgDocument",
-    "source": "src/shape/svg.ts:50",
+    "source": "src/shape/svg.ts:51",
     "members": []
   },
   {
@@ -14582,18 +14688,18 @@
     "name": "Shape",
     "from": "@pmndrs/glyph/three/shape",
     "kind": "class",
-    "doc": "A filled and stroked vector path in a Three scene. Path units are the object's units, with the path's y pointing down\nas an SVG's does, so a drawing stands upright.\n\nA Shape draws on its own; inside a {@link ShapeGroup}, any number of shapes share a draw. Changing anything but its\n`path`, `material`, or whether it has a fill or stroke at all rewrites 128 bytes.",
+    "doc": "A filled and stroked vector path in a Three scene. Path units are the object's units, with the path's y pointing down\nas an SVG's does, so a drawing stands upright.\n\nA Shape draws on its own; inside a {@link ShapeGroup}, any number of shapes share a draw. Changing anything but its\n`path`, `material`, or whether it has a fill or stroke at all rewrites 128 bytes for each shape of its draw.",
     "signature": "class Shape extends SceneShape",
-    "source": "src/three/shape.ts:26",
+    "source": "src/three/shape.ts:27",
     "members": []
   },
   {
     "name": "ShapeGroup",
     "from": "@pmndrs/glyph/three/shape",
     "kind": "class",
-    "doc": "Draws every Shape below it together, in scene order, whatever other objects lie between. Shapes of a higher\n`renderOrder` come later; a change of material starts another draw. Groups inside a group add nothing.",
+    "doc": "Draws every Shape below it together, in scene order, whatever other objects lie between. A shape of a higher\n`renderOrder` comes later among them, and the group's own places all of them among the scene's other objects. A\nchange of material or layers starts another draw. Groups inside a group add nothing.",
     "signature": "class ShapeGroup extends SceneShapeGroup",
-    "source": "src/three/shape.ts:36",
+    "source": "src/three/shape.ts:39",
     "members": []
   },
   {
@@ -14668,7 +14774,7 @@
     "kind": "class",
     "doc": "An SVG document as shapes in one batch, in the document's units with its view box's top-left corner at the origin.\nEach painted element is a {@link Shape} to move, restyle or draw on by itself.",
     "signature": "class Svg extends SceneSvg<Shape>",
-    "source": "src/three/shape.ts:46",
+    "source": "src/three/shape.ts:49",
     "members": []
   },
   {
@@ -14677,7 +14783,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface SvgOptions {\n  /** What `currentColor` paints. Default black. */\n  readonly currentColor?: string;\n  /** The material of every shape. */\n  readonly material?: ShapeMaterial;\n}",
-    "source": "src/three/shape-scene.ts:350",
+    "source": "src/three/shape-scene.ts:358",
     "members": [
       {
         "name": "currentColor",
@@ -14692,7 +14798,7 @@
     "from": "@pmndrs/glyph/three/shape",
     "kind": "type",
     "doc": "",
-    "signature": "interface TslShapeShaderOutput {\n  /** The placed, dilated corner in the draw's own space. */\n  readonly position: Node<'vec3'>;\n  /** The shape's facing direction in view space, for a lit material's `normalNode`. */\n  readonly normalView: Node<'vec3'>;\n  /** The point in path units, x right and y down. */\n  readonly pathCoordinate: Node<'vec2'>;\n  /** How much of the pixel the fill or stroke covers, before paint alpha. */\n  readonly coverage: Node<'float'>;\n  /** Linear paint colour: the fill's on a fill, the stroke's on a stroke. */\n  readonly color: Node<'vec3'>;\n  /** Paint alpha times coverage. */\n  readonly opacity: Node<'float'>;\n  /** Paint alpha alone. */\n  readonly alpha: Node<'float'>;\n  /** Distance along the contour in path units on a stroke; 0 on a fill. */\n  readonly strokeDistance: Node<'float'>;\n  /** The four numbers the shape carries for its material. */\n  readonly data: Node<'vec4'>;\n  /** Whether the shape casts a shadow. */\n  readonly casts: Node<'bool'>;\n}",
+    "signature": "interface TslShapeShaderOutput {\n  /** The placed, dilated corner in the draw's own space. */\n  readonly position: Node<'vec3'>;\n  /** The shape's normal in view space, toward the viewer on both sides, for a lit material's `normalNode`. */\n  readonly normalView: Node<'vec3'>;\n  /** The point in path units, x right and y down. */\n  readonly pathCoordinate: Node<'vec2'>;\n  /** How much of the pixel the fill or stroke covers, before paint alpha. */\n  readonly coverage: Node<'float'>;\n  /** Linear paint colour: the fill's on a fill, the stroke's on a stroke. */\n  readonly color: Node<'vec3'>;\n  /** Paint alpha times coverage. */\n  readonly opacity: Node<'float'>;\n  /** Paint alpha alone. */\n  readonly alpha: Node<'float'>;\n  /** Distance along the contour in path units on a stroke; 0 on a fill. */\n  readonly strokeDistance: Node<'float'>;\n  /** The four numbers the shape carries for its material. */\n  readonly data: Node<'vec4'>;\n  /** Whether the shape casts a shadow. */\n  readonly casts: Node<'bool'>;\n}",
     "source": "src/shaders/shared/shape-tsl.ts:34",
     "members": [
       {
@@ -14703,7 +14809,7 @@
       {
         "name": "normalView",
         "signature": "readonly normalView: Node<'vec3'>",
-        "doc": "The shape's facing direction in view space, for a lit material's `normalNode`."
+        "doc": "The shape's normal in view space, toward the viewer on both sides, for a lit material's `normalNode`."
       },
       {
         "name": "pathCoordinate",
@@ -14739,27 +14845,27 @@
     "name": "defineShapeMaterial",
     "from": "@pmndrs/glyph/three/shape",
     "kind": "function",
-    "doc": "Defines a material for shapes. Shapes of one definition that follow each other are drawn together, so define it once\noutside any render function.",
+    "doc": "Defines a material for shapes. Shapes of one definition that follow each other are drawn together, so define it once\noutside any render function.\n\n`create` runs once, when the first shape of the definition is drawn. If it throws, the error is reported to the window's\n`error` event and those shapes draw nothing; define the material again once whatever it needs is ready.",
     "signature": "function defineShapeMaterial( create: ShapeMaterial['create'], options: Readonly<Partial<Pick<ShapeMaterial, 'frustumCulled' | 'boundsPadding'>>> = {}, ): ShapeMaterial",
-    "source": "src/three/shape-material.ts:26",
+    "source": "src/three/shape-material.ts:29",
     "members": []
   },
   {
     "name": "Shape",
     "from": "@pmndrs/glyph/three/typegpu/shape",
     "kind": "class",
-    "doc": "A filled and stroked vector path in a Three scene. Path units are the object's units, with the path's y pointing down\nas an SVG's does, so a drawing stands upright.\n\nA Shape draws on its own; inside a {@link ShapeGroup}, any number of shapes share a draw. Changing anything but its\n`path`, `material`, or whether it has a fill or stroke at all rewrites 128 bytes.",
+    "doc": "A filled and stroked vector path in a Three scene. Path units are the object's units, with the path's y pointing down\nas an SVG's does, so a drawing stands upright.\n\nA Shape draws on its own; inside a {@link ShapeGroup}, any number of shapes share a draw. Changing anything but its\n`path`, `material`, or whether it has a fill or stroke at all rewrites 128 bytes for each shape of its draw.",
     "signature": "class Shape extends SceneShape",
-    "source": "src/three/typegpu/shape.ts:27",
+    "source": "src/three/typegpu/shape.ts:28",
     "members": []
   },
   {
     "name": "ShapeGroup",
     "from": "@pmndrs/glyph/three/typegpu/shape",
     "kind": "class",
-    "doc": "Draws every Shape below it together, in scene order, whatever other objects lie between. Shapes of a higher\n`renderOrder` come later; a change of material starts another draw. Groups inside a group add nothing.",
+    "doc": "Draws every Shape below it together, in scene order, whatever other objects lie between. A shape of a higher\n`renderOrder` comes later among them, and the group's own places all of them among the scene's other objects. A\nchange of material or layers starts another draw. Groups inside a group add nothing.",
     "signature": "class ShapeGroup extends SceneShapeGroup",
-    "source": "src/three/typegpu/shape.ts:37",
+    "source": "src/three/typegpu/shape.ts:40",
     "members": []
   },
   {
@@ -14834,7 +14940,7 @@
     "kind": "class",
     "doc": "An SVG document as shapes in one batch, in the document's units with its view box's top-left corner at the origin.\nEach painted element is a {@link Shape} to move, restyle or draw on by itself.",
     "signature": "class Svg extends SceneSvg<Shape>",
-    "source": "src/three/typegpu/shape.ts:47",
+    "source": "src/three/typegpu/shape.ts:50",
     "members": []
   },
   {
@@ -14843,7 +14949,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface SvgOptions {\n  /** What `currentColor` paints. Default black. */\n  readonly currentColor?: string;\n  /** The material of every shape. */\n  readonly material?: ShapeMaterial;\n}",
-    "source": "src/three/shape-scene.ts:350",
+    "source": "src/three/shape-scene.ts:358",
     "members": [
       {
         "name": "currentColor",
@@ -14858,7 +14964,7 @@
     "from": "@pmndrs/glyph/three/typegpu/shape",
     "kind": "type",
     "doc": "",
-    "signature": "interface TslShapeShaderOutput {\n  /** The placed, dilated corner in the draw's own space. */\n  readonly position: Node<'vec3'>;\n  /** The shape's facing direction in view space, for a lit material's `normalNode`. */\n  readonly normalView: Node<'vec3'>;\n  /** The point in path units, x right and y down. */\n  readonly pathCoordinate: Node<'vec2'>;\n  /** How much of the pixel the fill or stroke covers, before paint alpha. */\n  readonly coverage: Node<'float'>;\n  /** Linear paint colour: the fill's on a fill, the stroke's on a stroke. */\n  readonly color: Node<'vec3'>;\n  /** Paint alpha times coverage. */\n  readonly opacity: Node<'float'>;\n  /** Paint alpha alone. */\n  readonly alpha: Node<'float'>;\n  /** Distance along the contour in path units on a stroke; 0 on a fill. */\n  readonly strokeDistance: Node<'float'>;\n  /** The four numbers the shape carries for its material. */\n  readonly data: Node<'vec4'>;\n  /** Whether the shape casts a shadow. */\n  readonly casts: Node<'bool'>;\n}",
+    "signature": "interface TslShapeShaderOutput {\n  /** The placed, dilated corner in the draw's own space. */\n  readonly position: Node<'vec3'>;\n  /** The shape's normal in view space, toward the viewer on both sides, for a lit material's `normalNode`. */\n  readonly normalView: Node<'vec3'>;\n  /** The point in path units, x right and y down. */\n  readonly pathCoordinate: Node<'vec2'>;\n  /** How much of the pixel the fill or stroke covers, before paint alpha. */\n  readonly coverage: Node<'float'>;\n  /** Linear paint colour: the fill's on a fill, the stroke's on a stroke. */\n  readonly color: Node<'vec3'>;\n  /** Paint alpha times coverage. */\n  readonly opacity: Node<'float'>;\n  /** Paint alpha alone. */\n  readonly alpha: Node<'float'>;\n  /** Distance along the contour in path units on a stroke; 0 on a fill. */\n  readonly strokeDistance: Node<'float'>;\n  /** The four numbers the shape carries for its material. */\n  readonly data: Node<'vec4'>;\n  /** Whether the shape casts a shadow. */\n  readonly casts: Node<'bool'>;\n}",
     "source": "src/shaders/shared/shape-tsl.ts:34",
     "members": [
       {
@@ -14869,7 +14975,7 @@
       {
         "name": "normalView",
         "signature": "readonly normalView: Node<'vec3'>",
-        "doc": "The shape's facing direction in view space, for a lit material's `normalNode`."
+        "doc": "The shape's normal in view space, toward the viewer on both sides, for a lit material's `normalNode`."
       },
       {
         "name": "pathCoordinate",
@@ -14905,9 +15011,9 @@
     "name": "defineShapeMaterial",
     "from": "@pmndrs/glyph/three/typegpu/shape",
     "kind": "function",
-    "doc": "Defines a material for shapes. Shapes of one definition that follow each other are drawn together, so define it once\noutside any render function.",
+    "doc": "Defines a material for shapes. Shapes of one definition that follow each other are drawn together, so define it once\noutside any render function.\n\n`create` runs once, when the first shape of the definition is drawn. If it throws, the error is reported to the window's\n`error` event and those shapes draw nothing; define the material again once whatever it needs is ready.",
     "signature": "function defineShapeMaterial( create: ShapeMaterial['create'], options: Readonly<Partial<Pick<ShapeMaterial, 'frustumCulled' | 'boundsPadding'>>> = {}, ): ShapeMaterial",
-    "source": "src/three/shape-material.ts:26",
+    "source": "src/three/shape-material.ts:29",
     "members": []
   },
   {
@@ -14976,7 +15082,7 @@
     "kind": "type",
     "doc": "",
     "signature": "interface TypeGpuShapes extends TypeGpuShapesDraw {\n  /** Shapes are drawn in the order they were created, a later one over an earlier. */\n  createShape(options: TypeGpuShapeOptions): TypeGpuShape;\n  createSvg(source: string | SvgDocument, options?: TypeGpuSvgOptions): TypeGpuSvg;\n  /** Releases the shapes and their GPU resources; the caller's root and device stay alive. */\n  dispose(): void;\n}",
-    "source": "src/typegpu/shape.ts:62",
+    "source": "src/typegpu/shape.ts:65",
     "members": [
       {
         "name": "createShape",
@@ -15000,7 +15106,7 @@
     "from": "@pmndrs/glyph/typegpu/shape",
     "kind": "type",
     "doc": "Reusable draw bindings for a root of shapes.",
-    "signature": "interface TypeGpuShapesDraw {\n  /** Returns a new draw view; the last group for a layout wins. */\n  with(bindGroup: TgpuBindGroup): TypeGpuShapesDraw;\n  /** Records every visible shape in one draw. Never submits or ends the caller-owned pass. */\n  draw(\n    pass: TgpuRenderPass | GPURenderPassEncoder,\n    viewport: { readonly width: number; readonly height: number },\n  ): void;\n}",
+    "signature": "interface TypeGpuShapesDraw {\n  /** Returns a new draw view; the last group for a layout wins. */\n  with(bindGroup: TgpuBindGroup): TypeGpuShapesDraw;\n  /**\n   * Records every visible shape in one draw. Never submits or ends the caller-owned pass. Viewport and styles are\n   * written to the queue, so draws of one submit all show the last of them.\n   */\n  draw(\n    pass: TgpuRenderPass | GPURenderPassEncoder,\n    viewport: { readonly width: number; readonly height: number },\n  ): void;\n}",
     "source": "src/typegpu/shape.ts:52",
     "members": [
       {
@@ -15011,7 +15117,7 @@
       {
         "name": "draw",
         "signature": "draw( pass: TgpuRenderPass | GPURenderPassEncoder, viewport: { readonly width: number; readonly height: number }, ): void",
-        "doc": "Records every visible shape in one draw. Never submits or ends the caller-owned pass."
+        "doc": "Records every visible shape in one draw. Never submits or ends the caller-owned pass. Viewport and styles are\nwritten to the queue, so draws of one submit all show the last of them."
       }
     ]
   },
@@ -15078,7 +15184,7 @@
     "kind": "function",
     "doc": "Creates a root of vector shapes that draws them all in one call.",
     "signature": "function createTypeGpuShapes(options: TypeGpuShapesOptions): TypeGpuShapes",
-    "source": "src/typegpu/shape.ts:71",
+    "source": "src/typegpu/shape.ts:74",
     "members": []
   },
   {
@@ -15087,7 +15193,7 @@
     "kind": "type",
     "doc": "",
     "signature": "type R3fShapeGroupProps = ObjectProps<typeof ThreeShapeGroup> & { readonly ref?: Ref<ThreeShapeGroup> };",
-    "source": "src/react/shape.ts:27",
+    "source": "src/react/shape.ts:34",
     "members": [{ "name": "ref", "signature": "readonly ref?: Ref<ThreeShapeGroup>", "doc": "" }]
   },
   {
@@ -15096,7 +15202,7 @@
     "kind": "type",
     "doc": "",
     "signature": "type R3fShapeProps = ShapeProperties & ObjectProps<typeof ThreeShape> & { readonly ref?: Ref<ThreeShape> };",
-    "source": "src/react/shape.ts:26",
+    "source": "src/react/shape.ts:33",
     "members": [{ "name": "ref", "signature": "readonly ref?: Ref<ThreeShape>", "doc": "" }]
   },
   {
@@ -15105,7 +15211,7 @@
     "kind": "type",
     "doc": "",
     "signature": "type R3fSvgProps = ObjectProps<typeof ThreeSvg> & {\n  /** The SVG's markup, or what `parseSvg` made of it. Another source makes another drawing. */\n  readonly source: string | SvgDocument;\n  readonly currentColor?: string;\n  readonly material?: ShapeMaterial;\n  readonly ref?: Ref<ThreeSvg>;\n};",
-    "source": "src/react/shape.ts:28",
+    "source": "src/react/shape.ts:35",
     "members": [
       {
         "name": "source",
@@ -15123,7 +15229,7 @@
     "kind": "function",
     "doc": "A filled and stroked path. Shapes under one {@link ShapeGroup} share a draw.",
     "signature": "function Shape({ ref, ...properties }: R3fShapeProps): ReactElement",
-    "source": "src/react/shape.ts:68",
+    "source": "src/react/shape.ts:53",
     "members": []
   },
   {
@@ -15132,7 +15238,7 @@
     "kind": "function",
     "doc": "Draws every shape below it together, in order.",
     "signature": "function ShapeGroup(properties: R3fShapeGroupProps): ReactElement",
-    "source": "src/react/shape.ts:87",
+    "source": "src/react/shape.ts:73",
     "members": []
   },
   {
@@ -15141,7 +15247,7 @@
     "kind": "function",
     "doc": "An SVG document as shapes in one batch.",
     "signature": "function Svg({ source, currentColor, material, ...properties }: R3fSvgProps): ReactElement",
-    "source": "src/react/shape.ts:92",
+    "source": "src/react/shape.ts:78",
     "members": []
   }
 ]

@@ -1,0 +1,14 @@
+---
+type: Log Entry
+title: 'Small MSDF text filter in every renderer'
+generated:
+  by: process:docs-new
+  at: '2026-12-25T00:22:21Z'
+---
+
+`msdfMinification` on the Three, TypeGPU and PixiJS 3D configs, and `msdfMinifiedFragment` on `/shaders/typegpu`,
+bring the filter of `msdfShader({ minification: true })` to every renderer. It stays opt-in because an app may already
+supersample its scene. The rules are stated once in `shaders/typegpu/msdf/distance.ts`; the atlas stays level 0 only
+(D-108). Ownership and limits are in [the package concept](../packages/glyph.md). Off-option WGSL and GLSL equal the
+previous programs. The `msdf-small` parity scenes hold 8 to 20 px fill and outline to Three with no pixel over the
+existing tolerance.
