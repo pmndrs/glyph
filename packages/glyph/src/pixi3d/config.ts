@@ -49,6 +49,13 @@ export interface Pixi3DConfigOptions {
    * for a size is the same under both. Only the page textures' `scaleMode` differs; shader bits do not.
    */
   readonly bitmapFilter?: 'linear' | 'nearest';
+  /**
+   * Filters small MSDF text. Off by default: an app that already supersamples its scene does not need it. Between one
+   * and two atlas texels per screen pixel the fill fades from the RGB median to true distance, and four extra samples
+   * fade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single center
+   * sample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample.
+   */
+  readonly msdfMinification?: boolean;
 }
 
 /** Reaches a root's font store through the root and handle proxies, which forward every other key to the extension. */
@@ -67,12 +74,14 @@ export function definePixi3DConfig(config: Pixi3DConfigOptions = {}): Pixi3DGlyp
   const glyphInfo = config.glyphInfo ?? false;
   if (typeof glyphInfo !== 'boolean') throw new TypeError('Pixi3D config glyphInfo must be a boolean');
   const bitmapFilter = normalizeBitmapFilter(config.bitmapFilter, 'Pixi3D config');
+  const msdfMinification = config.msdfMinification ?? false;
+  if (typeof msdfMinification !== 'boolean') throw new TypeError('Pixi3D config msdfMinification must be a boolean');
   return defineGlyphConfig({
     schema: Pixi3DSchema,
     fonts: { default: 'msdf', formats: { bitmap, msdf, slug } },
     encode: ({ ids }) => ({ descriptor: pixi3dCodecDescriptor(ids, glyphInfo) }),
     resolve: ({ format, resourceName, payload }) => {
-      const resource = resolveRasterResource(format, resourceName, payload, bitmapFilter);
+      const resource = resolveRasterResource(format, resourceName, payload, bitmapFilter, msdfMinification);
       return resourceLease(resource, () => {
         if (resource.format === 'pmndrs.bitmap') resource.bitmap.dispose();
         else if (resource.format === 'pmndrs.msdf') resource.msdf.dispose();

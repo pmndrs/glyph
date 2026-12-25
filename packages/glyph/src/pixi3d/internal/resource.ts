@@ -74,7 +74,11 @@ export class Pixi3DMsdfResource {
   readonly glyphs: Float32Array;
   #disposed = false;
 
-  constructor(payload: PortableResourceGroupPayload) {
+  constructor(
+    payload: PortableResourceGroupPayload,
+    /** Draw with the small-text filter; the material bit follows it, so filtered text shares no material. */
+    readonly minification = false,
+  ) {
     const pixelRange = member(payload, 'pixelRange');
     const effectScale = member(payload, 'effectScale');
     const glyphs = member(payload, 'glyphs');
@@ -255,12 +259,13 @@ export function resolveRasterResource(
   name: string,
   payload: PortableResource,
   bitmapFilter: BitmapFilter = 'linear',
+  msdfMinification = false,
 ): Pixi3DResolvedResource {
   if (format === 'pmndrs.bitmap' && payload.kind === 'texture-array') {
     return Object.freeze({ format, name, bitmap: new Pixi3DBitmapResource(payload, bitmapFilter) });
   }
   if (format === 'pmndrs.msdf' && payload.kind === 'group') {
-    return Object.freeze({ format, name, msdf: new Pixi3DMsdfResource(payload) });
+    return Object.freeze({ format, name, msdf: new Pixi3DMsdfResource(payload, msdfMinification) });
   }
   if (format === 'pmndrs.slug' && payload.kind === 'group') {
     return Object.freeze({ format, name, slug: new Pixi3DSlugResource(payload) });

@@ -25,7 +25,7 @@ import {
   type Pixi3DTextMaterialFormat,
 } from '../material.js';
 import { Pixi3DMeshPool, releasePooledMesh } from './mesh-pool.js';
-import { glyphMsdfBit } from '../msdf-bit.js';
+import { glyphMinifiedMsdfBit, glyphMsdfBit } from '../msdf-bit.js';
 import {
   createNativeGlyphMesh,
   glyphSeed,
@@ -325,7 +325,7 @@ function msdfPage(atlas: Pixi3DMsdfResource): PageDraw {
       format: 'pmndrs.msdf',
       scope: atlas.atlas,
       textures: { glyphMsdfAtlas: atlas.atlas },
-      bits: (extraBits) => [glyphMsdfBit, ...extraBits],
+      bits: (extraBits) => [atlas.minification ? glyphMinifiedMsdfBit : glyphMsdfBit, ...extraBits],
       configure(material) {
         material.data.uGlyphAtlasSize = Float32Array.from(atlas.atlasSize);
         material.data.uGlyphPixelRange = atlas.pixelRange;

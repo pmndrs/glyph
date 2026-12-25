@@ -108,6 +108,13 @@ export interface ThreeConfigOptions extends ThreeRootOptions {
    */
   readonly msdfAtlas?: 'msdf' | 'sdf';
   /**
+   * Filters small MSDF text. Off by default: an app that already supersamples its scene does not need it. Between one
+   * and two atlas texels per screen pixel the fill fades from the RGB median to true distance, and four extra samples
+   * fade into fill and outline coverage. Text facing the viewer at or above the atlas size keeps the single center
+   * sample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample.
+   */
+  readonly msdfMinification?: boolean;
+  /**
    * How every Bitmap text of the handle samples its strike pages. `'linear'` (default) interpolates neighbouring
    * texels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,
    * with no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. The strike chosen

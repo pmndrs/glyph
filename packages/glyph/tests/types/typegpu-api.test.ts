@@ -13,6 +13,7 @@ import {
 } from '@pmndrs/glyph/shaders/typegpu';
 import {
   msdfAtlasSizeAccessor,
+  msdfMinifiedFragment,
   msdfFragment,
   msdfPixelRangeAccessor,
   msdfSampleSlot,
@@ -47,6 +48,10 @@ const msdfSample = tgpu.fn([d.vec2f, d.u32], d.vec4f)`(coordinate, layer) {
   return vec4f(coordinate, f32(layer), 1.0);
 }`;
 msdfFragment
+  .with(msdfSampleSlot, msdfSample)
+  .with(msdfAtlasSizeAccessor, d.vec2f(1024, 1024))
+  .with(msdfPixelRangeAccessor, d.f32(4));
+msdfMinifiedFragment
   .with(msdfSampleSlot, msdfSample)
   .with(msdfAtlasSizeAccessor, d.vec2f(1024, 1024))
   .with(msdfPixelRangeAccessor, d.f32(4));
@@ -120,6 +125,9 @@ defineTypeGpuConfig({
 defineTypeGpuConfig({ root, format: 'rgba8unorm', bitmapFilter: 'nearest' });
 // @ts-expect-error Only 'linear' and 'nearest' are page filters.
 defineTypeGpuConfig({ root, format: 'rgba8unorm', bitmapFilter: 'point' });
+defineTypeGpuConfig({ root, format: 'rgba8unorm', msdfMinification: true });
+// @ts-expect-error the option is a boolean
+defineTypeGpuConfig({ root, format: 'rgba8unorm', msdfMinification: 'on' });
 defineTypeGpuConfig({
   root,
   format: 'rgba8unorm',

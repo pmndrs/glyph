@@ -26,6 +26,8 @@ export function createThreeConfig(options: ThreeConfigOptions, shaders: ThreeSha
   const msdfAtlas = options.msdfAtlas ?? 'msdf';
   if (msdfAtlas !== 'msdf' && msdfAtlas !== 'sdf') throw new TypeError('ThreeConfig msdfAtlas must be "msdf" or "sdf"');
   const bitmapFilter = normalizeBitmapFilter(options.bitmapFilter, 'ThreeConfig');
+  const msdfMinification = options.msdfMinification ?? false;
+  if (typeof msdfMinification !== 'boolean') throw new TypeError('ThreeConfig msdfMinification must be a boolean');
   const glyphInfo = options.glyphInfo ?? false;
   if (typeof glyphInfo !== 'boolean') throw new TypeError('ThreeConfig glyphInfo must be a boolean');
   const capacity =
@@ -48,6 +50,7 @@ export function createThreeConfig(options: ThreeConfigOptions, shaders: ThreeSha
         shaders,
         msdfAtlas === 'sdf',
         bitmapFilter,
+        msdfMinification,
       ),
     resolve: ({ format, resourceName, resources }) =>
       resourceLease(

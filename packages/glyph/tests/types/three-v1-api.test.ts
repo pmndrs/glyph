@@ -265,6 +265,9 @@ capacityThree.createText({ font: bitmapFont, text: 'Config-owned root policy' })
 defineThreeConfig({ bitmapFilter: 'nearest' });
 // @ts-expect-error Only 'linear' and 'nearest' are page filters.
 defineThreeConfig({ bitmapFilter: 'point' });
+defineThreeConfig({ msdfMinification: true });
+// @ts-expect-error the option is a boolean
+defineThreeConfig({ msdfMinification: 'on' });
 // @ts-expect-error Capacity is immutable config policy, not mutable root state.
 three.setCapacity({ size: 4_096, policy: 'chunk' });
 // @ts-expect-error Compositing is immutable config policy, not mutable root state.
