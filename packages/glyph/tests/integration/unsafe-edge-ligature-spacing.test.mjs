@@ -11,7 +11,7 @@ import { decorationSchema } from '../../dist/three/codec.js';
 import { loadFont } from '../../dist/loader.js';
 
 // CrossSpace5 ligates `f i` -> f_i and widens it after a space (`space f_i' -> f_i.init`): a line starting at "fi"
-// opens with a corrected edge island whose `i` cluster owns no glyph, yet the correction priced its letter spacing.
+// opens with a corrected edge island whose `i` cluster owns no glyph, and so takes no letter space.
 const fontUrl = new URL('../../../../benches/fixtures/rendering/cross-space-5-bitmap-16.font.glb', import.meta.url);
 const text = 'the big office find five fish and a fine fig fit for fifty';
 const letterSpacing = 3;
@@ -39,7 +39,7 @@ test('a corrected line start whose island holds a ligature spaces its glyphless 
   };
   const flat = paragraph({ wrap: 'none' }, {}).glyphs();
   const at = Array.from(flat.clusters).indexOf(text.indexOf('fi'));
-  // One ligature glyph plus the spacing of both clusters it covers: the paragraph's own width for "fi".
+  // One ligature glyph and one letter space: the paragraph's own width for "fi".
   const ligatureSpan = flat.x[at + 1] - flat.x[at];
 
   let checked = 0;
