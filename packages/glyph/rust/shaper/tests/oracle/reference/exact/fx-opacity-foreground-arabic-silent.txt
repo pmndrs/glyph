@@ -21,7 +21,7 @@ stage public value 13 8d745db684648007
 stage public identity 1 9f58ac2691d9d2e1
 stage view identity 4 b7b7f58c55341768
 stage view value 40 fd86c28b09143367
-stage wire wire 1 67efebef69042bba
+stage wire wire 1 7acbcfa3237bedc2
 stage gather identity 7 c2c572bffa9b1d93
 stage gather value 36 b291ba1f7ae0483c
 stage gpu identity 2 11f6365e1b348138
@@ -32,14 +32,14 @@ step 01 half opaque
 class value 225 7cece28da29a4dc6
 class identity 25 5cf1e33dce638918
 class repr 43 f1b5698fb85758d3
-class wire 1 94644a64afc43f2a
+class wire 1 b837355074f69e77
 step 02 foreground
 class value 225 9f99496eb7eb1542
 class identity 25 2eacc0ee70585832
 class repr 43 f1b5698fb85758d3
-class wire 1 6889dcc9c8c868ab
+class wire 1 70259d8a011d9bd6
 step 03 foreground and width
 class value 225 e75132211fc26577
 class identity 25 e5ae3f7f3d67af7d
 class repr 43 af65916071e1e547
-class wire 1 de1dad725a3123e1
+class wire 1 e12f0730722ad622

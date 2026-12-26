@@ -22,7 +22,7 @@ stage public value 13 ccb029078a826821
 stage public identity 1 3fc56f88fc243bf4
 stage view identity 4 1a0d768069025e53
 stage view value 40 c0e2eede1d55b70a
-stage wire wire 1 d5715e49f0acaa81
+stage wire wire 1 ec17b61fd21c46b6
 stage gather identity 7 9f1faba5b00e8222
 stage gather value 36 7e217b3cc22ffd7a
 stage gpu identity 2 5a8ecbe6521b7608
@@ -32,16 +32,16 @@ class value 230 a00bdd1dca9ec343
 class identity 22 e42bc5bc23d02d7b
 class repr 43 d94ad9173a3fccec
 class cache 2 e30bd867b740fe40
-class wire 1 52c159823de08caa
+class wire 1 da2cb859678e3abb
 step 02 insert Word (3 units) at 2471
 class value 230 9d908e42f943719a
 class identity 22 0fb3bf6d1ccecb27
 class repr 43 f396be73b6f8043e
 class cache 2 8ba8f2d76e2871e6
-class wire 1 ba4d26018819d8ba
+class wire 1 176bd5a0f2f3a1ee
 step 03 insert SpacedWord (5 units) at 174
 class value 230 cce11ec97de7c5a6
 class identity 22 ce2a2b18ad77d081
 class repr 43 4e999a9f9f00e614
 class cache 2 3ddf60bcb98f19dd
-class wire 1 177d5c3a65203751
+class wire 1 37b7fc8a9784166c

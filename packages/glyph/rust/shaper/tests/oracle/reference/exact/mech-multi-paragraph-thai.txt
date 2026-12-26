@@ -21,7 +21,7 @@ stage public value 13 aa4c5c0b9d0b4b5e
 stage public identity 1 23a2062e49f3982e
 stage view identity 4 6285eabe54726ab5
 stage view value 40 3a13a7a85210bcba
-stage wire wire 1 6e053778a793089e
+stage wire wire 1 568e4c36eb3ed861
 stage gather identity 7 4d02984bf8d4161d
 stage gather value 36 0513aefd478a29c4
 stage gpu identity 2 1337c1aeb8b21be0
@@ -30,24 +30,24 @@ step 01 insert in paragraph one
 class value 230 bb72e225fa9fde05
 class identity 22 1cb7523f84b55aa1
 class repr 43 032299555ae95cd7
-class wire 1 53b9504c83f74e17
+class wire 1 2857a51d4f56f690
 step 02 restore
 class value 230 1f6825e6d686b7d7
 class identity 22 5d7e1812df4535ee
 class repr 43 777e4ab4066903da
-class wire 1 09ca64ef3a48a021
+class wire 1 826399c75a518db7
 step 03 insert Word (6 units) at 398
 class value 230 df01623111cf4826
 class identity 22 a79e0b3af1fff22f
 class repr 43 c432e95a53aded21
-class wire 1 41d44d82adee74ee
+class wire 1 266c59de3b9d082b
 step 04 align 4 + insert Foreign (4 units) at 180 + add span 793..795
 class value 242 4a8364e36db4135e
 class identity 22 008beae63e92a74f
 class repr 43 14523340ecf0ebd8
-class wire 1 0e7447a72564c0d5
+class wire 1 0c9c35458eeeea97
 step 05 delete 7 at 638
 class value 242 c8edfe4cd3b93ba6
 class identity 22 2a521abd910e0dff
 class repr 43 0d698b517b3a6c8e
-class wire 1 73b8ec1984fc14c0
+class wire 1 29c4d2444985d03e

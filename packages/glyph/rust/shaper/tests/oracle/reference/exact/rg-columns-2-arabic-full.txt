@@ -22,7 +22,7 @@ stage public value 13 402b7b0b77f931fc
 stage public identity 1 9b398bc663aa16ca
 stage view identity 4 e8e9d5983020756c
 stage view value 40 c42bbc6f70755283
-stage wire wire 1 b48b42724d9edb33
+stage wire wire 1 508608a4aa8c4d27
 stage gather identity 7 7083c2eec75c0af2
 stage gather value 36 a709a2ffec8b1847
 stage gpu identity 2 2a42f33a151ea703
@@ -34,58 +34,58 @@ class value 253 81e45fb4143fd75a
 class identity 29 3b56574cfbba9a3b
 class repr 43 97b8422fcf4b3bd3
 class cache 2 bdcf60b9cb5f3578
-class wire 1 5715faf806ae4774
+class wire 1 7ef224657dc1a59c
 step 02 delete in a later region
 class value 253 757f6621295434a2
 class identity 29 447fb04b1900cf49
 class repr 43 78d6651a5a1dce1e
 class cache 2 8802ed9c4f4fb61b
-class wire 1 8231dcfa76db6629
+class wire 1 ee5c0d56fb06228e
 step 03 narrower measure
 class value 253 0818c62674476300
 class identity 29 4c7e3aac1d325018
 class repr 43 140cea110c4cae19
 class cache 2 8802ed9c4f4fb61b
-class wire 1 56a42caacd0ffbd3
+class wire 1 13f9060cd2a1dd3c
 step 04 shorter regions
 class value 253 b3e1bf81dba4d9d2
 class identity 29 f307a7acb61c0b50
 class repr 43 d28698d7e3bf45e2
 class cache 2 8802ed9c4f4fb61b
-class wire 1 abc4b692ef99dcd2
+class wire 1 62b1ce33af35baf7
 step 05 three columns, wider gap
 class value 253 c86ca7eed84459aa
 class identity 29 5841d1f678dd4749
 class repr 43 e9b120628b2a3ad6
 class cache 2 8802ed9c4f4fb61b
-class wire 1 c131ad07ef4bdabd
+class wire 1 6c8e4f48aa46c91b
 step 06 one region
 class value 253 991e3f6e4110fcf0
 class identity 29 eec8f1707fecae5c
 class repr 43 9c6fdd66936bcd0a
 class cache 2 8802ed9c4f4fb61b
-class wire 1 7a94d89e119d038d
+class wire 1 1b932c884d9752b1
 step 07 the starting regions
 class value 253 757f6621295434a2
 class identity 29 db4004271e65c0bf
 class repr 43 78d6651a5a1dce1e
 class cache 2 8802ed9c4f4fb61b
-class wire 1 c9f67a3ee0a0f16c
+class wire 1 2dd79292aeae3d2d
 step 08 width 607
 class value 253 7de454e6fd6d1afd
 class identity 29 6c4e783f353a2ffa
 class repr 43 41d8993e189d0217
 class cache 2 8802ed9c4f4fb61b
-class wire 1 a19ed48b1f86d9e9
+class wire 1 5f57c9ba9a8d67f3
 step 09 width 607.0156
 class value 253 0b773975fcf1e1a8
 class identity 29 0ec82ad7ccbcd5f5
 class repr 43 981ec50ea4461b04
 class cache 2 8802ed9c4f4fb61b
-class wire 1 bc91afd2996dbd6b
+class wire 1 bac7fb4ff032c8a0
 step 10 insert Foreign (10 units) at 398
 class value 253 a34f957f116d3521
 class identity 29 45d3bc48b2b33e0a
 class repr 43 ffe2d607bb0df5f5
 class cache 2 698ce42f7da00e2f
-class wire 1 ee9ce277247abb9b
+class wire 1 9edc175e7ee4e5b1

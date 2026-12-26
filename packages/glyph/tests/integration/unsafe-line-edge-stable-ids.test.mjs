@@ -45,7 +45,7 @@ test('the extra glyphs of a line-start edge keep their stable ids across a relay
   const paragraph = root.createText({
     font,
     text,
-    style: { fontSize: 24 },
+    style: { fontSize: 24, ligatures: 'normal' },
     layout: { wrap: 'word' },
     constraints: { width: { mode: 'exact', size: 240 } },
   });

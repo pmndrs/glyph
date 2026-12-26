@@ -24,7 +24,7 @@ stage public value 13 f4aae7542087ceb0
 stage public identity 1 836e4dffe357b3f2
 stage view identity 4 98e6577ddb1bf609
 stage view value 40 9d5803672e60b811
-stage wire wire 1 19233ddb356e6c04
+stage wire wire 1 62d9a74a52adbc6a
 stage gather identity 7 4a9624c4ca44cd96
 stage gather value 36 13857ea4ae18b9c1
 stage gpu identity 2 e289436c2acaf684
@@ -34,40 +34,40 @@ class value 265 714f552e9e46bb10
 class identity 24 5440890cc23f2e71
 class repr 60 0b48639d1e6120d0
 class cache 4 9746fc300b5fe078
-class wire 1 a021bc7fbb16fdd3
+class wire 1 2be3fb0f60fa146b
 step 02 width 418
 class value 265 f217c31d67c538e5
 class identity 24 57042da93cdc7ea8
 class repr 60 67e5888c4f765c7a
 class cache 4 c94f397cb6e2b27e
-class wire 1 6ca9a8cc7335e676
+class wire 1 aa2e767459722967
 step 03 width 233.5
 class value 265 69b36eb5de763cc0
 class identity 24 97d1a4febb3a0db7
 class repr 60 4d8c3c016d31057b
 class cache 4 5151af14331c9d04
-class wire 1 512ce3702b86f92d
+class wire 1 640421021ed84127
 step 04 width 600
 class value 265 fd4cbf8c7adc7dda
 class identity 24 44a343159f953800
 class repr 60 a5b4285c1191cb5d
 class cache 4 5151af14331c9d04
-class wire 1 03b789de4d0f200a
+class wire 1 25e703056bb6b759
 step 05 insert Bidi (1 units) at 2243 + width 849.75 + add span 1232..1235
 class value 277 ca61e0f05a50e37a
 class identity 24 88e8c686264d6593
 class repr 60 d26101d7fbe4ed30
 class cache 4 9d059552977f020a
-class wire 1 19f11280bec59783
+class wire 1 50476ba14ffb850d
 step 06 flip case at 704
 class value 277 314515da6c6f1d93
 class identity 24 2ec0028a6b1aa626
 class repr 60 d9ce8f3f55aaf210
 class cache 4 c734166b0ad4da41
-class wire 1 cb349ab9b7308597
+class wire 1 253d853976d43323
 step 07 delete 8 at 1020
 class value 277 aae6d4545a2757c1
 class identity 24 b157b5c0a72164e2
 class repr 60 b689d0dfa3321ab2
 class cache 4 5bfef5792becfc7e
-class wire 1 c0ae15e69e3ff43b
+class wire 1 89dd3cbd79cfa0ff

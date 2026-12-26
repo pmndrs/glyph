@@ -24,7 +24,7 @@ test('no line overflows the min-content width of a paragraph with a substituting
     root.createText({
       font,
       text,
-      style: { fontSize: 24 },
+      style: { fontSize: 24, ligatures: 'normal' },
       layout: { wrap: 'word' },
       constraints: { width: { mode: 'exact', size } },
     });
@@ -57,7 +57,7 @@ test('one word fits its measured intrinsic width at a fractional font size', asy
     const label = root.createText({
       font,
       text: 'unbreakable',
-      style: { fontSize: 14.2 },
+      style: { fontSize: 14.2, ligatures: 'normal' },
       layout: { wrap: 'word' },
       constraints: { width },
     });

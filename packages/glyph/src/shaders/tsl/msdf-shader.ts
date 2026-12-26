@@ -230,8 +230,14 @@ function sampleField(
   const center = sample(atlas);
   const fillDistance = median3(center.rgb).sub(0.5);
   const trueDistance = center.a.sub(0.5);
+  // The TSL form of `outlineOuterCoverage` in `../typegpu/msdf/distance.ts`: a saturated distance stays bare.
   const outline = (distance: Node<'float'>) =>
-    outlineWidth ? distanceCoverage(distance.add(outlineWidth), pixelRange) : TSL.float(0);
+    outlineWidth
+      ? TSL.min(
+          distanceCoverage(distance.add(outlineWidth), pixelRange),
+          TSL.clamp(distance.add(0.5).mul(pixelRange).mul(2), 0, 1),
+        )
+      : TSL.float(0);
   let fillCoverage = distanceCoverage(fillDistance, pixelRange);
   let outerCoverage = outline(trueDistance);
   if (gradients) {

@@ -118,7 +118,7 @@
     "pages": ["guides/fonts/icons", "guides/fonts/icons#put-icons-inside-labels", "guides/fonts/icons#troubleshooting"],
     "api": ["#createFontStack", "#span", "#slug", "#ParagraphLayoutSummary.missingGlyphCount"],
     "related": ["fonts/glyph-map", "scripts/fallback", "shapes/svg"],
-    "more": "- Most icon fonts use the private area, U+E000 to U+F8FF. Bake only what you use: `--unicodes U+F135,U+F004`.\n- Slug fits icons best: many curves, few glyphs, any size.\n- In a stack text font first, icons second, or the icon font’s own digits may win.\n- For another size or colour wrap the icon in a span with its own `font` and `style`.\n- Icons sit on the baseline as their font drew them. A smaller or larger span size is the usual correction.\n- Fonts that turn a word such as `home` into an icon do it with ligatures: they need `liga` and the letters baked.\n- Icons with several colours do not work as a font. Use an SVG."
+    "more": "- Most icon fonts use the private area, U+E000 to U+F8FF. Bake only what you use: `--unicodes U+F135,U+F004`.\n- Slug fits icons best: many curves, few glyphs, any size.\n- In a stack text font first, icons second, or the icon font’s own digits may win.\n- For another size or colour wrap the icon in a span with its own `font` and `style`.\n- Icons sit on the baseline as their font drew them. A smaller or larger span size is the usual correction.\n- Fonts that turn a word such as `home` into an icon do it with ligatures: they need `ligatures: 'normal'` in the style and the letters baked.\n- Icons with several colours do not work as a font. Use an SVG."
   },
   "fonts/glyph-map": {
     "asks": [
