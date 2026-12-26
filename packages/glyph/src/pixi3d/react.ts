@@ -7,7 +7,6 @@ import {
   createElement,
   forwardRef,
   use,
-  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -34,7 +33,13 @@ import { Attempt } from '../internal/retry.js';
 import type { GlyphFontError } from '../loader.js';
 
 import type { Pixi3DHandle, Pixi3DRoot } from './config.js';
-import { GlyphContext, defaultHandle, useHold, type GlyphReactContext } from './react/context.js';
+import {
+  GlyphContext,
+  defaultHandle,
+  useHold,
+  useHostLifetimeEffect,
+  type GlyphReactContext,
+} from './react/context.js';
 import type {
   Pixi3DFontInput,
   Pixi3DFontRasterOf,
@@ -164,12 +169,13 @@ function selectedFont(
 const fontLoads = new WeakMap<FontFaceSelection, Attempt<unknown>>();
 
 /**
- * One promise per font face: `use` needs the same thenable on every render of a suspended component. A failed load
- * keeps it until a retry is requested.
+ * A suspended render reads the same thenable on replay. A failed load can be retried explicitly or superseded by
+ * an application loading the face itself.
  */
-function fontLoad(font: FontFaceSelection): Promise<unknown> {
+function fontLoad(font: FontFaceSelection): Promise<unknown> | undefined {
   let load = fontLoads.get(font);
-  if (load === undefined || load.retryRequested) {
+  if (load === undefined && font.isLoaded()) return undefined;
+  if (load === undefined || (load.failed && (load.retryRequested || font.isLoaded()))) {
     load = new Attempt(font.load());
     fontLoads.set(font, load);
   }
@@ -202,6 +208,15 @@ function textFontFaces<Format extends RasterFormatMetadata>(
   const faces = namedFontFaces(font);
   if (typeof text === 'string' || text.spans.every((span) => span.font === undefined)) return faces;
   return [...faces, ...text.spans.flatMap((span) => namedFontFaces(span.font))];
+}
+
+function useTextFontLoads<Format extends RasterFormatMetadata>(font: Pixi3DFontInput, text: TextInput<Format>): void {
+  const faces = useMemo(() => textFontFaces(font, text), [font, text]);
+  // Keep reading a load this component can have suspended on, even if it finished before React replayed.
+  for (const face of faces) {
+    const loading = fontLoad(face);
+    if (loading !== undefined) use(loading);
+  }
 }
 
 function isPlain(children: Pixi3DReactTextChild): children is PlainChild {
@@ -325,10 +340,7 @@ export const Text: TextComponent = forwardRef(function Text(
   // The node's layout effects build the text ahead of this one in every commit, so the caller's ref holds the text
   // from the commit that built it, and the next text from the commit that replaced it.
   useImperativeHandle<Pixi3DText | null, Pixi3DText | null>(forwardedRef, () => owner.text(), [owner]);
-  // React replays a suspended render from where it stopped: the replay must `use` the same loads in the same order, though
-  // a face has loaded since, and may not reach a hook the first pass did not.
-  const loading = useMemo(() => textFontFaces(font, text).filter((face) => !face.isLoaded()), [font, text]);
-  for (const face of loading) use(fontLoad(face));
+  useTextFontLoads(font, text);
   return createElement(TextNode, { key: owner.key, owner, desired, container });
 }) as TextComponent;
 
@@ -347,8 +359,8 @@ function TextNode({
   useLayoutEffect(() => {
     owner.sync(desired);
   }, [desired, owner]);
-  // An unmount ends the text. A hidden holder keeps its passive effects, so a Suspense fallback does not.
-  useEffect(
+  // Suspense and Activity can hide a holder without ending the text it owns.
+  useHostLifetimeEffect(
     () => () => {
       owner.destroy();
     },
