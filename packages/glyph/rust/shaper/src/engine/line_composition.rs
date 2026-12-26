@@ -417,6 +417,7 @@ impl<C: BreakCorrections> LineFit<'_, C> {
 
     /// Rule 2: whether `end` overflows. Only the FIRST overflowing candidate of a line, at
     /// a corrected boundary, is re-tested with its correction charged (greedy, as CSS wraps).
+    #[inline(always)] // asked at every character of a text without spaces
     fn overflows(&mut self, end: usize, base: Base) -> Result<bool, EngineError> {
         if self.fits(base, EndCharge::NONE) {
             return Ok(false);
