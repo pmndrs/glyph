@@ -251,16 +251,12 @@ pub(super) fn justification_adjustment(
             0
         };
         let remainder = deficit_units - space_growth;
-        let gap_growth = if gaps > 0 && remainder > 0 {
-            remainder.min(
-                crate::engine::layout_units::layout_units_from_scaled(f64::from(
-                    controls.letter_space_expansion,
-                ))
-                .saturating_mul(i64::from(gaps)),
-            )
-        } else {
-            0
-        };
+        let gap_growth = remainder.min(
+            crate::engine::layout_units::layout_units_from_scaled(f64::from(
+                controls.letter_space_expansion,
+            ))
+            .saturating_mul(i64::from(gaps)),
+        );
         let (per_space_units, extra_space_units) = distribute_units(space_growth, span.spaces);
         let (per_gap_units, extra_gap_units) = distribute_units(gap_growth, gaps);
         JustifyDistribution {
