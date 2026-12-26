@@ -334,6 +334,9 @@ pub(super) struct IslandShapes {
     pub(super) slots: Vec<[u32; 2]>,
 }
 
+/// What a line edge adds to the base sums, and whether it draws other glyphs than the paragraph.
+pub(super) type PricedEdge = (Correction, bool);
+
 #[derive(Default)]
 pub(crate) struct ClusterArena {
     pub starts: Vec<u32>,
@@ -382,7 +385,7 @@ pub(crate) struct ClusterArena {
     pub(super) unsafe_before: Vec<u8>,
     /// `[L, R]` for the boundary after each cluster, the corrections (#216) the fitter fills lazily. Empty until the
     /// first one is priced.
-    pub(super) break_corrections: RefCell<Vec<[Option<(Correction, bool)>; 2]>>,
+    pub(super) break_corrections: RefCell<Vec<[Option<PricedEdge>; 2]>>,
     /// The glyphs the islands behind `break_corrections` shape alone, kept for the line edges that draw them. Like
     /// the corrections it is a cache, but only a build or a derived copy empties it, so a relayout shapes nothing.
     pub(super) islands: RefCell<IslandShapes>,
@@ -555,23 +558,14 @@ impl ClusterArena {
         text[self.starts[cluster] as usize] == u16::from(b'\t')
     }
 
-    /// The price of a line edge at `boundary`, and whether the edge draws other glyphs than the paragraph.
-    pub(super) fn break_correction(
-        &self,
-        boundary: usize,
-        slot: usize,
-    ) -> Option<(Correction, bool)> {
+    /// The price of the line edge on one side of `boundary`.
+    pub(super) fn break_correction(&self, boundary: usize, slot: usize) -> Option<PricedEdge> {
         self.break_corrections
             .borrow()
             .get(boundary.wrapping_sub(1))?[slot]
     }
 
-    pub(super) fn set_break_correction(
-        &self,
-        boundary: usize,
-        slot: usize,
-        value: (Correction, bool),
-    ) {
+    pub(super) fn set_break_correction(&self, boundary: usize, slot: usize, value: PricedEdge) {
         let mut slots = self.break_corrections.borrow_mut();
         slots.resize(self.starts.len(), [None; 2]);
         slots[boundary - 1][slot] = Some(value);

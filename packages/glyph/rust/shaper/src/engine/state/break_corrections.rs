@@ -1,7 +1,10 @@
 //! Break corrections from shaping each line edge alone and comparing it with the paragraph.
 
 use super::*;
-use crate::engine::{cluster_state::CLUSTER_NO_LETTER_SPACING, line_composition::is_corrected};
+use crate::engine::{
+    cluster_state::{CLUSTER_NO_LETTER_SPACING, PricedEdge},
+    line_composition::is_corrected,
+};
 
 pub(in crate::engine) struct ShapedBreakCorrections<'a, 'b> {
     pub(super) shaper: &'a RefCell<&'b mut ShaperRegistry>,
@@ -11,13 +14,12 @@ pub(in crate::engine) struct ShapedBreakCorrections<'a, 'b> {
     pub(super) clusters: &'a ClusterArena,
 }
 impl ShapedBreakCorrections<'_, '_> {
-    /// The correction on `side` (0 = L, 1 = R) of `boundary`, zero unless it needs one, priced on first use, and
-    /// whether it draws other glyphs.
+    /// The correction on `side` (0 = L, 1 = R) of `boundary`, zero unless it needs one, priced on first use.
     pub(super) fn correction(
         &mut self,
         boundary: usize,
         side: usize,
-    ) -> Result<(Correction, bool), EngineError> {
+    ) -> Result<PricedEdge, EngineError> {
         let c = self.clusters;
         if !is_corrected(&c.flags, boundary) || (side == 0 && self.keeps_end(boundary)) {
             return Ok((Correction::ZERO, false));
@@ -276,7 +278,7 @@ impl ShapedBreakCorrections<'_, '_> {
         (start, end): (usize, usize),
         edges: (bool, bool),
         slot: Option<(usize, usize)>,
-    ) -> Result<(Correction, bool), EngineError> {
+    ) -> Result<PricedEdge, EngineError> {
         let trail = edges.1;
         let c = self.clusters;
         let (from, to) = self.shaped_whole((start, end), edges);
