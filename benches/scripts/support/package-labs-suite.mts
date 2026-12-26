@@ -114,40 +114,49 @@ export function previousStableRelease(published: readonly string[], version: str
 /** Blocks per side of every CI comparison, pull request and release alike. */
 export const PACKAGE_LABS_BLOCKS = 4;
 
+const affectedTopics = ['label-edits', 'label-lifecycle', 'long-text', 'text-operations'] as const;
+type AffectedTopic = (typeof affectedTopics)[number];
+
+interface BenchSchedule {
+  readonly minutes: number;
+  readonly topic?: AffectedTopic;
+}
+
 /**
- * Minutes to measure one artifact over each bench file at `PACKAGE_LABS_BLOCKS`. A comparison costs twice this. They
- * balance shards, apply the pull-request budget and size the job limit in `package-performance.yml`.
+ * Minutes to measure one artifact over each bench file at `PACKAGE_LABS_BLOCKS`, and its topic on broad pull requests.
+ * A comparison costs twice the listed minutes. The estimates balance release shards, apply the pull-request budget
+ * and size the job limit in `package-performance.yml`.
  *
  * The slower side of each file in run 51677768347 on ubuntu-24.04 with Labs 0.16.0, fonts baked once per artifact.
  * `adapters.bench.ts` was never measured on CI, and its 5 is a guess: a local comparison of both versions took 8 minutes
  * on a Mac, installation included.
  */
-const benchMinutes: Readonly<Record<string, number>> = {
-  'package/adapter-publication.bench.ts': 0.4,
-  'package/adapters.bench.ts': 5,
-  'package/batching.bench.ts': 1.4,
-  'package/cold.bench.ts': 0.3,
-  'package/common.bench.ts': 0.5,
-  'package/edit-sized.bench.ts': 6.2,
-  'package/edit.bench.ts': 1.8,
-  'package/framework-publication.bench.ts': 0.2,
-  'package/inspection.bench.ts': 0.5,
-  'package/layout.bench.ts': 0.8,
-  'package/lifecycle.bench.ts': 5.3,
-  'package/multi-owner.bench.ts': 0.8,
-  'package/outlines.bench.ts': 0.2,
-  'package/prepared-operations.bench.ts': 2.8,
-  'package/request-arena.bench.ts': 0.2,
-  'package/sparse-assignment.bench.ts': 2.1,
-  'package/stress.bench.ts': 1.3,
-  'package/typegpu-publication.bench.ts': 0.1,
-  'unsafe-line-breaks.bench.ts': 0.4,
+const benchSchedules: Readonly<Partial<Record<string, BenchSchedule>>> = {
+  'package/adapter-publication.bench.ts': { minutes: 0.4, topic: 'label-lifecycle' },
+  'package/adapters.bench.ts': { minutes: 5 },
+  'package/batching.bench.ts': { minutes: 1.4, topic: 'text-operations' },
+  'package/cold.bench.ts': { minutes: 0.3, topic: 'label-lifecycle' },
+  'package/common.bench.ts': { minutes: 0.5, topic: 'label-edits' },
+  'package/edit-sized.bench.ts': { minutes: 6.2, topic: 'label-edits' },
+  'package/edit.bench.ts': { minutes: 1.8, topic: 'long-text' },
+  'package/framework-publication.bench.ts': { minutes: 0.2, topic: 'label-lifecycle' },
+  'package/inspection.bench.ts': { minutes: 0.5, topic: 'text-operations' },
+  'package/layout.bench.ts': { minutes: 0.8, topic: 'text-operations' },
+  'package/lifecycle.bench.ts': { minutes: 5.3, topic: 'label-lifecycle' },
+  'package/multi-owner.bench.ts': { minutes: 0.8, topic: 'long-text' },
+  'package/outlines.bench.ts': { minutes: 0.2, topic: 'text-operations' },
+  'package/prepared-operations.bench.ts': { minutes: 2.8, topic: 'text-operations' },
+  'package/request-arena.bench.ts': { minutes: 0.2, topic: 'text-operations' },
+  'package/sparse-assignment.bench.ts': { minutes: 2.1, topic: 'long-text' },
+  'package/stress.bench.ts': { minutes: 1.3, topic: 'long-text' },
+  'package/typegpu-publication.bench.ts': { minutes: 0.1, topic: 'label-lifecycle' },
+  'unsafe-line-breaks.bench.ts': { minutes: 0.4, topic: 'long-text' },
 };
 const unmeasuredBenchMinutes = 5;
 const adaptersBenchFile = 'package/adapters.bench.ts';
-/** A pull request measures its affected files when the comparison fits this, and otherwise `smoke`. */
+/** A pull request measures its affected files when its longest part fits this, and otherwise `smoke`. */
 export const PULL_REQUEST_BUDGET_MINUTES = 20;
-/** A full run splits into four jobs, balanced by `benchMinutes`. */
+/** A full run splits into this many jobs, balanced by estimated minutes. */
 const fullShardCount = 4;
 
 export interface PackageLabsShard {
@@ -177,16 +186,17 @@ export interface PackageLabsPlanInput {
   readonly release?: boolean;
 }
 
+const adaptersShard: PackageLabsShard = { name: 'adapters', suite: 'adapters', files: '' };
+
 export function planPackageLabs(input: PackageLabsPlanInput): PackageLabsPlan {
   const { suite, benchFiles } = input;
-  const adapters: PackageLabsShard = { name: 'adapters', suite: 'adapters', files: '' };
   if (suite !== undefined) {
     if (suite !== 'full') {
       return { shards: [{ name: suite, suite, files: '' }], report: `Runs the requested \`${suite}\` suite.\n` };
     }
     const shards = fullShards(benchFiles.filter((file) => file !== adaptersBenchFile));
     return {
-      shards: input.release ? [...shards, adapters] : shards,
+      shards: input.release ? [...shards, adaptersShard] : shards,
       report: [
         `Runs \`full\`${input.release ? ' and `adapters`' : ''} in parallel shards.`,
         '',
@@ -199,23 +209,19 @@ export function planPackageLabs(input: PackageLabsPlanInput): PackageLabsPlan {
   const affected = input.affected;
   if (affected === undefined) throw new Error('A pull request without a benchmark label needs its affected benchmarks');
   const selected = benchFiles.filter((file) => affected.has(file));
-  const cost = comparisonMinutes(selected);
-  const withinBudget = cost <= PULL_REQUEST_BUDGET_MINUTES;
-  const files = selected.filter((file) => file !== adaptersBenchFile);
+  const parts = affectedShards(selected);
+  const longest = Math.max(0, ...parts.map(shardMinutes));
+  const withinBudget = longest <= PULL_REQUEST_BUDGET_MINUTES;
   const smoke: PackageLabsShard = { name: 'smoke', suite: 'smoke', files: '' };
   const runner = input.runner ?? [];
-  const shards: PackageLabsShard[] = !withinBudget
-    ? [smoke]
-    : [
-        ...(files.length === 0 ? [] : [{ name: 'affected', suite: 'full' as const, files: files.join(' ') }]),
-        ...(files.length === selected.length ? [] : [adapters]),
-      ];
+  const shards = withinBudget ? [...parts] : [smoke];
   // A runner change moves no package, so one common suite is enough to show the runner still measures.
   if (selected.length === 0 && runner.length > 0) shards.push(smoke);
+  const cost = `${parts.length > 1 ? `in ${parts.length} parts, longest ` : ''}about ${Math.round(longest)} min compared`;
   const headline = !withinBudget
-    ? `${selected.length} bench files are affected (about ${Math.round(cost)} min compared), over the ${PULL_REQUEST_BUDGET_MINUTES} min pull-request budget: runs \`smoke\` only. The release run measures the rest; label \`benchmark:full\` to measure them here.`
+    ? `${selected.length} bench files are affected (${cost}), over the ${PULL_REQUEST_BUDGET_MINUTES} min pull-request budget: runs \`smoke\` only. The release run measures the rest; label \`benchmark:full\` to measure them here.`
     : selected.length > 0
-      ? `Runs the ${selected.length} affected bench files (about ${Math.round(cost)} min compared).`
+      ? `Runs the ${selected.length} affected bench files (${cost}).`
       : runner.length > 0
         ? `No benchmark loads anything that differs; the runner changed (${listPaths(runner)}), so \`smoke\` runs.`
         : 'No benchmark loads anything that differs, so nothing is measured.';
@@ -237,6 +243,26 @@ export function planPackageLabs(input: PackageLabsPlanInput): PackageLabsPlan {
   };
 }
 
+/**
+ * The jobs that measure a pull request's selected files: one when they fit the budget together, else one per topic. The
+ * adapters job runs beside them, so its minutes add nothing to theirs.
+ */
+function affectedShards(selected: readonly string[]): PackageLabsShard[] {
+  const files = selected.filter((file) => file !== adaptersBenchFile);
+  const shards: PackageLabsShard[] =
+    files.length > 0 && comparisonMinutes(files) <= PULL_REQUEST_BUDGET_MINUTES
+      ? [{ name: 'affected', suite: 'full', files: files.join(' ') }]
+      : affectedTopicShards(files);
+  return files.length === selected.length ? shards : [...shards, adaptersShard];
+}
+
+function affectedTopicShards(files: readonly string[]): PackageLabsShard[] {
+  return [...affectedTopics, 'unclassified'].flatMap((topic): PackageLabsShard[] => {
+    const topicFiles = files.filter((file) => (benchSchedules[file]?.topic ?? 'unclassified') === topic);
+    return topicFiles.length === 0 ? [] : [{ name: topic, suite: 'full', files: topicFiles.join(' ') }];
+  });
+}
+
 /** Estimated minutes a shard spends comparing baseline with candidate. */
 export function shardMinutes(shard: PackageLabsShard): number {
   return comparisonMinutes(shard.suite === 'adapters' ? [adaptersBenchFile] : shard.files.split(' '));
@@ -247,7 +273,7 @@ function comparisonMinutes(files: readonly string[]): number {
 }
 
 function minutesOf(file: string): number {
-  return benchMinutes[file] ?? unmeasuredBenchMinutes;
+  return benchSchedules[file]?.minutes ?? unmeasuredBenchMinutes;
 }
 
 const fullShardPrefix = 'full-';
