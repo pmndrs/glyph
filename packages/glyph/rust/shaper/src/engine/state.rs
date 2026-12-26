@@ -1763,14 +1763,9 @@ mod tests {
             .unwrap()
             .first_paragraph_state()
             .unwrap();
-        let visible_extents = super::super::layout_query::flow_extents(
-            1,
-            paragraph.flow_layout.committed(),
-            paragraph.clusters.committed(),
-            thread_justify(paragraph.geometry.committed(), 1),
-        )
-        .unwrap();
-        assert!(visible_extents.consumed_clusters < paragraph.clusters.committed().starts.len());
+        let cluster_count = paragraph.clusters.committed().starts.len();
+        let flow = paragraph.flow_layout.committed();
+        assert!(flow.leaves_text_out(1, cluster_count).unwrap());
         assert!(*paragraph.intrinsic_inspection.active() == IntrinsicInspection::None);
         assert_eq!(engine.gather.view().plan_input().glyphs.len(), 1);
         let prior_high_water = engine.planners.get(&4).unwrap().next_content_revision;
