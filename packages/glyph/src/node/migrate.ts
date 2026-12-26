@@ -196,7 +196,7 @@ const CHECKLIST: readonly MigrationChecklistItem[] = [
   {
     title: 'Ligatures are off by default',
     instruction:
-      "A font joins letters and signs (fi, or -> in a coding font) only where a style says ligatures: 'normal'. Spans inherit it. Joins that Arabic, Syriac and Khmer need stay without it.",
+      "A font joins letters and signs (fi, or -> in a coding font) only where a style says ligatures: 'normal'. Spans inherit it. Set it for fonts that turn a typed name such as home into an icon, such as Material Icons; for Korean set language: 'ko' or ligatures: 'normal'. Joins that Arabic, Syriac and Khmer need stay without it; the guide names the scripts and handwriting fonts that need it.",
     guide: guideLink('ask-for-ligatures'),
   },
   {

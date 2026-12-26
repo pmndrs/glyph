@@ -137,31 +137,31 @@
   },
   "type/ligatures": {
     "asks": [
-      "How do I turn ligatures off?",
+      "How do I turn ligatures on?",
       "fi and fl look glued together",
       "Letter spacing leaves ffi stuck together",
       "One glyph for several letters: how do I count them?"
     ],
     "pages": [
-      "guides/text/opentype-features#turn-a-default-feature-off",
+      "guides/text/opentype-features#turn-a-feature-on",
       "guides/text/opentype-features#apply-a-feature-to-part-of-the-text"
     ],
-    "api": ["#TextStyle.features", "#TextStyle.letterSpacing", "#GlyphLayout.clusters", "#GlyphLayout.glyphAdvances"],
+    "api": ["#TextStyle.ligatures", "#TextStyle.letterSpacing", "#GlyphLayout.clusters", "#GlyphLayout.glyphAdvances"],
     "related": ["type/features", "type/tracking", "type/code-ligatures"],
     "more": "- `ligatures: 'normal'` turns them on, and only the pairs the font holds are joined. The default is `'none'`, and spans inherit it.\n- Joins that Arabic, Syriac and Khmer need are drawn either way.\n- Unlike a browser, Glyph keeps ligatures when `letterSpacing` is not 0. Set `ligatures: 'none'` with it.\n- A ligature is one glyph over several letters: `glyphs().clusters` jumps by more than one after it. An effect for each glyph moves the whole ligature.\n- The caret can still stand between its letters.\n- To keep one pair apart, put U+200C, the zero-width non-joiner, between the letters.\n- Rarer sets, such as `dlig`, have to be kept in the bake with `--layout-features`, then turned on."
   },
   "type/code-ligatures": {
     "asks": [
       "Do JetBrains Mono or Fira Code ligatures work?",
-      "How do I turn off => arrows in code?",
+      "How do I turn on => arrows in code?",
       "calt feature",
       "Do coding ligatures break my columns?"
     ],
     "pages": [
-      "guides/text/opentype-features#turn-a-default-feature-off",
+      "guides/text/opentype-features#turn-a-feature-on",
       "guides/text/opentype-features#bake-the-features-the-text-uses"
     ],
-    "api": ["#TextStyle.features", "#GlyphLayout.glyphIds", "#GlyphLayout.glyphAdvances"],
+    "api": ["#TextStyle.ligatures", "#GlyphLayout.glyphIds", "#GlyphLayout.glyphAdvances"],
     "related": ["type/ligatures", "type/features", "editing/caret"],
     "more": "- JetBrains Mono, used here, does it with `calt`, contextual alternates. A bake keeps it, and `ligatures: 'normal'` turns it on together with `liga` and `clig`.\n- `=>` stays two glyphs: each is swapped for one half of the arrow. The advances are the same, so nothing on the line moves.\n- `ligatures: 'none'`, the default, draws the signs apart, on the text or on a span.\n- A change of font or features between two signs, as at the edge of a span, keeps them from joining. A change of colour does not.\n- Bake every sign that takes part, `=`, `>`, `!`, `<`, `/`; a subset without one of them has nothing to join."
   }
