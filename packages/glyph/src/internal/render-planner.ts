@@ -382,17 +382,41 @@ interface ResolvedSpan {
   readonly style: TextStyle | undefined;
 }
 
-interface ResolvedTransform extends HandleBindingLease<HandleTransformBinding> {
+interface TransformRecord {
+  readonly index: number;
+  references: number;
+}
+
+class ResolvedTransform implements HandleBindingLease<HandleTransformBinding> {
+  readonly handle: number;
+  readonly binding: HandleTransformBinding;
   readonly recordIndex: number;
+  readonly #lease: HandleBindingLease<HandleTransformBinding>;
+  readonly #records: TransformRecords;
+  readonly #record: TransformRecord;
+
+  constructor(lease: HandleBindingLease<HandleTransformBinding>, records: TransformRecords, record: TransformRecord) {
+    this.handle = lease.handle;
+    this.binding = lease.binding;
+    this.recordIndex = record.index;
+    this.#lease = lease;
+    this.#records = records;
+    this.#record = record;
+  }
+
+  dispose(): void {
+    this.#lease.dispose();
+    this.#records.release(this.handle, this.#record);
+  }
 }
 
 /** A binding can be shared by paragraphs and flow regions, but each root owns its renderer table. */
 class TransformRecords {
-  readonly #records = new Map<number, { readonly index: number; references: number }>();
+  readonly #records = new Map<number, TransformRecord>();
   readonly #free: number[] = [];
 
   retain(lease: HandleBindingLease<HandleTransformBinding>): ResolvedTransform {
-    const { handle, binding } = lease;
+    const { handle } = lease;
     let record = this.#records.get(handle);
     if (record === undefined) {
       // Index zero denotes a draw without a transform.
@@ -400,17 +424,13 @@ class TransformRecords {
       this.#records.set(handle, record);
     }
     record.references += 1;
-    return {
-      handle,
-      binding,
-      recordIndex: record.index,
-      dispose: () => {
-        lease.dispose();
-        if (--record.references !== 0) return;
-        this.#records.delete(handle);
-        this.#free.push(record.index);
-      },
-    };
+    return new ResolvedTransform(lease, this, record);
+  }
+
+  release(handle: number, record: TransformRecord): void {
+    if (--record.references !== 0) return;
+    this.#records.delete(handle);
+    this.#free.push(record.index);
   }
 }
 
@@ -2822,21 +2842,26 @@ function resolveTextOptions(
   assertParagraphLayout(layout, 'text layout');
   assertConstraints(constraints, 'text constraints');
   normalizedColumns(layout, constraints);
-  const materialLeases = new Map<HandleMaterialBinding, HandleBindingLease<HandleMaterialBinding>>();
   const font = handleState._retainFontStackBinding(value.font);
   const leases: Array<{ dispose(): void }> = [font];
   try {
+    assertTextEffectsSupported(style, font.formats, 'text engine text style');
+    const materialInput = value.material;
+    const material =
+      materialInput === undefined ? undefined : handleState._retainOpaqueBinding(materialInput, 'material');
+    if (material !== undefined) leases.push(material);
+    let materialLeases: Map<HandleMaterialBinding, HandleBindingLease<HandleMaterialBinding>> | undefined;
     const retainMaterial = (binding: HandleMaterialBinding): HandleBindingLease<HandleMaterialBinding> => {
-      let retained = materialLeases.get(binding);
+      if (material !== undefined && binding === materialInput) return material;
+      const secondary = (materialLeases ??= new Map());
+      let retained = secondary.get(binding);
       if (retained === undefined) {
         retained = handleState._retainOpaqueBinding(binding, 'material');
-        materialLeases.set(binding, retained);
+        secondary.set(binding, retained);
         leases.push(retained);
       }
       return retained;
     };
-    assertTextEffectsSupported(style, font.formats, 'text engine text style');
-    const material = value.material === undefined ? undefined : retainMaterial(value.material);
     const createdTransform = value.transform === undefined;
     const transformBinding = value.transform ?? handleState.createTransformBinding();
     const transform = transformRecords.retain(handleState._retainOpaqueBinding(transformBinding, 'transform'));
@@ -2868,11 +2893,13 @@ function resolveTextOptions(
       });
     });
     // The paragraph style reaches every span, so it is checked against every font a run can resolve to.
-    assertLayoutFeaturesBaked(
-      style,
-      [font, ...spans.flatMap((span) => span.font ?? [])].flatMap((binding) => binding.layoutFeatureGaps),
-      ['style'],
-    );
+    if (style.features?.length) {
+      assertLayoutFeaturesBaked(
+        style,
+        [font, ...spans.flatMap((span) => span.font ?? [])].flatMap((binding) => binding.layoutFeatureGaps),
+        ['style'],
+      );
+    }
     const flowTransforms: ResolvedTransform[] = [];
     for (const flowRegion of value.flow?.regions ?? []) {
       const retained = transformRecords.retain(
@@ -3484,9 +3511,9 @@ function releaseResolvedText(value: ResolvedTextOptions): void {
   ownership.references -= 1;
   if (ownership.references !== 0) return;
   let failure: unknown;
-  for (const lease of [...ownership.leases].reverse()) {
+  for (let index = ownership.leases.length - 1; index >= 0; index -= 1) {
     try {
-      lease.dispose();
+      ownership.leases[index]!.dispose();
     } catch (error) {
       failure ??= error;
     }
