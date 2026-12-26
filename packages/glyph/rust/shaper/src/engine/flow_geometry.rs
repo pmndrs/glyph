@@ -308,8 +308,9 @@ impl InlineSlotArena {
     }
 
     /// The slots of a band, and where a line that does not fit them is tried next: the first lower
-    /// edge of the rectangles that cut the band, or the foot of the band when a contour or
-    /// `extra_cut` does. Infinite when nothing cuts it.
+    /// edge of the rectangles that cut the band, or the first flat edge below which a contour that does
+    /// leaves more room, or its end; at most the foot of the band for contours and `extra_cut`.
+    /// Infinite when nothing cuts it.
     pub(crate) fn resolve_band_with_cut<'a>(
         &'a mut self,
         geometry: &FlowGeometryArena,
@@ -337,22 +338,30 @@ impl InlineSlotArena {
         let slack = offset_slack(region.record.block_start.into(), block_end)
             .min((block_end - block_start) * 0.25);
         let (top, bottom) = (block_start + slack, block_end - slack);
+        let bounds = InlineSlot {
+            start: f64::from(region.record.inline_start),
+            end: f64::from(region.record.inline_end),
+        };
         let mut next_block = f64::INFINITY;
-        match region.record.shape {
-            SHAPE_RECTANGLE => self.slots.push(InlineSlot {
-                start: f64::from(region.record.inline_start),
-                end: f64::from(region.record.inline_end),
-            }),
+        let region_slots: &[InlineSlot] = match region.record.shape {
+            SHAPE_RECTANGLE => {
+                self.slots.push(bounds);
+                core::slice::from_ref(&bounds)
+            }
             SHAPE_POLYGON => {
-                self.slots.push(InlineSlot {
-                    start: f64::from(region.record.inline_start),
-                    end: f64::from(region.record.inline_end),
-                });
-                next_block = block_end;
-                self.resolve_polygon_region(geometry, region, top, bottom, max_slots)?
+                self.slots.push(bounds);
+                next_block = self
+                    .resolve_polygon_region(geometry, region, top, bottom, max_slots)?
+                    .min(block_end);
+                self.section.clear();
+                if region.record.exclusion_count != 0 {
+                    reserve(&mut self.section, self.slots.len())?;
+                    self.section.extend_from_slice(&self.slots);
+                }
+                &self.section
             }
             _ => return Err(EngineError::InvalidRequest),
-        }
+        };
         let exclusion_start = usize::from(region.record.exclusion_start);
         let exclusion_end = exclusion_start
             .checked_add(usize::from(region.record.exclusion_count))
@@ -365,30 +374,38 @@ impl InlineSlotArena {
             let record = exclusion.record;
             let margin_block = f64::from(record.margin_block);
             let margin_inline = f64::from(record.margin_inline);
-            let mut lower_edge = block_end;
+            let mut lower_edge = f64::from(record.block_end) + margin_block;
+            if f64::from(record.block_start) - margin_block >= bottom || lower_edge <= top {
+                continue;
+            }
             let cut = match record.shape {
-                SHAPE_RECTANGLE => {
-                    lower_edge = f64::from(record.block_end) + margin_block;
-                    if f64::from(record.block_start) - margin_block >= bottom || lower_edge <= top {
-                        continue;
-                    }
-                    Some(InlineSlot {
-                        start: f64::from(record.inline_start) - margin_inline,
-                        end: f64::from(record.inline_end) + margin_inline,
-                    })
-                }
+                SHAPE_RECTANGLE => Some(InlineSlot {
+                    start: f64::from(record.inline_start) - margin_inline,
+                    end: f64::from(record.inline_end) + margin_inline,
+                }),
                 SHAPE_POLYGON => polygon_projection(
                     polygon_vertices(geometry, exclusion.vertex_start, record.vertex_count)?,
                     top - margin_block,
                     bottom + margin_block,
                 )?
-                .map(|slot| InlineSlot {
-                    start: slot.start - margin_inline,
-                    end: slot.end + margin_inline,
+                .map(|(slot, flat_edge)| {
+                    let edge = (flat_edge + margin_block).max(top);
+                    lower_edge = lower_edge.min(edge).min(block_end);
+                    InlineSlot {
+                        start: slot.start - margin_inline,
+                        end: slot.end + margin_inline,
+                    }
                 }),
                 _ => return Err(EngineError::InvalidRequest),
             };
             let Some(cut) = cut else { continue };
+            // Earlier exclusions may already have removed every slot in the region.
+            if !region_slots
+                .iter()
+                .any(|slot| slot.start < cut.end && cut.start < slot.end)
+            {
+                continue;
+            }
             next_block = next_block.min(lower_edge);
             self.scratch.clear();
             for slot in self.slots.iter().copied() {
@@ -421,6 +438,7 @@ impl InlineSlotArena {
         Ok((&self.slots, next_block))
     }
 
+    /// Intersects the slots with the region, and returns its first flat top edge inside the band.
     fn resolve_polygon_region(
         &mut self,
         geometry: &FlowGeometryArena,
@@ -428,17 +446,22 @@ impl InlineSlotArena {
         block_start: f64,
         block_end: f64,
         max_slots: usize,
-    ) -> Result<(), EngineError> {
+    ) -> Result<f64, EngineError> {
         let vertices = polygon_vertices(geometry, region.vertex_start, region.record.vertex_count)?;
         reserve(&mut self.critical_blocks, vertices.len().saturating_add(2))?;
         reserve(&mut self.crossings, vertices.len())?;
         reserve(&mut self.section, vertices.len())?;
         self.critical_blocks.clear();
         self.critical_blocks.push(block_start);
-        for vertex in vertices {
+        let mut flat_edge = f64::INFINITY;
+        for (index, vertex) in vertices.iter().enumerate() {
+            let next = vertices[(index + 1) % vertices.len()];
             let block = f64::from(vertex.block);
             if block_start < block && block < block_end {
                 self.critical_blocks.push(block);
+                if vertex.block == next.block && vertex.inline < next.inline {
+                    flat_edge = flat_edge.min(block);
+                }
             }
         }
         self.critical_blocks.push(block_end);
@@ -458,7 +481,7 @@ impl InlineSlotArena {
             }
             sample_index += 1;
         }
-        Ok(())
+        Ok(flat_edge)
     }
 
     fn intersect_polygon_section(
@@ -556,16 +579,20 @@ fn polygon_section(
     Ok(())
 }
 
+/// The inline range of a contour in a band, and its first flat bottom edge in the band (otherwise
+/// infinite), which contours run from right to left. Only there can they leave more room at once:
+/// a top edge takes room away, and beside a slope it grows from nothing.
 pub(crate) fn polygon_projection(
     vertices: &[FlowVertex],
     block_start: f64,
     block_end: f64,
-) -> Result<Option<InlineSlot>, EngineError> {
+) -> Result<Option<(InlineSlot, f64)>, EngineError> {
     if vertices.len() < 3 || block_start >= block_end {
         return Err(EngineError::InvalidRequest);
     }
     let mut minimum = f64::INFINITY;
     let mut maximum = f64::NEG_INFINITY;
+    let mut flat_edge = f64::INFINITY;
     for index in 0..vertices.len() {
         let first = vertices[index];
         let second = vertices[(index + 1) % vertices.len()];
@@ -574,6 +601,9 @@ pub(crate) fn polygon_projection(
         if block_start <= first_block && first_block <= block_end {
             minimum = minimum.min(f64::from(first.inline));
             maximum = maximum.max(f64::from(first.inline));
+            if first_block == second_block && first.inline > second.inline {
+                flat_edge = flat_edge.min(first_block);
+            }
         }
         for boundary in [block_start, block_end] {
             if first_block != second_block
@@ -588,10 +618,11 @@ pub(crate) fn polygon_projection(
             }
         }
     }
-    Ok((minimum < maximum).then_some(InlineSlot {
+    let slot = InlineSlot {
         start: minimum,
         end: maximum,
-    }))
+    };
+    Ok((minimum < maximum).then_some((slot, flat_edge)))
 }
 
 fn intersect_sorted(

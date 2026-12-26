@@ -1449,8 +1449,11 @@ or polygon regions and exclusions, subtracts them into multiple slots, and compo
 The shared public `TextFlow` surface now admits ordered keyed rectangle or simple-polygon regions, keyed rectangle or
 simple-polygon exclusions, margins, and every existing wrap side in paragraph-local inline/block coordinates. Admission
 normalizes coordinates to their exact finite f32 wire values, rejects duplicate keys, degenerate or self-intersecting
-rings, and freezes normalized state before it reaches the retained planner. Stable keys mint entity IDs independently of
-array order, and unchanged entities retain their own geometry revisions when one sibling moves or the flow order changes.
+rings, and freezes normalized state before it reaches the retained planner. `normalizeTextFlow` does this once per flow:
+it knows its own results and returns them as they are, so the handle does not check again what a host has normalized.
+The rings are frozen after the pairwise edge check, because reading frozen points made that check many times slower.
+Stable keys mint entity IDs independently of array order, and unchanged entities retain their own geometry revisions
+when one sibling moves or the flow order changes.
 The Three integration binds this renderer-neutral description to the paragraph transform; React forwards the same model.
 Exclusion membership is explicitly authored per region. Projection helpers return normalized exclusion values but never
 attach them globally: an application may add one projected object to selected columns, omit it so another column renders
@@ -1471,6 +1474,14 @@ run geometry, reapplies its cut while recomposing the dirty band, realigns basel
 first body line, and accepts the suffix only when it matches the cold authority. The remaining projected-object and
 drop-cap matrix belongs to
 [Milestone 12's fragment-relative reflow plan](../planning/fragment-relative-reflow.md); balanced columns remain deferred.
+
+A line is refused when the shapes leave its band no slot at all. `resolve_band_with_cut` then names the next offset to try:
+the first place where a shape that cuts the band can leave more room at once. That is the lower edge of a rectangle, the
+first flat lower edge or the end of a polygon exclusion, and the first flat upper edge inside a polygon region, so for
+shapes with upright sides no gap is missed. The direction of an edge tells upper from lower, because contours are
+normalized to one winding; a stop where room shrinks would move the later tries. Beside a slope the room grows from
+nothing and there is no such place; the next try is at most the foot of the band, one line lower.
+An exclusion only contributes a retry when its cut intersects a slot of the band before any exclusions are applied.
 
 The Three subpath exposes `projectTextFlowBounds` and `projectTextFlowSilhouette` for projected-object flow. The bounds
 helper computes the exact convex intersection of a conservative transformed `Box3` with the camera-side text-plane and
@@ -1493,7 +1504,8 @@ line (`composition_block_end` in `flow_composition/threads.rs` lets it reach pas
 drop it, and `'ellipsis'` ends the last fitting line in an ellipsis. Layout reads read the drawn layout in every mode.
 `measure().overflowed` reports the overflow and `contentHeight` the full intrinsic extent in every mode. No mode assigns
 a clip id; the clip-identity plumbing that integrators see (`ClipIdentity`, binding-input `clip`, codec `batch.clip`,
-region `clip`) stays and carries zero.
+region `clip`) stays and carries zero. A region may lie above 0: the offsets in a measurement
+(`firstBaseline`) are signed, only its extents are not.
 
 The shared paragraph layout surface also admits a same-source `dropCap` (its type, `DropCapLayout`, is a root export) with a bounded line span, cap-height text-top or
 baseline alignment, logical side, inline/block margins, and an optional caller-authored simple contour normalized over
