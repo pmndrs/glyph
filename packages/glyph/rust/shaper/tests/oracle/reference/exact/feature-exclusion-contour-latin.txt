@@ -14,34 +14,34 @@ stage cluster identity 4 cdd8f8d1245a330b
 stage cluster repr 11 a8c120ef77b9ba4f
 stage cluster cache 2 21f9f70268c3c63b
 stage run_local repr 16 844c047bfc7f823d
-stage flow value 35 593bd1db1e2f5d8a
+stage flow value 35 5dbd349459507f96
 stage positioned identity 3 5cf5b4344254b95a
-stage positioned value 13 9bb1542fb53ca5be
-stage positioned repr 16 70beb9c4e13e33fc
-stage public value 13 75aab5a091896aa9
+stage positioned value 13 3d104fef14c99169
+stage positioned repr 16 ded1f4846bc8727c
+stage public value 13 ccb029078a826821
 stage public identity 1 3fc56f88fc243bf4
 stage view identity 4 1a0d768069025e53
-stage view value 40 3f27f0dd0719c7d4
-stage wire wire 1 e2e022389dff4a83
+stage view value 40 c0e2eede1d55b70a
+stage wire wire 1 ec17b61fd21c46b6
 stage gather identity 7 9f1faba5b00e8222
-stage gather value 36 624e353e2cb030a9
-stage gpu identity 2 a1f5176c3d117b27
-stage gpu value 3 72e73417f88636a5
+stage gather value 36 7e217b3cc22ffd7a
+stage gpu identity 2 5a8ecbe6521b7608
+stage gpu value 3 81387842eb8d8ebd
 step 01 flip case at 82 + insert Word (7 units) at 904
-class value 230 d209b32756499ead
-class identity 22 29e49ac58cbf14b1
-class repr 43 d35d1d45df01888b
+class value 230 a00bdd1dca9ec343
+class identity 22 e42bc5bc23d02d7b
+class repr 43 d94ad9173a3fccec
 class cache 2 e30bd867b740fe40
-class wire 1 baf5d9f2edc037eb
+class wire 1 da2cb859678e3abb
 step 02 insert Word (3 units) at 2471
-class value 230 4335182ab9c4ae20
-class identity 22 faf8c37e74b2252d
-class repr 43 9d9075039a74d180
+class value 230 9d908e42f943719a
+class identity 22 0fb3bf6d1ccecb27
+class repr 43 f396be73b6f8043e
 class cache 2 8ba8f2d76e2871e6
-class wire 1 9f3eb847b6ac1090
+class wire 1 176bd5a0f2f3a1ee
 step 03 insert SpacedWord (5 units) at 174
-class value 230 879258832182e22f
-class identity 22 50ae85d4e1edbf10
-class repr 43 02201434a8798453
+class value 230 cce11ec97de7c5a6
+class identity 22 ce2a2b18ad77d081
+class repr 43 4e999a9f9f00e614
 class cache 2 3ddf60bcb98f19dd
-class wire 1 598b219c6f85b0bd
+class wire 1 37b7fc8a9784166c

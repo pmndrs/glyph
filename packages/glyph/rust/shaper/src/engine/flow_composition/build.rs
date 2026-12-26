@@ -205,8 +205,9 @@ impl FlowLayoutArena {
                 block = f64::from(region.block_start);
             }
             // A band starts only inside the region; `fit_end` is how far its line box may reach.
-            let foot = f64::from(region.block_end);
-            let fit_end = composition_block_end(constraint, region_index, region.block_end);
+            let slack = offset_slack(region.block_start.into(), region.block_end.into());
+            let foot = f64::from(region.block_end) - slack;
+            let fit_end = composition_block_end(constraint, region_index, region.block_end) + slack;
             while !cursor.is_complete(clusters.starts.len())
                 && self.lines.len() < line_end
                 && block < foot
