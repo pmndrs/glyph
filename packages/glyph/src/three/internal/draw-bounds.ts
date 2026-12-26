@@ -213,6 +213,9 @@ class DrawBounds {
   readonly #attributes: readonly THREE.BufferAttribute[];
   /** The version each of those attributes was last seen at. */
   readonly #versions: Int32Array;
+  // Exact indexed inputs of the last measurement. A rewritten tail can move a run or substitute another
+  // draw's records. Neither an equal count nor the shift itself proves these inputs survived.
+  #snapshot: Float32Array | undefined;
   #recordStart = -1;
   #recordCount = -1;
   /** The records changed since they were measured: an opted-out draw defers the measurement. */
@@ -286,10 +289,8 @@ class DrawBounds {
   }
 
   /**
-   * Acknowledges every attribute's version and marks the records unmeasured when the run moved or resized
-   * (`changed`), or when since the last test a publication wrote inside the run's bytes or changed a placement
-   * entry its records name, or a detached `Glyphs` wrote a matrix (it writes them itself, one record at a time,
-   * with no log of which).
+   * Record the current versions even when the run moved. A rewritten run can keep its bounds if its inputs
+   * match the last measurement. Never skip a measurement deferred while culling was disabled.
    */
   #observeRecords(start: number, count: number, changed: boolean): void {
     const attributes = this.#attributes;
@@ -320,9 +321,32 @@ class DrawBounds {
     }
     if (!changed) return;
     this.#recordStart = start;
+    if (!this.#unmeasured && count === this.#recordCount && this.#matches(start, count)) return;
     this.#recordCount = count;
     this.#unmeasured = true;
     this.#membersCurrent = false;
+  }
+
+  #matches(start: number, count: number): boolean {
+    const saved = this.#snapshot;
+    const { origin, size, indexed, placement } = this.#source;
+    if (saved === undefined || indexed === undefined) return false;
+    const slot = placement?.slot;
+    for (let record = start, i = 0; record < start + count; record += 1, i += 6) {
+      const xy = record * origin.buffer.vectorWidth + origin.lane;
+      const wh = record * size.buffer.vectorWidth + size.lane;
+      if (
+        indexed.indices.array[record] !== saved[i] ||
+        origin.buffer.array[xy] !== saved[i + 1] ||
+        origin.buffer.array[xy + 1] !== saved[i + 2] ||
+        size.buffer.array[wh] !== saved[i + 3] ||
+        size.buffer.array[wh + 1] !== saved[i + 4] ||
+        (slot !== undefined && slot.buffer.array[record * slot.buffer.vectorWidth + slot.lane] !== saved[i + 5])
+      ) {
+        return false;
+      }
+    }
+    return placement === undefined || !this.#placementsChanged(placement.table.array);
   }
 
   /** Whether any placement entry the measured records name no longer holds the offset they were measured with. */
@@ -445,6 +469,16 @@ class DrawBounds {
     const tableArray = placement?.table.array;
     const indices = indexed?.indices.array;
     const matrices = glyphTransforms?.array as Float32Array | undefined;
+    if (
+      indices !== undefined &&
+      matrices === undefined &&
+      originArray instanceof Float32Array &&
+      sizeArray instanceof Float32Array &&
+      (this.#snapshot?.length ?? 0) < count * 6
+    ) {
+      this.#snapshot = new Float32Array(count * 6);
+    }
+    const saved = this.#snapshot;
     this.#recordBoxes.clear();
     this.#boxesUsed = 0;
     this.#unmeasured = false;
@@ -473,8 +507,18 @@ class DrawBounds {
       let y = originArray[originOffset + 1]!;
       const width = sizeArray[sizeOffset]!;
       const height = sizeArray[sizeOffset + 1]!;
+      if (saved !== undefined) {
+        const i = (record - start) * 6;
+        // Large integer IDs that round in a float must never match a different ID.
+        saved[i] = recordTransform <= 16_777_216 ? recordTransform : Number.NaN;
+        saved[i + 1] = x;
+        saved[i + 2] = y;
+        saved[i + 3] = width;
+        saved[i + 4] = height;
+      }
       if (slotArray !== undefined && tableArray !== undefined) {
         const slot = slotArray[record * slotStride + slotLane]!;
+        if (saved !== undefined) saved[(record - start) * 6 + 5] = slot <= 16_777_216 ? slot : Number.NaN;
         const offsetX = tableArray[slot * 2]!;
         const offsetY = tableArray[slot * 2 + 1]!;
         // Neighbouring records mostly share a slot, so remembering each change of slot remembers every entry read.
