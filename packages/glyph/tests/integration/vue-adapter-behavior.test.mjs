@@ -72,7 +72,7 @@ adapterBehavior(
       unmount: () => host.unmount(),
     };
   },
-  (props, children) => h(Text, props, () => children),
+  ({ style, ...props }, children) => h(Text, { ...props, textStyle: style }, () => children),
 );
 
 test('Vue tracks in-place root and nested reactive property changes', async () => {

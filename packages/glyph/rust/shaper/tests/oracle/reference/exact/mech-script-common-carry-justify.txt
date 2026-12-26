@@ -21,7 +21,7 @@ stage public value 13 77ba8ad694eb0a15
 stage public identity 1 e82358b9ddb1a814
 stage view identity 4 5bbb90863921d3d1
 stage view value 40 a8b341477694bf30
-stage wire wire 1 ea54844e0eac99d7
+stage wire wire 1 9650be348f715dab
 stage gather identity 7 8275a3950f99a1ba
 stage gather value 36 82a35e62c0e16bb3
 stage gpu identity 2 7685f83555be1e2d
@@ -30,9 +30,9 @@ step 01 delete the Cyrillic letter
 class value 230 4b08f8796c8c865a
 class identity 22 f0b34ac716600dac
 class repr 40 9e313d07ec3fffaa
-class wire 1 96e9a264dd97a4ac
+class wire 1 8d47dd7ce6ffc4f2
 step 02 restore
 class value 230 09c755bae1872738
 class identity 22 cfdf52447b4634ca
 class repr 40 0ce3ffa6a76b6cf2
-class wire 1 ec994ebde7b55e22
+class wire 1 34b1eef4e01bf6d5

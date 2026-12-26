@@ -65,6 +65,41 @@ test('the lines of a flow keep to their regions whatever width the text is given
       }
 });
 
+test('widthless text measures a flow from the paragraph origin to its outer edges', async (t) => {
+  const { lay } = await setup(t);
+  for (const [offset, extent] of [
+    [-185, 185],
+    [-80, 168],
+    [35, 203],
+  ]) {
+    const flow = {
+      regions: [
+        column('a', rectangle(offset, 0, offset + 80, 40)),
+        column('b', rectangle(offset + 88, 0, offset + 168, 400)),
+      ],
+    };
+    for (const align of ['center', 'end', 'justify']) {
+      const text = { flow, layout: { align } };
+      const exact = lay({ ...text, constraints: width('exact', extent) });
+      assert.equal(exact.overflowed, false);
+      assert.deepEqual(lay(text), exact, `${align} flow starting at ${offset}`);
+      assert.deepEqual(lay({ ...text, constraints: width('at-most', extent + 10) }), exact);
+      const capped = lay({ ...text, constraints: width('at-most', 12) });
+      assert.deepEqual(capped, lay({ ...text, constraints: width('exact', 12) }));
+      assert.deepEqual([capped.x, capped.overflowed], [exact.x, true]);
+    }
+  }
+});
+
+test('a flow whose span exceeds the measurement range keeps a finite width', async (t) => {
+  const { lay } = await setup(t);
+  const largestCoordinate = 3.4028234663852886e38;
+  const flow = { regions: [column('a', rectangle(-largestCoordinate, 0, largestCoordinate, 40))] };
+  const { width: measuredWidth, overflowed } = lay({ flow, text: 'aa' });
+  assert.equal(measuredWidth, largestCoordinate);
+  assert.equal(overflowed, false);
+});
+
 test('a word wider than its region overflows a text without a width', async (t) => {
   const { lay } = await setup(t);
   const flow = { regions: [column('a', rectangle(0, 0, 80, 400))] };

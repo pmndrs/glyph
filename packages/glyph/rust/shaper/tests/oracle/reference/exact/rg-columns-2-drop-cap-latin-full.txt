@@ -24,7 +24,7 @@ stage public value 13 6543dd4806920980
 stage public identity 1 0961993ddd6c301f
 stage view identity 4 79ad9f92a38e7b22
 stage view value 40 39ad9c59c689cfae
-stage wire wire 1 cb0ec75fba0b3b2f
+stage wire wire 1 5fbe43a43842c64f
 stage gather identity 7 0e26a5cb11a2cff2
 stage gather value 36 3286f294b4e940ef
 stage gpu identity 2 77077571ba8e1328
@@ -36,58 +36,58 @@ class value 324 bfe62746d74228ea
 class identity 31 e4632082aa4187c0
 class repr 63 7b2fde175b7466e3
 class cache 4 d6a74df145ce715b
-class wire 1 c1a0fb1f6e9e52af
+class wire 1 3562253f8372bac5
 step 02 delete in a later region
 class value 324 7a9f526771887ef7
 class identity 31 69b734d3bc6f2ac5
 class repr 63 0b402e54b3155057
 class cache 4 53012efb18f5f128
-class wire 1 f89a9f707b96edc0
+class wire 1 c9a6f5bf07517e39
 step 03 narrower measure
 class value 324 11859da25990fc1f
 class identity 31 fc56e839b713a40e
 class repr 63 28f0e458b1807ff7
 class cache 4 f802f99b130b3bc7
-class wire 1 b11dac536a5e5854
+class wire 1 ec2286cff9e72e70
 step 04 shorter regions
 class value 324 2fd95291e9d0790b
 class identity 31 ad21c80768ae6177
 class repr 63 a06de50ea5b9d8ff
 class cache 4 062506328473cda7
-class wire 1 b807db6de5b97e5c
+class wire 1 b1602491f4111e17
 step 05 three columns, wider gap
 class value 324 a01a78b82c830d7c
 class identity 31 62eac6168e02844d
 class repr 63 1cbf434acc9c3069
 class cache 4 ee2c0d9873011e28
-class wire 1 3a5429ffa3ffc105
+class wire 1 5e1bcda4fdca62f4
 step 06 one region
 class value 324 6fdd614bf2805ba7
 class identity 31 820718a53c31983a
 class repr 63 eba90f72807fc3c8
 class cache 4 661f301ffa8e2e1c
-class wire 1 7408419f5163e7ac
+class wire 1 b6ac0406c5e87728
 step 07 the starting regions
 class value 324 7a9f526771887ef7
 class identity 31 1e0d71a64dfbd184
 class repr 63 0b402e54b3155057
 class cache 4 661f301ffa8e2e1c
-class wire 1 5e88bacd67057d56
+class wire 1 8617c35db15e2ede
 step 08 width 600.0156
 class value 324 70826a993206eecc
 class identity 31 8cb343bc5db11cba
 class repr 63 32f18d76217926d3
 class cache 4 661f301ffa8e2e1c
-class wire 1 49de44aa30853184
+class wire 1 03eedf01e4a980dc
 step 09 delete 2 at 201 + direction 1 + max lines 12
 class value 325 4a2cba69923bd0f7
 class identity 31 885b40c4e829dbcc
 class repr 63 0c142f40a4d45abd
 class cache 4 69eda8677779ec0c
-class wire 1 9922939a424b3ecf
+class wire 1 e62445bdc96fa288
 step 10 add span 457..475 + delete 403 at 203 + width 600.03125 + direction 2
 class value 324 11db86b67287e165
 class identity 31 a986b50f1d6cea8f
 class repr 63 9e3493c252e5ceda
 class cache 4 c726d9bc62f3c30b
-class wire 1 fe805c1efd0209b9
+class wire 1 d9f386849f23fd11

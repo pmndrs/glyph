@@ -21,7 +21,7 @@ stage public value 13 5743e9dfa6911b5a
 stage public identity 1 c476afff52e9de93
 stage view identity 4 5bca353298a2b214
 stage view value 40 617abbee32802e16
-stage wire wire 1 ccbad4e8e28afea1
+stage wire wire 1 17fba538295d016e
 stage gather identity 7 ad833c993e4d8147
 stage gather value 36 b5a60acd79ba1601
 stage gpu identity 2 c8efa795d1ee8e88
@@ -32,34 +32,34 @@ step 01 add one at the end
 class value 233 a2639cc20a75a38e
 class identity 27 3987915bf1f87b3e
 class repr 40 5d51803146634532
-class wire 1 e6719149d6032289
+class wire 1 eba041747ec95d72
 step 02 move and grow the middle one
 class value 233 a2639cc20a75a38e
 class identity 27 3987915bf1f87b3e
 class repr 40 5d51803146634532
-class wire 1 fbb592b5158a9110
+class wire 1 7b13d2fcbdd684a4
 step 03 align to the text top with margins
 class value 233 a2639cc20a75a38e
 class identity 27 3987915bf1f87b3e
 class repr 40 5d51803146634532
-class wire 1 7488e30c6f964a24
+class wire 1 79f8d03de335b0a0
 step 04 edit the text and leave the objects
 class value 233 20b25a13c8cc8eda
 class identity 27 09de2f404cac0c23
 class repr 40 6aca6a7f2c1a8c06
-class wire 1 2db30811ab727133
+class wire 1 b50ef0b7ad2d419c
 step 05 narrow the measure and re-anchor
 class value 233 c38f7cd278b72b34
 class identity 27 eda5b32a1db7ef71
 class repr 40 bd31a3ce8c9bf079
-class wire 1 53e76e7e8a4307c4
+class wire 1 b33cfaf54ba7d7ce
 step 06 remove every object
 class value 233 c38f7cd278b72b34
 class identity 27 eda5b32a1db7ef71
 class repr 40 bd31a3ce8c9bf079
-class wire 1 a3170255e002b93e
+class wire 1 c9f9658cd21df5df
 step 07 put two back
 class value 233 c38f7cd278b72b34
 class identity 27 eda5b32a1db7ef71
 class repr 40 bd31a3ce8c9bf079
-class wire 1 0806540470378c7b
+class wire 1 34267929ecdb643e

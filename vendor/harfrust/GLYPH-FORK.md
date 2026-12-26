@@ -59,7 +59,7 @@ Off removes BCP 47 to OpenType language-system resolution: the generated `tag_ta
 ~150-rule `match` and the 1,433-row `OPEN_TYPE_LANGUAGES` table) and `tags_from_language`. A plan
 then takes language systems only from an `-x-hbot` subtag or from the caller.
 
-`ShapePlan::new_with_language_tags(font, direction, script, language, language_tags, features)`
+`ShapePlan::new_with_language_tags(font, direction, script, language, language_tags, ligatures, features)`
 exists in every configuration. It builds the plan `new` builds, except that the OpenType language
 systems are `language_tags`, best first, instead of what `language` resolves to; `language` still
 identifies the plan and still supplies an `-x-hbsc` script override. With `language-tags` on,
@@ -86,6 +86,18 @@ as `i-a` resolves to a tag (`I-A `) that a private-use subtag cannot spell.
 
 `tags_from_language` keeps its `#[inline(never)]` from the earlier seam, so with the feature on it
 stays one function in an optimized binary.
+
+### Plans without the ligature features
+
+`new_with_language_tags` takes `ligatures`. With `false` the planner does not add `liga`, `clig` and `calt` for every
+script. Features the script's shaper adds itself (Arabic and Syriac: all three, Khmer: `clig`) and the caller's own
+features stay, which a caller cannot say with features alone: a user `liga` of 0 also turns off the ones a script needs.
+`new` passes `true` and shapes as before.
+
+| File                      | Change                                                                                             |
+| ------------------------- | -------------------------------------------------------------------------------------------------- |
+| `src/hb/ot_shape.rs`      | The three stand first in `HORIZONTAL_FEATURES`; `collect_features` skips them without `ligatures`. |
+| `src/hb/ot_shape_plan.rs` | `new_with_language_tags` and `build` pass `ligatures` through.                                     |
 
 ### `is_default_ignorable`
 

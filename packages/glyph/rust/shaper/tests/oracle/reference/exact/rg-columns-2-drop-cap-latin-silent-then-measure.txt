@@ -24,7 +24,7 @@ stage public value 13 6543dd4806920980
 stage public identity 1 0961993ddd6c301f
 stage view identity 4 79ad9f92a38e7b22
 stage view value 40 39ad9c59c689cfae
-stage wire wire 1 cb0ec75fba0b3b2f
+stage wire wire 1 5fbe43a43842c64f
 stage gather identity 7 0e26a5cb11a2cff2
 stage gather value 36 3286f294b4e940ef
 stage gpu identity 2 77077571ba8e1328
@@ -36,40 +36,40 @@ class value 304 9524be9312059fa9
 class identity 29 191bc0f4f6732006
 class repr 63 7b2fde175b7466e3
 class cache 4 d6a74df145ce715b
-class wire 1 687b40b08f968d76
+class wire 1 3a65dbbfb3c2646b
 step 02 delete in a later region
 class value 304 5e9ef8b6c4d261e8
 class identity 29 334a99358effa426
 class repr 63 0b402e54b3155057
 class cache 4 53012efb18f5f128
-class wire 1 9a743506c780f97c
+class wire 1 76485b534eac114a
 step 03 narrower measure
 class value 304 8d8a38e0aec1a813
 class identity 29 cdbb38b66da64ed9
 class repr 63 28f0e458b1807ff7
 class cache 4 f802f99b130b3bc7
-class wire 1 afee1a31becd6805
+class wire 1 b18908cac81d154b
 step 04 shorter regions
 class value 304 fb45af2e3c30ef1d
 class identity 29 a4ac6212d32f2309
 class repr 63 a06de50ea5b9d8ff
 class cache 4 062506328473cda7
-class wire 1 3069876a529b2b44
+class wire 1 6bf428d15a1ec322
 step 05 three columns, wider gap
 class value 304 1633e4b8198e5811
 class identity 29 2879250a340cd3be
 class repr 63 1cbf434acc9c3069
 class cache 4 ee2c0d9873011e28
-class wire 1 cc936f49224584dd
+class wire 1 645136230178f264
 step 06 one region
 class value 304 a24b75e9a0b6fb30
 class identity 29 fd83b7decbce6bac
 class repr 63 eba90f72807fc3c8
 class cache 4 661f301ffa8e2e1c
-class wire 1 fa749114e13ebbdb
+class wire 1 b15b33b360a59e64
 step 07 the starting regions
 class value 304 5e9ef8b6c4d261e8
 class identity 29 17aa34726835eb91
 class repr 63 0b402e54b3155057
 class cache 4 661f301ffa8e2e1c
-class wire 1 17ed426781b6c4e2
+class wire 1 d8248d3e3775a80a

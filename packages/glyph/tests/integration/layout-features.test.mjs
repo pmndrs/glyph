@@ -84,8 +84,8 @@ test('a default bake keeps the common features and refuses text that enables a d
     // Turned off, or never in the source (Source Serif has no `swsh`): silent, as in HarfBuzz.
     assert.deepEqual(glyphIds('glyph', [{ tag: 'smcp', value: 0 }]), glyphIds('glyph'));
     assert.deepEqual(glyphIds('glyph', [{ tag: 'swsh' }]), glyphIds('glyph'));
-    // The common set is kept: `fi` forms its default ligature.
-    assert.equal(glyphIds('fi').length, 1, `${name} keeps liga`);
+    // The common set is kept: `fi` can form its ligature.
+    assert.equal(glyphIds('fi', [{ tag: 'liga' }]).length, 1, `${name} keeps liga`);
   }
 });
 

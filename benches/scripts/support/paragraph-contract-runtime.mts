@@ -57,7 +57,8 @@ export function createContractText(font: ContractFont, text: string, style: Text
     defineThreeConfig({ capacity: { size: Math.max(1_024, text.length * 4), policy: 'grow' } }),
   );
   const group = handle.createTextGroup();
-  const value = handle.createText({ font, text, style });
+  // The contracts were recorded with the default features of HarfBuzz.
+  const value = handle.createText({ font, text, style: { ligatures: 'normal', ...style } });
   group.add(value);
   return {
     group,

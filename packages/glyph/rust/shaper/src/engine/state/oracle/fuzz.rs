@@ -599,7 +599,10 @@ impl Planner<'_> {
             0 => root.font_size = [8.0, 11.5, 16.0, 24.0, 40.0][self.rng.below(5)],
             1 => root.letter_spacing = [0.0, 0.5, -0.25, 2.0][self.rng.below(4)],
             2 => root.line_height = [1.0, 1.2, 1.6][self.rng.below(3)],
-            _ => root.word_spacing = [0.0, 3.0][self.rng.below(2)],
+            _ => {
+                root.word_spacing = [0.0, 3.0][self.rng.below(2)];
+                root.ligatures = root.word_spacing == 0.0;
+            }
         }
         let root = self.next.root;
         self.label(format!(
@@ -674,7 +677,10 @@ impl Planner<'_> {
         let mut style = SpanStyle::default();
         match self.rng.below(6) {
             0 => style.font_size = Some([9.0, 13.0, 22.0][self.rng.below(3)]),
-            1 => style.letter_spacing = Some([1.0, -0.5][self.rng.below(2)]),
+            1 => {
+                style.letter_spacing = Some([1.0, -0.5][self.rng.below(2)]);
+                style.ligatures = Some(false);
+            }
             2 => style.baseline_shift = Some(3.0),
             3 => style.foreground = Some(0xff20_40c0),
             4 if self.stack_count > 1 => style.font_stack = Some(1),

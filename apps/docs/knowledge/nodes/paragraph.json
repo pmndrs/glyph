@@ -13,7 +13,7 @@
     ],
     "api": ["#Constraints.width", "#Constraints.height", "#AxisConstraint", "three#Text.measure"],
     "related": ["paragraph/wrap", "paragraph/overflow", "anatomy/widths"],
-    "more": "- Without `constraints.width` a text never wraps by itself.\n- Each axis has a `mode`: `unconstrained` (default, takes no `size`), `at-most`, or `exact`. Troika’s `maxWidth` is `at-most`.\n- `size` is in the units of `fontSize`.\n- Columns need `exact`. In a `flow` lines are aligned inside their region, with any mode.\n- A height does not shrink the type. It decides where `overflow` acts.\n- A word wider than the box breaks inside the word rather than sticking out.\n- `measure().width` is the box. `contentWidth` is what the lines use."
+    "more": "- Without `constraints.width` or `flow` a text never wraps by itself.\n- Each axis has a `mode`: `unconstrained` (default, takes no `size`), `at-most`, or `exact`. Troika’s `maxWidth` is `at-most`.\n- `size` is in the units of `fontSize`.\n- Columns need `exact`. In a `flow` lines are aligned inside their region, with any mode.\n- A height does not shrink the type. It decides where `overflow` acts.\n- A word wider than the box breaks inside the word rather than sticking out.\n- `measure().width` is the box. `contentWidth` is what the lines use."
   },
   "paragraph/wrap": {
     "asks": [
@@ -37,7 +37,7 @@
     "pages": ["guides/layout/wrap-and-align#align-the-lines", "guides/text/bidirectional-text#align-to-start-and-end"],
     "api": ["#ParagraphLayout.align", "#Constraints.width"],
     "related": ["paragraph/anchor", "paragraph/justify", "scripts/direction"],
-    "more": "- Default `start`: left in a left-to-right paragraph, right in a right-to-left one. `end` is the opposite side.\n- `align` moves lines inside the box. It does not move the box; that is `constraints.anchor`. Centring a label on a point needs the anchor.\n- With no width the box is as wide as the widest line, so only shorter lines move and a single line does not.\n- For numbers use `align: \"end\"` with the `tnum` feature, baked in, so digits have equal widths.\n- With `flow`, lines align inside their region only when the width is `exact`."
+    "more": "- Default `start`: left in a left-to-right paragraph, right in a right-to-left one. `end` is the opposite side.\n- `align` moves lines inside the box. It does not move the box; that is `constraints.anchor`. Centring a label on a point needs the anchor.\n- Without a width or a flow the box is as wide as the widest line, so only shorter lines move and a single line does not.\n- For numbers use `align: \"end\"` with the `tnum` feature, baked in, so digits have equal widths.\n- With `flow`, lines align inside their region at any width."
   },
   "paragraph/justify": {
     "asks": [

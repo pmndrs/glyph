@@ -21,7 +21,7 @@ stage public value 13 b678b07463f350e9
 stage public identity 1 1f3209f117f12392
 stage view identity 4 34e8db82775ff5c2
 stage view value 40 f85f5c46a8e06492
-stage wire wire 1 350d1388692a4fa4
+stage wire wire 1 4b13d81863fd68c9
 stage gather identity 7 2f882491a0aaa022
 stage gather value 36 8139ff91f2fd826c
 stage gpu identity 2 b226c30d8b1a50d7
@@ -30,24 +30,24 @@ step 01 replace the mark and the letter
 class value 230 33629e10d976b6d9
 class identity 22 cd73534cb6cbb004
 class repr 40 51dd5f4f8b8eb97a
-class wire 1 841e6c128dbc7ad5
+class wire 1 6823d10775f1d7ce
 step 02 restore
 class value 230 9ecfcf94fa464300
 class identity 22 4b181810cc788ed6
 class repr 40 3c63fabf53ed0304
-class wire 1 0c42f52d0fde8ee2
+class wire 1 3857a076cb95844e
 step 03 delete 4 at 26 + metrics size 16 spacing 0 line 1.2 word 0 + insert Space (1 units) at 5
 class value 230 a8a373c339b6a846
 class identity 22 c53662737bef834b
 class repr 40 eff83dda36522758
-class wire 1 958b55870dc827cd
+class wire 1 ec9eb0679909672e
 step 04 insert Bidi (1 units) at 13
 class value 230 2829588afda452a4
 class identity 22 a89103d52cc3250d
 class repr 40 7c67d5a6bdb51580
-class wire 1 ce29bcdfe4c51da3
+class wire 1 0ceec7eb06a131f8
 step 05 insert Bidi (1 units) at 28 + insert Word (3 units) at 18
 class value 230 13ad627edf87ec49
 class identity 22 783d88b019d13a15
 class repr 40 8911cada819eb91d
-class wire 1 b9c39a09ec86b578
+class wire 1 6290964758e406f9

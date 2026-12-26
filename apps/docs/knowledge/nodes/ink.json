@@ -29,7 +29,7 @@
     ],
     "api": ["#TextStyle.outline", "#msdf", "#MsdfOptions.pixelRange"],
     "related": ["ink/drop-shadow", "ink/formats", "shapes/shape"],
-    "more": "- `outline: { color, width }`, both required. The width is in the units of `fontSize` and grows outward only.\n- Every font of the text must be MSDF. Slug and Bitmap throw at the call.\n- The distance field sets the limit: `fontSize × pixelRange / (2 × emSize)`, which is 1/16 of the size by default. Past it the letter’s whole rectangle fills, without an error.\n- For more, bake `--msdf em-size=32,pixel-range=12` (3/16) and load with the same `msdf({ emSize: 32, pixelRange: 12 })`.\n- Text `opacity` fades it too.\n- Hollow letters: give `color` an alpha of 0, `#00000000`.\n- For wide or Slug outlines, stroke `outlineAt()` as a Shape."
+    "more": "- `outline: { color, width }`, both required. The width is in the units of `fontSize` and grows outward only.\n- Every font of the text must be MSDF. Slug and Bitmap throw at the call.\n- The distance field sets the limit: `fontSize × pixelRange / (2 × emSize)`, which is 1/16 of the size by default. An outline draws at full strength up to the limit less half a physical pixel and fades out at the limit. A wider one stops there, without an error.\n- For more, bake `--msdf em-size=32,pixel-range=12` (3/16) and load with the same `msdf({ emSize: 32, pixelRange: 12 })`.\n- Text `opacity` fades it too.\n- Hollow letters: give `color` an alpha of 0, `#00000000`.\n- For wide or Slug outlines, stroke `outlineAt()` as a Shape."
   },
   "ink/drop-shadow": {
     "asks": [

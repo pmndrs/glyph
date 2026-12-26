@@ -29,7 +29,7 @@
     ],
     "api": ["#TextFlow.regions", "#TextFlowRegion.key", "#TextFlowRegion.shape", "#ParagraphMeasurement.overflowed"],
     "related": ["paragraph/columns", "flow/shape", "paragraph/overflow"],
-    "more": "- Each region needs a key that is unique in the flow, and a shape with a positive area.\n- A region is filled to its foot before the next gets anything. They are not evened out.\n- `overflow` and `measure().overflowed` speak about the last region only.\n- `constraints` do not move or size regions. Without an `exact` width the text is as wide as its regions reach. State the enclosing height as `exact` if you anchor to it.\n- `layout.columns` is ignored under a flow.\n- All regions lie in one plane, that of the text. For panels at different angles use one text per panel and cut the string at the last line’s `textEnd`.\n- To see what fell where, compare the `baseline` and x of `glyphs()` with your boxes."
+    "more": "- Each region needs a key that is unique in the flow, and a shape with a positive area.\n- A region is filled to its foot before the next gets anything. They are not evened out.\n- `overflow` and `measure().overflowed` speak about the last region only.\n- `constraints` do not move or size regions. Without an `exact` width the text measures the inline span that contains the regions and the paragraph origin. State the enclosing height as `exact` if you anchor to it.\n- `layout.columns` is ignored under a flow.\n- All regions lie in one plane, that of the text. For panels at different angles use one text per panel and cut the string at the last line’s `textEnd`.\n- To see what fell where, compare the `baseline` and x of `glyphs()` with your boxes."
   },
   "flow/shape": {
     "asks": [

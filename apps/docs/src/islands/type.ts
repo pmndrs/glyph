@@ -112,8 +112,8 @@ export const type: IslandData = {
       title: 'Ligatures',
       summary: 'Some letters are drawn as one, so their dots and hooks do not collide.',
       use: 'Book faces, headings, anything with an f in it.',
-      note: 'Tracking does not part them. Turn liga off when you space the letters out.',
-      params: [n('liga', 1, 0, 1, 1), n('tracking', 0, 0, 0.6, 0.01)],
+      note: 'They are off until a style asks for them. Tracking does not part them: turn them off when you space letters out.',
+      params: [pick('ligatures', 'normal', 'normal', 'none'), n('tracking', 0, 0, 0.6, 0.01)],
       code: `<Text
   ref={word}
   font={serif}
@@ -121,7 +121,7 @@ export const type: IslandData = {
     fontSize: 3.6,
     lineHeight: 1.25,
     letterSpacing: $tracking,
-    features: [{ tag: 'liga', value: $liga }],
+    ligatures: '$ligatures',
   }}
 >
   {'waffle\\nfinish'}
@@ -134,7 +134,7 @@ const g = word.glyphs();
     fill={gold}
   />
 ))}`,
-      show: /ref=|features/gu,
+      show: /ref=|ligatures/gu,
       covers: '',
     },
     {
@@ -143,7 +143,7 @@ const g = word.glyphs();
       summary: 'A coding font redraws an arrow or a comparison as one sign.',
       use: 'Editors, terminals and code on a page, as beside this one.',
       note: 'Each sign keeps its own cell, so columns and carets stay where they were.',
-      params: [n('calt', 1, 0, 1, 1)],
+      params: [pick('ligatures', 'normal', 'normal', 'none')],
       code: `const signs = '=> !==\\n</ >=';
 
 <Text
@@ -151,7 +151,7 @@ const g = word.glyphs();
   style={{
     fontSize: 3.6,
     lineHeight: 1.25,
-    features: [{ tag: 'calt', value: $calt }],
+    ligatures: '$ligatures',
   }}
 >
   {signs}

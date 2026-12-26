@@ -25,7 +25,7 @@ test('a paragraph with an RTL run breaks at a boundary whose width needs the lin
     const paragraph = root.createText({
       font,
       text: text + tail,
-      style: { fontSize: 24 },
+      style: { fontSize: 24, ligatures: 'normal' },
       layout: { wrap: 'word' },
       constraints: { width: { mode: 'exact', size: width } },
     });

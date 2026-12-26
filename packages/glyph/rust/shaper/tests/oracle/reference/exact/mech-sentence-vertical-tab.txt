@@ -21,7 +21,7 @@ stage public value 13 5f24acfa150ae3a2
 stage public identity 1 ccca36f281109269
 stage view identity 4 3ff9082a0bd48da3
 stage view value 40 e8451c218988ff07
-stage wire wire 1 a5838b8e82e01355
+stage wire wire 1 8c476a81edc30dd2
 stage gather identity 7 242538a79afcffa9
 stage gather value 36 1b29781bc0dad77b
 stage gpu identity 2 f6aff1f18f2cf462
@@ -30,24 +30,24 @@ step 01 capitalize
 class value 230 5143a1ccd870e26b
 class identity 22 eec4822d1d5accca
 class repr 40 73d1ace1c869aff6
-class wire 1 88d904358dd1d074
+class wire 1 7ffa590c9a4c7744
 step 02 restore
 class value 230 91ac6b296f9f40d7
 class identity 22 81a60478c77b3911
 class repr 40 e3d5b1329dce852f
-class wire 1 9262091554f5a2aa
+class wire 1 193a47b9b8f945da
 step 03 add span 12..13
 class value 242 4798c1972a6666e2
 class identity 22 0b46634b94be4ef5
 class repr 40 e3d5b1329dce852f
-class wire 1 a580bf99d9c69ea0
+class wire 1 70d7b2e62f00ba1e
 step 04 flip case at 4 + insert Word (8 units) at 11 + insert Space (1 units) at 21
 class value 242 8ac582b9e88aa3f7
 class identity 22 be906f262873e48f
 class repr 40 89be9792ebc2ba01
-class wire 1 88e38f5f763d639d
+class wire 1 9ed3426d7eab3bd9
 step 05 insert Mark (1 units) at 17 + direction 2 + insert HardBreak (1 units) at 23 + flip case at 0
 class value 242 ec0774a7d33d90c2
 class identity 22 f7935549ea58ca3c
 class repr 40 bcea769f226a5d80
-class wire 1 d2d97bfcdec3d809
+class wire 1 e90bd9b4d0b00dc9

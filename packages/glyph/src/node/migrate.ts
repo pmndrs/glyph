@@ -194,6 +194,12 @@ const CHECKLIST: readonly MigrationChecklistItem[] = [
     guide: guideLink('choose-batching-and-visibility-deliberately'),
   },
   {
+    title: 'Ligatures are off by default',
+    instruction:
+      "A font joins letters and signs (fi, or -> in a coding font) only where a style says ligatures: 'normal'. Spans inherit it. Set it for fonts that turn a typed name such as home into an icon, such as Material Icons; for Korean set language: 'ko' or ligatures: 'normal'. Joins that Arabic, Syriac and Khmer need stay without it; the guide names the scripts and handwriting fonts that need it.",
+    guide: guideLink('ask-for-ligatures'),
+  },
+  {
     title: 'Results that change without a code change',
     instruction:
       'Empty text now measures one line (lineCount 1, not 0), so test the text itself to detect "empty". Line breaks after opening quotes, anchors in boundingBox and split(), ellipsis direction and U+FFFD for lone surrogates also change. Re-check any stored layout expectation or screenshot.',

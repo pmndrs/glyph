@@ -29,7 +29,7 @@ test('a line breaks after a hyphen whether the next letter changes its glyph or 
     const paragraph = root.createText({
       font,
       text,
-      style: { fontSize: 24 },
+      style: { fontSize: 24, ligatures: 'normal' },
       layout: { wrap: 'word' },
       constraints: { width: { mode: 'exact', size: width } },
     });

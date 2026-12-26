@@ -24,7 +24,7 @@ stage public value 13 727d5249b5126a96
 stage public identity 1 3fc56f88fc243bf4
 stage view identity 4 b34ce2ebee5ef04a
 stage view value 40 ff41cf849e791d04
-stage wire wire 1 0b963dbbed25db06
+stage wire wire 1 30ca43dfa515d348
 stage gather identity 7 4fdd33b740ddc1f7
 stage gather value 36 29bba66ea02871b5
 stage gpu identity 2 6f48c921c0306ffc
@@ -34,16 +34,16 @@ class value 265 d1c29ff29ed909df
 class identity 24 6067fe9c51ea76e7
 class repr 63 617e97b2e03b2b2a
 class cache 4 9b975687d88189b3
-class wire 1 b3c13f7e2126a3e6
+class wire 1 37371c501b41d1b0
 step 02 add span 385..394 + insert Bidi (1 units) at 107 + insert Foreign (9 units) at 387 + insert Word (8 units) at 2210
 class value 277 a8cdabece36343bc
 class identity 24 36e3f68da658276a
 class repr 63 6aeea59ee87e68ea
 class cache 4 3229c9b000caee46
-class wire 1 72c744933cd6912d
+class wire 1 19d5ec42de15800c
 step 03 add span 1038..1075 + metrics size 16 spacing 0 line 1.2 word 0 + flip case at 2195 + width 847.75
 class value 277 ee60ce35aab9c456
 class identity 24 6803584bf333ac67
 class repr 63 2417132485df3486
 class cache 4 81f8f3d469e7e9de
-class wire 1 e54ef9c043e2db15
+class wire 1 82eceee4d244c472

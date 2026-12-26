@@ -491,6 +491,10 @@ impl ClusterArena {
             } else {
                 let mut glyphs = glyph_advances.iter();
                 for (advance, count) in advances.iter_mut().zip(&self.glyph_counts[start..end]) {
+                    // A ligature takes the space of one letter, that of the letter its glyph stands on.
+                    if *count == 0 {
+                        *advance = 0.0;
+                    }
                     // In shaping order, one product at a time: the sum's bits depend on it.
                     for glyph_advance in glyphs.by_ref().take(*count as usize) {
                         *advance += f64::from(glyph_advance.unsigned_abs()) * scale;

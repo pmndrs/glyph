@@ -92,6 +92,7 @@ import {
 import type { TextQuery } from './text-queries.js';
 import { deferredGlyphInfo, glyphInfoOf, type DeferredGlyphInfo, type GlyphInfo } from './deferred-glyph-info.js';
 
+const MAX_F32 = 3.4028234663852886e38;
 const MAX_U32 = 0xffff_ffff;
 /**
  * A paragraph costs on the order of a kilobyte of engine memory per UTF-16 unit once shaped, laid out and
@@ -3341,12 +3342,14 @@ function compileGeometry(
   if (flow === undefined) return { ...ordinary, exclusions: [] };
   const regions: PlannerRegion[] = [];
   const exclusions: PlannerExclusion[] = [];
-  let reach = 0;
+  let inlineStart = 0;
+  let inlineEnd = 0;
   for (const [regionIndex, input] of flow.regions.entries()) {
     const transform = state.desired.flowTransforms[regionIndex]!;
     const firstExclusion = exclusionStart + exclusions.length;
     const { key: regionKey, ...region } = input.region;
-    reach = Math.max(reach, region.inlineEnd);
+    inlineStart = Math.min(inlineStart, region.inlineStart);
+    inlineEnd = Math.max(inlineEnd, region.inlineEnd);
     const regionId = ids('region', keyedFlowIdentity(state.paragraphId, 'region', regionKey));
     const committedRegion = state.committedFlowRegions.get(regionKey);
     const regionRevision =
@@ -3385,14 +3388,16 @@ function compileGeometry(
       pendingExclusions.set(entityKey, { input: exclusion, revision: exclusionRevision });
     }
   }
-  // Regions keep the width they are given, so the text does not shrink to its widest line: it is as wide as they reach.
+  // Explicit regions keep their width. The paragraph box includes the origin and the full span of its regions.
   const { widthMode, width } = ordinary.constraint;
-  if (widthMode === 'at-most') reach = Math.min(reach, width);
+  // The span between two finite f32 coordinates can exceed the f32 width field.
+  let flowWidth = Math.min(inlineEnd - inlineStart, MAX_F32);
+  if (widthMode === 'at-most') flowWidth = Math.min(flowWidth, width);
   return {
     constraint: {
       ...ordinary.constraint,
       widthMode: 'exact',
-      width: widthMode === 'exact' ? width : reach,
+      width: widthMode === 'exact' ? width : flowWidth,
       regionCount: regions.length,
     },
     regions,
