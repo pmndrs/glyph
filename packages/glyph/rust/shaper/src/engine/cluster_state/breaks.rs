@@ -79,8 +79,10 @@ impl ClusterArena {
 
     pub(super) fn apply_break_flags(
         &mut self,
+        text: &[u16],
         unicode: &UnicodeAnalysis,
     ) -> Result<(), EngineError> {
+        self.mark_corrected_boundaries(text, 0..self.starts.len());
         for line_break in unicode.line_breaks() {
             let Some(preceding) = self.break_target(line_break.position) else {
                 continue;
@@ -92,19 +94,46 @@ impl ClusterArena {
         Ok(())
     }
 
+    /// Flags the boundaries of `range` that one font shapes across and a line may stand at. What hangs stays with the
+    /// line before it. A line parts no joined letters, and a ligature only behind a space or an invisible character.
+    pub(super) fn mark_corrected_boundaries(
+        &mut self,
+        text: &[u16],
+        range: core::ops::Range<usize>,
+    ) {
+        for index in range.start..range.end.min(self.flags.len().saturating_sub(1)) {
+            if self.flags[index + 1] & (CLUSTER_SAFE_BEFORE | CLUSTER_HANGS) == 0
+                && self.flags[index] & CLUSTER_HARD_BREAK == 0
+                && self.same_owner(index, index + 1)
+                && (self.glyph_counts[index + 1] != 0
+                    || self.flags[index] & (CLUSTER_HANGS | CLUSTER_NO_LETTER_SPACING) != 0)
+                && !self.joins_next(text, index)
+            {
+                self.flags[index] |= CLUSTER_BREAK_CORRECTION;
+            }
+        }
+    }
+
+    /// Whether the letters on the two sides of the end of cluster `index` are drawn as one.
+    fn joins_next(&self, text: &[u16], index: usize) -> bool {
+        let of = |cluster: usize| {
+            let units = self.starts[cluster] as usize..self.ends[cluster] as usize;
+            char::decode_utf16(text[units].iter().copied()).filter_map(Result::ok)
+        };
+        // No letter below U+0300 joins the next one.
+        text[self.ends[index] as usize - 1] >= 0x300 && harfrust::joins(of(index), of(index + 1))
+    }
+
     /// Records a UAX #14 optional opportunity that ends cluster `preceding`. A shaping-safe
     /// boundary is an allowed break outright. An unsafe boundary is still a legal break —
     /// dropping it produces the short lines of #216 — so it is allowed with a correction the
     /// fitter charges, provided one font owns both sides so the island can be reshaped; across
     /// owners it is dropped.
     pub(super) fn mark_optional_break(&mut self, preceding: usize) {
-        if self.boundary_is_shaping_safe(preceding) {
+        if self.boundary_is_shaping_safe(preceding)
+            || self.flags[preceding] & CLUSTER_BREAK_CORRECTION != 0
+        {
             self.flags[preceding] |= CLUSTER_ALLOWED_BREAK;
-        } else if self.same_owner(preceding, preceding + 1) {
-            self.flags[preceding] |= CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION;
-            // The correction lane exists only for paragraphs that have a correctable boundary.
-            self.break_corrections
-                .resize_with(self.starts.len(), Default::default);
         }
     }
 

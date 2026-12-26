@@ -4,7 +4,9 @@ use core::cell::Cell;
 
 use super::*;
 use crate::engine::{
-    cluster_state::{CLUSTER_SAFE_BEFORE, ISLAND_CAP},
+    cluster_state::{
+        CLUSTER_ALLOWED_BREAK, CLUSTER_BREAK_CORRECTION, CLUSTER_SAFE_BEFORE, ISLAND_CAP,
+    },
     frame::WRAP_WORD,
     line_composition::{LineCursor, layout_next_line_integer},
 };
@@ -21,6 +23,7 @@ fn corrected_arena(count: usize) -> ClusterArena {
         c.source_runs.push(0);
         c.binding_handles.push(1);
         c.font_handles.push(1);
+        c.glyph_counts.push(1);
         let last = i + 1 == count;
         c.flags.push(match (i, last) {
             (0, _) => CLUSTER_SAFE_BEFORE | CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION,
@@ -28,14 +31,12 @@ fn corrected_arena(count: usize) -> ClusterArena {
             _ => CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION,
         });
     }
-    c.break_corrections.resize_with(count, Default::default);
     c
 }
 
 /// Answers every break as a plain corrected one and counts what the fitter asks.
 #[derive(Default)]
 struct Counting {
-    refused: Cell<usize>,
     priced: usize,
 }
 
@@ -51,10 +52,6 @@ impl BreakCorrections for Counting {
     fn whole_line(&mut self, _: usize, _: usize) -> Result<Option<Correction>, EngineError> {
         self.priced += 1;
         Ok(None)
-    }
-    fn refused(&self, _: usize) -> bool {
-        self.refused.set(self.refused.get() + 1);
-        false
     }
 }
 
@@ -76,26 +73,15 @@ fn lines(
 }
 
 #[test]
-fn a_chain_of_unsafe_boundaries_longer_than_the_cap_is_never_shaped() {
-    // No font is registered, so any attempt to reshape an island fails.
+fn an_island_ends_a_set_number_of_clusters_from_its_boundary() {
+    // One chain: a letter further away must not decide what happens at a boundary.
     let clusters = corrected_arena(10 * ISLAND_CAP);
-    let (mut registry, styles) = (ShaperRegistry::default(), StyleArena::default());
-    let shaper = RefCell::new(&mut registry);
-    let mut corrections = ShapedBreakCorrections {
-        shaper: &shaper,
-        text: &[u16::from(b'n'); 10 * ISLAND_CAP],
-        runs: &[],
-        styles: &styles,
-        clusters: &clusters,
-    };
-    for boundary in [1, ISLAND_CAP, 5 * ISLAND_CAP] {
-        assert_eq!(corrections.left(boundary).unwrap(), Correction::ZERO);
-        assert!(corrections.refused(boundary), "boundary {boundary}");
-        assert_eq!(corrections.right(boundary).unwrap(), Correction::ZERO);
-        assert_eq!(corrections.whole_line(0, boundary + 1).unwrap(), None);
-    }
-    // Every break is refused, so the paragraph is one overlong line: the fit never reaches for a shaper.
-    assert_eq!(lines(&clusters, WRAP_WORD, 10 * UNIT, &mut corrections), 1);
+    assert_eq!(clusters.island(1), (0, 1 + ISLAND_CAP));
+    let boundary = 5 * ISLAND_CAP;
+    assert_eq!(
+        clusters.island(boundary),
+        (boundary - ISLAND_CAP, boundary + ISLAND_CAP)
+    );
 }
 
 /// Inter, registered as font 1 with empty extents: enough to shape islands for real.
@@ -119,7 +105,6 @@ fn text_arena(text: &[u16]) -> ClusterArena {
         c.units_per_em.push(1000.0);
         c.index_at.push(i as u32);
         c.glyph_starts.push(i as u32);
-        c.glyph_counts.push(1);
         c.glyph_ids.push(0);
         c.stable_ids.push(i as u32 + 1);
         // Words break after a space, and only there.
@@ -216,4 +201,20 @@ fn a_geometry_only_relayout_shapes_no_island() {
     let again = lay_out(&clusters, &text, 15, &mut registry);
     assert_eq!(shapings() - before, 0, "a relayout reshaped an island");
     assert_eq!(drawn(&again), drawn(&first));
+}
+
+/// The clusters ask for a virama or a joining letter only from U+0300 on. U+00AD, which joining skips, is always a
+/// cluster of its own, and alone it joins nothing.
+#[test]
+fn no_character_below_u0300_joins_the_next_letter() {
+    let beh = '\u{628}';
+    let joins = |before: &str| harfrust::joins(before.chars(), core::iter::once(beh));
+    let below: Vec<char> = ('\0'..'\u{300}').collect();
+    assert!(below.iter().all(|c| !joins(&c.to_string())));
+    let skipped: Vec<_> = below
+        .iter()
+        .filter(|c| joins(&format!("{beh}{c}")))
+        .collect();
+    assert_eq!(skipped, [&'\u{ad}']);
+    assert!(joins("\u{628}\u{34f}") && joins("\u{200d}") && joins("\u{94d}"));
 }

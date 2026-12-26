@@ -9,7 +9,7 @@ stage bidi value 8 a59c7c748e6e37ac
 stage style value 26 ce9c1e7010e62fbd
 stage shaping_run value 5 ad406e1a9677dfca
 stage shape value 14 e9b02d4c3132f409
-stage cluster value 29 227a8bb4a3c7665b
+stage cluster value 29 88a41062218dbc98
 stage cluster identity 4 63eff3ab4b9254fe
 stage cluster repr 11 a4f6881eff898438
 stage run_local repr 16 d7ee58095d015ed5
@@ -27,37 +27,37 @@ stage gather value 36 fe1569441635c18b
 stage gpu identity 2 aafb83fd22aa275f
 stage gpu value 3 1fcd1177f7fef67c
 step 01 width 417
-class value 230 8c73fd23f8991a18
+class value 230 748364d6f1393699
 class identity 22 b3af42b75dbd821d
 class repr 43 8f35e78c90ab5b09
 class wire 1 a25e53c527583eb7
 step 02 width 418
-class value 230 655c2e3fceb52022
+class value 230 3226072313f9dd9f
 class identity 22 f74032c2a96245e3
 class repr 43 a71119fe1a8f2239
 class wire 1 be30e4612423193f
 step 03 width 233.5
-class value 230 1dd254decfc8afef
+class value 230 064874a4489a035a
 class identity 22 0ac81fad59544489
 class repr 43 fdcedbfab110be60
 class wire 1 d2e92b8ed2d099db
 step 04 width 600
-class value 230 49e14800c8b11772
+class value 230 b4146b24ed485fc6
 class identity 22 df1f9808f7ff44ab
 class repr 43 4eb2ad9aa102e98a
 class wire 1 fd696b3a3f34ff89
 step 05 metrics size 16 spacing 0 line 1.2 word 0
-class value 210 7541343ecbddecb1
+class value 210 42a86d94853e8544
 class identity 20 7dba53973b1c0426
 class repr 43 4eb2ad9aa102e98a
 class wire 1 0f153b6df033984f
 step 06 delete 2 at 0
-class value 230 c022efdef3772f55
+class value 230 eb1c0982609a23a9
 class identity 22 fee4073a25aa0eda
 class repr 43 a1173741c0165330
 class wire 1 d49149c47e257d39
 step 07 width 142.25 + add span 46..97 + delete 3 at 1904 + width 172.75
-class value 230 9f1a435aa92cf1a0
+class value 230 b277ac33e7703248
 class identity 22 ba5a5f10813d928b
 class repr 43 91154e2fb6b064b7
 class wire 1 1055d1830d7053f7

@@ -66,8 +66,7 @@ pub(crate) fn runs_canonically_equal(
             && (current_index != previous_index
                 || current_cluster.text_start != previous_cluster.text_start
                 || current_cluster.text_end != previous_cluster.text_end
-                || current_cluster.glyph_count != previous_cluster.glyph_count
-                || (current_cluster.flags | previous_cluster.flags) & CLUSTER_BREAK_CORRECTION != 0)
+                || current_cluster.glyph_count != previous_cluster.glyph_count)
         {
             dirty.valid = false;
         }

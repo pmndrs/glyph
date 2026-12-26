@@ -12,7 +12,7 @@ stage shape value 14 c3c924e5be705d66
 stage cluster value 29 0d0eaef4b91715ef
 stage cluster identity 4 c9651d102e96f085
 stage cluster repr 8 45078df48872dfba
-stage cluster cache 3 1e4a36a13388f15b
+stage cluster cache 2 bb01815d2b3c08bf
 stage run_local repr 16 32be422cba07c9a6
 stage flow value 35 5a886629bfca5621
 stage positioned identity 3 1bb0253e87b24912
@@ -31,17 +31,17 @@ step 01 add span 43..47
 class value 242 70f5f39f1bb72892
 class identity 22 8f75d8dcdf7000f2
 class repr 40 49f4fe1ad0686b26
-class cache 3 1e4a36a13388f15b
+class cache 2 bb01815d2b3c08bf
 class wire 1 ffcc1e332a56a828
 step 02 delete 4 at 27
 class value 242 24dd3bbd167c4304
 class identity 22 bbb4c3ceb804feff
 class repr 40 8e14a4d3b225f887
-class cache 3 cd79e7bbebc67c4d
+class cache 2 331030deb1ed4f22
 class wire 1 32ed2c28e78ed301
 step 03 width 248.25 + delete 8 at 13 + insert Bidi (1 units) at 24
 class value 277 a263b33dfbd3501e
 class identity 24 3ff079a92b8aced0
 class repr 60 60ed7e15c7c7dac6
-class cache 5 0c395e42a3cacff4
+class cache 4 94bafb26abf66c16
 class wire 1 e3a470c059529898

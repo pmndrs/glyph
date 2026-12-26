@@ -9,39 +9,41 @@ stage bidi value 8 7062e55c691117db
 stage style value 26 57dd8e5a7d04299d
 stage shaping_run value 5 548cbad69f4d75d4
 stage shape value 14 4d0f27a927284990
-stage cluster value 29 5464e7d8a18aa1c9
+stage cluster value 29 1aac9dab8ef26c25
 stage cluster identity 4 cdd8f8d1245a330b
 stage cluster repr 11 a8c120ef77b9ba4f
-stage cluster cache 3 cb18201ad8c33652
+stage cluster cache 4 330cc81d6922f898
 stage run_local repr 16 844c047bfc7f823d
-stage flow value 35 f5f7f1aca0f3102f
-stage positioned identity 3 fbc1007a0e605664
-stage positioned value 13 2d279e6097115046
-stage positioned repr 16 61dca626be158af5
-stage public value 13 57d96ad6228967c3
+stage flow value 35 91025d55d71e7e58
+stage boundary value 28 32b84b1e0c0aa30e
+stage boundary identity 1 3b390f32029015df
+stage positioned identity 4 2b9c566d25097410
+stage positioned value 20 9624c97e6fb056c4
+stage positioned repr 36 e9adf255c488bd42
+stage public value 13 727d5249b5126a96
 stage public identity 1 3fc56f88fc243bf4
 stage view identity 4 b34ce2ebee5ef04a
-stage view value 40 ceab451af42ea596
-stage wire wire 1 c607294ba9ffde8d
-stage gather identity 7 0218febc051c3c06
-stage gather value 36 a3b52842bb16000d
-stage gpu identity 2 cc44e10101035f57
-stage gpu value 3 d44d463e22234034
+stage view value 40 ff41cf849e791d04
+stage wire wire 1 0b963dbbed25db06
+stage gather identity 7 4fdd33b740ddc1f7
+stage gather value 36 29bba66ea02871b5
+stage gpu identity 2 6f48c921c0306ffc
+stage gpu value 3 f9714f5e4f458992
 step 01 replace 2 at 486
-class value 230 1e6f6407dbb1cf94
-class identity 22 49b88bfb15fc95ad
-class repr 43 53ea70caed30fd73
-class cache 3 cb18201ad8c33652
-class wire 1 65b87d2667089edc
+class value 265 d1c29ff29ed909df
+class identity 24 6067fe9c51ea76e7
+class repr 63 617e97b2e03b2b2a
+class cache 4 9b975687d88189b3
+class wire 1 b3c13f7e2126a3e6
 step 02 add span 385..394 + insert Bidi (1 units) at 107 + insert Foreign (9 units) at 387 + insert Word (8 units) at 2210
-class value 242 7798ebabd266ad7a
-class identity 22 a7b1ee16a2dc32f4
-class repr 43 8fa31b36cf9002d9
-class cache 3 651cbc52b89a743c
-class wire 1 4a64196f2471c6c7
+class value 277 a8cdabece36343bc
+class identity 24 36e3f68da658276a
+class repr 63 6aeea59ee87e68ea
+class cache 4 3229c9b000caee46
+class wire 1 72c744933cd6912d
 step 03 add span 1038..1075 + metrics size 16 spacing 0 line 1.2 word 0 + flip case at 2195 + width 847.75
-class value 242 d6705837c61c302c
-class identity 22 a7479f694441b769
-class repr 43 d2d0713a2eb2235d
-class cache 3 651cbc52b89a743c
-class wire 1 3ea35cd2e4616198
+class value 277 ee60ce35aab9c456
+class identity 24 6803584bf333ac67
+class repr 63 2417132485df3486
+class cache 4 81f8f3d469e7e9de
+class wire 1 e54ef9c043e2db15

@@ -9,7 +9,7 @@ stage bidi value 8 89225c7551d0c7dd
 stage style value 26 c72fc73719f39097
 stage shaping_run value 5 cc38a0e10ff3fb36
 stage shape value 14 78450e7b6ea01fdf
-stage cluster value 29 986abb2d83fe4a7e
+stage cluster value 29 fe3d09ecd38717d9
 stage cluster identity 4 74ba774def0a4974
 stage cluster repr 11 13cd2d0a456ea6bf
 stage run_local repr 16 b6b102f6502bb22e
@@ -27,7 +27,7 @@ stage p2:bidi value 8 8fcdd30f8f37eeaa
 stage p2:style value 26 f85de51ad103fe70
 stage p2:shaping_run value 5 4ad6f1fc29abbc2a
 stage p2:shape value 14 a73f6ace1141c5d2
-stage p2:cluster value 29 5877fe8440552021
+stage p2:cluster value 29 71b7f8f9b8b7894a
 stage p2:cluster identity 4 33af715042152be7
 stage p2:cluster repr 11 8dd48fe12d93ceb2
 stage p2:run_local repr 16 b1db3a572394bc1c
@@ -45,10 +45,10 @@ stage p3:bidi value 8 403ce37145fd57a8
 stage p3:style value 26 a4b2e290242637ad
 stage p3:shaping_run value 5 9151d176ed349ce5
 stage p3:shape value 14 cf0733de0fba3df3
-stage p3:cluster value 29 ccddc998d4c2109f
+stage p3:cluster value 29 37633632fb3dd389
 stage p3:cluster identity 4 8dddcb874d1fc760
 stage p3:cluster repr 8 1365082a86b5211d
-stage p3:cluster cache 5 e7ec200ce8b8908d
+stage p3:cluster cache 4 c56c9dec4bd2b333
 stage p3:run_local repr 16 fe526f6cd6c605f6
 stage p3:flow value 35 347106d87baf8610
 stage p3:boundary value 28 b2b932fc88b2c0ab
@@ -66,7 +66,7 @@ stage p4:bidi value 8 a22b673a71c75346
 stage p4:style value 26 a04f9908f86c52c9
 stage p4:shaping_run value 5 3e8e3fbb481e404b
 stage p4:shape value 14 aad889d6f281b513
-stage p4:cluster value 29 1717de4c04b8bb26
+stage p4:cluster value 29 b3a3e68e198f305c
 stage p4:cluster identity 4 817a9875547a10eb
 stage p4:cluster repr 11 1ef6bb0995804ec3
 stage p4:run_local repr 16 63cf86ee31a43aaa
@@ -93,67 +93,67 @@ stage plan value 23 f7322922f7feb908
 stage plan identity 7 68fc13aebb961467
 stage doc value 3 bc50abe8ec8b3781
 step 01 edit paragraph 2 alone
-class value 804 de148173ff2832e8
+class value 804 439bbf40a2903328
 class identity 64 10a7f6751df8d22f
 class repr 189 6261211cd6a3a3a3
-class cache 5 e7ec200ce8b8908d
+class cache 4 c56c9dec4bd2b333
 class wire 1 e86a914790a95aad
 step 02 edit all four
-class value 804 f710dc9dcefbdedc
+class value 804 4aec9ce5d90697de
 class identity 64 b13a94db84db5ad3
 class repr 189 1c6a826f54ad2d70
-class cache 5 4cb87809ff087c60
+class cache 4 ffe5c087929d49c2
 class wire 1 e84a6f7cc7c5237e
 step 03 narrow paragraph 3, edit paragraph 4
-class value 804 ab3fd3d67909e0fd
+class value 804 6b7d8626fca20648
 class identity 64 aa6c5b48695918b9
 class repr 189 928968fa5c7e0499
-class cache 5 72ec9ccf70f4b2d6
+class cache 4 5ddf46a48fb2709c
 class wire 1 3298a5845446455f
 step 04 move paragraph 1 last
-class value 784 789e41496483d18e
+class value 784 47eb24e3b1bafa4f
 class identity 62 baa9433b64b8ac01
 class repr 189 928968fa5c7e0499
-class cache 5 72ec9ccf70f4b2d6
+class cache 4 5ddf46a48fb2709c
 class wire 1 64a62f7cf5100104
 step 05 rank paragraphs 1 and 4 in a scope
-class value 784 789e41496483d18e
+class value 784 47eb24e3b1bafa4f
 class identity 62 baa9433b64b8ac01
 class repr 189 928968fa5c7e0499
-class cache 5 72ec9ccf70f4b2d6
+class cache 4 5ddf46a48fb2709c
 class wire 1 3695fba428d323a0
 step 06 remove paragraph 3
-class value 578 1a6295bc95a11700
+class value 578 f2698d93b47b5b33
 class identity 49 26b93d3e1f43e3dd
 class repr 129 8df25790aac3139c
 class wire 1 cdbe566f83aae748
 step 07 add paragraph 5
-class value 769 0aa9ec8232699288
+class value 769 e3a9e34e74d3b966
 class identity 62 64df4d344bfdbacb
 class repr 172 178d363d7e77421c
 class wire 1 a50937f93df8bf59
 step 08 remove 2, add 6, edit 4
-class value 769 fda678996c06bb23
+class value 769 1931d3908fdd1dbf
 class identity 62 f9a20ec85ba9e20c
 class repr 169 89de1d3f30837419
 class wire 1 5ff61100b23fc741
 step 09 nothing changes
-class value 749 a69f21fb9695ff6f
+class value 749 8cf3fed145480308
 class identity 60 b98c71f502832811
 class repr 169 89de1d3f30837419
 class wire 1 d1c0479ce13ad7e5
 step 10 paragraph 6: delete 58 at 27 + delete 6 at 18 + remove paragraph 6 + paragraph 1: insert HardBreak (1 units) at 9
-class value 598 f8dd3309ad71a9aa
+class value 598 a296d88c4817b4c1
 class identity 51 afcea711a7c856ed
 class repr 129 32824462449a2a4e
 class wire 1 0f4e58ece720f98f
 step 11 paragraph 5: add span 62..91
-class value 610 6767d301614f3e1e
+class value 610 96c3bed612b07dee
 class identity 51 1faf8e6db6c3f0ab
 class repr 129 32824462449a2a4e
 class wire 1 8d4b47e9f42f33a1
 step 12 paragraph 5: replace 1 at 91 + add paragraph 7
-class value 781 88a50e38eb69cc4c
+class value 781 4f4ac29dbdad84de
 class identity 62 207cb31ea5cd2d32
 class repr 172 179be2fe72da39b1
 class wire 1 639dee8b2845a0a0

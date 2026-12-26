@@ -27,10 +27,9 @@ stage gather value 36 37db1f10ba31c2a6
 stage gpu identity 2 865c012621bb652c
 stage gpu value 3 e4a18f2dbfda00e1
 step 01 insert one indicator
-class value 230 374a6180f72686ce
+class value 230 df87ea1bfa30f8a4
 class identity 22 acd0d8dcfd6e3066
 class repr 40 6cd5775aa0ef2e8b
-class cache 3 70043c8c775f908d
 class wire 1 9994913bf2a79a54
 step 02 restore
 class value 230 4f9d69a327a686aa

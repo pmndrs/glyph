@@ -9,7 +9,7 @@ stage bidi value 8 89225c7551d0c7dd
 stage style value 26 c72fc73719f39097
 stage shaping_run value 5 cc38a0e10ff3fb36
 stage shape value 14 78450e7b6ea01fdf
-stage cluster value 29 986abb2d83fe4a7e
+stage cluster value 29 fe3d09ecd38717d9
 stage cluster identity 4 74ba774def0a4974
 stage cluster repr 11 13cd2d0a456ea6bf
 stage run_local repr 16 b6b102f6502bb22e
@@ -30,30 +30,30 @@ stage plan value 23 8b50686ed1defc05
 stage plan identity 7 b65a14036160df65
 stage doc value 3 9eff73b2158acdb7
 step 01 edit the last paragraph
-class value 256 ea76ae53dbfce390
+class value 256 c10b6a2d4df7c654
 class identity 29 4315b369e33aeac8
 class repr 43 f3b71a23b97da0aa
 class wire 1 7bac6fa0c07035c7
 step 02 nothing changes
-class value 236 e3a946086b2d8ce2
+class value 236 a90e316fae0c9dc9
 class identity 27 2f789cd18acc795d
 class repr 43 f3b71a23b97da0aa
 class wire 1 fbb592b5158a9110
 step 03 order paragraph 1 at 200 + add paragraph 2
-class value 427 c866f42155247b5d
+class value 427 219893eab3759a4f
 class identity 40 fafc3275dabc9b3a
 class repr 86 ca11c9e259cf353f
-class cache 3 83b9c873e798aa00
+class cache 2 216c9569ba336c8a
 class wire 1 cc3ebbc9f22d0505
 step 04 paragraph 2: replace 3 at 91
-class value 427 f84b6fe711579e72
+class value 427 5ca459c91afa3139
 class identity 40 61759512cf51b18c
 class repr 86 edd610cc1cd58e35
-class cache 3 83b9c873e798aa00
+class cache 2 216c9569ba336c8a
 class wire 1 9c3cd63d98a6cc11
 step 05 paragraph 1: insert Word (1 units) at 325 + paragraph 2: insert Word (3 units) at 98 + add span 107..132 + width 420.01563 + paragraph 1: direction 1 + delete 6 at 352 + add span 423..424 + paragraph 2: add span 157..159 + metrics size 16 spacing 0 line 1.2 word 0 + align 1 + restyle span 3
-class value 451 f2a367103d5ebfa7
+class value 451 c53b869747f7fb13
 class identity 40 38da9a636ebeab0a
 class repr 86 88f6d231bcd92cc4
-class cache 3 fae61a378a1c69bf
+class cache 2 9772962ffc4d445b
 class wire 1 ab333d811c1c65c9

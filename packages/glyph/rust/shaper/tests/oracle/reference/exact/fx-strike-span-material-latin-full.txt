@@ -9,10 +9,10 @@ stage bidi value 8 c12d7b90e0cb00d6
 stage style value 26 05f667b27b4bc486
 stage shaping_run value 5 c04b2c99301561f8
 stage shape value 14 da305f304ef2f60f
-stage cluster value 29 d9bb7e60c1d7bb49
+stage cluster value 29 33d90ee7a3bbf1c8
 stage cluster identity 4 7709950db8e94e35
 stage cluster repr 11 2109efcaa09696a2
-stage cluster cache 5 22e64c248bd4bcf2
+stage cluster cache 4 fb8d2e9a39e6fb5d
 stage run_local repr 16 400061383a76cd67
 stage flow value 35 63c3af90ba3d6a98
 stage boundary value 28 d3dcb213712895b8
@@ -32,50 +32,50 @@ stage gpu value 3 371bf5d8fb1e8fa6
 stage plan value 23 6e085fdd90adc5b0
 stage plan identity 7 b65a14036160df65
 step 01 material swapped
-class value 300 5d7408dd0b07a0a2
+class value 300 0eb88da24a228ea7
 class identity 31 17fcc71fdd6ce0c7
 class repr 63 73714a579c9345a0
-class cache 5 22e64c248bd4bcf2
+class cache 4 fb8d2e9a39e6fb5d
 class wire 1 097ebb19dd7d5416
 step 02 recolour
-class value 300 6a54f4128f6d6ba3
+class value 300 4d4bb0e0da3e2e6e
 class identity 31 03b2ad1051835559
 class repr 63 73714a579c9345a0
-class cache 5 22e64c248bd4bcf2
+class cache 4 fb8d2e9a39e6fb5d
 class wire 1 f6e41235843d827e
 step 03 material and edit
-class value 300 63450871d056d8ef
+class value 300 7c57e3d586283bac
 class identity 31 d2ce346606e47674
 class repr 63 c34cf31c43e9af38
-class cache 5 2da00d49c97c409a
+class cache 4 2448b3ac0aaed9d1
 class wire 1 8d47966da9e8e6a2
 step 04 material and same-length edit
-class value 300 1b3c5d21dc4b397a
+class value 300 b96bbeab15015548
 class identity 31 7265e11a29772ac1
 class repr 63 b28496e8935d4e1c
-class cache 5 2da00d49c97c409a
+class cache 4 2448b3ac0aaed9d1
 class wire 1 948dab659d9afe7c
 step 05 material and width
-class value 300 be38fc6176f28ca0
+class value 300 effa0f5102363502
 class identity 31 aee623a47784e82c
 class repr 63 511076ce19025937
-class cache 5 4b626d225e15812b
+class cache 4 a1582f441e901c57
 class wire 1 2fdf26bc84df8b43
 step 06 add span 42..53 + insert Space (1 units) at 87 + insert SpacedWord (9 units) at 30
-class value 300 5e91a57e54576a4e
+class value 300 d9a0ed22f9b3aa63
 class identity 31 0b879e98c5b7e2c0
 class repr 63 5f2d3480700bfee8
-class cache 5 d7f91b838e4aff10
+class cache 4 14eea57f24cfcbcf
 class wire 1 ccfcaf4c30c20a93
 step 07 replace 1 at 197
-class value 300 0c6c7f3cf39f15f6
+class value 300 c6dd59317e70daa6
 class identity 31 6d34f547b061842e
 class repr 63 c66f5000d35648a0
-class cache 5 d7f91b838e4aff10
+class cache 4 f1e11ff250fbf524
 class wire 1 fd27bb4e7462e31b
 step 08 material of the root
-class value 300 746410dbe9446970
+class value 300 89892ccef9294826
 class identity 31 bcbc43d35e10d1cb
 class repr 63 c66f5000d35648a0
-class cache 5 d7f91b838e4aff10
+class cache 4 f1e11ff250fbf524
 class wire 1 a2b678b92b7ce1d9

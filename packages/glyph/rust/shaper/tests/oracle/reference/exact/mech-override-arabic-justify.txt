@@ -9,7 +9,7 @@ stage bidi value 8 3cfacd9be451276d
 stage style value 26 6d6fa01b66e4f3a5
 stage shaping_run value 5 9f1345e20e79bcce
 stage shape value 14 a4f7e95120347653
-stage cluster value 29 c1d1a067f8fcecd0
+stage cluster value 29 58b8c3186a798f66
 stage cluster identity 4 16bc6034a859ac7c
 stage cluster repr 8 dff14fb5e35c5472
 stage run_local repr 16 45b61dc13bf2c184
@@ -27,12 +27,12 @@ stage gather value 36 d054f81fffb732d7
 stage gpu identity 2 f907199eb34b0eb1
 stage gpu value 3 33e0156fde4f1d19
 step 01 insert a letter that joins
-class value 230 53e3b5fc6bafe3ff
+class value 230 32cb2cbbbb29a673
 class identity 22 25c4139df1331ce3
 class repr 40 e3b774a88a9d893f
 class wire 1 925bdc62f4539f71
 step 02 restore
-class value 230 f61570acb7a4e16d
+class value 230 1b34d81fbd7558aa
 class identity 22 43fa6648a8d8c5e8
 class repr 40 fd61a8b5838c2485
 class wire 1 7edc373176f46eec

@@ -9,7 +9,7 @@ stage bidi value 8 29c5cdaf3ea9f587
 stage style value 26 2311e7915d7a1a2d
 stage shaping_run value 5 c7bf0d2877dba0d1
 stage shape value 14 10b65f881c74956b
-stage cluster value 29 8b6c4363f94d0fb7
+stage cluster value 29 23b04a86c55e9a81
 stage cluster identity 4 ee33e0566e267ff4
 stage cluster repr 11 98646f71a09161a7
 stage run_local repr 16 cd37f99ac10fc32c
@@ -29,52 +29,52 @@ stage gpu value 3 5d82a80061efb341
 stage plan value 23 7c5d8d2630c52a97
 stage plan identity 7 e1b57f2b6239baf7
 step 01 add one at the end
-class value 253 bf3929ba1247ab35
+class value 253 426817f956d4d255
 class identity 29 8c3ae3f0c810ce2b
 class repr 43 73087cdaaac60c24
 class wire 1 691d9216497d3ab1
 step 02 move and grow the middle one
-class value 253 bf3929ba1247ab35
+class value 253 426817f956d4d255
 class identity 29 8c3ae3f0c810ce2b
 class repr 43 73087cdaaac60c24
 class wire 1 38d27cf01dbeab49
 step 03 align to the text top with margins
-class value 253 bf3929ba1247ab35
+class value 253 426817f956d4d255
 class identity 29 8c3ae3f0c810ce2b
 class repr 43 73087cdaaac60c24
 class wire 1 bb000493543cb180
 step 04 edit the text and leave the objects
-class value 253 6156c1e2718e3ba3
+class value 253 5d5f0991194dc2c2
 class identity 29 7a85bfcd7da0f5eb
 class repr 43 db5cbe2cf4ab0d8d
 class wire 1 dd1ae31481546646
 step 05 narrow the measure and re-anchor
-class value 253 72aa154ba7dfba94
+class value 253 8efaa052540a5433
 class identity 29 05b7e7525ee727ec
 class repr 43 670692b482158a42
 class wire 1 5c9397f1a9c06a12
 step 06 remove every object
-class value 253 72aa154ba7dfba94
+class value 253 8efaa052540a5433
 class identity 29 05b7e7525ee727ec
 class repr 43 670692b482158a42
 class wire 1 d415143ea397d3f1
 step 07 put two back
-class value 253 72aa154ba7dfba94
+class value 253 8efaa052540a5433
 class identity 29 05b7e7525ee727ec
 class repr 43 670692b482158a42
 class wire 1 27eb6da53c03c427
 step 08 insert Mark (1 units) at 84 + delete 8 at 17 + insert Bidi (1 units) at 0 + direction 1
-class value 253 07d624bec199748b
+class value 253 cfb6b02b4285364a
 class identity 29 f04659f34fdcda75
 class repr 43 53e4c1ab85e7c5fe
 class wire 1 9e191e00d5d640b4
 step 09 remove an inline object + insert Foreign (5 units) at 0 + delete 3 at 114 + add an inline object at 64
-class value 253 7224d18eb33e9692
+class value 253 7f7daf1606434336
 class identity 29 df827ac320708de3
 class repr 43 47ccd156d40da31b
 class wire 1 5a33f75f640637f5
 step 10 direction 1 + delete 16 at 148 + add span 31..59
-class value 253 8d08890c53125aa9
+class value 253 d16161423cce5f24
 class identity 29 400d623a93a0371e
 class repr 43 ca717cb6d1c1a281
 class wire 1 4c3c3a4b7e030945

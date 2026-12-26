@@ -9,7 +9,7 @@ stage bidi value 8 961f6581bd607757
 stage style value 26 c0911f7c7fc13ec8
 stage shaping_run value 5 1e77b80f54a81041
 stage shape value 14 13cebd7e23d450ca
-stage cluster value 29 f8652e93cf25ca34
+stage cluster value 29 e574babad832417e
 stage cluster identity 4 caab0ecfa7ced031
 stage cluster repr 11 693cc3487ad9e58d
 stage run_local repr 16 a991d7afe04c6e38
@@ -27,37 +27,37 @@ stage gather value 36 e9697e3b197eed8a
 stage gpu identity 2 ed91dae0c46d64e7
 stage gpu value 3 51116733ba136f25
 step 01 width 417
-class value 230 0219cf1b87a33b20
+class value 230 faf433f06acd9f68
 class identity 22 26bdbe6837f4f4c7
 class repr 43 5a4291adc57888e5
 class wire 1 95fe8af553fee27b
 step 02 width 418
-class value 230 ca8ee45accf3e0b6
+class value 230 42bf7ba644d014a3
 class identity 22 26bdbe6837f4f4c7
 class repr 43 5a4291adc57888e5
 class wire 1 1c01d86adf8b8f16
 step 03 width 233.5
-class value 230 0835eadc391b8c70
+class value 230 d5bb8d0bfebf8fce
 class identity 22 1def32edc6e23001
 class repr 43 537f344ae71e693c
 class wire 1 9b2f488211937b16
 step 04 width 600
-class value 230 9ebd09d2b04a51bf
+class value 230 3683d761913582fd
 class identity 22 52df5d203cf1f445
 class repr 43 ec969558cccb9c2b
 class wire 1 5cfbd529006acada
 step 05 insert Word (2 units) at 3703
-class value 230 1271cf0b73c5d06b
+class value 230 9cfcc26717f692b7
 class identity 22 307f06e87fc97faf
 class repr 43 9a2fa7533dad91f2
 class wire 1 270dcb4bae15ece7
 step 06 direction 1 + align 2 + insert Bidi (1 units) at 3721
-class value 230 b0dca9aef37f15dc
+class value 230 2fd3aedd7bb4d64a
 class identity 22 ca770ff93074eb07
 class repr 43 e17691c5ead82d40
 class wire 1 672cb7935bbb7733
 step 07 insert SpacedWord (177 units) at 3533
-class value 230 173ec8327d8d6e65
+class value 230 9b7e070f1228867f
 class identity 22 ce747795be7c73ea
 class repr 43 1f0a7b01b5432568
 class wire 1 08d5cb71ff506b37

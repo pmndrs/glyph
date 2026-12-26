@@ -9,7 +9,7 @@ stage bidi value 8 c7822a61a8f51fc4
 stage style value 26 5d99685323fa37b8
 stage shaping_run value 5 eaac046e3e44b5af
 stage shape value 14 c01de73fa52f1128
-stage cluster value 29 7e56b1b2e6217f27
+stage cluster value 29 23914d0a379fb34e
 stage cluster identity 4 02caf21fe339d80c
 stage cluster repr 8 b7d5c98d6f51ff6f
 stage run_local repr 16 40bdae4f10ed78fd
@@ -29,37 +29,37 @@ stage gpu value 3 6701e08efb56adc1
 stage plan value 23 88883c491a72c2b9
 stage plan identity 7 b65a14036160df65
 step 01 add one at the end
-class value 213 8acb455e9afa0648
+class value 213 4b61686e8e28c622
 class identity 25 f5f3e394cf333c81
 class repr 40 5d51803146634532
 class wire 1 e6719149d6032289
 step 02 move and grow the middle one
-class value 213 8acb455e9afa0648
+class value 213 4b61686e8e28c622
 class identity 25 f5f3e394cf333c81
 class repr 40 5d51803146634532
 class wire 1 fbb592b5158a9110
 step 03 align to the text top with margins
-class value 213 8acb455e9afa0648
+class value 213 4b61686e8e28c622
 class identity 25 f5f3e394cf333c81
 class repr 40 5d51803146634532
 class wire 1 7488e30c6f964a24
 step 04 edit the text and leave the objects
-class value 213 b0b4fb9fd908658f
+class value 213 68915e617c47c6d0
 class identity 25 c54c0e9025a14243
 class repr 40 6aca6a7f2c1a8c06
 class wire 1 2db30811ab727133
 step 05 narrow the measure and re-anchor
-class value 213 3f46efbeab6e10db
+class value 213 c3e28366f1ec26b7
 class identity 25 f9047ad01b7eb024
 class repr 40 bd31a3ce8c9bf079
 class wire 1 53e76e7e8a4307c4
 step 06 remove every object
-class value 213 3f46efbeab6e10db
+class value 213 c3e28366f1ec26b7
 class identity 25 f9047ad01b7eb024
 class repr 40 bd31a3ce8c9bf079
 class wire 1 a3170255e002b93e
 step 07 put two back
-class value 213 3f46efbeab6e10db
+class value 213 c3e28366f1ec26b7
 class identity 25 f9047ad01b7eb024
 class repr 40 bd31a3ce8c9bf079
 class wire 1 0806540470378c7b

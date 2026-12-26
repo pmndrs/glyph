@@ -9,7 +9,7 @@ stage bidi value 8 ec354c2c8e20359f
 stage style value 26 016d1abaa9fbd1a8
 stage shaping_run value 5 2992ec16a9003284
 stage shape value 14 a94d5c2a51e40fab
-stage cluster value 29 9e2a8e0a12d79343
+stage cluster value 29 dead800d7e9d852a
 stage cluster identity 4 a4c6b504746f14a1
 stage cluster repr 11 a5a7bcd3e51fbbeb
 stage run_local repr 16 98a103cd923529b1
@@ -27,7 +27,7 @@ stage p2:bidi value 8 433d088a9360cc3f
 stage p2:style value 26 bef4e54114eaf9d1
 stage p2:shaping_run value 5 8ea5b0981ee0afb3
 stage p2:shape value 14 67db48cf9f9de8d2
-stage p2:cluster value 29 dffa72f1e38d8e93
+stage p2:cluster value 29 3ac8676226ac1050
 stage p2:cluster identity 4 bba77f9890db5190
 stage p2:cluster repr 11 da987146a8c7e729
 stage p2:run_local repr 16 8c84a03f8a7d629b
@@ -50,12 +50,12 @@ stage plan value 23 82762ad3869a2150
 stage plan identity 7 e4589a0e40621213
 stage doc value 3 78f7e067128eb5cb
 step 01 edit the last paragraph
-class value 447 3f1c3af0f6cfb927
+class value 447 333dfe51e00d7f59
 class identity 42 737442ed55984dee
 class repr 86 58b97ea39cd20c53
 class wire 1 f1e5bd7c15edc32a
 step 02 nothing changes
-class value 427 1c35a48acc9e6bd0
+class value 427 7990fac1740b0266
 class identity 40 b94eb499278417d7
 class repr 86 58b97ea39cd20c53
 class wire 1 fbb592b5158a9110

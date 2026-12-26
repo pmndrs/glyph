@@ -23,27 +23,27 @@ stage gpu value 3 078907d31cb5d992
 stage plan value 23 84d23bc5caf17d6e
 stage plan identity 7 b65a14036160df65
 step 01 shadow on
-class value 213 962194a8942115d8
-class identity 25 60bc7f84740cea65
+class value 213 a2e5b5e3dbffebc2
+class identity 25 d8b556e5057dc39b
 class repr 40 57ff61d7f928762f
 class wire 1 94644a64afc43f2a
 step 02 moved
-class value 213 f76bc3a9dee023c0
-class identity 25 83c00d16f82233a0
+class value 213 466c39f453785147
+class identity 25 fb01eb869b609f23
 class repr 40 57ff61d7f928762f
 class wire 1 6889dcc9c8c868ab
 step 03 recolour and same-length edit
-class value 213 e85010d6043af33f
-class identity 25 ab93153a9830df0a
+class value 213 89c825684c7206d6
+class identity 25 08691d0e5d9f5fb0
 class repr 40 efc7b15e21b45684
 class wire 1 8212c8ed505a7bd6
 step 04 shadow off and edit
-class value 213 0e673c3c56846317
-class identity 25 45ae1eec644ad53a
+class value 213 b2b8cce7635a9ecf
+class identity 25 7bfae3059f25534d
 class repr 40 a0243ea14f133f12
 class wire 1 b77958319ceb34f0
 step 05 shadow and outline on
-class value 213 439d7ab4bbc11116
-class identity 25 2eec698361bcce6d
+class value 213 9bac45b9e5a69c7d
+class identity 25 4f1a73c3eb7afac1
 class repr 40 a0243ea14f133f12
 class wire 1 1485eb364e4cb1c5

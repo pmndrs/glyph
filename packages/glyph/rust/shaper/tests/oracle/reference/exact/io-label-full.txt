@@ -44,37 +44,37 @@ class identity 29 411a69fc26952ca7
 class repr 40 6802a1084f46f105
 class wire 1 22442407cd35e39e
 step 04 edit the text and leave the objects
-class value 253 9efddc3d6536b8cc
+class value 253 e5c6b3662bea5e62
 class identity 29 982639c0d240b114
 class repr 40 b7385ec80f07cf26
 class wire 1 d85db86ffca76db6
 step 05 narrow the measure and re-anchor
-class value 253 4e56b5853fd9f811
+class value 253 1048769e210b1acb
 class identity 29 f9866038d7b7f93e
 class repr 40 e93b96097a44b18c
 class wire 1 30726bb71a371824
 step 06 remove every object
-class value 253 4e56b5853fd9f811
+class value 253 1048769e210b1acb
 class identity 29 f9866038d7b7f93e
 class repr 40 e93b96097a44b18c
 class wire 1 25d864093caabb79
 step 07 put two back
-class value 253 4e56b5853fd9f811
+class value 253 1048769e210b1acb
 class identity 29 f9866038d7b7f93e
 class repr 40 e93b96097a44b18c
 class wire 1 5cde50947bec5dd8
 step 08 alter inline object 1
-class value 253 4e56b5853fd9f811
+class value 253 1048769e210b1acb
 class identity 29 f9866038d7b7f93e
 class repr 40 e93b96097a44b18c
 class wire 1 2236d1b7599e1a62
 step 09 metrics size 16 spacing 0 line 1.2 word 0
-class value 233 99c714d51262df17
+class value 233 b2ecb25d4530cb18
 class identity 27 bda2889fdec32e5e
 class repr 40 e93b96097a44b18c
 class wire 1 956299db36e3c2be
 step 10 insert Word (1 units) at 29 + alter inline object 0
-class value 253 e3ef5749cf99a966
+class value 253 3504cbd1691b76ab
 class identity 29 23348318a4a28453
 class repr 40 0d02ea31b9dda3a8
 class wire 1 96457221b5f24b2e

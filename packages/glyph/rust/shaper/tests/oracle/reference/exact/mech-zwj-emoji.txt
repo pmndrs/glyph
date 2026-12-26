@@ -37,17 +37,17 @@ class identity 22 f3a3e819212b7eb9
 class repr 40 667c6c08d844357f
 class wire 1 bd69b10dcbf33920
 step 03 insert Foreign (6 units) at 158 + insert Space (1 units) at 286 + delete 3 at 99 + metrics size 16 spacing 0 line 1.2 word 3
-class value 230 373b6fbe22aa81fb
+class value 230 a3ee37279e65e531
 class identity 22 c6bd2c444c476a9b
 class repr 40 15e0b63d40a77f76
 class wire 1 2f9f5078cc98d1da
 step 04 insert Mark (1 units) at 20
-class value 230 7aed1a450959c819
+class value 230 17e08556be192c04
 class identity 22 888a869809e31d7c
 class repr 40 6132891d7a2e1b98
 class wire 1 87e47a47323616aa
 step 05 direction 1 + insert Space (1 units) at 144
-class value 230 104267851f8f45ef
+class value 230 a7ad3d45a9943ebf
 class identity 22 307a4bea0cc18fcf
 class repr 40 9169435350e588f9
 class wire 1 3a06bca1cc4371a4

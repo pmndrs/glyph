@@ -9,10 +9,10 @@ stage bidi value 8 9b53d90824661971
 stage style value 26 10d903b6aff2b620
 stage shaping_run value 5 572061d20c844d76
 stage shape value 14 b1c03309a85efcd7
-stage cluster value 29 fd0cf823712e097e
+stage cluster value 29 39ee71aff3e6fb36
 stage cluster identity 4 5301679214405a1d
 stage cluster repr 11 815887663ef646a3
-stage cluster cache 5 c3fc92e06bac783e
+stage cluster cache 4 bf41cbbabf79644f
 stage run_local repr 16 6fe582fa73d059df
 stage flow value 35 2217e7d61997c3ad
 stage positioned identity 3 437256279bef0906
@@ -28,44 +28,44 @@ stage gather value 36 da825392da1fc70a
 stage gpu identity 2 aa331f2f7fb2306d
 stage gpu value 3 57c68d4678c3f6ac
 step 01 width 417
-class value 230 a64369ff50c71916
+class value 230 b3902d1f569b7333
 class identity 22 f02bbea4a650b5ea
 class repr 43 4ed9ee764e8601de
-class cache 5 22b35ba194b54d0d
+class cache 4 8a56af85b3c797d5
 class wire 1 f566057b1c2d1c2f
 step 02 width 418
-class value 230 9b6af26a0fdbb456
+class value 230 5d1a15211989462a
 class identity 22 f02bbea4a650b5ea
 class repr 43 4ed9ee764e8601de
-class cache 5 22b35ba194b54d0d
+class cache 4 8a56af85b3c797d5
 class wire 1 894ac92885c7bf5e
 step 03 width 233.5
-class value 230 a319885fa545a483
+class value 230 4187fc32f8e49230
 class identity 22 f8f25873f584137b
 class repr 43 230233147ddfad6c
-class cache 5 652e6a34034c65ad
+class cache 4 f245fdf62cdf496e
 class wire 1 e1ba700598221dc3
 step 04 width 600
-class value 230 740cf35145471812
+class value 230 0126108acc288b63
 class identity 22 c48bb5e8f1eeba37
 class repr 43 879d54482e53de12
-class cache 5 652e6a34034c65ad
+class cache 4 f245fdf62cdf496e
 class wire 1 3d89a6d365482717
 step 05 max lines 3 + direction 1 + insert Space (1 units) at 2072 + flip case at 2078
-class value 266 3c64c0040468c5eb
+class value 266 965143958e589208
 class identity 24 0e1a9e5e0f5f9503
 class repr 63 56158fa71b661e06
-class cache 5 b8db2b4ed167369c
+class cache 4 3319b2ef3c803409
 class wire 1 ac7c043e576dddcd
 step 06 insert Mark (1 units) at 1349
-class value 266 a587add82c0415a1
+class value 266 b3a1a9dcf8847b90
 class identity 24 d18c2636474b0a37
 class repr 63 b050374892a1a03c
-class cache 5 1194ecdf25f06885
+class cache 4 30f80c9c44083262
 class wire 1 219ba1bf7fdd8e20
 step 07 replace 4 at 1613
-class value 266 511c8f493e630f17
+class value 266 8ad944b8bb4f13ce
 class identity 24 3eb611e6e0195fa0
 class repr 63 148c1fca4f3a7813
-class cache 5 3e5033d7fcd1e8f0
+class cache 4 5717205b9e28cb59
 class wire 1 4a40c146031d4261
