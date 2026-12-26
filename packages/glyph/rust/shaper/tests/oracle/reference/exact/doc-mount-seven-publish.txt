@@ -165,20 +165,20 @@ class repr 295 bfeef27054931bed
 class cache 8 39a9a8326c061ffc
 class wire 1 28cabc547af1be5b
 step 03 paragraph 7: add span 98..135 + insert Word (5 units) at 99 + width 471.75 + insert Word (4 units) at 182 + rank paragraph 2 3/-2 + rank paragraph 6 3/-2
-class value 1282 2c64b0efa9abd087
+class value 1282 f01449fadec07ef9
 class identity 95 3706758bace6f515
 class repr 295 668a1738fbae80b4
 class cache 8 39a9a8326c061ffc
-class wire 1 200be33d0a7478c0
+class wire 1 1e713a5d98c83207
 step 04 paragraph 5: insert Mark (1 units) at 113 + width 0 + paragraph 1: insert Space (1 units) at 104 + insert SpacedWord (9 units) at 190 + width 420.01563 + metrics size 16 spacing 0 line 1 word 0 + paragraph 2: delete 5 at 11 + paragraph 3: align 2 + delete 1 at 126 + replace 5 at 11 + insert Word (4 units) at 101 + paragraph 4: width 437.75 + paragraph 5: replace 3 at 0 + paragraph 6: align 4 + paragraph 7: delete 2 at 0
-class value 1282 7bbe1a9160ec7560
+class value 1282 8c284d0068dc0ce1
 class identity 95 dda5bbb381592229
 class repr 295 55b1a70c502bc4ba
 class cache 8 c5b183abc45e0de9
-class wire 1 69725d05624742ca
+class wire 1 8acce86ec90bb7d3
 step 05 paragraph 2: delete 7 at 62 + paragraph 1: direction 0 + paragraph 2: align 3 + paragraph 3: flip case at 66 + paragraph 4: add span 188..204 + paragraph 5: delete 60 at 110 + direction 0 + paragraph 6: add span 28..31 + paragraph 7: width 0 + paragraph 6: width 427
-class value 1282 8fe8ee8782a98f83
+class value 1282 100c50e9171547df
 class identity 95 70239281caa7c318
 class repr 295 4740836a5db970bb
 class cache 6 e403a07333e90582
-class wire 1 37ced85934678725
+class wire 1 3ff48c3c10282795

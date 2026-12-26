@@ -40,7 +40,7 @@ const maxLength = 200;
 
 /** Lays `text` out in a fresh paragraph and returns its measurement and glyph origins. */
 function layoutOf(three, text) {
-  const node = three.createText({ font: inter, style: { fontSize: 20 }, text });
+  const node = three.createText({ font: inter, style: { fontSize: 20, ligatures: 'normal' }, text });
   try {
     const measurement = node.measure();
     const glyphs = node.glyphs();
@@ -94,7 +94,7 @@ test('a ligature that ends a layout run at a block cut is accepted in every posi
   for (const [name, shape] of Object.entries(shapes)) {
     for (let body = 0; body <= 330; body += 1) {
       const text = shape(words.slice(0, body));
-      const node = three.createText({ font: inter, style: { fontSize: 20 }, text });
+      const node = three.createText({ font: inter, style: { fontSize: 20, ligatures: 'normal' }, text });
       try {
         // A measurement alone may leave positioning for the glyph read.
         assert.doesNotThrow(
@@ -113,7 +113,7 @@ test('a ligature that ends a layout run at a block cut is accepted in every posi
 
 test('typing a ligature across a block cut matches a fresh layout of the same text', async (t) => {
   const three = await createThreeTestHandle(t);
-  const node = three.createText({ font: inter, style: { fontSize: 20 }, text: '' });
+  const node = three.createText({ font: inter, style: { fontSize: 20, ligatures: 'normal' }, text: '' });
   t.after(() => node.dispose());
   // One paragraph retained across every edit: each length is an incremental text update.
   for (let length = 2; length <= 330; length += 1) {
@@ -134,7 +134,7 @@ test('carets and selections resolve around a ligature isolated at a block cut', 
   const three = await createThreeTestHandle(t);
   for (const length of [65, 129, 257, 513, 1025]) {
     const text = `${words.slice(0, length - 3)} =>`;
-    const node = three.createText({ font: inter, style: { fontSize: 20 }, text });
+    const node = three.createText({ font: inter, style: { fontSize: 20, ligatures: 'normal' }, text });
     try {
       const { width } = node.measure();
       const end = node.caret({ offset: length, affinity: 'upstream' });
@@ -159,7 +159,7 @@ test('ligatures that absorb one and two graphemes are placed at every block cut'
       const text = words.slice(0, body) + ligature;
       const context = `${String(text.length)} units ending ${JSON.stringify(ligature)}`;
       const [ending, continued] = [text, `${text} ab`].map((value) => {
-        const node = three.createText({ font: serif, style: { fontSize: 16 }, text: value });
+        const node = three.createText({ font: serif, style: { fontSize: 16, ligatures: 'normal' }, text: value });
         try {
           node.measure();
           const glyphs = node.glyphs();
@@ -190,7 +190,7 @@ test('a truncated line longer than a block draws with a ligature at each cut', a
           {
             properties: {
               text,
-              style: { fontSize: 16 },
+              style: { fontSize: 16, ligatures: 'normal' },
               layout: { wrap: 'none', overflow: 'ellipsis' },
               constraints: { width: { mode: 'exact', size: width } },
             },

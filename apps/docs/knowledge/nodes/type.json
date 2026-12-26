@@ -37,7 +37,7 @@
     "pages": ["reference/text-style#letterspacing", "explanation/coordinate-spaces#units"],
     "api": ["#TextStyle.letterSpacing"],
     "related": ["type/word-space", "type/size", "paragraph/justify"],
-    "more": "- `letterSpacing` is a length in the units of `fontSize`, not in ems. For CSS `0.05em` write `0.05 * fontSize`.\n- So a style that changes size must change its tracking too. It does not scale along.\n- Default 0. Negative values tighten. It must be finite.\n- It is added on top of the font’s kerning and does not turn ligatures off, as a browser would. Set `liga` to 0 when you track far.\n- It counts in line breaking and in `measure()`, and a span may have its own.\n- Usual amounts: capitals and small capitals +5 to +10% of the size, large headings −1 to −3%."
+    "more": "- `letterSpacing` is a length in the units of `fontSize`, not in ems. For CSS `0.05em` write `0.05 * fontSize`.\n- So a style that changes size must change its tracking too. It does not scale along.\n- Default 0. Negative values tighten. It must be finite.\n- It is added on top of the font’s kerning and does not turn ligatures off, as a browser would. Leave `ligatures` at `'none'` when you track far.\n- It counts in line breaking and in `measure()`, and a span may have its own.\n- Usual amounts: capitals and small capitals +5 to +10% of the size, large headings −1 to −3%."
   },
   "type/word-space": {
     "asks": [
@@ -55,7 +55,7 @@
       "How do I turn on small caps or tabular numbers?",
       "font-feature-settings for old-style figures, numerals or fractions?",
       "Error: feature was not baked into the font",
-      "Turn a ligature such as fi off"
+      "Turn one feature such as liga on or off"
     ],
     "pages": [
       "guides/text/opentype-features",
@@ -148,7 +148,7 @@
     ],
     "api": ["#TextStyle.features", "#TextStyle.letterSpacing", "#GlyphLayout.clusters", "#GlyphLayout.glyphAdvances"],
     "related": ["type/features", "type/tracking", "type/code-ligatures"],
-    "more": "- `liga` is on by default, and only the pairs the font holds are joined.\n- Unlike a browser, Glyph keeps ligatures when `letterSpacing` is not 0. Pass `{ tag: \"liga\", value: 0 }` with it.\n- A ligature is one glyph over several letters: `glyphs().clusters` jumps by more than one after it. An effect for each glyph moves the whole ligature.\n- The caret can still stand between its letters.\n- To keep one pair apart, put U+200C, the zero-width non-joiner, between the letters.\n- Rarer sets, such as `dlig`, have to be kept in the bake with `--layout-features`, then turned on."
+    "more": "- `ligatures: 'normal'` turns them on, and only the pairs the font holds are joined. The default is `'none'`, and spans inherit it.\n- Joins that Arabic, Syriac and Khmer need are drawn either way.\n- Unlike a browser, Glyph keeps ligatures when `letterSpacing` is not 0. Set `ligatures: 'none'` with it.\n- A ligature is one glyph over several letters: `glyphs().clusters` jumps by more than one after it. An effect for each glyph moves the whole ligature.\n- The caret can still stand between its letters.\n- To keep one pair apart, put U+200C, the zero-width non-joiner, between the letters.\n- Rarer sets, such as `dlig`, have to be kept in the bake with `--layout-features`, then turned on."
   },
   "type/code-ligatures": {
     "asks": [
@@ -163,6 +163,6 @@
     ],
     "api": ["#TextStyle.features", "#GlyphLayout.glyphIds", "#GlyphLayout.glyphAdvances"],
     "related": ["type/ligatures", "type/features", "editing/caret"],
-    "more": "- JetBrains Mono, used here, does it with `calt`, contextual alternates. `calt` is on by default and is kept by a bake. Another font may use `liga`; look at its documentation.\n- `=>` stays two glyphs: each is swapped for one half of the arrow. The advances are the same, so nothing on the line moves.\n- `{ tag: \"calt\", value: 0 }` turns it off, on the text or on a span.\n- A change of font or features between two signs, as at the edge of a span, keeps them from joining. A change of colour does not.\n- Bake every sign that takes part, `=`, `>`, `!`, `<`, `/`; a subset without one of them has nothing to join."
+    "more": "- JetBrains Mono, used here, does it with `calt`, contextual alternates. A bake keeps it, and `ligatures: 'normal'` turns it on together with `liga` and `clig`.\n- `=>` stays two glyphs: each is swapped for one half of the arrow. The advances are the same, so nothing on the line moves.\n- `ligatures: 'none'`, the default, draws the signs apart, on the text or on a span.\n- A change of font or features between two signs, as at the edge of a span, keeps them from joining. A change of colour does not.\n- Bake every sign that takes part, `=`, `>`, `!`, `<`, `/`; a subset without one of them has nothing to join."
   }
 }

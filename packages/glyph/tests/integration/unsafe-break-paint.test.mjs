@@ -38,7 +38,7 @@ async function checkSpans(t, align) {
     font,
     // Clusters 33 and 36 are underlined, 34 and 35 red: both edges fall inside the island `app`.
     text: txt`the apple ate a banana while the ${underline`a`}${red`pp`}${underline`l`}e ate a pear`,
-    style: { fontSize: 24 },
+    style: { fontSize: 24, ligatures: 'normal' },
     layout: { wrap: 'word', align },
     constraints: { width: { mode: 'exact', size: 120 } },
   });

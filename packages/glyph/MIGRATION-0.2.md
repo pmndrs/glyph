@@ -165,7 +165,7 @@ The command does not see a 0.1 name behind a computed key, in a string, on a val
 package other than Glyph, or in a Vue `v-bind` of an object held in a variable. It reports a read of `.error` or
 `.onError` only when the same file shows that the receiver is a text, a group or a commit state; a read from a value
 it cannot identify is not reported. Finish with the typecheck and tests of the project. The report ends with a
-checklist of changes that have no single place in source: rebaking fonts, overflow, when layout runs, batching, and
+checklist of changes that have no single place in source: rebaking fonts, overflow, when layout runs, batching, ligatures and
 results that change. Its last item before "Verify", "Search for what this command cannot see", lists the 0.1 names to
 search for by hand. The command exits 0 when the scan completes, whatever it finds.
 
@@ -586,6 +586,30 @@ combination compiles a material (Three) or pipeline (TypeGPU) for it. TypeGPU `c
 `position`; the anchored position is written when `glyph.shape()` accepts the text. The `typegpu` peer reads
 `process.env.NODE_ENV` unguarded, so loading `/typegpu` or `/three/typegpu` as unbundled browser ESM needs a bundler or
 a `process` shim.
+
+## Ask for ligatures
+
+0.1 let a font join letters and signs in every text: `fi` in a book face, `->` and `!=` in a coding font. 0.2 draws them
+apart unless a style asks for them. Nothing fails without this step; the text only looks plainer and can be a little
+wider or narrower.
+
+```ts
+// 0.1: joined without asking
+three.createText({ font: serif, text: 'office', style: { fontSize: 24 } });
+
+// 0.2: the same picture
+three.createText({ font: serif, text: 'office', style: { fontSize: 24, ligatures: 'normal' } });
+```
+
+- `'normal'` turns the OpenType features `liga`, `clig` and `calt` on. `'none'` is the default and turns them off again
+  inside a text that has them.
+- A span inherits the setting like the font size, and apart from `features`: a span that sets only `features` keeps the
+  ligatures around it, and a span that sets only `ligatures` keeps the features around it.
+- A tag named in `features` wins for its text or range: `{ tag: 'liga' }` joins without the setting, and
+  `{ tag: 'liga', value: 0 }` parts the letters with it.
+- **Arabic, Syriac and Khmer need no change.** Their required joins, such as Arabic lam-alef, are drawn either way.
+- Some Bangla and Gurmukhi fonts keep a few forms in these features, such as the joined shape of Bangla রু. Without them
+  the same letters are drawn in a plainer form. Set `ligatures: 'normal'` for text in these scripts.
 
 ## Expect these results to change
 

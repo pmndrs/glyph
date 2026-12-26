@@ -27,7 +27,7 @@ test('a corrected line start whose island holds a ligature spaces its glyphless 
     const label = root.createText({
       font,
       text: txt`${span({ decoration: { underline: true } })`${text}`}`,
-      style: { fontSize: 24, letterSpacing },
+      style: { fontSize: 24, letterSpacing, ligatures: 'normal' },
       layout,
       constraints,
     });

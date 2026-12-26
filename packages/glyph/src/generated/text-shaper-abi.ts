@@ -229,7 +229,7 @@ export const textShaperAbi = {
       "priorGlyphInfo": 16
     },
     "styleFields": {
-      "all": 65535,
+      "all": 131071,
       "baselineShift": 256,
       "decoration": 4096,
       "direction": 1024,
@@ -239,6 +239,7 @@ export const textShaperAbi = {
       "foreground": 2048,
       "language": 4,
       "letterSpacing": 64,
+      "ligatures": 65536,
       "lineHeight": 32,
       "material": 2,
       "opacity": 8192,
@@ -248,6 +249,7 @@ export const textShaperAbi = {
       "wordSpacing": 128
     },
     "styleFlags": {
+      "ligatures": 2,
       "root": 1
     },
     "styleMutationOpcodes": {

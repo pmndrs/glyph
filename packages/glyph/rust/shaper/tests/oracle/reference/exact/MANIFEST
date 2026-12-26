@@ -7,7 +7,7 @@ aebc10a6496028b9 degenerate-spaces
 423a0ab5357de47c degenerate-trailing-newline
 20eef62f56d2d13b degenerate-trailing-spaces
 b1c001c335e3ddea doc-emptied-and-refilled
-feee8f53f688028b doc-four-long-batch
+39fdaac1e637281f doc-four-long-batch
 8d30832cc602a052 doc-four-long-batch-silent
 7749b61a58f98493 doc-four-long-publish
 cdb7a3b7b6828fe6 doc-four-long-publish-measured
@@ -29,7 +29,7 @@ bc7b68f9196fcfe0 doc-mount-one-batch
 a1aa76581dda8afb doc-mount-one-publish
 cd8c665a860bcf1a doc-mount-one-reads
 fe6f68c8d0908422 doc-mount-seven-batch
-65b6c049b95c3c3d doc-mount-seven-publish
+dba2bce14bbda0e3 doc-mount-seven-publish
 3081834cbe7e5c8d doc-mount-seven-reads
 44c550d971f4afb6 doc-mount-two-batch
 ced659196526cd70 doc-mount-two-publish
@@ -57,12 +57,12 @@ b07f747894ad11e4 feature-exclusion-box-latin
 416f1e8720177fd7 feature-fallback-three-fonts
 c369c337bdb3be79 feature-latin-rtl-base-center
 042db51dbfbf8ac8 feature-latin-rtl-base-end
-146a905c0f6d7781 feature-latin-rtl-base-justify
+3f24b129c960ad48 feature-latin-rtl-base-justify
 88c891d78ab5c1f5 feature-latin-rtl-base-start
 ff310be2e8a229fc feature-letter-spacing-arabic
 7cb3ee96bd56b11d feature-size-72-latin
 dc1daf99a9e35594 feature-size-8-latin
-0d665e1a0c6f98fa feature-spacing-indent-latin
+1223dbacf3a5b3a3 feature-spacing-indent-latin
 d82f2ac8f93fd89c feature-spans-arabic
 40f50e6ac1e7e822 feature-spans-cjk
 a43e9546a02a4047 feature-spans-latin
@@ -410,8 +410,8 @@ fc416e06570f26e1 label-mixed-bidi-48-start
 ed7e202549457161 label-mixed-bidi-64-start
 ec74bb6e8e1860d1 label-mixed-bidi-80-center
 a2c0dd2638d0b198 label-mixed-bidi-80-end
-8974a80266ccb177 label-mixed-bidi-80-start
-c0d8e7a9411f258a label-mixed-bidi-ellipsis
+48662d57d272831f label-mixed-bidi-80-start
+1c996159ce1dab4d label-mixed-bidi-ellipsis
 2b7c76174c42c0f5 label-thai-12-center
 885521e8cf5a8f51 label-thai-12-end
 928080e96dfac887 label-thai-12-start
@@ -545,7 +545,7 @@ fbb9f8e1eeef8645 para-greek-cyrillic-justify
 ba643d8607654693 para-greek-cyrillic-start
 854e72b838ebfc21 para-hangul-center
 8e16ea7afb4c2884 para-hangul-end
-378b8dc77bea34ed para-hangul-justify
+2acf5c6b53e05f49 para-hangul-justify
 147dd8f14eed799c para-hangul-start
 9d703465948e0a07 para-hebrew-center
 ed2ca3dc8f662968 para-hebrew-end
@@ -558,7 +558,7 @@ ed2ca3dc8f662968 para-hebrew-end
 e4799c1bc269e31d para-mixed-bidi-center
 a3ed4843ec54530d para-mixed-bidi-end
 ac80076210f2e82b para-mixed-bidi-justify
-6cde2f940c8d532f para-mixed-bidi-start
+ec030e61b2ffc586 para-mixed-bidi-start
 e355fa8b8309bc61 para-thai-center
 4a2659eecbf542ef para-thai-end
 a7c5e722081354d1 para-thai-justify
@@ -609,4 +609,4 @@ d849d33b086cd52e rg-columns-3-justify-latin-measure-first
 9faf7beb1a26edfa rg-columns-3-justify-latin-silent
 9bdb60ac4f74d213 rg-columns-3-justify-latin-silent-then-measure
 a586cbd872806e6d rg-columns-3-paragraph-latin-full
-e9e678f0deaf46dd set
+4f55a6d1e39108c9 set

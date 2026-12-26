@@ -59,6 +59,7 @@ These affect code written against `@pmndrs/glyph/core` or the shader subpaths, n
 
 #### Results that change without a code change
 
+- Ligatures are off by default. A font no longer joins letters or signs (`fi`, `ffi`, `->` or `!=` in a coding font) unless a style says `ligatures: 'normal'`; that covers the features `liga`, `clig` and `calt`. Joins that Arabic, Syriac and Khmer need stay. Some Bangla and Gurmukhi fonts draw a few syllables in a plainer form without it. See the [migration guide](./MIGRATION-0.2.md#ask-for-ligatures).
 - Empty and newline-only text have lines: `""`, `"\n"` and `"\n\n"` measure 1, 2 and 3 lines (they had none), and an empty paragraph reports a known, empty ink box. Code that treated `lineCount === 0` as empty must test the text instead.
 - Line breaks after opening quotation marks follow UAX #14 rule LB15a.
 - Text with a lone surrogate lays out and draws U+FFFD where 0.1.0 threw `RangeError` (see Changed).
@@ -81,7 +82,7 @@ These affect code written against `@pmndrs/glyph/core` or the shader subpaths, n
 - Added `glyph.prepare()`, which prepares every dirty text in one engine call and publishes nothing, for reading many texts between frames.
 - Added `GlyphInputError`, `GlyphLayoutPhaseError` and, in `@pmndrs/glyph/react` and `@pmndrs/glyph/pixi3d/react`, `GlyphErrorBoundary` (`fallback={(error, reset) => …}`, `onError={(error) => …}`), which catches every error of the subtree it wraps inside the canvas or `<Application>`.
 - Added `root.onInvalidate` (also run by `root.material`, `TextGroup.material`, `TextGroup.batching` and `TextGroup.dispose()`) and `root.attach(scene)` to Three roots.
-- Added `ligatures: 'normal' | 'none'` to `TextStyle`. `'none'` draws letters and signs apart that the font would join, such as `fi` or `!=`, on a text or a span: it turns off the features `liga`, `clig` and `calt`. Joins a script needs, as in Arabic, stay, and a tag named in `features` beside it wins. A span that sets `ligatures` or `features` replaces both.
+- Added `ligatures: 'normal' | 'none'` to `TextStyle`, `'none'` by default. A span inherits it apart from `features`, and a tag named in `features` wins over it for that text or range.
 - Added `Constraints.anchor` (`{ x, y }`), `measure().anchorOffset`, `fontMetrics` on measurements and lines, and the exported `DropCapLayout` type.
 - Added `position` and `paragraphPosition` to every built-in Three material context (decoration, Bitmap, MSDF, Slug), both safe in a vertex or a fragment node.
 - TypeGPU text takes `flow`, the regions and exclusions Three and PixiJS 3D text already take: `createText({ flow })`, `text.update({ flow })`, and `flow: undefined` to remove it.

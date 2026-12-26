@@ -140,7 +140,7 @@ pub(super) fn prepare_boundary_candidate(
                     text_end: 1,
                     script: run.script,
                     language: styles.resolved_language(run.style),
-                    features: &[],
+                    features: FeatureSelection::default(),
                     direction: run.direction,
                     graphemes: &[0],
                     flags: 0x40,

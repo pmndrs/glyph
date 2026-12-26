@@ -148,12 +148,12 @@ class identity 62 86ea77f885512876
 class repr 169 b36e92ef4ba0679b
 class wire 1 defaf0d012a12d28
 step 11 paragraph 6: width 607 + replace 1 at 26 + insert Word (6 units) at 0 + replace 2 at 78 + add paragraph 7 + paragraph 1: width 672.75 + paragraph 4: width 419 + paragraph 5: direction 1 + paragraph 6: metrics size 16 spacing 0 line 1.2 word 3 + delete 2 at 0 + add span 47..61 + direction 0 + paragraph 7: align 2
-class value 940 73ad8071136beb15
-class identity 73 cff361151ccf5bee
-class repr 212 d702f815686f2a07
-class wire 1 7446eb059d6105a0
+class value 940 59c18d330b6188dc
+class identity 73 329f1c91fbf8c447
+class repr 212 e276d86ec528cc8e
+class wire 1 e09dfb89e1c58eb6
 step 12 rank paragraph 7 0/0
-class value 920 1772dd985184207b
-class identity 71 241b63e3e0313274
-class repr 212 d702f815686f2a07
+class value 920 b4f690cc40e2d77e
+class identity 71 a90e34e5ed2fdbc8
+class repr 212 e276d86ec528cc8e
 class wire 1 af2c47b46656cb54

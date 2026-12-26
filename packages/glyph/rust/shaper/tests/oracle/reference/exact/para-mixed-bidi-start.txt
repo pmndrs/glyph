@@ -60,14 +60,14 @@ class repr 63 d63a41d6c013c2dd
 class cache 4 290ab89cf8fa0fb1
 class wire 1 2e792f02f61da3a2
 step 06 add span 2278..2287 + width 600.03125 + metrics size 16 spacing 0 line 1.2 word 3 + width 807.75
-class value 265 3a4c676c22bac7ff
-class identity 24 51dfd76f9c4cafe7
-class repr 63 516e4e8504ad31a8
+class value 265 a5b60139db3e1215
+class identity 24 41736c2819653c70
+class repr 63 1b8cef7155d55c99
 class cache 4 f138b051d9e77613
-class wire 1 6726cd3ac0f403ad
+class wire 1 bd3199742e0e8918
 step 07 insert Mark (196 units) at 0
-class value 230 b725204571478e62
-class identity 22 0999ffa09167b0db
-class repr 43 dfe17eb167446364
+class value 230 9e173bf490ee301e
+class identity 22 6568797e018dae77
+class repr 43 06871c7060c707d8
 class cache 2 2795717292aa4cb7
-class wire 1 d5e7dd53c7ebc075
+class wire 1 cd2c648954afd2d8
