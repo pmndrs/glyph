@@ -567,19 +567,12 @@ pub(crate) fn layout_next_line(
     // the sum-in-units conversion below is exact.
     let mut space_pixels = 0.0_f64;
     let mut last_allowed = None;
-    let mut last_allowed_advance = 0.0;
     let mut trailing_space_pixels = 0.0_f64;
-    let mut last_safe = None;
-    let mut last_safe_advance = 0.0;
     let mut selected_end = count;
     let mut selected_advance = 0.0;
 
     for index in line_start..count {
         let flags = clusters.flags[index];
-        if index > line_start && starts_line(flags) {
-            last_safe = Some(index);
-            last_safe_advance = advance;
-        }
         let hard_break = flags & CLUSTER_HARD_BREAK != 0;
         let next_advance = advance + clusters.advances[index];
         // Declared word-space shrink lends back a fraction of the consumed
@@ -590,70 +583,57 @@ pub(crate) fn layout_next_line(
         } else {
             space_pixels
         };
-        let shrink_credit =
-            super::layout_units::scaled_from_layout_units(super::layout_units::apply_ratio(
-                (next_space_pixels.max(0.0) * super::layout_units::LAYOUT_UNITS_PER_PIXEL) as i64,
-                word_space_shrink,
-            ));
         // The f64 parity twin mirrors the integer path exactly, hanging spaces on the
         // same predicate; see the integer loop for why a space cannot overflow.
-        let hangs = flags & CLUSTER_HANGS != 0;
-        let hanging = if hard_break {
+        let hanging = if flags & CLUSTER_HANGS != 0 {
+            trailing_space_pixels + clusters.advances[index]
+        } else if hard_break {
             trailing_space_pixels
         } else {
             0.0
         };
-        if wrap != WRAP_NONE
-            && !hangs
-            && max_width.is_finite()
-            && next_advance - hanging - shrink_credit > max_width
-            && index > line_start
-        {
-            if let Some(end) = last_allowed.filter(|end| *end > line_start) {
-                selected_end = end;
-                selected_advance = last_allowed_advance;
-            } else if let Some(end) = last_safe.filter(|end| *end > line_start) {
-                selected_end = end;
-                selected_advance = last_safe_advance;
-            } else {
-                advance = next_advance;
-                if hard_break || index + 1 == count {
-                    selected_end = index + 1;
-                    selected_advance = advance;
-                    break;
-                }
-                continue;
-            }
-            break;
-        }
-        advance = next_advance;
-        space_pixels = next_space_pixels;
-        trailing_space_pixels = if hangs {
-            trailing_space_pixels + clusters.advances[index]
-        } else {
-            0.0
-        };
-        if hard_break {
-            selected_end = index + 1;
-            selected_advance = advance;
-            break;
-        }
+        let shrink_credit =
+            super::layout_units::scaled_from_layout_units(super::layout_units::apply_ratio(
+                ((next_space_pixels - hanging).max(0.0)
+                    * super::layout_units::LAYOUT_UNITS_PER_PIXEL) as i64,
+                word_space_shrink,
+            ));
+        let last = index + 1 == count;
         let allowed = match wrap {
             WRAP_WORD => flags & CLUSTER_ALLOWED_BREAK != 0,
             WRAP_CHARACTER => {
-                flags & CLUSTER_ALLOWED_BREAK != 0
-                    || index + 1 == count
-                    || starts_line(clusters.flags[index + 1])
+                flags & CLUSTER_ALLOWED_BREAK != 0 || last || starts_line(clusters.flags[index + 1])
             }
             WRAP_NONE => false,
             _ => unreachable!(),
         };
-        if allowed {
-            last_allowed = Some(index + 1);
-            last_allowed_advance = advance;
+        if (allowed || (hard_break || last) && wrap != WRAP_NONE)
+            && max_width.is_finite()
+            && next_advance - hanging - shrink_credit > max_width
+            && index > line_start
+        {
+            if last_allowed.is_none() && wrap == WRAP_WORD {
+                return layout_next_line(
+                    clusters,
+                    cursor,
+                    max_width,
+                    WRAP_CHARACTER,
+                    word_space_shrink,
+                );
+            }
+            (selected_end, selected_advance) = last_allowed.unwrap_or((index + 1, next_advance));
+            break;
         }
-        if index + 1 == count {
+        advance = next_advance;
+        space_pixels = next_space_pixels;
+        trailing_space_pixels = hanging;
+        if hard_break || last {
+            selected_end = index + 1;
             selected_advance = advance;
+            break;
+        }
+        if allowed {
+            last_allowed = Some((index + 1, advance));
         }
     }
 
