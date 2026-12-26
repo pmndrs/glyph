@@ -75,6 +75,10 @@ pub(crate) trait BreakCorrections {
     /// The total for the line `[start, end)` when its head and tail islands overlap, so
     /// `R(start) + L(end)` is not additive (rule 6); `None` when they are independent.
     fn whole_line(&mut self, start: usize, end: usize) -> Result<Option<Correction>, EngineError>;
+    /// Whether the font draws the two characters at the corrected `boundary` as one sign: word wrap keeps it whole.
+    fn joined(&mut self, _boundary: usize) -> Result<bool, EngineError> {
+        Ok(false)
+    }
 }
 
 /// Every boundary keeps its base width, as on main.
@@ -401,6 +405,16 @@ impl<C: BreakCorrections> LineFit<'_, C> {
         end_charge(self.clusters, self.corrections, self.line_start, end)
     }
 
+    /// [`Self::fits`] at a corrected boundary, which word wrap does not take inside a sign the font joins.
+    fn fits_corrected(
+        &mut self,
+        end: usize,
+        base: Base,
+        charge: EndCharge,
+    ) -> Result<bool, EngineError> {
+        Ok(self.fits(base, charge) && !(self.wrap == WRAP_WORD && self.corrections.joined(end)?))
+    }
+
     /// Rule 2: whether `end` overflows. Only the FIRST overflowing candidate of a line, at
     /// a corrected boundary, is re-tested with its correction charged (greedy, as CSS wraps).
     fn overflows(&mut self, end: usize, base: Base) -> Result<bool, EngineError> {
@@ -412,7 +426,7 @@ impl<C: BreakCorrections> LineFit<'_, C> {
             return Ok(true);
         }
         let charge = self.end_charge(end)?;
-        self.rescued = self.fits(base, charge);
+        self.rescued = self.fits_corrected(end, base, charge)?;
         Ok(!self.rescued)
     }
 
@@ -432,7 +446,8 @@ impl<C: BreakCorrections> LineFit<'_, C> {
             } else {
                 EndCharge::NONE
             };
-            let fits = !corrected || self.fits(base.minus(self.hanging(end)), charge);
+            let fits =
+                !corrected || self.fits_corrected(end, base.minus(self.hanging(end)), charge)?;
             match (!fits).then(|| step_back((end, base))).flatten() {
                 Some(previous) => (end, base) = previous,
                 None => return Ok((end, base.advance, charge, fits)),

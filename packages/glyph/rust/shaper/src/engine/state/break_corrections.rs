@@ -1,7 +1,7 @@
 //! Break corrections from shaping each line edge alone and comparing it with the paragraph.
 
 use super::*;
-use crate::engine::line_composition::is_corrected;
+use crate::engine::{cluster_state::CLUSTER_NO_LETTER_SPACING, line_composition::is_corrected};
 
 pub(in crate::engine) struct ShapedBreakCorrections<'a, 'b> {
     pub(super) shaper: &'a RefCell<&'b mut ShaperRegistry>,
@@ -347,5 +347,44 @@ impl BreakCorrections for ShapedBreakCorrections<'_, '_> {
             return Ok(None);
         }
         self.delta((start, end), (true, true), None).map(Some)
+    }
+
+    /// Signs are joined when the text on each side draws other glyphs alone. Spaces join nothing, and an island cut
+    /// out of a longer chain cannot tell: the cut alone changes its glyphs.
+    fn joined(&mut self, boundary: usize) -> Result<bool, EngineError> {
+        let (c, before) = (self.clusters, boundary - 1);
+        let (start, end) = self.island(boundary);
+        if c.flags[before] & (CLUSTER_HANGS | CLUSTER_NO_LETTER_SPACING) != 0
+            || matches!(
+                self.text[c.starts[before] as usize],
+                0x1680 | 0x2000..=0x200a | 0x205f
+            )
+            || self.shaped_whole((start, end), (false, false)) != (start, end)
+        {
+            return Ok(false);
+        }
+        let mut joined = true;
+        for (side, range) in [(0, (start, boundary)), (1, (boundary, end))] {
+            let edges = (side != 0, side == 0);
+            let (from, to) = self.shaped_whole(range, edges);
+            self.with_island(range, edges, Some((boundary, side)), &mut |shaped, run| {
+                let run = shaped.runs[run];
+                let glyphs = run.glyph_start as usize..(run.glyph_start + run.glyph_count) as usize;
+                joined = joined
+                    && (from..to).any(|cluster| {
+                        let first = c.glyph_starts[cluster] as usize;
+                        let drawn = &c.glyph_ids[first..first + c.glyph_counts[cluster] as usize];
+                        let texts = shaped.clusters[glyphs.clone()].iter();
+                        let alone = texts.zip(&shaped.glyph_ids[glyphs.clone()]);
+                        let of = |text: u32| c.index_at[text as usize] as usize == cluster;
+                        !alone
+                            .filter(|(text, _)| of(**text))
+                            .map(|(_, id)| id)
+                            .eq(drawn)
+                    });
+                Ok(())
+            })?;
+        }
+        Ok(joined)
     }
 }

@@ -1,5 +1,4 @@
-//! Where a word that is wider than its line breaks, and what its lines draw: right-to-left words, and an arrow that a
-//! programming font draws from two characters.
+//! Where words break, and what their lines draw: right-to-left words, and signs that a programming font joins.
 //!
 //! `cargo test --release --features oracle --test break_inside_words`. The Hebrew font and Fira Code are in the fetched
 //! adversarial set, so their tests pass vacuously when `GLYPH_ADVERSARIAL_FONTS` is unset.
@@ -180,13 +179,47 @@ fn an_arrow_that_does_not_fit_parts_as_in_browsers() {
         return;
     };
     // Fira Code draws both characters of "->" otherwise when they stand together.
-    let text: Vec<u16> = "foo->bar".encode_utf16().collect();
-    let broken = lines(&library, "fira-code", &text, 60.0, WRAP_WORD);
+    let text: Vec<u16> = "foo->bar a/=b".encode_utf16().collect();
+    let broken = lines(&library, "fira-code", &text, 45.0, WRAP_WORD);
     let ranges: Vec<_> = broken.iter().map(|line| line.text).collect();
-    assert_eq!(ranges, [(0, 4), (4, 8)]);
+    assert_eq!(ranges, [(0, 4), (4, 9), (9, 13)]);
     let [whole] = &lines(&library, "fira-code", &text, 5000.0, WRAP_WORD)[..] else {
         panic!("the whole word fits")
     };
     assert_ne!(broken[0].glyphs[3].0, whole.glyphs[3].0, "a plain hyphen");
     assert_ne!(broken[1].glyphs[0].0, whole.glyphs[4].0, "a plain sign");
+}
+
+/// Fira Code joins "/=" and the arrow "-<<"; Inter and "-=" in Fira Code do not join.
+#[test]
+fn word_wrap_keeps_signs_whole_that_the_font_joins() {
+    let Some(fira) = library("fira-code") else {
+        return;
+    };
+    let inter = library("inter").unwrap();
+    for (library, key, sign, whole) in [
+        (&fira, "fira-code", "/=", true),
+        (&fira, "fira-code", "-<<", true),
+        (&fira, "fira-code", "-=", false),
+        (&inter, "inter", "/=", false),
+    ] {
+        let text: Vec<u16> = format!("foobar a{sign}b ")
+            .repeat(2)
+            .encode_utf16()
+            .collect();
+        // Whether some width that has room for the word "a/=b" parts it, and "a/=b" in a line for two of its letters.
+        let parts = |widths: std::ops::Range<u8>, wrap: u8| {
+            widths.into_iter().any(|width| {
+                lines(library, key, &text, f32::from(width), wrap)
+                    .iter()
+                    .any(|line| line.text.0 == 9)
+            })
+        };
+        assert_eq!(parts(50..110, WRAP_WORD), !whole, "{key} {sign}");
+        assert!(parts(50..110, WRAP_CHARACTER), "{key} {sign}");
+        assert!(
+            parts(20..24, WRAP_WORD),
+            "{key} {sign}: wider than its line"
+        );
+    }
 }
