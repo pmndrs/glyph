@@ -1,0 +1,105 @@
+name: Fuzz
+
+# The long fuzz drivers, as a weekly search with a new seed each run. It never runs on pull requests and blocks
+# nothing: a red run means an input the validator or a Rust target could not take, to be reproduced from its seed.
+on:
+  schedule:
+    - cron: '41 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: Seed from a failed run (blank picks a new one)
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validator:
+    name: Artifact validator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CI: true
+      SEED_INPUT: ${{ inputs.seed }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - name: Install canonical toolchain
+        uses: jdx/mise-action@9e7f7633ff6f6d6048a9418a68d48f288f50eb14 # v4.2.3
+        with:
+          version: 2026.7.13
+          cache: true
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The workflow builds the package before it fuzzes, so the driver runs against this commit.
+      - name: Fuzz the artifact validator
+        run: |
+          seed="${SEED_INPUT:-$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')}"
+          pnpm scripts run font-baker:fuzz-validator -- --seed "$seed" --runs 200000
+
+  rust:
+    name: Rust (${{ matrix.script }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - script: fuzz-rust
+            target: bake_font
+          - script: fuzz-mtsdf
+            target: mtsdf_outline
+    env:
+      CI: true
+      SEED_INPUT: ${{ inputs.seed }}
+      # The fuzz crate pins its own nightly and cargo-fuzz in a nested mise config.
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - name: Install canonical toolchain
+        uses: jdx/mise-action@9e7f7633ff6f6d6048a9418a68d48f288f50eb14 # v4.2.3
+        with:
+          version: 2026.7.13
+          cache: true
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install the pinned fuzz toolchain
+        working-directory: packages/glyph/rust/font-baker-fuzz
+        run: mise install
+
+      - name: Fuzz ${{ matrix.target }}
+        run: |
+          # libFuzzer reads seed 0 as "pick one", which would not repeat.
+          seed="${SEED_INPUT:-$(( $(od -An -N4 -tu4 /dev/urandom | tr -d ' ') % 4294967294 + 1 ))}"
+          pnpm scripts run font-baker:${{ matrix.script }} -- -seed="$seed" -max_total_time=1200
+
+      - name: Retain the failing inputs
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: packages/glyph/rust/font-baker-fuzz/target/artifacts/${{ matrix.target }}
+          if-no-files-found: ignore
+          retention-days: 30

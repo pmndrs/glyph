@@ -16,6 +16,98 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A stable tag measures the full suite against the previous stable release. The report is advisory: publishing does
+  # not wait for it. To block a release on it, add `needs: [performance]` to `publish`, and give `publish` an `if:` that
+  # still runs it on main pushes, where these jobs are skipped.
+  package:
+    name: Pack release candidate
+    permissions:
+      contents: read
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: true
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - name: Install canonical toolchain
+        uses: jdx/mise-action@9e7f7633ff6f6d6048a9418a68d48f288f50eb14 # v4.2.3
+        with:
+          version: 2026.7.13
+          cache: false
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build and pack the candidate
+        run: |
+          pnpm --filter @pmndrs/glyph check -- --lane build
+          mkdir -p benches/.cache/labs-candidate
+          pnpm --dir packages/glyph pack --pack-destination ../../benches/.cache/labs-candidate
+
+      - name: Retain candidate package
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: glyph-candidate-package
+          path: benches/.cache/labs-candidate/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  performance-plan:
+    name: Package performance selection
+    permissions:
+      contents: read
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CI: true
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      baseline: ${{ steps.plan.outputs.baseline }}
+      blocks: ${{ steps.plan.outputs.blocks }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install canonical toolchain
+        uses: jdx/mise-action@9e7f7633ff6f6d6048a9418a68d48f288f50eb14 # v4.2.3
+        with:
+          version: 2026.7.13
+          cache: false
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Plan the release comparison
+        id: plan
+        run: node benches/scripts/select-package-labs-suite.mts
+
+  performance:
+    name: Package performance report
+    needs: [package, performance-plan]
+    # Without the publisher's `id-token`: these jobs run installed packages.
+    permissions:
+      contents: read
+    uses: ./.github/workflows/package-performance.yml
+    with:
+      shards: ${{ needs.performance-plan.outputs.shards }}
+      baseline: ${{ needs.performance-plan.outputs.baseline }}
+      blocks: ${{ needs.performance-plan.outputs.blocks }}
+      advisory: false
+      # A slower bench warns and the run stays green; only something unmeasured turns it red. About twice the ±5.4%
+      # comparison resolution the main run reported.
+      warn-slower-percent: '10'
+
   publish:
     name: Publish to npm
     runs-on: ubuntu-24.04

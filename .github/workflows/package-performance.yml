@@ -1,0 +1,138 @@
+name: Package performance
+
+# Measures the `glyph-candidate-package` artifact of the calling run against a published release, one job per shard the
+# caller's `select-package-labs-suite.mts` step planned. Baseline and candidate share a runner.
+on:
+  workflow_call:
+    inputs:
+      shards:
+        description: JSON array of { name, suite, files }
+        required: true
+        type: string
+      baseline:
+        description: Published package spec to compare with
+        required: true
+        type: string
+      blocks:
+        description: Labs blocks per side
+        required: true
+        type: string
+      advisory:
+        description: Whether a shard that could not measure leaves the calling run green
+        required: true
+        type: boolean
+      warn-slower-percent:
+        description: Warn about each bench significantly slower by more than this percentage (blank never warns)
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: ${{ matrix.shard.name }}
+    continue-on-error: ${{ inputs.advisory }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.shards) }}
+    env:
+      CI: true
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install canonical toolchain
+        uses: jdx/mise-action@9e7f7633ff6f6d6048a9418a68d48f288f50eb14 # v4.2.3
+        with:
+          version: 2026.7.13
+          cache: true
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download candidate package
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: glyph-candidate-package
+          path: benches/.cache/labs-candidate
+
+      - name: Measure installed-package performance
+        shell: bash
+        env:
+          BASELINE: ${{ inputs.baseline }}
+          BLOCKS: ${{ inputs.blocks }}
+          SUITE: ${{ matrix.shard.suite }}
+          FILES: ${{ matrix.shard.files }}
+          WARN_SLOWER_PERCENT: ${{ inputs.warn-slower-percent }}
+          SHARD: ${{ matrix.shard.name }}
+        run: |
+          arguments=(--baseline "$BASELINE" --candidate .cache/labs-candidate --suite "$SUITE" --blocks "$BLOCKS" --output ".cache/labs-package/$SHARD")
+          if [[ -n "$FILES" ]]; then arguments+=(--files "$FILES"); fi
+          if [[ -n "$WARN_SLOWER_PERCENT" ]]; then arguments+=(--warn-slower-percent "$WARN_SLOWER_PERCENT"); fi
+          pnpm scripts run benchmark:labs-package -- "${arguments[@]}"
+
+      - name: Retain Labs performance report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: glyph-package-performance-${{ matrix.shard.name }}
+          # The `<shard>/` folder inside keeps shards apart when the report job merges them.
+          path: benches/.cache/labs-package
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Names every planned shard that has no comparison, including one that died before it could say so, and cases a full
+  # plan lost between its shards. It fails for either, after its report is retained.
+  report:
+    name: report
+    needs: measure
+    if: ${{ !cancelled() }}
+    continue-on-error: ${{ inputs.advisory }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install canonical toolchain
+        uses: jdx/mise-action@9e7f7633ff6f6d6048a9418a68d48f288f50eb14 # v4.2.3
+        with:
+          version: 2026.7.13
+          install_args: node
+          cache: false
+
+      - name: Download the shard reports
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: glyph-package-performance-*
+          path: ${{ runner.temp }}/shards
+          merge-multiple: true
+
+      - name: Join the shard reports
+        env:
+          SHARDS: ${{ inputs.shards }}
+          WARN_SLOWER_PERCENT: ${{ inputs.warn-slower-percent }}
+        run: node benches/scripts/report-package-labs.mts "$RUNNER_TEMP/shards" "$RUNNER_TEMP/report.md"
+
+      - name: Retain the run report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: glyph-package-report
+          path: ${{ runner.temp }}/report.md
+          if-no-files-found: error
+          retention-days: 14

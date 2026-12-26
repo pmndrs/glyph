@@ -41,6 +41,16 @@ if (mise.stdout.trim() !== 'cargo-fuzz 0.13.2') {
   throw new Error(`Expected cargo-fuzz 0.13.2, received ${mise.stdout.trim()}`);
 }
 
+const option = (name) => arguments_.find((argument) => argument.startsWith(`-${name}=`));
+const defaults = [
+  ...(option('seed') ? [] : ['-seed=1347243588']),
+  ...(option('max_len') ? [] : [`-max_len=${target === 'bake_font' ? 1_048_576 : 1_666}`]),
+];
+const seed = (option('seed') ?? defaults[0]).slice('-seed='.length);
+const script = target === 'bake_font' ? 'font-baker:fuzz-rust' : 'font-baker:fuzz-mtsdf';
+const repeat = `mise exec -- pnpm scripts run ${script} -- -seed=${seed}`;
+process.stdout.write(`seed ${seed}; repeat with: ${repeat}\n`);
+
 const result = spawnSync(
   'mise',
   [
@@ -54,14 +64,21 @@ const result = spawnSync(
     '.',
     `target/corpus/${target}`,
     '--',
-    '-seed=1347243588',
     `-artifact_prefix=target/artifacts/${target}/`,
-    ...(arguments_.length === 0 ? [`-max_len=${target === 'bake_font' ? 1_048_576 : 1_666}`] : arguments_),
+    ...defaults,
+    ...arguments_,
   ],
   { cwd: fuzzDirectory, stdio: 'inherit' },
 );
 if (result.error) throw result.error;
 process.exitCode = result.status ?? 1;
+if (process.exitCode !== 0) {
+  process.stderr.write(
+    `${target} failed with seed ${seed}; repeat the search with: ${repeat}\n` +
+      `or one saved input, from packages/glyph/rust/font-baker-fuzz: ` +
+      `mise exec -- cargo fuzz run ${target} --fuzz-dir . target/artifacts/${target}/<file>\n`,
+  );
+}
 
 function crossingContourSeed() {
   const points = [

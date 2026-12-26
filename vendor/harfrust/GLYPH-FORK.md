@@ -1,7 +1,7 @@
 # HarfRust fork carried by pmndrs/glyph
 
 This directory is the published `harfrust` 0.12.0 crate with four cargo features, one constructor,
-three inlining attributes, three keyed plan-compile sorts, a per-property split of the generated Unicode table, one additive module (`SimpleTextPlan`), one function made public (`is_gdef_blocklisted`) and one additive glyph flag (`UNSAFE_TO_CONCAT_BEYOND_PAIRS`) added, two differences in shaping and two upstream fixes backported. It is wired into `packages/glyph/rust/shaper` and `packages/glyph/rust/font-baker`
+three inlining attributes, three keyed plan-compile sorts, a per-property split of the generated Unicode table, one additive module (`SimpleTextPlan`), three names made public (`is_gdef_blocklisted`, `decompose` and `CharExt`) and one additive glyph flag (`UNSAFE_TO_CONCAT_BEYOND_PAIRS`) added, two differences in shaping, two upstream fixes backported and one correction upstream lacks. It is wired into `packages/glyph/rust/shaper` and `packages/glyph/rust/font-baker`
 with `[patch.crates-io]`, so both manifests still ask for `harfrust = "0.12.0"`.
 
 ## Base
@@ -17,7 +17,7 @@ with `[patch.crates-io]`, so both manifests still ask for `harfrust = "0.12.0"`.
 
 ## What the fork changes
 
-With default features the fork shapes exactly like the release, apart from the dotted circles, the clusters of a run turned around, and the backported fixes below. The features are on by default so
+With default features the fork shapes exactly like the release, apart from the dotted circles, the clusters of a run turned around, and the fixes below. The features are on by default so
 the same patch can be offered upstream; pmndrs/glyph depends on the crate with
 `default-features = false` and turns all four off in the shipped shaper.
 
@@ -306,6 +306,11 @@ release that has it.
 | ---------------------------- | ----------------------------------------------------------------------------------------- |
 | `src/hb/ot_shaper_hangul.rs` | `calt` stays on, and `setup_masks_hangul` clears it for leading, vowel and trailing jamo. |
 
+### `decompose` and `CharExt` are public
+
+`src/lib.rs` exports both beside `is_default_ignorable`. The font baker keeps the parts of the characters asked for in a
+subset, and asks here what they are and what combining class a character has. Nothing changes in shaping.
+
 ### `is_gdef_blocklisted` is public
 
 The release keeps the function private. It knows wrong GDEF tables, such as the one that calls `"` a mark in Times New
@@ -317,6 +322,17 @@ source and leaves the table out. Nothing changes in shaping.
 | `src/hb/ot/mod.rs` | The function is `pub`.   |
 | `src/hb/mod.rs`    | `ot` is `pub(crate)`.    |
 | `src/lib.rs`       | Re-exports the function. |
+
+### Yiddish double yod with patah
+
+For fonts that cannot place marks the Hebrew shaper puts a letter and its point together to one character. The release
+makes U+FB1F of one yod, U+05D9, and patah, so a yod with patah is drawn as two yods. Unicode and HarfBuzz 15.2.0
+make it of the double yod, U+05F2. HarfRust's main branch has the wrong letter too. Drop this when the fork moves to a
+release that has it right.
+
+| File                         | Change                                       |
+| ---------------------------- | -------------------------------------------- |
+| `src/hb/ot_shaper_hebrew.rs` | `compose` makes U+FB1F of U+05F2 and U+05B7. |
 
 ## Checks
 
@@ -343,7 +359,7 @@ the published crate and is not vendored.
 2. In `harfrust/Cargo.toml` add `aat = []`, `language-tags = []`, `rand = []` and `variations = []`
    under `[features]` and add all four to `default`.
 3. Drop this file, `src/hb/simple_text.rs`, its `mod` and re-export lines,
-   `SubtableInfo::primary_coverage`, the re-export of `is_gdef_blocklisted` and the `UNSAFE_TO_CONCAT_BEYOND_PAIRS` changes. Restore `src/hb/ucd_table.rs` from `ucd_table_upstream.rs`
+   `SubtableInfo::primary_coverage`, the re-exports of `is_gdef_blocklisted`, `decompose` and `CharExt` and the `UNSAFE_TO_CONCAT_BEYOND_PAIRS` changes. Restore `src/hb/ucd_table.rs` from `ucd_table_upstream.rs`
    (the split belongs in upstream's generator, `gen-ucd-table.py`, if it is offered at all) and drop
    `tools/`. The `shape` dead-code attribute is independent and can be sent
    separately.

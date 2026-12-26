@@ -4,44 +4,40 @@ step cold
 stage owner value 1 c7f92b4235467a6a
 stage text value 1 600797d43be63a29
 stage text identity 1 c133a6fe0ba74324
-stage unicode value 6 41d031cf2d128bc7
+stage unicode value 6 545edfd04e9fb438
 stage bidi value 8 cc3db1a4d8a5b1f9
 stage style value 26 076d17ba7dc73a85
 stage shaping_run value 5 60ea373e59ca6f7d
 stage shape value 14 12fea5855044b6bf
-stage cluster value 29 5e2e2baccd4e57b8
-stage cluster identity 4 ee5bb5afa7b70784
+stage cluster value 29 85da2e577d78a171
+stage cluster identity 4 4b15708d1677b474
 stage cluster repr 8 bdaca3007d4bf1bf
-stage cluster cache 2 09d71a379b24af5a
 stage run_local repr 16 289a75c41c6204df
 stage flow value 35 c81426a294b99860
-stage positioned identity 3 61b4e0810c661fc7
+stage positioned identity 3 233c77a11db09ef1
 stage positioned value 13 fcb1a7c0d026dcf9
-stage positioned repr 16 97d86fb462a5653e
+stage positioned repr 16 6101a3f14d339768
 stage public value 13 35d20e1f8bc44b4a
 stage public identity 1 ac97a0eb6882c825
 stage view identity 4 17556051953f740d
 stage view value 40 161eb8a55ce71e6d
-stage wire wire 1 e5ba16b4a31f557e
-stage gather identity 7 288bea53ab31da45
+stage wire wire 1 c8e88702dcb8c7d2
+stage gather identity 7 208638bd1ceb1ba7
 stage gather value 36 b488063316bc3a14
-stage gpu identity 2 c348a9ef5dced1ef
+stage gpu identity 2 fb9002674f2fe477
 stage gpu value 3 c5bd1206fadb176f
 step 01 insert Word (6 units) at 39
-class value 230 7d3a3ad3e90177cf
-class identity 22 bd89b677921a9af3
-class repr 40 8697f3dc66fb2750
-class cache 2 da4534702174860e
-class wire 1 d012081eb1664cac
+class value 230 a7c561f3410f47e0
+class identity 22 c5d839b75e6651bf
+class repr 40 bc6c4a04c1befe17
+class wire 1 7c5b0f6bfa859004
 step 02 add span 20..40 + width 570.5 + replace 2 at 11 + flip case at 46
-class value 230 b3335f85c88bf35b
-class identity 22 190054f869e49583
-class repr 40 f831851964dc3bb2
-class cache 2 da4534702174860e
-class wire 1 2ff1f0e180061c9f
+class value 230 d1f20e3db8e13897
+class identity 22 7573542d6e064fd7
+class repr 40 2773b50527ac540e
+class wire 1 2631327041e841cb
 step 03 max lines 0 + replace 4 at 0 + flip case at 49
-class value 230 5d63fc55554f949d
-class identity 22 4f8b258a22dae7fa
-class repr 40 aa512d58ebf6389f
-class cache 2 da4534702174860e
-class wire 1 16ef8618f759727a
+class value 230 37f80792c20de14d
+class identity 22 55055e6a95220bff
+class repr 40 de2f886c7d5839e6
+class wire 1 d34ee7fb60f6971e

@@ -20,8 +20,7 @@ const libraryRustTargets = [
   // The vendored unicode-segmentation: its trie is proved against its own range tables.
   { manifest: '../../vendor/unicode-segmentation/Cargo.toml' },
   { manifest: 'rust/mtsdf-core/Cargo.toml' },
-  // The phase-profiling test compiles only with its feature.
-  { manifest: 'rust/mtsdf-baker/Cargo.toml', features: 'profiling' },
+  { manifest: 'rust/mtsdf-baker/Cargo.toml' },
   // The font-evidence and fuzzing modules, and their tests, compile only with these.
   { manifest: 'rust/mtsdf-admission/Cargo.toml', features: 'full-font-evidence,fuzzing' },
   { manifest: 'rust/mtsdf-fontations/Cargo.toml' },

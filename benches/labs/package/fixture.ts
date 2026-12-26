@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { assert } from '@pmndrs/labs';
 import type * as ThreeTypes from 'three/webgpu';
 import type { TextLiteral } from '@pmndrs/glyph';
 
@@ -390,6 +391,14 @@ export function borrowedChecksum(labels: ReturnType<typeof createLabels>['labels
 }
 
 export const borrowedGlyphChecksum = borrowedChecksum;
+
+/** The glyph identities a committed label currently renders, for comparing what a publication changed. */
+export function committedGlyphSnapshot(label: ReturnType<typeof createLabels>['labels'][number]): string {
+  assert.equal(label.commitState().status, 'committed');
+  const glyphs = label.measureGlyphs();
+  assert(glyphs !== undefined, 'a committed label must expose its current renderer glyphs');
+  return `${String(glyphs.length)}:${glyphs.map((measuredGlyph) => measuredGlyph.key).join(',')}`;
+}
 
 export function editedText(iteration: number): string {
   const leading = String.fromCharCode(65 + (iteration % 26));

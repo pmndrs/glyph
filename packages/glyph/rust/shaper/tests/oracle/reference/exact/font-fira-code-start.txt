@@ -4,70 +4,68 @@ step cold
 stage owner value 1 c7f92b4235467a6a
 stage text value 1 d1068de2cec785ed
 stage text identity 1 301481f039bd8ccd
-stage unicode value 6 ed8874c4a09bd435
+stage unicode value 6 412f7132ec5cdd6c
 stage bidi value 8 9b53d90824661971
 stage style value 26 10d903b6aff2b620
 stage shaping_run value 5 572061d20c844d76
 stage shape value 14 b1c03309a85efcd7
-stage cluster value 29 617358b144811588
-stage cluster identity 4 b741d4e50627fe01
-stage cluster repr 11 7535cd2895a057dd
-stage cluster cache 4 23fc5889f8c3dce9
+stage cluster value 29 39ee71aff3e6fb36
+stage cluster identity 4 5301679214405a1d
+stage cluster repr 11 815887663ef646a3
+stage cluster cache 4 bf41cbbabf79644f
 stage run_local repr 16 6fe582fa73d059df
-stage flow value 35 af28662f016ab26b
-stage boundary value 28 54a02f8fdf10a1ad
-stage boundary identity 1 5a7bb37a6535274f
-stage positioned identity 4 8ae0f5d183ffab64
-stage positioned value 20 42541ed7013ba8cd
-stage positioned repr 36 79da58faec933af3
-stage public value 13 f69b28ea04346dc4
+stage flow value 35 2217e7d61997c3ad
+stage positioned identity 3 437256279bef0906
+stage positioned value 13 34a9637de6f58eff
+stage positioned repr 16 4edd65547aba7e16
+stage public value 13 55eb60c00d497ca9
 stage public identity 1 afbbb85cc3fc663f
 stage view identity 4 fdb89125acf30333
-stage view value 40 5efa167920b09611
-stage wire wire 1 eb4ad261c0e1061b
-stage gather identity 7 3c52e46776aafaf7
-stage gather value 36 9dee86ad34e31abb
-stage gpu identity 2 aa1e93f2c4aca6c3
-stage gpu value 3 7704463c41dac152
+stage view value 40 2f8031a0d54e46df
+stage wire wire 1 e54017263d45886d
+stage gather identity 7 a46cac2fb23c67a1
+stage gather value 36 da825392da1fc70a
+stage gpu identity 2 aa331f2f7fb2306d
+stage gpu value 3 57c68d4678c3f6ac
 step 01 width 417
-class value 265 6075ad9c1ed220d3
-class identity 24 4c06364185a9c9a4
-class repr 63 23506d36ca49c683
-class cache 4 65f5d79fd963ab4b
-class wire 1 384624dc372a5473
+class value 265 e88a65a09e32d178
+class identity 24 cf178e0e66a192a9
+class repr 63 00e22d7a6fc98d97
+class cache 4 8a56af85b3c797d5
+class wire 1 f656ca287bcb71bf
 step 02 width 418
-class value 265 13c54347a8f97741
-class identity 24 4c06364185a9c9a4
-class repr 63 23506d36ca49c683
-class cache 4 65f5d79fd963ab4b
-class wire 1 84c7cfc8656f4c6c
+class value 265 c30438bb393a5bfe
+class identity 24 cf178e0e66a192a9
+class repr 63 00e22d7a6fc98d97
+class cache 4 8a56af85b3c797d5
+class wire 1 713a4b39fe00a6ab
 step 03 width 233.5
-class value 265 976ed32bc1dd6201
-class identity 24 55fa764092819c6e
-class repr 63 21235543263aa414
-class cache 4 9d8a9eccce261072
-class wire 1 35be57dd4dcfecc7
+class value 265 bd6886cc7af09ab5
+class identity 24 e2dfdc845c2ecd3a
+class repr 63 fc3160fc57caa63c
+class cache 4 f245fdf62cdf496e
+class wire 1 284376fc859a2d43
 step 04 width 600
-class value 265 4087a4f036c39c5b
-class identity 24 a4bf6d949e4472f6
-class repr 63 52319c89cb60c0dc
-class cache 4 9d8a9eccce261072
-class wire 1 699131d66719824a
+class value 230 0126108acc288b63
+class identity 22 948544865dcb0343
+class repr 43 879d54482e53de12
+class cache 4 f245fdf62cdf496e
+class wire 1 70c0773d870c4ae0
 step 05 flip case at 2077
-class value 265 41a4a1994b0a8c3c
-class identity 24 defcda7f7d4d4c5c
-class repr 63 205b4eaa453ae159
-class cache 4 e1015f0a17b84eda
-class wire 1 ba2fd55d3571536f
+class value 230 c9a2b88cd6531bf3
+class identity 22 391469cbf8eb917b
+class repr 43 2db932780e1e747b
+class cache 2 4fa21922e4692ac0
+class wire 1 cbfdd789a191f026
 step 06 insert Foreign (8 units) at 1107
-class value 265 82899f5cae2edf7d
-class identity 24 a51f9c27783e3072
-class repr 63 a21c01ff5e39f30f
-class cache 4 dc126ab9d35355fb
-class wire 1 2c0387f0ea0d12a8
+class value 230 710b1a78959e1758
+class identity 22 4c3a31075432b7e2
+class repr 43 fbae5535929c69dc
+class cache 4 bf6df25eabb14b0a
+class wire 1 172ceb2e837cfddb
 step 07 replace 6 at 1812
-class value 265 13cc9684ca9baa90
-class identity 24 8eff6c45f88c4110
-class repr 63 1bd773cc07ff744d
-class cache 4 be7a252e869d1e9d
-class wire 1 8a75683557aa493d
+class value 230 52ebc886de70c4bc
+class identity 22 181f73952cbd45d2
+class repr 43 6d4c2852219eec29
+class cache 4 bf6df25eabb14b0a
+class wire 1 6d18d16f7bed0964

@@ -11,6 +11,9 @@
 //! space after a syllable (glyph 5) and replaces U+1100 (by glyph 6). HarfRust 0.12.0 switched `calt` off for
 //! Hangul; HarfBuzz keeps it off the jamo only.
 //!
+//! `fonts/HebrewYodPatah.ttf` has empty glyphs for U+05B7, U+05D9, U+05F2 and U+FB1F, and no layout tables. HarfRust
+//! 0.12.0 made U+FB1F, a double yod with patah, of a single yod.
+//!
 //! `cargo test --release --features oracle --test shaping_matches_harfbuzz`
 #![cfg(feature = "oracle")]
 
@@ -24,6 +27,7 @@ use pmndrs_glyph_shaper::engine::oracle::{
 
 const BENGALI: &[u8] = include_bytes!("fonts/NotoSansBengali-Conjuncts.ttf");
 const HANGUL: &[u8] = include_bytes!("fonts/HangulCalt.ttf");
+const HEBREW: &[u8] = include_bytes!("fonts/HebrewYodPatah.ttf");
 const FONT_SIZE: f32 = 16.0;
 
 /// Each word and its glyphs and advances, in units of 1000 to the em.
@@ -107,4 +111,11 @@ fn hangul_has_contextual_alternates_except_on_jamo() {
     assert_glyphs(HANGUL, "\u{ac00} \u{ac00}", 1000.0, 1, &syllables);
     assert_glyphs(HANGUL, "\u{1100}\u{1161} \u{ac00}", 1000.0, 1, &syllables);
     assert_glyphs(HANGUL, "\u{1100} \u{1100}", 1000.0, 1, &jamo);
+}
+
+#[test]
+fn yiddish_double_yod_takes_patah_and_a_single_yod_does_not() {
+    let two = [(1, 0.0), (2, 300.0)];
+    assert_glyphs(HEBREW, "\u{5d9}\u{5b7}", 1000.0, 1, &two);
+    assert_glyphs(HEBREW, "\u{5f2}\u{5b7}", 1000.0, 1, &[(4, 700.0)]);
 }

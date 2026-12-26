@@ -8,18 +8,22 @@ const outlinedFont = await loadOutlinedFont();
 // in inspection.bench.ts, the same paragraph on a font baked without outlines.
 if (outlinedFont !== undefined) {
   group('glyph outlines @glyphs @api', () => {
-    bench('copy per-glyph metrics with outlines after text change @layout @glyphs @api', function* () {
-      const created = createParagraph(undefined, undefined, outlinedFont);
-      let iteration = 0;
-      const glyphCount = yield () => {
-        created.paragraph.text = editedText(iteration++);
-        return created.paragraph.glyphs().glyphCount;
-      };
-      assert(glyphCount > 0, 'inspection must contain glyphs');
-      disposeParagraph(created);
-    });
+    bench(
+      'copy per-glyph metrics with outlines after text change @layout @glyphs @api',
+      { batch: false },
+      function* () {
+        const created = createParagraph(undefined, undefined, outlinedFont);
+        let iteration = 0;
+        const glyphCount = yield () => {
+          created.paragraph.text = editedText(iteration++);
+          return created.paragraph.glyphs().glyphCount;
+        };
+        assert(glyphCount > 0, 'inspection must contain glyphs');
+        disposeParagraph(created);
+      },
+    );
 
-    bench('read every outline from an unchanged copy @cached @glyphs @api', function* () {
+    bench('read every outline from an unchanged copy @cached @glyphs @api', { batch: false }, function* () {
       const created = createParagraph(undefined, undefined, outlinedFont);
       const layout = created.paragraph.glyphs();
       const readOutlines = () => {

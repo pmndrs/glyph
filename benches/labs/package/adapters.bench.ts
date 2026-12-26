@@ -59,7 +59,7 @@ function toggleBench(
   change: Partial<Omit<Label, 'key'>>,
   distinguishes: keyof Expectation['measure'],
 ): void {
-  bench(name, async function* () {
+  bench(name, { batch: false }, async function* () {
     const mounted = await mountScene(await load(), initial);
     const { scene } = mounted;
     const states = [initial, replaceLabel(initial, key, change)] as const;
@@ -99,7 +99,7 @@ function adapterBenches(
   last: (load: () => Promise<Adapter>) => void,
 ): void {
   group(`${name} @adapters`, () => {
-    bench('mount 100 labels with a freshly loaded font @adapters-cold', async function* () {
+    bench('mount 100 labels with a freshly loaded font @adapters-cold', { batch: false }, async function* () {
       const adapter = await load();
       const labels = labelSet(100);
       const reference = await mountScene(adapter, labels);
@@ -146,7 +146,7 @@ function adapterBenches(
       'lineCount',
     );
 
-    bench('mount and unmount 10 labels beside 100', async function* () {
+    bench('mount and unmount 10 labels beside 100', { batch: false }, async function* () {
       const base = labelSet(100);
       const extended = labelSet(110);
       const mounted = await mountScene(await load(), base);
@@ -189,7 +189,7 @@ function adapterBenches(
 }
 
 function rerenderBench(load: () => Promise<Adapter>): void {
-  bench('re-render 1,000 formatted labels with equal fresh props', async function* () {
+  bench('re-render 1,000 formatted labels with equal fresh props', { batch: false }, async function* () {
     const labels = labelSet(1_000, { formatted: true });
     const mounted = await mountScene(await load(), labels);
     const { scene } = mounted;
@@ -227,7 +227,7 @@ function rerenderBench(load: () => Promise<Adapter>): void {
 }
 
 function positionBench(): void {
-  bench('move 1,000 labels, position only', async function* () {
+  bench('move 1,000 labels, position only', { batch: false }, async function* () {
     const count = 1_000;
     const positions = [1, 2].map((y) => labelSet(count, { y }));
     const mounted = await mountScene(await loadTypeGpuAdapter(), labelSet(count, { y: 0 }));

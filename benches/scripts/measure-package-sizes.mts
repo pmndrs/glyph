@@ -43,10 +43,7 @@ interface UnavailableEntry {
 type SizeEntry = MeasuredEntry | UnavailableEntry;
 
 const workspace = fileURLToPath(new URL('../../', import.meta.url));
-const diagnosticModuleFragments = ['/packages/glyph/dist/internal/raster-baker-profile'];
 const diagnosticCodeFragments = [
-  'createProfiledDirectRasterBakerFromInstance',
-  'profiled MSDF baker',
   // Development-only guidance must not reach a production graph. These fragments come
   // from `if (DEV)` blocks in the package; the production define below folds them away,
   // so seeing one here means a diagnostic escaped its guard and every consumer is paying
@@ -81,14 +78,6 @@ function assertGraphBoundary(
 }
 
 function assertThinJavaScriptGraph(label: string, graph: JavaScriptBundle, excludedCode: readonly string[]): void {
-  for (const fragment of diagnosticModuleFragments) {
-    const matches = [...graph.includedModules].filter((module) => module.includes(fragment));
-    if (matches.length > 0) {
-      throw new Error(
-        `${label} pulled diagnostic-only module ${fragment} into its shipped graph:\n${matches.join('\n')}`,
-      );
-    }
-  }
   const code = new TextDecoder().decode(graph.bytes);
   for (const fragment of [...diagnosticCodeFragments, ...excludedCode]) {
     if (code.includes(fragment)) throw new Error(`${label} contains excluded diagnostic code ${fragment}`);

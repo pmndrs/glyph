@@ -48,12 +48,6 @@ sources:
   - id: slug-outline-research
     resource: ../planning/slug-outline-research.md
     title: Slug outline architecture
-  - id: slug-external-render-parity-probe
-    resource: ../../../benches/vitexec/slug-external-render-parity.probe.ts
-    title: Fully external Slug public-rendering parity probe
-  - id: slug-external-render-parity-evidence
-    resource: ../../../benches/fixtures/results/slug-external-render-parity-chromium149.json
-    title: Retained fully external Slug rendering evidence
   - id: low-level-raster-reference
     resource: ../../../benches/src/benchmark/low-level/raster/source-outline-reference.ts
     title: Shared low-level source-outline oracle
@@ -347,16 +341,15 @@ sampled stage totals, and the 20-sample p99 limitation are recorded in
 
 ## Approved performance lanes
 
-| Lane                  | Runner                         | Owns                                                                                            | Selection                                                                                                                   |
-| --------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| CPU comparison        | `@pmndrs/labs`                 | Deterministic in-process Node work, including public package, retained engine, and Wasm kernels | Bench files plus shared `@smoke`, `@layout`, `@measure`, `@glyphs`, `@publication`, `@batch`, `@kernel`, and `@stress` tags |
-| Browser observation   | Vitexec or Playwright Chromium | Browser V8, DOM, RAF/frame pacing, WebGPU/WebGL2, GPU timestamps, and input-to-visible latency  | The maintained browser workload and probe selectors                                                                         |
-| Native/Worker profile | Dedicated profilers            | External-process builds, native-versus-Wasm phases, Worker startup, peak memory, and long bakes | Explicit profile case flags; never part of the default pull-request timing run                                              |
+| Lane                | Runner                         | Owns                                                                                            | Selection                                                                                                                   |
+| ------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| CPU comparison      | `@pmndrs/labs`                 | Deterministic in-process Node work, including public package, retained engine, and Wasm kernels | Bench files plus shared `@smoke`, `@layout`, `@measure`, `@glyphs`, `@publication`, `@batch`, `@kernel`, and `@stress` tags |
+| Browser observation | Vitexec or Playwright Chromium | Browser V8, DOM, RAF/frame pacing, WebGPU/WebGL2, GPU timestamps, and input-to-visible latency  | The maintained browser workload and probe selectors                                                                         |
 
 Correctness, deterministic artifact authentication, and conformance are gates, not performance lanes. They remain under
 their focused checks because a byte or pixel mismatch is an exact fact rather than a timing distribution. Package size
 is neither: it is pull-request review evidence from the size comparison and never fails a change. The CPU migration retires hand-rolled Node timers only after their Labs replacement has produced a
-valid record; browser and native/Worker workflows are not renamed into Labs benchmarks they cannot faithfully become.
+valid record; browser workflows are not renamed into Labs benchmarks they cannot faithfully become.
 
 Borrowed-inspection benchmarks call `Text.readGlyphs()`. The shared package fixture aliases an older canary's
 `withGlyphs` method to `readGlyphs` once before timing; the published package keeps no compatibility alias.
@@ -378,13 +371,15 @@ fixtures and tracked deletions. The digest is checked again after timing and is 
 Framework workloads support installed versions without the retired private span helper through the existing authored-span fallback; the obsolete candidate-only assertion is removed. `benchmark:static-check`
 runs the shared benchmark static gates without building or timing, with optional `--format`.
 
-The runners use the published `@pmndrs/labs` 0.16.0 without a patch. Labs warms every bench until its timings settle and
-marks a bench whose warm-up ran out of time. It chooses per bench whether to batch calls or time them one by one, and
-refuses a timing verdict when the two sides differ; a bench can pin the mode with `{ batch: true }` or
-`{ batch: false }`. Bench files run as written: Node strips the types, so imports need real file extensions and syntax
-that needs a transform does not work (`erasableSyntaxOnly` in `tsconfig.scripts.json` rejects it). Labs' 5% `minDelta`
-does not set an admission floor: retain the full confidence intervals, p-values and shifts, including changes labelled
-neutral.
+The runners use the published `@pmndrs/labs` 0.16.0 without a patch, and the package lane runs it with `blockTime`
+0.2 s and no heap pass. Labs warms every bench until its timings settle and marks a bench whose warm-up ran out of time.
+It refuses a timing verdict when the two sides differ in batching mode. Left to itself it picks the mode from the warmed
+duration, so a slowdown could flip a case and hide it; every package `bench` call therefore passes `{ batch }` (`true`
+for calls of roughly microseconds), and a workflow test rejects one that does not. Bench files run as written: Node
+strips the types, so imports need real file extensions and syntax that needs a transform does not work
+(`erasableSyntaxOnly` in `tsconfig.scripts.json` rejects it). A step that rebuilds
+state before every call yields `{ before, step }`, which also disables batching. Labs' 5% `minDelta` does not set an admission floor: retain
+the full confidence intervals, p-values and shifts, including changes labelled neutral.
 
 Fixed full-suite baselines default to complete identity coverage. The explicit
 `--baseline-availability published-no-outlines` declaration accepts only the two documented outline identities absent
@@ -413,11 +408,10 @@ exclusion accounting, neutral outliers and median/threshold behavior.
 The default package suite is a common-use smoke comparison: cached `measure()`, measurement and publication after a text
 change, exact-width reflow, paint-only style publication, and font-size relayout. It deliberately excludes per-glyph
 inspection and high-scale stress work. Four fresh-process blocks are the smallest Labs comparison that can reach the
-configured five-percent significance threshold, keeping the pull-request signal concise. A pull request runs `smoke`
-unless it carries one `benchmark:<suite>` label. `benchmark:full` overrides focused labels; otherwise multiple focused
-benchmark labels are rejected as ambiguous. A push to `main` runs `full` on the candidate alone: the canary release
-published for that same push would otherwise be installed as its own baseline. Manual dispatch exposes the same suite
-choice and compares with the canary. Available focused suites are `layout`, `measure`, `glyphs`, `publication`, `spans`,
+configured five-percent significance threshold, keeping the pull-request signal concise. CI chooses between this suite
+and the affected bench files as described under CI routing below. A `benchmark:<suite>` label overrides that choice;
+`benchmark:full` overrides focused labels, and otherwise multiple focused benchmark labels are rejected as ambiguous.
+Manual dispatch exposes the same suite choice and compares with the canary. Available focused suites are `layout`, `measure`, `glyphs`, `publication`, `spans`,
 `batch`, `style`, `reflow`, `stress`, `cold`, `edit`, `assignment`, `edit-sized`, `multi-owner`, `bulk-1024-profile`,
 `frontier` (a small cross-section of batch, stress and prepared-operation rows), `prepare-spans`, and the standalone
 `adapters`; `spans` isolates the 1,000-label trailing-span mutation, while
@@ -435,7 +429,7 @@ cold paragraphs. The original12case names and inputs remain unchanged. Four-bloc
 12neutral/0skipped, with no correctness mismatches; candidate18.5%clock drift and9.3%between-run difference are visible
 in the retained report. New shared-material rows improve by7.88ms preparation and6.65ms publication; this does not
 establish release-wide parity or frame rate.
-`full` does not run browser observations, native/Worker profiles, or correctness and release gates.
+`full` does not run browser observations or correctness and release gates.
 
 The standalone `adapters` suite (`benchmark:adapters`, or `--suite adapters`) times the React, Vue and TypeGPU adapters
 through their public entries from the installed artifact. `full` names every bench file except those carrying the
@@ -756,11 +750,6 @@ external technique at 3.13 ms cold and 0.070/0.105 ms median/p95 retained, versu
 0.050/0.065 ms retained. Both kept one non-empty draw and the same geometry through all updates; timing remains
 observational while equal nonzero instance count, draw count, and identity invariants fail the workflow.
 
-The external TypeGPU renderer lab uses one public configured root and a real offscreen WebGPU target. Its retained width
-change must alter visible pixels while matching a cold root at the same final width exactly, preserve nonempty draws, and
-leave no GPU submission on an idle publication. Submission timing is sampled only after recovery on a fresh device; an
-injected rejection must not mutate the last accepted framebuffer or resource set.
-
 Timed playback compares each frame with the latest requested location rather than the last committed scene, so an in-flight preload receives exactly one request and cannot be superseded by a duplicate transition that skips workload-default initialization. Presentation captures Space at the window capture boundary to start or stop timed playback even while a button, switch, slider, select, or combobox owns focus; matching key-up activation is suppressed, while inputs, textareas, and editable text retain ordinary space entry. Arrow navigation remains disabled on interactive controls.
 
 Icon Grid auto-pan integrates a bounded exponential average of observed frame deltas so a delayed display frame does not become a visually abrupt catch-up jump. This affects motion only: the virtual window still traverses the complete 1,402-glyph catalog, retains its overscanned pool, and requests content reassignment after crossing a complete cell pitch. Its second timed appearance, after Text Ladder, starts at a different catalog position and reverses both axes. The orthographic camera owns scrolling, leaving retained text transforms stable instead of invalidating every world transform through a moving scene root. Recycled strings are staged together and published once; nominal one-em icon-cell alignment avoids a synchronous layout query. Icon Grid telemetry reads draw and glyph counts from realized command-buffer geometry and never calls `measure`, so observing the demo cannot trigger a second full-batch semantic query. Query-gated DevTools measures expose update, publication, and renderer-submit phases without entering customer builds by default.
@@ -785,8 +774,6 @@ The responsive shell reserves the three-column rail/main/control layout for view
 This application owns the shared target/scenario runner, responsive live-workload interface, URL state, deterministic synthetic target, real portable-baker target, real public loader/Worker-fallback target, real HarfRust shaping-conformance target, real paragraph measurement/positioned-layout/policy/CJK targets, the dual-backend TSL shader baseline, the public `Text` bitmap target, and the public React `Text` reconciler target. Validation, reports, exports, and finite captures remain headless or maintainer workflows rather than interactive product screens. The TSL baseline proves the retained storage lookup and shader graph on both backends without depending on the retired stable-indirect planner. Forced WebGL2 and hardware WebGPU both return 16/16 red pixels with hash `fec0f57d…c77`. The runner disposes partial target state when loading fails. Browser headless CLI, Vitest, Vitexec, and Playwright call the same strict registry execution module. Inter 4.1 remains the default fixture; Amiri 1.002 owns complex-script evidence; Noto Sans CJK JP 2.004 owns the maximum-cardinality universality lane. Each is immutable, licensed, hash-authenticated, and paired with checked HarfRust/HarfBuzz evidence. Chromium 149 runs the bounded conformance suite through forced WebGL2, including exact bitmap readback and deterministic React reconciliation; the maintainer-local lane repeats the bitmap frame on hardware WebGPU. The CJK result fixes thirteen corpus cases, four paragraphs, twelve layouts, eight plans, one direct shape call, four paragraph shape calls, zero reshapes, 10,622 output bytes, and the exact composite hash `a1a833f2:fbe2aa07:922f9a2e:8c977f4d:85a2f640:fd42b9f7:53d8ec89:8cb3050c:bbfd039d:837a2b43:2f450f5e:9900b4af:c49f3e68`; Vitexec repeats it with WebGPU active.
 
 Milestone 9 adds deterministic package-owned Slug GLB fixtures for all seven visual families and one copied-and-adapted Three.js/TSL benchmark adapter. The fixtures compose the shared core artifact with embedded analytic curve, exact header, and exact reference resources, authenticate artifact identities, and publish bake plus decoded-GPU totals in one checked manifest. The adapter supports baked and serial runtime delivery, reports curve/header/reference allocations separately from the framebuffer, and exercises the public Slug raster through the same retained `Text`, dual-backend renderer, frame readback, and live telemetry boundaries as the established raster targets. Slug is a genuine third technique across all seven live comparison workloads, the independent CPU sampling comparison, source-outline fidelity, and baked/runtime parity surfaces. Its imports remain dynamic so selecting Bitmap or MTSDF does not load Slug. Deterministic WebGPU and forced-WebGL2 product, sampling, and source-outline probes pass. The shared hardware-WebGPU product probe covers Bitmap, MTSDF, and Slug over Text Ladder, Zoom Text, Icon Grid, Off-axis / 3D, Dynamic Layout, Paragraph Stress, and Paint & Effects. Paint & Effects limits Slug to animated fill and opacity and disables both outline and shadow controls; MTSDF retains both effects. The retained quality and performance matrices use authored Latin, Arabic, Devanagari, and Japanese specimens instead of sending every font through Latin fallback. The packed-hull experiment retains exact dual-backend quality, timing, payload, and residency evidence but is rejected and removed from the shipping tree because no source clears the performance gate on both backends. The root-contribution experiment likewise retains its precommitted manifest, complete 28-cell quality result, final-program identities, and 140 paired sessions while removing its temporary graph selector and probes. All pixels and resources remain exact. Final Three programs prove that the baseline already lowers `select` to eight root-condition branches across both axes, while the candidate coalesces the same work into four but adds 304 generated bytes on each backend. No source clears 5% on both backends: median paired deltas across the seven sources are +0.84% on WebGPU and -1.56% on WebGL2, with an 8.43% CJK WebGPU regression and 11.22% Inter WebGL2 regression. The applicable older-fork baseline and retained challenger queue are complete for Milestone 9; new hypotheses remain future measured research.
-
-The fully external release gate freshly bakes canonical Inter into five files: one core GLB, one Slug companion, and separate curve KTX2, header, and reference resources whose roles, lengths, and SHA-256 identities are retained. The shared Glyph font graph preserves URL/fetch provenance and public `Text` renders all-external resources byte-identically to the embedded fixture: hash `f879dd9a…b4ecf` on WebGPU and `b34a6866…bed0` on forced WebGL2. Both forms evaluate 84 glyphs and 470,202 curves. The request log requires one fetch each for the core and companion and two each for the three page resources because public `Text` and the independent CPU-reference decode consume them separately; the capture removes its transient bake directory in `finally`.[^slug-external-render-parity-evidence]
 
 The Zoom Text workload fixes its font identity to the authenticated Inter 4.1 fixture because the repository has no universal Noto Sans raster trio; its Noto CJK fixture is an intentionally incomplete 155-glyph showcase subset. Sixteen unique noun translations of “Shape” cover English, French, Spanish, German, Portuguese, Polish, Turkish, Greek, Russian, Ukrainian, Vietnamese, Icelandic, Romanian, Welsh, Serbian, and Kazakh across Latin Extended, Greek, and Cyrillic. Every scalar is present in the hash-authenticated Inter source. One session order is created when the module loads: English `Shape` remains first and a Fisher–Yates pass permutes the remaining unique strings without replacement, shared by Bitmap, MTSDF, and Slug. Every language-tagged `Text` is shaped once before publication. Exactly one centered entry is visible, and its retained object transform follows a cosine cycle from 8 pt (10.67 CSS px) to the largest word-specific scale that fits the current viewport; phrase identity changes only at the minimum-size boundary. Resize recomputes each committed layout's center and fit bound without shaping, reflow, or pan. Live WebGPU and forced-WebGL probes cover Bitmap, MTSDF, and Slug with one draw, zero missing glyphs, one initial text-update sample, zero animation reflows, and stable retained configuration while scale and language advance.
 
@@ -961,7 +948,7 @@ still fails generation.
 
 The separate live performance observation runs the human WebGPU surface at explicit 1× DPR on Chromium 149 and an Apple `metal-3` adapter. Each paragraph-scale script lane must settle its exact authored state with zero missing glyphs and then publish twelve causal FPS and GPU-report intervals; there are no sleeps or timing thresholds. The refreshed run observed 119.46–120.16 FPS, 0.2–0.3 ms median CPU submission, 0.3–0.5 ms CPU P95, 0.679–3.457 ms median GPU time, and 3.261–5.033 ms GPU P95 across 112–278 glyphs and one to fifteen draws. Initial public `Text` readiness was 7.2–22.0 ms and total startup 17.0–122.9 ms; the first cold Inter fetch dominates the high end. `Text.ready` includes shaping, paragraph layout, and bitmap-batch publication, so it is not mislabeled as a pure shape call; the dedicated HarfRust target owns that narrower metric. These machine observations are authenticated evidence, not cross-device budgets.
 
-The package-size lane measures the item 8.1 MTSDF kernel separately from the coverage-capable item 8.6 baker and every initial browser or unrelated raster graph. The validated generator host is 11,543 raw, 8,466 minified, 2,658 gzip, and 2,364 Brotli bytes; the corrected optimized scalar kernel is 52,633 raw, 23,115 gzip, and 19,660 Brotli bytes. The complete MTSDF baker adds Fontations, bounded face-resolved coverage, and artifact packaging behind the optional subpath and measures 552,025 raw, 215,030 gzip, and 168,758 Brotli Wasm bytes plus a 26,940 raw / 19,117 minified / 5,530 gzip / 4,908 Brotli host. The Bitmap baker with the same coverage contract measures 626,940 raw, 234,735 gzip, and 180,503 Brotli Wasm bytes. The private TypeScript diagnostic entry is neither packed nor reachable from production graphs, and Rust profiling remains a non-default feature; the size lane rejects diagnostic code in shipped baker graphs and profiling/timing Wasm boundaries. The complete recovered batching branch moves exact remote main's browser-core graph from 326,939 / 318,913 / 80,421 / 67,034 to 330,873 raw / 322,816 minified / 81,361 gzip / 67,647 Brotli bytes. Three's complete adapter moves from 503,418 / 492,138 / 124,178 / 102,105 to 509,077 / 497,748 / 125,445 / 102,981. The shaper Wasm moves from 1,195,483 raw / 465,801 gzip / 363,306 Brotli to 1,197,589 / 466,385 / 362,294. Baker hosts and Wasm artifacts remain byte-identical. The internal Labs `mtsdf-generator` suite reports compile, initialization, initialized-plus-corpus, and retained-generator observations only after all seven independent oracle hashes pass; it is generator evidence, not frame-rendering performance. Rejected SIMD variant reports remain historical decision evidence rather than maintained browser capture workflows.
+The package-size lane measures the item 8.1 MTSDF kernel separately from the coverage-capable item 8.6 baker and every initial browser or unrelated raster graph. The validated generator host is 11,543 raw, 8,466 minified, 2,658 gzip, and 2,364 Brotli bytes; the corrected optimized scalar kernel is 52,633 raw, 23,115 gzip, and 19,660 Brotli bytes. The complete MTSDF baker adds Fontations, bounded face-resolved coverage, and artifact packaging behind the optional subpath and measures 552,025 raw, 215,030 gzip, and 168,758 Brotli Wasm bytes plus a 26,940 raw / 19,117 minified / 5,530 gzip / 4,908 Brotli host. The Bitmap baker with the same coverage contract measures 626,940 raw, 234,735 gzip, and 180,503 Brotli Wasm bytes. The size lane rejects development-only code in shipped baker graphs and profiling/timing Wasm boundaries. The complete recovered batching branch moves exact remote main's browser-core graph from 326,939 / 318,913 / 80,421 / 67,034 to 330,873 raw / 322,816 minified / 81,361 gzip / 67,647 Brotli bytes. Three's complete adapter moves from 503,418 / 492,138 / 124,178 / 102,105 to 509,077 / 497,748 / 125,445 / 102,981. The shaper Wasm moves from 1,195,483 raw / 465,801 gzip / 363,306 Brotli to 1,197,589 / 466,385 / 362,294. Baker hosts and Wasm artifacts remain byte-identical. The internal Labs `mtsdf-generator` suite reports compile, initialization, initialized-plus-corpus, and retained-generator observations only after all seven independent oracle hashes pass; it is generator evidence, not frame-rendering performance. Rejected SIMD variant reports remain historical decision evidence rather than maintained browser capture workflows.
 
 Inter and Amiri retain their established roles. A pinned static Noto Sans Devanagari face adds the Indic lane without weakening the baker's explicit variable-font rejection. Advanced Shaping recommends a script-appropriate font for each case but exposes every baked fixture so a human can inspect coverage failures instead of having the selection silently locked. The CJK default is a frozen HarfBuzz 13 subset of the authored Noto Sans CJK JP case; DotGothic16 remains available and explicitly labeled as pixel style. The subset is showcase evidence, not an answer to complete CJK distribution: the full 65,535-glyph Noto face remains the authoritative shaping/paragraph oracle and Milestone 13 owns chunked raster paging.
 
@@ -1067,25 +1054,58 @@ candidate-only helpers are required before timing begins.
 | Browser/GPU/frame signal              | select the maintained `benchmark:*` workflow from the index                                                             |
 
 Both Labs runners inspect the saved result and fail on an empty selection or any recorded benchmark-body or worker
-error. Generator fixture scripts may print elapsed progress while writing authenticated fixtures, but those wall-clock messages are not comparison benchmarks. The MTSDF baker profiler
-remains separate because it compares native, direct Wasm, Worker transfer, and peak-memory phases that an in-process Labs
-callback cannot represent faithfully.
+error. Generator fixture scripts may print elapsed progress while writing authenticated fixtures, but those wall-clock
+messages are not comparison benchmarks.
 
-CI routes the installed-package lane by event. Pull requests default to the four-block `smoke` suite. One
-`benchmark:layout`, `benchmark:measure`, `benchmark:glyphs`, `benchmark:publication`, `benchmark:spans`, `benchmark:style`,
-`benchmark:batch`, `benchmark:reflow`, `benchmark:stress`, `benchmark:cold`, `benchmark:edit`, or other
-`benchmark:<suite>` label naming any runner suite selects that focused eight-block suite;
-`benchmark:full` selects the complete matrix and overrides focused labels. Pushes to `main` always run `full`. Manual
-dispatch offers every suite except `bulk-1024-profile` and `frontier`, plus an optional `baseline_version`. Set `suite=full` and
-`baseline_version=0.1.0` to compare the selected branch's packed package against that exact published release; blank
-keeps the canary baseline. When main already has a full result, set `candidate_run_id` to its CI run ID to reuse both
-its saved timings and exact package instead of benchmarking main again. Reuse requires matching package SHA-256,
-Labs version, suite, block count, CPU model, architecture and Node version; mismatches stop before benchmarking the
-baseline. Separate jobs still have machine variability even when those properties match. The Actions job summary and `glyph-package-performance` artifact contain absolute baseline
-and candidate timings, deltas, confidence intervals, and cases that cannot be compared. Full release comparisons have
-90 minutes for both eight-block package runs. For local reuse, add `--saved-candidate <saved-report-directory>` with that report's exact candidate archive. They are advisory evidence; a green CI job alone does not establish that
-performance improved. Record this full comparison against the previous stable release before publishing a release,
-and retain its exact source commit and artifact identities with the release notes.
+CI routes the installed-package lane by event, and `benches/scripts/select-package-labs-suite.mts` plans it.
+
+| Event                                                         | Runs                                                                                                              | Compared with                 |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| Pull request                                                  | Affected bench files when the comparison fits 20 minutes, `smoke` when it does not, nothing when none is affected | canary                        |
+| Pull request labelled `benchmark:<suite>`, or manual dispatch | That suite; `full` splits into four jobs by bench file                                                            | canary, or `baseline_version` |
+| Push to `main`                                                | Nothing: it has no baseline                                                                                       |                               |
+| Release tag `v*`                                              | `full` in four jobs plus `adapters`                                                                               | previous stable release       |
+
+"Affected" is decided from the two packages Labs would measure (`support/package-labs-affected.mts`): the plan job packs
+the baseline, walks each package's shipped import graph, including the `new URL` Wasm and worker references, from the
+entries a bench names, and selects the bench when a reachable file differs or it imports a runtime dependency whose
+declared version changed. Lockfile, toolchain, build-script, comment and type-only changes therefore count exactly when
+they change what ships. A change to a bench's own files or fixtures selects it; a runner change that selects nothing
+runs `smoke`; when the packages cannot be compared, every bench is selected. Both arms install the same pinned peers.
+Every benchmark loads the core engine, so a core change affects all of them and a pull request measures `smoke`; the
+release run is what covers the rest. Every CI comparison, on a pull request or a release, measures 4 blocks per side.
+The minute table in `support/package-labs-suite.mts` holds each file's time at that count and names the run it came
+from; `adapters` was never measured on CI. A release and `benchmark:full` split `full` into four parts of about 13
+minutes of comparison each, and no file exceeds a pull request's 20-minute budget alone. All of them together take about
+50, so a change that affects every benchmark still measures `smoke`. The job limit in `package-performance.yml` is 30
+minutes, which leaves a quarter over every release shard's estimate and over the pull-request budget;
+`benchmark:workflow-check` checks both against the table. The job summary and the pull-request comment list each bench
+file as run, deferred or skipped, with what selected it.
+
+Labs runs every case in a fresh process. The runner gives each run a fixture directory inside its temporary directory:
+the first process to need a font bakes it with its own installed package, and later ones read that file. Running `labs`
+directly bakes in every process, so a rebuilt workspace package is never served an older font.
+
+This relies on a build being byte-identical for the same source: CI builds and published canaries differ only in the
+manifest version. A macOS build differs from them in the Wasm, so a local plan over-selects. The graph cannot see a
+module loaded through a computed specifier; the one shipped loads a caller's raster module. Parts of `full` skip its
+identity count; the `report` job makes up for it on a full plan. A slowdown is a warning, never a failure: pull requests
+and releases pass `--warn-slower-percent 10`, each bench significantly slower by more than that gets one `::warning::`
+and a line in the report, and the run stays green. What was not measured never reads as no slowdown. A bench that is
+inconclusive, skipped, missing, changed or failed on the baseline has no answer: each is named above the shard summary
+and the joined report, and in one `::notice::`. It never warns as a slowdown, and the report calls every bench neutral
+only when all have a verdict. On CI about 40% of cases give no answer (90 of 220 in run 51677768347, which compared
+packages with the same source), and this comes from differences between processes of one version. A comparison with
+nothing in it or a case the candidate failed is an `::error::` and a non-zero exit. The reusable workflow's `report` job
+names every planned shard without a comparison, including one that crashed or timed out, and what a finished shard could
+not measure, ahead of the slowdowns. No shard of a split full run can check the 220-case identity count, so for a full
+plan the `report` job checks the total across the shards. A missing shard or case fails that job, which turns a release
+run red; the pull-request comment carries that report, or says that none was collected. A run that a newer push cancels
+leaves the comment alone. A pull request's performance jobs are `continue-on-error` and `Check` does not need them, so
+they do not block merging; a release run turns red, and publishing does not wait for it either way. Each shard's
+baseline and candidate share a runner. Record the release report with the release notes, with its source commit and
+artifact identities. For local reuse of a candidate's timings, add `--saved-candidate <saved-report-directory>` with
+that report's exact candidate archive.
 
 Saved results from another Labs version are rejected, because its sampling rules differ: time the candidate again.
 Workloads Labs did not judge stay listed with their verdict (`skipped`, `failed`, `changed` or `missing`) and reason
@@ -1095,7 +1115,7 @@ Markdown from preserved results without rerunning timings or changing their mani
 Raw comparison artifacts are preserved for inspection.
 
 Locally, use `pnpm scripts run benchmark:labs-package -- --baseline @pmndrs/glyph@0.1.0 --candidate <exact-package.tgz>
---suite full --blocks 8 --output <report-directory>`. This runs the same harness against both installed packages; it
+--suite full --blocks 4 --output <report-directory>`. This runs the same harness against both installed packages; it
 does not build workspace source. Report individual workloads and absolute changes rather than averaging unrelated
 benchmark percentages into one overall speedup. This routing changes only the installed-package timing report;
 correctness, browser, payload, and conformance lanes retain their own workflows.
@@ -1176,8 +1196,6 @@ publication and renderer synchronization boundary.
 The [benchmark plan](../planning/benchmark-plan.md) owns target admission, correctness-before-timing, and product-E2E requirements.[^benchmark-plan]
 
 [^benchmark-plan]: Local GPU evidence supplements rather than replaces deterministic CI-safe checks.
-
-[^slug-external-render-parity-evidence]: The retained Chromium 149 record authenticates all five generated files, exact source kinds and request counts, equal embedded/external work, and equal framebuffer identities on both renderer backends.
 
 [^slug-outline-research]: The planning concept keeps rejected outline evidence separate from the current benchmark capability contract.
 

@@ -34,7 +34,7 @@ function typist(text: string) {
 
 // One keystroke into a long paragraph, the way a text editor drives the engine.
 group('typing into a long paragraph @edit', () => {
-  bench('type one character into a long paragraph and measure', function* () {
+  bench('type one character into a long paragraph and measure', { batch: false }, function* () {
     const created = createParagraph(inter);
     const next = typist(inter);
     created.paragraph.text = next();
@@ -48,7 +48,7 @@ group('typing into a long paragraph @edit', () => {
     disposeParagraph(created);
   });
 
-  bench('type one character into a long Fredoka paragraph and measure', function* () {
+  bench('type one character into a long Fredoka paragraph and measure', { batch: false }, function* () {
     const created = createParagraph(fredoka, 600, fredokaFont);
     const next = typist(fredoka);
     created.paragraph.text = next();
@@ -62,7 +62,7 @@ group('typing into a long paragraph @edit', () => {
     disposeParagraph(created);
   });
 
-  bench('type one character into a long paragraph and publish a frame', function* () {
+  bench('type one character into a long paragraph and publish a frame', { batch: false }, function* () {
     const created = createParagraph(inter);
     const next = typist(inter);
     const scene = attachToScene(created.textGroup);
@@ -94,7 +94,7 @@ group('one keystroke in one direction @edit @typing-direction', () => {
       ['restore one character in', typed, text],
     ] as const) {
       for (const span of prepareSpans) {
-        spanBench(spanRowName(`${direction} a ${paragraph}`, span), function* () {
+        spanBench(spanRowName(`${direction} a ${paragraph}`, span), { batch: false }, function* () {
           const cold = coldParagraphLayout(to, 600, fontFace);
           const created = createParagraph(from, 600, fontFace);
           const changed = [created.paragraph];

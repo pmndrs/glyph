@@ -44,27 +44,31 @@ group('label lifecycle @lifecycle', () => {
   // A handle, a group, a scene and N labels built from nothing. The previous mount is disposed untimed before each call.
   for (const count of [100, 200, 400, 800, 1_600, 2_000]) {
     for (const span of prepareSpans) {
-      spanBench(spanRowName(`mount ${String(count)} labels`, span, '@mount', 'construct'), function* () {
-        const texts = labelTexts('label', count);
-        const cold = coldMount(texts);
-        let mounted: ReturnType<typeof createLabelsHolding> | undefined;
-        yield {
-          before: () => {
-            if (mounted !== undefined) disposeLabels(mounted);
-            mounted = undefined;
-          },
-          step: () => {
-            const next = createLabelsHolding(texts, { frame: false });
-            mounted = next;
-            finishSpan(span, next.labels, () => publish(next));
-          },
-        };
-        if (mounted === undefined) throw new Error('the timed call must leave its mount in place');
-        assertSpanLayout(span, mounted.labels, cold.layouts);
-        if (span !== 'frame') publish(mounted);
-        assertDrawn(mounted, cold);
-        disposeLabels(mounted);
-      });
+      spanBench(
+        spanRowName(`mount ${String(count)} labels`, span, '@mount', 'construct'),
+        { batch: false },
+        function* () {
+          const texts = labelTexts('label', count);
+          const cold = coldMount(texts);
+          let mounted: ReturnType<typeof createLabelsHolding> | undefined;
+          yield {
+            before: () => {
+              if (mounted !== undefined) disposeLabels(mounted);
+              mounted = undefined;
+            },
+            step: () => {
+              const next = createLabelsHolding(texts, { frame: false });
+              mounted = next;
+              finishSpan(span, next.labels, () => publish(next));
+            },
+          };
+          if (mounted === undefined) throw new Error('the timed call must leave its mount in place');
+          assertSpanLayout(span, mounted.labels, cold.layouts);
+          if (span !== 'frame') publish(mounted);
+          assertDrawn(mounted, cold);
+          disposeLabels(mounted);
+        },
+      );
     }
   }
 
@@ -73,6 +77,7 @@ group('label lifecycle @lifecycle', () => {
     for (const span of prepareSpans) {
       spanBench(
         spanRowName(`dispose and recreate ${String(count)} labels`, span, '@recreate', 'recreate'),
+        { batch: false },
         function* () {
           const generations = [labelTexts('label', count), labelTexts('fresh', count)] as const;
           const cold = generations.map(coldMount);

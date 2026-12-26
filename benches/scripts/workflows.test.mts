@@ -1,17 +1,19 @@
 /* @workflow { "name": "benchmark:workflow-check", "summary": "Verify benchmark workflow discovery, command forwarding, and isolated loopback ports.", "requirements": "Workspace Node toolchain.", "writes": "stdout" } */
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Project, SyntaxKind } from 'ts-morph';
 import { version as reactVersion } from 'react';
 
 import { forwardedWorkflowArguments, workflowCommandArguments } from './workflow-arguments.mts';
 import { hasVitexecFailure } from './workflow-output.mts';
+import { bakeBitmapFixture } from '../labs/package/bake-fixture.ts';
 import { acceptLabsResult, assertLabsResultHasNoErrors } from './support/labs-result.mts';
 import { type LabsComparison, type LabsRow, renderLabsSummary, writeLabsSummary } from './support/labs-summary.mts';
 import { LOOPBACK_HOST, selectLoopbackPort } from './support/loopback-port.mts';
@@ -22,9 +24,13 @@ import {
 } from './support/package-labs-dependencies.mts';
 import {
   fullSuiteBenchFiles,
-  packageLabsComparesWithCanary,
+  planPackageLabs,
+  previousStableRelease,
   selectPackageLabsSuite,
+  shardMinutes,
+  PULL_REQUEST_BUDGET_MINUTES,
 } from './support/package-labs-suite.mts';
+import { affectedBenchmarks, benchmarkSources } from './support/package-labs-affected.mts';
 import { packedArchiveDependency } from './support/packed-archive.mts';
 
 const execute = promisify(execFile);
@@ -104,7 +110,7 @@ test('lets a baseline fail checks for behavior it predates, but never the candid
 });
 
 test('routes package Labs by event and one explicit pull-request label', () => {
-  assert.equal(selectPackageLabsSuite({ eventName: 'pull_request' }), 'smoke');
+  assert.equal(selectPackageLabsSuite({ eventName: 'pull_request' }), undefined);
   assert.equal(
     selectPackageLabsSuite({ eventName: 'pull_request', labels: ['documentation', 'benchmark:layout'] }),
     'layout',
@@ -124,7 +130,8 @@ test('routes package Labs by event and one explicit pull-request label', () => {
     }),
     'full',
   );
-  assert.equal(selectPackageLabsSuite({ eventName: 'push', ref: 'refs/heads/main' }), 'full');
+  assert.equal(selectPackageLabsSuite({ eventName: 'push', ref: 'refs/tags/v0.3.0' }), 'full');
+  assert.throws(() => selectPackageLabsSuite({ eventName: 'push', ref: 'refs/heads/main' }), /does not run/u);
   assert.equal(selectPackageLabsSuite({ eventName: 'workflow_dispatch', requestedSuite: 'glyphs' }), 'glyphs');
   assert.throws(
     () =>
@@ -144,10 +151,276 @@ test('routes package Labs by event and one explicit pull-request label', () => {
   );
 });
 
-test('measures a main push alone instead of against the canary released for that push', () => {
-  assert.equal(packageLabsComparesWithCanary({ eventName: 'push' }), false);
-  assert.equal(packageLabsComparesWithCanary({ eventName: 'pull_request' }), true);
-  assert.equal(packageLabsComparesWithCanary({ eventName: 'workflow_dispatch' }), true);
+/** A package laid out as the published one is: public entries, a shared chunk, Wasm and a worker named by URL. */
+async function writeBuiltPackage(root: string, overrides: Readonly<Record<string, string>> = {}): Promise<string> {
+  const entry = (name: string) => [`./${name}`, { types: `./dist/${name}.d.ts`, import: `./dist/${name}.js` }];
+  const files: Record<string, string> = {
+    'package.json': JSON.stringify({
+      version: '1.0.0',
+      dependencies: { 'suspend-react': '1.0.0' },
+      exports: {
+        '.': { import: './dist/index.js' },
+        ...Object.fromEntries(['three', 'react', 'vue', 'typegpu', 'core', 'bake', 'bakers/bitmap'].map(entry)),
+        './vue/*': { import: './dist/vue/*.js' },
+      },
+    }),
+    'dist/index.js': 'import"./internal/engine.js";',
+    'dist/index.d.ts': 'export type A = 1;',
+    // Shipped code holds strings no filesystem accepts beside its specifiers.
+    'dist/internal/engine.js': `new URL(\`../../dist/text-shaper.wasm\`,import.meta.url);["\\0","${'a'.repeat(400)}"];`,
+    'dist/internal/frame-wire.js': 'export const wire = 1;',
+    'dist/text-shaper.wasm': 'wasm',
+    'dist/three.js': 'import"./index.js";',
+    'dist/react.js': 'import{suspend}from"suspend-react";import"./three.js";',
+    'dist/vue.js': 'import"./three.js";',
+    'dist/typegpu.js': 'import"./index.js";',
+    'dist/core.js': 'import"./index.js";',
+    'dist/raster/bitmap.js': 'export const bitmap = 1;',
+    'dist/node/bake.js': 'new URL(`../../dist/runtime-bake-worker.js`,import.meta.url);',
+    'dist/runtime-bake-worker.js': 'export const worker = 1;',
+    'dist/bake.js': 'import"./node/bake.js";',
+    'dist/bakers/bitmap.js': 'export const baker = 1;',
+    ...overrides,
+  };
+  for (const [path, source] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), source);
+  }
+  return root;
+}
+
+test('selects the bench files that load something the two packages differ in', async (context) => {
+  const temporary = await mkdtemp(join(tmpdir(), 'glyph-affected-'));
+  context.after(() => rm(temporary, { recursive: true, force: true }));
+  const sources = benchmarkSources(fileURLToPath(new URL('../..', import.meta.url)));
+  const every = [...sources.benches.keys()];
+  const baseline = await writeBuiltPackage(join(temporary, 'baseline'));
+  let variant = 0;
+  const affected = async (overrides: Record<string, string>, ...changedPaths: string[]) => {
+    const candidate = await writeBuiltPackage(join(temporary, String((variant += 1))), overrides);
+    const { selected } = affectedBenchmarks({ sources, candidate, baseline, changedPaths });
+    return [...selected.keys()].sort();
+  };
+  const loadingIndex = every.filter((label) => label !== 'package/request-arena.bench.ts');
+
+  // A new version, type declarations and paths that ship nothing are not changes a benchmark can load.
+  assert.deepEqual(
+    await affected(
+      { 'dist/index.d.ts': 'export type A = 2;' },
+      'pnpm-lock.yaml',
+      'packages/glyph/src/index.ts',
+      '.github/workflows/ci.yml',
+    ),
+    [],
+  );
+  assert.deepEqual(await affected({ 'dist/react.js': 'import"./three.js";' }), ['package/adapters.bench.ts']);
+  assert.deepEqual(await affected({ 'dist/typegpu.js': '' }), [
+    'package/adapters.bench.ts',
+    'package/typegpu-publication.bench.ts',
+  ]);
+  assert.deepEqual(await affected({ 'dist/internal/frame-wire.js': '' }), ['package/request-arena.bench.ts']);
+  assert.deepEqual(await affected({ 'dist/text-shaper.wasm': 'slower' }), loadingIndex);
+  assert.deepEqual(await affected({ 'dist/runtime-bake-worker.js': '' }), loadingIndex);
+  const manifest = JSON.parse(await readFile(join(baseline, 'package.json'), 'utf8')) as object;
+  assert.deepEqual(
+    await affected({ 'package.json': JSON.stringify({ ...manifest, dependencies: { 'suspend-react': '2.0.0' } }) }),
+    ['package/adapters.bench.ts'],
+  );
+
+  assert.deepEqual(await affected({}, 'benches/labs/package/outlines.bench.ts'), ['package/outlines.bench.ts']);
+  assert.deepEqual(await affected({}, 'benches/labs/package/adapter-publication-workload.ts'), [
+    'package/adapter-publication.bench.ts',
+  ]);
+  assert.deepEqual(await affected({}, 'benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf'), loadingIndex);
+  assert.deepEqual(await affected({}, 'benches/fixtures/rendering/inter-slug.font.glb'), []);
+
+  for (const path of [
+    'benches/scripts/run-package-labs.mts',
+    'benches/scripts/support/package-labs-affected.mts',
+    'benches/package.json',
+    '.github/workflows/package-performance.yml',
+  ]) {
+    const { runner } = affectedBenchmarks({ sources, candidate: baseline, baseline, changedPaths: [path] });
+    assert.deepEqual(runner, [path]);
+  }
+});
+
+test('reads what a bench loads, leaving out everything type erasure removes', async (context) => {
+  const root = await mkdtemp(join(tmpdir(), 'glyph-bench-sources-'));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const files: Record<string, string> = {
+    'benches/labs/package/example.bench.ts': [
+      "import type { A } from '@pmndrs/glyph/type-clause';",
+      "import { type B } from '@pmndrs/glyph/type-bindings';",
+      "export type { C } from '@pmndrs/glyph/type-export';",
+      "export { type D } from '@pmndrs/glyph/type-export-bindings';",
+      "type E = import('@pmndrs/glyph/type-position').E;",
+      "interface F { readonly path: '@pmndrs/glyph/type-literal' }",
+      "import { type G, h } from '@pmndrs/glyph/mixed';",
+      "import i, { type J } from '@pmndrs/glyph/with-default';",
+      "import * as k from '@pmndrs/glyph/namespace';",
+      "import '@pmndrs/glyph';",
+      "export * from '../helper.ts';",
+      "new URL('../../fixtures/fonts/', import.meta.url);",
+      "new URL('../../fixtures/data.bin', import.meta.url);",
+      "const built = 'dist/internal/frame.js';",
+    ].join('\n'),
+    'benches/labs/helper.ts': "export { l } from '@pmndrs/glyph/through-helper';",
+    'benches/fixtures/fonts/a.ttf': 'font',
+    'benches/fixtures/data.bin': 'data',
+    'benches/scripts/run-package-labs.mts': "import { m } from './support/runner-helper.mts';",
+    'benches/scripts/support/runner-helper.mts': 'export const m = 1;',
+    'benches/scripts/select-package-labs-suite.mts': '',
+    'benches/labs.config.ts': '',
+  };
+  for (const [path, source] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), source);
+  }
+
+  const { benches, runner } = benchmarkSources(root);
+  const bench = benches.get('package/example.bench.ts')!;
+  assert.deepEqual([...bench.entries].sort(), [
+    '@pmndrs/glyph',
+    '@pmndrs/glyph/mixed',
+    '@pmndrs/glyph/namespace',
+    '@pmndrs/glyph/through-helper',
+    '@pmndrs/glyph/with-default',
+    'dist/internal/frame.js',
+  ]);
+  assert.deepEqual([...bench.files].sort(), [
+    'benches/fixtures/data.bin',
+    'benches/fixtures/fonts/',
+    'benches/labs/helper.ts',
+    'benches/labs/package/example.bench.ts',
+  ]);
+  assert.equal(runner.has('benches/scripts/support/runner-helper.mts'), true);
+});
+
+test('follows export conditions, self references and dependency names through a built package', async (context) => {
+  const temporary = await mkdtemp(join(tmpdir(), 'glyph-closure-'));
+  context.after(() => rm(temporary, { recursive: true, force: true }));
+  const manifest = (dependencies: Record<string, string>) =>
+    JSON.stringify({
+      version: '1.0.0',
+      dependencies,
+      exports: {
+        './nested': { import: { default: './dist/nested.js' } },
+        './vue/*': { import: './dist/vue/*.js' },
+        './core': './dist/core.js',
+      },
+    });
+  const files = {
+    'package.json': manifest({ '@scope/dependency': '1.0.0', unrelated: '1.0.0' }),
+    'dist/nested.js': 'import"@scope/dependency/subpath";',
+    'dist/vue/composable.js': 'import"@pmndrs/glyph/core";',
+    'dist/core.js': 'export const core = 1;',
+  };
+  const baseline = await writeBuiltPackage(join(temporary, 'baseline'), files);
+  const bench = (entry: string) => ({ files: new Set<string>(), entries: new Set([entry]) });
+  const sources = {
+    runner: new Set<string>(),
+    benches: new Map([
+      ['nested.bench.ts', bench('@pmndrs/glyph/nested')],
+      ['vue.bench.ts', bench('@pmndrs/glyph/vue/composable')],
+      ['missing.bench.ts', bench('@pmndrs/glyph/absent')],
+    ]),
+  };
+  const selected = async (name: string, overrides: Record<string, string>) => {
+    const candidate = await writeBuiltPackage(join(temporary, name), { ...files, ...overrides });
+    return Object.fromEntries(affectedBenchmarks({ sources, candidate, baseline, changedPaths: [] }).selected);
+  };
+  // An entry neither package has is one the bench cannot load, so it always counts.
+  const absent = { 'missing.bench.ts': ['package:@pmndrs/glyph/absent'] };
+
+  assert.deepEqual(await selected('same', {}), absent);
+  assert.deepEqual(await selected('core', { 'dist/core.js': '' }), {
+    ...absent,
+    'vue.bench.ts': ['package:dist/core.js'],
+  });
+  assert.deepEqual(
+    await selected('dependency', {
+      'package.json': manifest({ '@scope/dependency': '2.0.0', unrelated: '2.0.0' }),
+    }),
+    { ...absent, 'nested.bench.ts': ['dependency:@scope/dependency'] },
+  );
+});
+
+test('runs affected files within the pull-request budget and names what it defers or skips', () => {
+  const benchFiles = [
+    'package/adapters.bench.ts',
+    'package/common.bench.ts',
+    'package/edit-sized.bench.ts',
+    'package/lifecycle.bench.ts',
+  ];
+  const plan = (files: string[]) =>
+    planPackageLabs({
+      suite: undefined,
+      benchFiles,
+      affected: new Map(files.map((file) => [file, ['packages/glyph/src/x.ts']])),
+    });
+
+  assert.deepEqual(plan([]).shards, []);
+  assert.deepEqual(
+    planPackageLabs({ suite: undefined, benchFiles, affected: new Map(), runner: ['benches/labs.config.ts'] }).shards,
+    [{ name: 'smoke', suite: 'smoke', files: '' }],
+  );
+  assert.match(plan([]).report, /\| package\/common\.bench\.ts \| skipped \|/u);
+
+  const narrow = plan(['package/common.bench.ts', 'package/adapters.bench.ts']);
+  assert.deepEqual(narrow.shards, [
+    { name: 'affected', suite: 'full', files: 'package/common.bench.ts' },
+    { name: 'adapters', suite: 'adapters', files: '' },
+  ]);
+  assert.match(narrow.report, /\| package\/edit-sized\.bench\.ts \| skipped \|/u);
+
+  const broad = plan(['package/edit-sized.bench.ts', 'package/lifecycle.bench.ts']);
+  assert.deepEqual(broad.shards, [{ name: 'smoke', suite: 'smoke', files: '' }]);
+  assert.match(broad.report, /\| package\/edit-sized\.bench\.ts \| deferred \| `packages\/glyph\/src\/x\.ts` \|/u);
+});
+
+async function labsBenchFiles(): Promise<string[]> {
+  const labs = fileURLToPath(new URL('../labs/', import.meta.url));
+  return (await readdir(labs, { recursive: true }))
+    .filter((label) => label.endsWith('.bench.ts'))
+    .map((label) => label.replaceAll('\\', '/'));
+}
+
+test('gives every release shard and pull-request plan a job limit with a quarter to spare', async () => {
+  const workflow = await readFile(new URL('../../.github/workflows/package-performance.yml', import.meta.url), 'utf8');
+  const limit = Number(/^ {2}measure:$[\s\S]*?^ {4}timeout-minutes: (\d+)$/mu.exec(workflow)?.[1]);
+  const setupMinutes = 1;
+  const benchFiles = await labsBenchFiles();
+  const shards = planPackageLabs({ suite: 'full', benchFiles, release: true }).shards;
+
+  assert.equal(shards.at(-1)?.suite, 'adapters');
+  for (const shard of shards) {
+    const needed = shardMinutes(shard) * 1.25 + setupMinutes;
+    assert.ok(needed <= limit, `${shard.name} needs ${needed.toFixed(1)} min of a ${limit} min limit`);
+  }
+  assert.ok(PULL_REQUEST_BUDGET_MINUTES * 1.25 + setupMinutes <= limit, `a ${limit} min limit cuts off a full budget`);
+});
+
+test('splits full into shards that measure every file once, and adds adapters to a release', async () => {
+  const benchFiles = await labsBenchFiles();
+  const release = planPackageLabs({ suite: 'full', benchFiles, release: true }).shards;
+
+  assert.deepEqual(
+    release.flatMap((shard) => (shard.files === '' ? [] : shard.files.split(' '))).sort(),
+    benchFiles.filter((file) => file !== 'package/adapters.bench.ts').sort(),
+  );
+  assert.equal(release.at(-1)?.suite, 'adapters');
+  assert.equal(
+    planPackageLabs({ suite: 'full', benchFiles }).shards.every((shard) => shard.suite === 'full'),
+    true,
+  );
+});
+
+test('compares a release with the newest stable release before it', () => {
+  const published = ['0.1.0', '0.2.0', '0.10.0', '0.3.0-canary-abc-20261223', '0.3.0'];
+  assert.equal(previousStableRelease(published, '0.3.0'), '0.2.0');
+  assert.equal(previousStableRelease(published, '0.11.0'), '0.10.0');
+  assert.throws(() => previousStableRelease(published, '0.1.0'), /No published release/u);
 });
 
 test('forwards runner options in the position each runner parses', () => {
@@ -167,6 +440,44 @@ test('forwards runner options in the position each runner parses', () => {
     '/tmp/profile',
     'probe.ts',
   ]);
+});
+
+test('bakes each fixture once per installed package and never shares it between two', async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), 'glyph-labs-fixture-test-'));
+  const previous = process.env.GLYPH_LABS_FIXTURE_CACHE;
+  context.after(async () => {
+    if (previous === undefined) delete process.env.GLYPH_LABS_FIXTURE_CACHE;
+    else process.env.GLYPH_LABS_FIXTURE_CACHE = previous;
+    await rm(directory, { recursive: true, force: true });
+  });
+  process.env.GLYPH_LABS_FIXTURE_CACHE = join(directory, 'cache');
+  const bakes = join(directory, 'bakes');
+  // Stands in for an installed package: its baker writes the package's name and records that it ran.
+  const install = async (name: string) => {
+    const root = join(directory, name);
+    await mkdir(join(root, 'dist/node'), { recursive: true });
+    await mkdir(join(root, 'dist/bakers'), { recursive: true });
+    await writeFile(join(root, 'package.json'), '{ "type": "module" }');
+    await writeFile(
+      join(root, 'dist/node/bake.js'),
+      `import { appendFile, writeFile } from 'node:fs/promises';
+export async function bakeFont({ output }) {
+  await appendFile(${JSON.stringify(bakes)}, '${name}\\n');
+  await writeFile(output, '${name}');
+}`,
+    );
+    await writeFile(join(root, 'dist/bakers/bitmap.js'), 'export const bitmapBaker = {};');
+    return root;
+  };
+  const [baseline, candidate] = [await install('baseline'), await install('candidate')];
+  const font = pathToFileURL(join(directory, 'font.ttf'));
+  const baked = async (root: string) => new TextDecoder().decode(await bakeBitmapFixture(root, font));
+
+  assert.deepEqual(
+    [await baked(baseline), await baked(candidate), await baked(baseline), await baked(candidate)],
+    ['baseline', 'candidate', 'baseline', 'candidate'],
+  );
+  assert.equal(await readFile(bakes, 'utf8'), 'baseline\ncandidate\n');
 });
 
 test('installs the archive emitted by pnpm pack regardless of package version', () => {
@@ -332,9 +643,10 @@ test('orders slower first, draws intervals, and never calls inconclusive benches
   const neutral = labsRow('neutral', 'same', 0, [-0.01, 0.01]);
   assert.ok(summarize([neutral]).includes('All 1 compared benches are neutral.'));
   const unresolved = summarize([neutral, labsRow('inconclusive', 'noisy', 0.02, [-0.2, 0.3])]);
-  assert.ok(unresolved.includes('No bench is faster or slower, but 1 of 2 are inconclusive.'));
+  assert.ok(unresolved.includes('No bench with a verdict is faster or slower; 1 of 2 are neutral.'));
+  assert.ok(unresolved.includes('No answer for 1 of 2 benches: noisy (±3.0%)'));
   assert.ok(!unresolved.includes('compared benches are neutral'));
-  assert.ok(summarize([]).includes('No bench could be compared.'));
+  assert.ok(summarize([]).includes('no bench could be compared.'));
 });
 
 test('shortens long names in the middle and caps the axis', () => {
@@ -372,4 +684,20 @@ test('appends to the Actions job summary only when it is configured', async () =
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+// Labs otherwise picks batched or unbatched timing per run, and a slowdown that flips the choice would leave the two
+// arms uncomparable, so no slowdown was reported for it.
+test('pins the batching mode of every bench case', () => {
+  const project = new Project({ useInMemoryFileSystem: false, skipAddingFilesFromTsConfig: true });
+  const files = project.addSourceFilesAtPaths(fileURLToPath(new URL('../labs/**/*.ts', import.meta.url)));
+  const unpinned = files.flatMap((file) =>
+    file
+      .getDescendantsOfKind(SyntaxKind.CallExpression)
+      .filter((call) => ['bench', 'spanBench'].includes(call.getExpression().getText()))
+      .filter((call) => !/^(options$|\{\s*batch\b)/u.test(call.getArguments()[1]?.getText() ?? ''))
+      .map((call) => `${file.getBaseName()}:${call.getStartLineNumber()}`),
+  );
+  assert.ok(files.length > 0);
+  assert.deepEqual(unpinned, []);
 });

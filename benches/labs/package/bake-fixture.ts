@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -15,8 +16,36 @@ export const fixtureSources = {
 /**
  * Bakes a Bitmap font with the installed package under test, so that a baseline never reads a file written by a newer
  * baker. Call it outside every timed section.
+ *
+ * Labs runs each case in a fresh process. When `GLYPH_LABS_FIXTURE_CACHE` names a directory, as the package runner does
+ * for one run, the first process to ask writes the font there and the rest read it. Each installed package has its own
+ * files. Without the directory every call bakes, so a rebuilt package never meets a font from an earlier build.
  */
-export async function bakeBitmapFixture(
+export async function bakeBitmapFixture(...request: Parameters<typeof bake>): Promise<Uint8Array<ArrayBuffer>> {
+  const cache = process.env.GLYPH_LABS_FIXTURE_CACHE;
+  if (cache === undefined) return bake(...request);
+  const [packageRoot, input, strikes = [16], options = {}] = request;
+  const directory = join(cache, digest(packageRoot));
+  const file = join(directory, `${digest(JSON.stringify([input.href, strikes, options]))}.font.glb`);
+  try {
+    return new Uint8Array(await readFile(file));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  const bytes = await bake(...request);
+  await mkdir(directory, { recursive: true });
+  // A rename is atomic, so another process reads either nothing or the whole file.
+  const partial = `${file}.${randomUUID()}`;
+  await writeFile(partial, bytes);
+  await rename(partial, file);
+  return bytes;
+}
+
+function digest(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+async function bake(
   packageRoot: string,
   input: URL,
   strikes: readonly [number, ...number[]] = [16],

@@ -519,19 +519,27 @@ for (const spec of formats) {
     const loaded = [];
     for (const compression of COMPRESSIONS) {
       const served = `https://fonts.test/${kind}/${compression}/`;
-      globalThis.fetch = async (input) =>
-        new Response(String(input).endsWith('split.font.glb') ? stored.none.core : stored[compression].raster);
+      const companions = [];
+      globalThis.fetch = async (input) => {
+        const url = String(input);
+        if (url.endsWith('split.font.glb')) return new Response(stored.none.core);
+        companions.push(url);
+        return new Response(stored[compression].raster);
+      };
       const face = glyph.fontFace(`${served}split.font.glb`, {
         format: spec.request(),
         family: `${kind}Split-${compression}`,
       });
-      t.after(() => face.dispose());
       await face[kind].load();
       const handle = glyph.handle(`three:split-${kind}-${compression}`, defineThreeConfig({ defaultFontFormat: kind }));
-      t.after(() => handle.dispose());
       const text = handle.createText({ font: face[kind], text: 'A' });
-      t.after(() => text.dispose());
-      loaded.push(boundTextFont(text).variant().data);
+      loaded.push(structuredClone(boundTextFont(text).variant().data));
+      // The registry shares a raster between equal cores while anything holds it: release it before the next.
+      text.dispose();
+      handle.dispose();
+      face.dispose();
+      assert.equal(companions.length, 1, `${compression} fetches its own companion`);
+      assert.ok(companions[0].startsWith(served));
     }
     for (const data of loaded) assert.deepEqual(data, loaded[0]);
   });

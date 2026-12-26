@@ -597,6 +597,12 @@ source still rasterizes it. Skera has no legacy `kern` subsetter, so a face with
 IDs in a subset and carries the table whole; a subset then kerns like a full bake, and a CFF face's outline table has an
 empty charstring for each glyph the subset does not reach. Every preparation keeps the `.notdef` outline, which hb-subset drops by
 default, so a missing glyph draws the font's box ([issue 18](../planning/issues-0.2.0/18-subset-drops-legacy-kern.md)).
+A subset also keeps what shaping may draw for the requested characters: `I` and a breve for a `Ĭ` the font lacks, the space
+for an em space, the two halves of Thai sara am and of letters that Indic scripts take apart, `é` for `e` and U+0301, Hebrew
+letters with points, the shifted marks of old Thai fonts, and U+25CC for a mark of the font that stands alone. hb-subset 15.2.0 loses
+these. The rule follows Unicode and not the font's layout rules, so it can keep a few glyphs that shaping does not use, such
+as the pointed Hebrew letters of a font that places points itself. Two limits: jamo do not bring the Hangul syllables they
+make, which would be all 11,172, and a syllable does not bring its jamo for an old final consonant that follows it.
 The plan keeps the common OpenType layout features (`skera::DEFAULT_LAYOUT_FEATURES`, hb-subset's default list) unless
 `--layout-features <tokens>` (`layoutFeatures` on `bakeFont()`, `fontIsUpToDate()`, `FontBakeSelection` and a
 runtime-baked `loadFont` request) says otherwise: `*` (first token) starts from every feature, `tag`/`+tag` adds, `-tag`
@@ -694,8 +700,8 @@ props requests nothing. A pending Vue font switch keeps the current Three object
 are ready; constructor arguments remain valid for that mounted object's lifetime. React retains its ordinary Suspense
 lifecycle.
 
-`pnpm scripts run glyph:adapters-check` runs the shared React/Vue behavior cases and each framework's lifecycle tests
-against a freshly built distribution, plus adapter formatting, lint, and source declaration checks. Shared cases cover
+The package's Node lane runs the shared React/Vue behavior cases and each framework's lifecycle tests
+against the built distribution. Shared cases cover
 prop removal, nested property replacement, presentation-only changes, equivalent PropertyList shapes, malformed property
 input, frame requests with an identical-snapshot negative control that also retains flow and measurement identity, flow
 retention and removal, group material and render-order removal, loaded-to-pending font switches, and lease disposal. Vue
@@ -3009,7 +3015,7 @@ shrink budget used by justification. This fixes the case where an early positive
 shaping adjustment incorrectly pushed a word to the next line even though the completed word fit. It does not reshape
 or split a previously shaped word.
 
-The legal stream begins with Unicode 17 UAX #14 opportunities, discards any optional opportunity that falls inside a
+The legal stream begins with Unicode 17 UAX #14 opportunities, without those inside `!=`, `|>`, `++` and `->` (`parts_operator` in `line_break.rs`), discards any optional opportunity that falls inside a
 UAX #29 extended grapheme, and intersects the result with HarfRust unsafe-to-break shaping boundaries. The default has
 no dictionary segmentation, language-specific hyphenation, or locale tailoring. A Unicode-legal break that HarfRust
 marks unsafe stays allowed within one run, binding, and font, as in browser line breaking: the line fitter prices it

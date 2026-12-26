@@ -11,8 +11,6 @@ use pmndrs_glyph_raster_artifact::{
 };
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
-#[cfg(feature = "profiling")]
-use crate::profile::{BakePhase, BakeProfiler, PhaseTimer};
 use crate::{
     error::{MtsdfBakeError, MtsdfBakeErrorCode, overflow},
     glb::build_mtsdf_glb,
@@ -110,33 +108,12 @@ pub fn bake_mtsdf(
     source: &[u8],
     request: MtsdfBakeRequestV0,
 ) -> Result<MtsdfBakeResultV0, MtsdfBakeError> {
-    #[cfg(feature = "profiling")]
-    {
-        bake_mtsdf_internal(source, request, &mut BakeProfiler::start())
-    }
-    #[cfg(not(feature = "profiling"))]
-    {
-        bake_mtsdf_internal(source, request)
-    }
-}
-
-#[cfg(feature = "profiling")]
-pub fn bake_mtsdf_profiled(
-    source: &[u8],
-    request: MtsdfBakeRequestV0,
-) -> Result<crate::profile::ProfiledMtsdfBake, MtsdfBakeError> {
-    let mut profiler = BakeProfiler::start();
-    let result = bake_mtsdf_internal(source, request, &mut profiler)?;
-    Ok(crate::profile::ProfiledMtsdfBake {
-        result,
-        profile: profiler.finish(),
-    })
+    bake_mtsdf_internal(source, request)
 }
 
 fn bake_mtsdf_internal(
     source: &[u8],
     request: MtsdfBakeRequestV0,
-    #[cfg(feature = "profiling")] profiler: &mut BakeProfiler,
 ) -> Result<MtsdfBakeResultV0, MtsdfBakeError> {
     let settings = request.descriptor.validate()?;
     validate_fingerprint("sourceFingerprint", &request.source_fingerprint)?;
@@ -168,8 +145,6 @@ fn bake_mtsdf_internal(
         request.glyph_count,
         settings,
         request.descriptor.coverage.as_ref(),
-        #[cfg(feature = "profiling")]
-        profiler,
     )?;
     let metadata_bytes = rasterized.records.len()
         + rasterized
@@ -184,8 +159,6 @@ fn bake_mtsdf_internal(
         settings,
         request.descriptor.coverage.as_ref(),
         &rasterized,
-        #[cfg(feature = "profiling")]
-        profiler,
     )?;
     let raster_fingerprint = artifact_fingerprint(&built.bytes);
     let raster_id = format!(
@@ -298,13 +271,7 @@ fn rasterize_font(
     expected_glyph_count: u16,
     settings: MtsdfBakeSettingsV0,
     requested_coverage: Option<&pmndrs_glyph_raster_artifact::RasterCoverageV0>,
-    #[cfg(feature = "profiling")] profiler: &mut BakeProfiler,
 ) -> Result<RasterizedMtsdf, MtsdfBakeError> {
-    #[cfg(feature = "profiling")]
-    let (font, actual_glyph_count, coverage) = profiler.measure(BakePhase::Selection, || {
-        select_font(source, face_index, expected_glyph_count, requested_coverage)
-    })?;
-    #[cfg(not(feature = "profiling"))]
     let (font, actual_glyph_count, coverage) =
         select_font(source, face_index, expected_glyph_count, requested_coverage)?;
 
@@ -319,8 +286,6 @@ fn rasterize_font(
     let progress_total = coverage
         .as_ref()
         .map_or(actual_glyph_count, |selection| selection.selected_glyphs());
-    #[cfg(feature = "profiling")]
-    profiler.set_selected_glyphs(progress_total);
     crate::progress::report(0, u32::from(progress_total));
     let mut selected_index = 0_u32;
     let mut thin: Option<ThinFeatures> = None;
@@ -341,22 +306,14 @@ fn rasterize_font(
             continue;
         };
         let units_per_em = source.units_per_em();
-        #[cfg(feature = "profiling")]
-        let outline_timer = PhaseTimer::start();
         let mut outline = match generator.read_outline(&source) {
             Ok(outline) => outline,
             Err(ReadOutlineError::EmptyOutline | ReadOutlineError::InvalidBounds) => {
-                #[cfg(feature = "profiling")]
-                profiler.finish_phase(BakePhase::OutlineExtraction, outline_timer);
                 records.mark_absent(raw_glyph_id)?;
                 continue;
             }
             Err(error) => return Err(outline_error(raw_glyph_id, error)),
         };
-        #[cfg(feature = "profiling")]
-        profiler.finish_phase(BakePhase::OutlineExtraction, outline_timer);
-        #[cfg(feature = "profiling")]
-        let edge_count = outline.edge_count();
         if !outline.bounds_its_fill() {
             untraced
                 .get_or_insert(UntracedOutlines {
@@ -367,19 +324,9 @@ fn rasterize_font(
         }
         let quantized =
             QuantizedGlyph::new(outline.bounds(), units_per_em, raw_glyph_id, settings)?;
-        #[cfg(feature = "profiling")]
-        let texel_timer = PhaseTimer::start();
         let texels = outline
             .generate_mtsdf_with_transform(quantized.region, quantized.transform)
             .map_err(|error| generation_error(raw_glyph_id, error))?;
-        #[cfg(feature = "profiling")]
-        profiler.finish_phase(BakePhase::TexelGeneration, texel_timer);
-        #[cfg(feature = "profiling")]
-        let generated_texels = usize::from(quantized.width) * usize::from(quantized.height);
-        #[cfg(feature = "profiling")]
-        profiler.record_generated_glyph(generated_texels, edge_count);
-        #[cfg(feature = "profiling")]
-        let packing_timer = PhaseTimer::start();
         let mut page_index = pages.len() - 1;
         let atlas_bounds = if let Some(bounds) =
             pages[page_index].place(quantized.width, quantized.height, texels, ATLAS_GLYPH_GAP)?
@@ -416,8 +363,6 @@ fn rasterize_font(
             atlas_bounds,
             u16::try_from(page_index).map_err(|_| overflow())?,
         )?;
-        #[cfg(feature = "profiling")]
-        profiler.finish_phase(BakePhase::Packing, packing_timer);
     }
     crate::progress::report(u32::from(progress_total), u32::from(progress_total));
 
@@ -426,11 +371,7 @@ fn rasterize_font(
         .try_reserve_exact(pages.len())
         .map_err(|_| overflow())?;
     for page in pages {
-        #[cfg(feature = "profiling")]
-        let packing_timer = PhaseTimer::start();
         let page = page.finish()?;
-        #[cfg(feature = "profiling")]
-        profiler.finish_phase(BakePhase::Packing, packing_timer);
         finished_pages.push(page);
     }
     Ok(RasterizedMtsdf {
@@ -638,8 +579,6 @@ mod tests {
 
     const INTER: &[u8] =
         include_bytes!("../../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
-    #[cfg(feature = "profiling")]
-    const SHAPING_FINGERPRINT: &str = "0c522d6ea0db73ba74bcc389dc50263b";
 
     fn descriptor(em_size: Option<u16>, pixel_range: Option<u16>) -> MtsdfDescriptorV0 {
         MtsdfDescriptorV0 {
@@ -703,8 +642,6 @@ mod tests {
             2937,
             MtsdfBakeSettingsV0::DEFAULT,
             Some(&coverage),
-            #[cfg(feature = "profiling")]
-            &mut BakeProfiler::start(),
         )
         .unwrap();
         let coverage = rasterized.coverage.as_ref().unwrap();
@@ -723,41 +660,6 @@ mod tests {
                 assert_eq!(page, 0xffff);
             }
         }
-    }
-
-    #[cfg(feature = "profiling")]
-    #[test]
-    fn phase_profiling_preserves_the_bake_and_counts_actual_work() {
-        let mut descriptor = descriptor(None, None);
-        descriptor.coverage = Some(pmndrs_glyph_raster_artifact::RasterCoverageV0 {
-            unicode_ranges: None,
-            text: None,
-            glyph_ids: Some(vec![43, 44]),
-        });
-        let raster_key = descriptor_raster_key(&descriptor);
-        let request = MtsdfBakeRequestV0 {
-            source_fingerprint: pmndrs_glyph_raster_artifact::fingerprint128(
-                INTER,
-                pmndrs_glyph_raster_artifact::SOURCE_FINGERPRINT_V0,
-            ),
-            font_face_index: 0,
-            glyph_count: 2937,
-            shaping_fingerprint: SHAPING_FINGERPRINT.into(),
-            raster_key,
-            packaging: crate::MtsdfPackagingV0 {
-                artifact: crate::ArtifactPackaging::Embedded,
-            },
-            descriptor,
-        };
-        let expected = bake_mtsdf(INTER, request.clone()).unwrap();
-        let profiled = bake_mtsdf_profiled(INTER, request).unwrap();
-        assert_eq!(profiled.result, expected);
-        assert_eq!(profiled.profile.counters.selected_glyphs, 2);
-        assert_eq!(profiled.profile.counters.generated_glyphs, 2);
-        assert!(profiled.profile.counters.generated_texels > 0);
-        assert!(profiled.profile.counters.edges_visited > 0);
-        assert!(profiled.profile.phases_ns.texel_generation > 0);
-        assert!(profiled.profile.phases_ns.total >= profiled.profile.phases_ns.texel_generation);
     }
 
     #[test]
@@ -859,8 +761,6 @@ mod tests {
             settings(32, 5),
             None,
             &rasterized,
-            #[cfg(feature = "profiling")]
-            &mut BakeProfiler::start(),
         )
         .unwrap();
         let json_length = u32::from_le_bytes(built.bytes[12..16].try_into().unwrap()) as usize;

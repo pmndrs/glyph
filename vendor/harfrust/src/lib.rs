@@ -52,7 +52,7 @@ pub use hb::ot::is_gdef_blocklisted;
 pub use hb::ot_shape_plan::{hb_ot_shape_plan_t as ShapePlan, ShapePlanKey};
 pub use hb::ot_shaper_arabic::joins;
 pub use hb::simple_text::SimpleTextPlan;
-pub use hb::unicode::is_default_ignorable;
+pub use hb::unicode::{decompose, is_default_ignorable, CharExt};
 #[cfg(feature = "language-tags")]
 pub use hb::tag::opentype_language_tags;
 
