@@ -7,12 +7,14 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { bitmap, span, TextStyle, txt } from '@pmndrs/glyph';
+import { bitmap, glyph, msdf, span, TextStyle, txt } from '@pmndrs/glyph';
 import { bakeFont } from '@pmndrs/glyph/bake';
 import { bitmapBaker } from '@pmndrs/glyph/bakers/bitmap';
+import { Pixi3DConfig } from '@pmndrs/glyph/pixi3d';
 
 import { loadFont } from '../../dist/loader.js';
 import { createThreeTestHandle } from '../support/three-handle.mjs';
+import { recordingHost } from '../support/typegpu-recording-host.mjs';
 
 const off = ['liga', 'clig', 'calt'].map((tag) => ({ tag, value: 0 }));
 const on = off.map(({ tag }) => ({ tag }));
@@ -51,6 +53,26 @@ test('a font joins letters only where a style asks for it', async (t) => {
   assert.deepEqual(glyphs('fi', [normal, none]), parted);
   assert.deepEqual(glyphs('fi', [none, kernOff, normal]), joined);
   assert.throws(() => TextStyle.create({ code: { ligatures: 'off' } }), /ligatures/);
+});
+
+test('the default is off in the PixiJS and TypeGPU hosts too', async (t) => {
+  await glyph.init();
+  const url = new URL('../../../../benches/fixtures/rendering/source-serif-4-mtsdf.font.glb', import.meta.url);
+  const font = glyph.fontFace(new Blob([await readFile(url)]), { format: msdf });
+  await font.load();
+  t.after(() => font.dispose());
+  for (const [name, config] of [
+    ['pixi3d', Pixi3DConfig],
+    ['typegpu', recordingHost().config],
+  ]) {
+    const handle = glyph.handle(`ligatures:${name}`, config);
+    const count = (style) => {
+      const node = handle.createText({ font, text: 'fi', style: { fontSize: 16, ...style } });
+      t.after(() => node.dispose());
+      return node.glyphs().glyphIds.length;
+    };
+    assert.deepEqual([count({}), count(none), count(normal)], [2, 2, 1], name);
+  }
 });
 
 test('spans inherit the setting and the features apart from each other', async (t) => {
