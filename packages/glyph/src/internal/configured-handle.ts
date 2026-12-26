@@ -608,22 +608,16 @@ class ConfiguredRootServices<
     state: GlyphTextState<Format, Bindings['materialInput'], Bindings['transformInput']>,
   ): BoundTextState {
     const leases: Array<{ dispose(): void }> = [];
-    const materials = new Map<Bindings['materialInput'], HandleMaterialBinding>();
-    const retainMaterial = (input: Bindings['materialInput']): HandleMaterialBinding => {
-      let binding = materials.get(input);
-      if (binding === undefined) {
-        binding = this.#bindMaterial(input, leases);
-        materials.set(input, binding);
-      }
-      return binding;
-    };
     try {
       const font = this.#bindFontSelection(state.font);
       leases.push(font);
       const transform = this.#bindTransform(state.transform, leases);
-      const material = state.material === undefined ? undefined : retainMaterial(state.material);
+      const materialInput = state.material;
+      const material = materialInput === undefined ? undefined : this.#bindMaterial(materialInput, leases);
       const text =
-        typeof state.text === 'string' ? state.text : this.#bindFormattedText(state.text, leases, retainMaterial);
+        typeof state.text === 'string'
+          ? state.text
+          : this.#bindFormattedText(state.text, leases, materialInput, material);
       const flow = state.flow === undefined ? undefined : bindTextFlow(state.flow, transform);
       return {
         options: Object.freeze({
@@ -707,15 +701,25 @@ class ConfiguredRootServices<
   #bindFormattedText<Format extends RasterFormatMetadata>(
     input: GlyphFormattedText<Format, Bindings['materialInput']>,
     leases: Array<{ dispose(): void }>,
-    retainMaterial: (input: Bindings['materialInput']) => HandleMaterialBinding,
+    rootMaterialInput: Bindings['materialInput'],
+    rootMaterial: HandleMaterialBinding | undefined,
   ): RetainedFormattedText {
+    const materials = new Map<Bindings['materialInput'], HandleMaterialBinding>();
+    if (rootMaterial !== undefined) materials.set(rootMaterialInput, rootMaterial);
     const mappedSpans = mapTextSpanBindings(input.spans, {
       font: (selection) => {
         const font = this.#bindFontSelection(selection);
         leases.push(font);
         return font;
       },
-      material: retainMaterial,
+      material: (materialInput) => {
+        let binding = materials.get(materialInput);
+        if (binding === undefined) {
+          binding = this.#bindMaterial(materialInput, leases);
+          materials.set(materialInput, binding);
+        }
+        return binding;
+      },
     });
     const spans = ownTextSpanRecords(undefined, mappedSpans, {
       kind: 'core',

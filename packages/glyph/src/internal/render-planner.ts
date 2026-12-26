@@ -2842,21 +2842,26 @@ function resolveTextOptions(
   assertParagraphLayout(layout, 'text layout');
   assertConstraints(constraints, 'text constraints');
   normalizedColumns(layout, constraints);
-  const materialLeases = new Map<HandleMaterialBinding, HandleBindingLease<HandleMaterialBinding>>();
   const font = handleState._retainFontStackBinding(value.font);
   const leases: Array<{ dispose(): void }> = [font];
   try {
+    assertTextEffectsSupported(style, font.formats, 'text engine text style');
+    const materialInput = value.material;
+    const material =
+      materialInput === undefined ? undefined : handleState._retainOpaqueBinding(materialInput, 'material');
+    if (material !== undefined) leases.push(material);
+    let materialLeases: Map<HandleMaterialBinding, HandleBindingLease<HandleMaterialBinding>> | undefined;
     const retainMaterial = (binding: HandleMaterialBinding): HandleBindingLease<HandleMaterialBinding> => {
-      let retained = materialLeases.get(binding);
+      if (material !== undefined && binding === materialInput) return material;
+      const secondary = (materialLeases ??= new Map());
+      let retained = secondary.get(binding);
       if (retained === undefined) {
         retained = handleState._retainOpaqueBinding(binding, 'material');
-        materialLeases.set(binding, retained);
+        secondary.set(binding, retained);
         leases.push(retained);
       }
       return retained;
     };
-    assertTextEffectsSupported(style, font.formats, 'text engine text style');
-    const material = value.material === undefined ? undefined : retainMaterial(value.material);
     const createdTransform = value.transform === undefined;
     const transformBinding = value.transform ?? handleState.createTransformBinding();
     const transform = transformRecords.retain(handleState._retainOpaqueBinding(transformBinding, 'transform'));
@@ -2888,11 +2893,13 @@ function resolveTextOptions(
       });
     });
     // The paragraph style reaches every span, so it is checked against every font a run can resolve to.
-    assertLayoutFeaturesBaked(
-      style,
-      [font, ...spans.flatMap((span) => span.font ?? [])].flatMap((binding) => binding.layoutFeatureGaps),
-      ['style'],
-    );
+    if (style.features?.length) {
+      assertLayoutFeaturesBaked(
+        style,
+        [font, ...spans.flatMap((span) => span.font ?? [])].flatMap((binding) => binding.layoutFeatureGaps),
+        ['style'],
+      );
+    }
     const flowTransforms: ResolvedTransform[] = [];
     for (const flowRegion of value.flow?.regions ?? []) {
       const retained = transformRecords.retain(
