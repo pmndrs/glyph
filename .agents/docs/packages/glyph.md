@@ -620,6 +620,9 @@ bake rebuilds the prepared bytes from the retained original source (`*` and `-ta
 from HarfBuzz 14.4.0's `hb-subset`; no HarfBuzz binary runs. The CLI calls the same `bakeFont` host as programmatic
 consumers rather than maintaining an example-only composition path.
 
+`TextStyle.ligatures: 'none'` is encoded as `liga`, `clig` and `calt` at 0 ahead of the style's own `features`
+(`engineStyleValue`), so a tag named there wins, and a span that sets either replaces both.
+
 Project discovery uses Oxc Parser 0.150.0 for JS/JSX/TS/TSX syntax, Oxc Walker 1.1.1 for lexical scopes, and Oxc Resolver 11.24.2 for
 module resolution, including tsconfig paths and TypeScript source extension aliases. It scans `src` by default or the
 explicit entry files, then follows project-local ESM imports and re-exports. It resolves literal options and imported

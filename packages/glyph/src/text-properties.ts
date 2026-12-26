@@ -164,6 +164,12 @@ export interface TextStyle {
   readonly wordSpacing?: number;
   readonly language?: string;
   readonly direction?: 'auto' | 'ltr' | 'rtl';
+  /**
+   * `'none'` draws letters and signs apart that the font would join, such as `fi` or `!=`: it turns off the features
+   * `liga`, `clig` and `calt`. Joins a script needs, as in Arabic, stay. A tag named in `features` beside it wins.
+   * The two are inherited as one: a span that sets either replaces both. Defaults to `'normal'`.
+   */
+  readonly ligatures?: 'normal' | 'none';
   readonly features?: readonly FontFeature[];
   readonly decoration?: TextDecorationStyle;
   readonly color?: ColorInput;
@@ -264,6 +270,7 @@ export function assertTextStyle(value: TextStyle, label = 'text style'): void {
   if (value.direction !== undefined && !['auto', 'ltr', 'rtl'].includes(value.direction)) {
     throw new TypeError(`${label} direction is invalid`);
   }
+  optionalEnum(value.ligatures, ['normal', 'none'], `${label} ligatures`);
   if (value.features !== undefined) {
     if (!Array.isArray(value.features)) throw new TypeError(`${label} features must be an array`);
     for (const [index, feature] of value.features.entries()) assertFeature(feature, `${label} feature ${index}`);
