@@ -392,41 +392,53 @@ export function assertConstraints(value: Constraints, label = 'text constraints'
   }
 }
 
-/** @internal Validate, normalize winding, and freeze one public flow description. */
+const normalizedFlows = new WeakSet<TextFlow>();
+
+/** @internal Validate, normalize winding, and freeze one public flow description, once: its own result returns as it is. */
 export function normalizeTextFlow(value: TextFlow, label = 'text flow'): TextFlow {
+  if (normalizedFlows.has(value)) return value;
   assertRecord(value, label);
-  if (!Array.isArray(value.regions) || value.regions.length === 0) {
-    throw new TypeError(`${label} regions must be a nonempty array`);
-  }
-  const sourceRegions = value.regions as readonly TextFlowRegion[];
   const regionKeys = new Set<string>();
-  const regions = sourceRegions.map((region, regionIndex) => {
-    const regionLabel = `${label} region ${regionIndex}`;
-    assertRecord(region, regionLabel);
-    const key = flowKey(region.key, `${regionLabel} key`);
-    if (regionKeys.has(key)) throw new TypeError(`${label} region key "${key}" is duplicated`);
-    regionKeys.add(key);
-    const shape = normalizeFlowShape(region.shape, `${regionLabel} shape`);
-    const clip = region.clip === undefined ? undefined : normalizeTextFlowBounds(region.clip, `${regionLabel} clip`);
-    const exclusionKeys = new Set<string>();
-    const exclusions = (region.exclusions ?? []).map((exclusion, exclusionIndex) => {
-      const exclusionLabel = `${regionLabel} exclusion ${exclusionIndex}`;
-      assertRecord(exclusion, exclusionLabel);
-      const exclusionKey = flowKey(exclusion.key, `${exclusionLabel} key`);
-      if (exclusionKeys.has(exclusionKey)) {
-        throw new TypeError(`${regionLabel} exclusion key "${exclusionKey}" is duplicated`);
-      }
-      exclusionKeys.add(exclusionKey);
-      return normalizeFlowExclusion(exclusion, exclusionLabel, exclusionKey);
-    });
-    return Object.freeze({
-      key,
-      shape,
-      ...(clip === undefined ? {} : { clip }),
-      ...(exclusions.length === 0 ? {} : { exclusions: Object.freeze(exclusions) }),
-    });
-  });
-  return Object.freeze({ regions: Object.freeze(regions) });
+  const regions = normalizeFlowList(
+    value.regions,
+    1,
+    `${label} regions must be a nonempty array`,
+    (region, regionIndex) => {
+      const regionLabel = `${label} region ${regionIndex}`;
+      assertRecord(region, regionLabel);
+      const key = flowKey(region.key, `${regionLabel} key`);
+      if (regionKeys.has(key)) throw new TypeError(`${label} region key "${key}" is duplicated`);
+      regionKeys.add(key);
+      const shape = normalizeFlowShape(region.shape, `${regionLabel} shape`);
+      const { clip } = region;
+      const normalizedClip = clip === undefined ? undefined : normalizeTextFlowBounds(clip, `${regionLabel} clip`);
+      const exclusionKeys = new Set<string>();
+      const exclusions = normalizeFlowList(
+        region.exclusions ?? [],
+        0,
+        `${regionLabel} exclusions must be an array`,
+        (exclusion, exclusionIndex) => {
+          const exclusionLabel = `${regionLabel} exclusion ${exclusionIndex}`;
+          assertRecord(exclusion, exclusionLabel);
+          const exclusionKey = flowKey(exclusion.key, `${exclusionLabel} key`);
+          if (exclusionKeys.has(exclusionKey)) {
+            throw new TypeError(`${regionLabel} exclusion key "${exclusionKey}" is duplicated`);
+          }
+          exclusionKeys.add(exclusionKey);
+          return normalizeFlowExclusion(exclusion, exclusionLabel, exclusionKey);
+        },
+      );
+      return Object.freeze({
+        key,
+        shape,
+        ...(normalizedClip === undefined ? {} : { clip: normalizedClip }),
+        ...(exclusions.length === 0 ? {} : { exclusions: Object.freeze(exclusions) }),
+      });
+    },
+  );
+  const flow = Object.freeze({ regions: Object.freeze(regions) });
+  normalizedFlows.add(flow);
+  return flow;
 }
 
 /** @internal Validate, normalize winding, and freeze one public flow exclusion. */
@@ -436,13 +448,14 @@ export function normalizeTextFlowExclusion(value: TextFlowExclusion, label = 'te
 }
 
 function normalizeFlowExclusion(value: TextFlowExclusion, label: string, key: string): TextFlowExclusion {
-  optionalEnum(value.wrapSide, ['both', 'inline-start', 'inline-end', 'largest'], `${label} wrapSide`);
+  const { wrapSide } = value;
+  optionalEnum(wrapSide, ['both', 'inline-start', 'inline-end', 'largest'], `${label} wrapSide`);
   const marginInline = normalizeOptionalFlowMargin(value.marginInline, `${label} marginInline`);
   const marginBlock = normalizeOptionalFlowMargin(value.marginBlock, `${label} marginBlock`);
   return Object.freeze({
     key,
     shape: normalizeFlowShape(value.shape, `${label} shape`),
-    ...(value.wrapSide === undefined ? {} : { wrapSide: value.wrapSide }),
+    ...(wrapSide === undefined ? {} : { wrapSide }),
     ...(marginInline === undefined ? {} : { marginInline }),
     ...(marginBlock === undefined ? {} : { marginBlock }),
   });
@@ -450,13 +463,16 @@ function normalizeFlowExclusion(value: TextFlowExclusion, label: string, key: st
 
 function normalizeFlowShape(value: TextFlowShape, label: string): TextFlowShape {
   assertRecord(value, label);
-  if (value.kind === 'rectangle') {
+  const { kind } = value;
+  if (kind === 'rectangle') {
     return Object.freeze({ kind: 'rectangle', bounds: normalizeTextFlowBounds(value.bounds, `${label} bounds`) });
   }
-  if (value.kind !== 'polygon' || !Array.isArray(value.vertices) || value.vertices.length < 3) {
-    throw new TypeError(`${label} must be a rectangle or a polygon with at least three vertices`);
-  }
-  const vertices = value.vertices.map((point, index) => normalizeFlowPoint(point, `${label} vertex ${index}`));
+  const vertices = normalizeFlowList(
+    kind === 'polygon' ? value.vertices : undefined,
+    3,
+    `${label} must be a rectangle or a polygon with at least three vertices`,
+    (point, index) => normalizeFlowPoint(point, `${label} vertex ${index}`),
+  );
   for (let index = 0; index < vertices.length; index += 1) {
     const next = vertices[(index + 1) % vertices.length]!;
     if (samePoint(vertices[index]!, next)) throw new TypeError(`${label} has consecutive duplicate vertices`);
@@ -470,7 +486,24 @@ function normalizeFlowShape(value: TextFlowShape, label: string): TextFlowShape 
   if (!Number.isFinite(area) || area === 0) throw new RangeError(`${label} must have nonzero finite area`);
   assertSimplePolygon(vertices, label);
   if (area < 0) vertices.reverse();
+  // Frozen last: the checks above compare every pair of edges, and a frozen array is many times slower to read.
+  for (const point of vertices) Object.freeze(point);
   return Object.freeze({ kind: 'polygon', vertices: Object.freeze(vertices) });
+}
+
+function normalizeFlowList<Input, Output>(
+  value: readonly Input[] | undefined,
+  minimumLength: number,
+  invalidMessage: string,
+  normalize: (input: Input, index: number) => Output,
+): Output[] {
+  if (!Array.isArray(value)) throw new TypeError(invalidMessage);
+  const length = value.length;
+  if (!Number.isInteger(length) || length < minimumLength || length > 0xffff_ffff) throw new TypeError(invalidMessage);
+  // Use indexed reads so caller-defined mapping or array species cannot author the normalized result.
+  const normalized: Output[] = [];
+  for (let index = 0; index < length; index += 1) normalized.push(normalize(value[index]!, index));
+  return normalized;
 }
 
 /** @internal Validate, f32-normalize, and freeze one public flow rectangle. */
@@ -494,7 +527,7 @@ function normalizeFlowPoint(value: TextFlowPoint, label: string): TextFlowPoint 
   if (!Array.isArray(value) || value.length !== 2) {
     throw new TypeError(`${label} must contain two finite coordinates`);
   }
-  return Object.freeze([finiteFlowCoordinate(value[0], label), finiteFlowCoordinate(value[1], label)]);
+  return [finiteFlowCoordinate(value[0], label), finiteFlowCoordinate(value[1], label)];
 }
 
 function normalizeOptionalFlowMargin(value: number | undefined, label: string): number | undefined {
