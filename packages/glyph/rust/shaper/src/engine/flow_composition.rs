@@ -18,7 +18,7 @@ use super::{
         EXCLUSION_WRAP_INLINE_START, OVERFLOW_ELLIPSIS, OVERFLOW_VISIBLE, WRAP_NONE,
         WRITING_HORIZONTAL_TB,
     },
-    layout_units::scaled_from_layout_units,
+    layout_units::{offset_slack, scaled_from_layout_units},
     line_composition::{
         BreakCorrections, ClusterLineFacts, ComposedLine, Correction, FitWitness, LineCursor,
         layout_next_line_witnessed, repeat_line,

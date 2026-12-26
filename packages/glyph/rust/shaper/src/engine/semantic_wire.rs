@@ -1491,16 +1491,15 @@ mod tests {
                 .unwrap(),
             [InlineSlot {
                 start: 0.0,
-                end: 50.0,
+                // The diagonal edge, just inside the foot of the band.
+                end: 50.0 + 50.0 / 4_194_304.0,
             }]
         );
         let mut rectangle = FlowGeometryArena::default();
         rectangle.build(geometry).unwrap();
         let mut slots = InlineSlotArena::default();
         assert_eq!(
-            slots
-                .resolve_rectangle_band(&rectangle, 0, 20.0, 30.0, 4)
-                .unwrap(),
+            slots.resolve_band(&rectangle, 0, 20.0, 30.0, 4).unwrap(),
             [
                 InlineSlot {
                     start: 0.0,

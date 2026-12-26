@@ -52,8 +52,8 @@ ecb41af32d2dece1 feature-ellipsis-nowrap-cjk
 cee6e4b205caf816 feature-ellipsis-nowrap-latin
 e8aa3e6c19214ca4 feature-exclusion-box-arabic
 b07f747894ad11e4 feature-exclusion-box-latin
-128b000c754488cc feature-exclusion-contour-arabic
-0bed891eb6d6328f feature-exclusion-contour-latin
+76a4c70397432236 feature-exclusion-contour-arabic
+373a5f8bf0bf472e feature-exclusion-contour-latin
 416f1e8720177fd7 feature-fallback-three-fonts
 c369c337bdb3be79 feature-latin-rtl-base-center
 042db51dbfbf8ac8 feature-latin-rtl-base-end
@@ -609,4 +609,4 @@ d849d33b086cd52e rg-columns-3-justify-latin-measure-first
 9faf7beb1a26edfa rg-columns-3-justify-latin-silent
 9bdb60ac4f74d213 rg-columns-3-justify-latin-silent-then-measure
 a586cbd872806e6d rg-columns-3-paragraph-latin-full
-17045eae0a410235 set
+39516611d1f2b48d set

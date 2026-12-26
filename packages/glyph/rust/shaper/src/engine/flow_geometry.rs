@@ -7,6 +7,7 @@ use super::{
         EXCLUSION_WRAP_BOTH, EXCLUSION_WRAP_INLINE_END, EXCLUSION_WRAP_INLINE_START,
         EXCLUSION_WRAP_LARGEST, SHAPE_POLYGON, SHAPE_RECTANGLE,
     },
+    layout_units::offset_slack,
     semantic_wire::{FlowConstraint, FlowExclusion, FlowRegion, FlowVertex, GeometryBatch},
     sort,
 };
@@ -332,6 +333,10 @@ impl InlineSlotArena {
         self.scratch.clear();
         reserve(&mut self.slots, max_slots)?;
         reserve(&mut self.scratch, max_slots)?;
+        // A box that only touches the band does not cut it.
+        let slack = offset_slack(region.record.block_start.into(), block_end)
+            .min((block_end - block_start) * 0.25);
+        let (top, bottom) = (block_start + slack, block_end - slack);
         let mut next_block = f64::INFINITY;
         match region.record.shape {
             SHAPE_RECTANGLE => self.slots.push(InlineSlot {
@@ -344,7 +349,7 @@ impl InlineSlotArena {
                     end: f64::from(region.record.inline_end),
                 });
                 next_block = block_end;
-                self.resolve_polygon_region(geometry, region, block_start, block_end, max_slots)?
+                self.resolve_polygon_region(geometry, region, top, bottom, max_slots)?
             }
             _ => return Err(EngineError::InvalidRequest),
         }
@@ -364,9 +369,7 @@ impl InlineSlotArena {
             let cut = match record.shape {
                 SHAPE_RECTANGLE => {
                     lower_edge = f64::from(record.block_end) + margin_block;
-                    if f64::from(record.block_start) - margin_block >= block_end
-                        || lower_edge <= block_start
-                    {
+                    if f64::from(record.block_start) - margin_block >= bottom || lower_edge <= top {
                         continue;
                     }
                     Some(InlineSlot {
@@ -376,8 +379,8 @@ impl InlineSlotArena {
                 }
                 SHAPE_POLYGON => polygon_projection(
                     polygon_vertices(geometry, exclusion.vertex_start, record.vertex_count)?,
-                    block_start - margin_block,
-                    block_end + margin_block,
+                    top - margin_block,
+                    bottom + margin_block,
                 )?
                 .map(|slot| InlineSlot {
                     start: slot.start - margin_inline,
@@ -416,17 +419,6 @@ impl InlineSlotArena {
             core::mem::swap(&mut self.slots, &mut self.scratch);
         }
         Ok((&self.slots, next_block))
-    }
-
-    pub(crate) fn resolve_rectangle_band<'a>(
-        &'a mut self,
-        geometry: &FlowGeometryArena,
-        region_index: usize,
-        block_start: f64,
-        block_end: f64,
-        max_slots: usize,
-    ) -> Result<&'a [InlineSlot], EngineError> {
-        self.resolve_band(geometry, region_index, block_start, block_end, max_slots)
     }
 
     fn resolve_polygon_region(
