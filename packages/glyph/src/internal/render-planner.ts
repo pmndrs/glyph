@@ -382,17 +382,41 @@ interface ResolvedSpan {
   readonly style: TextStyle | undefined;
 }
 
-interface ResolvedTransform extends HandleBindingLease<HandleTransformBinding> {
+interface TransformRecord {
+  readonly index: number;
+  references: number;
+}
+
+class ResolvedTransform implements HandleBindingLease<HandleTransformBinding> {
+  readonly handle: number;
+  readonly binding: HandleTransformBinding;
   readonly recordIndex: number;
+  readonly #lease: HandleBindingLease<HandleTransformBinding>;
+  readonly #records: TransformRecords;
+  readonly #record: TransformRecord;
+
+  constructor(lease: HandleBindingLease<HandleTransformBinding>, records: TransformRecords, record: TransformRecord) {
+    this.handle = lease.handle;
+    this.binding = lease.binding;
+    this.recordIndex = record.index;
+    this.#lease = lease;
+    this.#records = records;
+    this.#record = record;
+  }
+
+  dispose(): void {
+    this.#lease.dispose();
+    this.#records.release(this.handle, this.#record);
+  }
 }
 
 /** A binding can be shared by paragraphs and flow regions, but each root owns its renderer table. */
 class TransformRecords {
-  readonly #records = new Map<number, { readonly index: number; references: number }>();
+  readonly #records = new Map<number, TransformRecord>();
   readonly #free: number[] = [];
 
   retain(lease: HandleBindingLease<HandleTransformBinding>): ResolvedTransform {
-    const { handle, binding } = lease;
+    const { handle } = lease;
     let record = this.#records.get(handle);
     if (record === undefined) {
       // Index zero denotes a draw without a transform.
@@ -400,17 +424,13 @@ class TransformRecords {
       this.#records.set(handle, record);
     }
     record.references += 1;
-    return {
-      handle,
-      binding,
-      recordIndex: record.index,
-      dispose: () => {
-        lease.dispose();
-        if (--record.references !== 0) return;
-        this.#records.delete(handle);
-        this.#free.push(record.index);
-      },
-    };
+    return new ResolvedTransform(lease, this, record);
+  }
+
+  release(handle: number, record: TransformRecord): void {
+    if (--record.references !== 0) return;
+    this.#records.delete(handle);
+    this.#free.push(record.index);
   }
 }
 
@@ -3484,9 +3504,9 @@ function releaseResolvedText(value: ResolvedTextOptions): void {
   ownership.references -= 1;
   if (ownership.references !== 0) return;
   let failure: unknown;
-  for (const lease of [...ownership.leases].reverse()) {
+  for (let index = ownership.leases.length - 1; index >= 0; index -= 1) {
     try {
-      lease.dispose();
+      ownership.leases[index]!.dispose();
     } catch (error) {
       failure ??= error;
     }

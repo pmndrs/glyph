@@ -1055,7 +1055,7 @@ class ConfiguredTextController<
   }
 
   #disposeLeases(leases: readonly { dispose(): void }[]): void {
-    for (const lease of [...leases].reverse()) lease.dispose();
+    for (let index = leases.length - 1; index >= 0; index -= 1) leases[index]!.dispose();
   }
 
   #assertActive(): void {

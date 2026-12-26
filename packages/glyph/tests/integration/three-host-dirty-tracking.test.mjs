@@ -68,3 +68,31 @@ test('a setter on a bound Text publishes without restating untouched members', a
   scene.updateMatrixWorld();
   assert.ok(materialReads.reads >= labels.length, 'a presentation change restates every member');
 });
+
+test('recreated labels in the same scene avoid a second walk above the scene', async (t) => {
+  const { handle, font } = await createRoot(t);
+  const outer = new THREE.Group();
+  const scene = new THREE.Scene();
+  const group = handle.createTextGroup();
+  const oldLabels = createLabels(handle, font, 24);
+  outer.add(scene);
+  scene.add(group);
+  group.add(...oldLabels);
+  scene.updateMatrixWorld();
+
+  group.remove(...oldLabels);
+  for (const label of oldLabels) label.dispose();
+  const labels = createLabels(handle, font, oldLabels.length);
+  group.add(...labels);
+  t.after(() => labels.forEach((label) => label.dispose()));
+
+  // The first new label may rebind an empty root. Count the rest of the visits once it is bound.
+  const [first, ...remaining] = labels;
+  first.updateMatrixWorld();
+  const parent = countReads(outer, 'parent');
+  for (const label of remaining) label.updateMatrixWorld();
+  assert.equal(parent.reads, 0, 'a label visit stops at its already-bound scene');
+
+  scene.updateMatrixWorld();
+  assert.ok(labels.every((label) => label.commitState().status === 'committed'));
+});
