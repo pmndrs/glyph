@@ -21,7 +21,7 @@ stage public value 13 e32e0952fbef31e7
 stage public identity 1 23a2062e49f3982e
 stage view identity 4 6285eabe54726ab5
 stage view value 40 56e8ccaa442b9626
-stage wire wire 1 900c8d78d5021c1f
+stage wire wire 1 a77b6afddb963ca1
 stage gather identity 7 4d02984bf8d4161d
 stage gather value 36 c8386dcafeec39c5
 stage gpu identity 2 e2bdc18de4f690f1
@@ -30,9 +30,9 @@ step 01 insert in paragraph one
 class value 230 175fb9512af55dc0
 class identity 22 762033df7afd1613
 class repr 43 7d2c76c6c2d8840d
-class wire 1 b53cc220ecc077e6
+class wire 1 ec22375ac47cc853
 step 02 restore
 class value 230 cc2756ea173fd85e
 class identity 22 393775f4e3448cb5
 class repr 43 24ad6243d1b3e477
-class wire 1 6219ec5d06871af4
+class wire 1 715bf37dbc89ad1b

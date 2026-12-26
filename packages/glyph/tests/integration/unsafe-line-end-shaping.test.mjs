@@ -27,7 +27,7 @@ test('a hyphen that the next letter changes ends a line in its plain form', asyn
     const paragraph = root.createText({
       font,
       text,
-      style: { fontSize: 24 },
+      style: { fontSize: 24, ligatures: 'normal' },
       layout: { wrap: 'word' },
       constraints: { width: { mode: 'exact', size: width } },
     });

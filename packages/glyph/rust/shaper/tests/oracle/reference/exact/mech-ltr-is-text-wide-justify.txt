@@ -24,7 +24,7 @@ stage public value 13 4416f9d33ddcb554
 stage public identity 1 44b75dd169e91bf2
 stage view identity 4 84c3efc36977ddfb
 stage view value 40 698a7eb9a4f94c21
-stage wire wire 1 d8f17c0d384eb436
+stage wire wire 1 112b6dde51584559
 stage gather identity 7 2110940cf139cd67
 stage gather value 36 e1dbdc1869d3ace2
 stage gpu identity 2 aa04158024f68d3f
@@ -34,10 +34,10 @@ class value 265 fed0aad7b700185c
 class identity 24 a23669aff40cf191
 class repr 63 5daf5fb978261b37
 class cache 4 e0a751c52188c144
-class wire 1 a3f79e38dc4433bb
+class wire 1 bec66b9cb8267d31
 step 02 restore
 class value 265 d24dd9fa84b6d0ea
 class identity 24 5b2cd9456cd47f00
 class repr 63 524eb6d11a6289c1
 class cache 4 2c71cba5c613ec52
-class wire 1 59c4b42614c1c7db
+class wire 1 781d0f2fa08b2270

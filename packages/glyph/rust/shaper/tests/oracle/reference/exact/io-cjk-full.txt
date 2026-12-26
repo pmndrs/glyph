@@ -21,7 +21,7 @@ stage public value 13 5743e9dfa6911b5a
 stage public identity 1 c476afff52e9de93
 stage view identity 4 5bca353298a2b214
 stage view value 40 617abbee32802e16
-stage wire wire 1 ccbad4e8e28afea1
+stage wire wire 1 17fba538295d016e
 stage gather identity 7 ad833c993e4d8147
 stage gather value 36 b5a60acd79ba1601
 stage gpu identity 2 c8efa795d1ee8e88
@@ -32,49 +32,49 @@ step 01 add one at the end
 class value 253 f2e667a91d9009b7
 class identity 29 6732645ab71b1403
 class repr 40 5d51803146634532
-class wire 1 348543efad153ddc
+class wire 1 67962db01ad38776
 step 02 move and grow the middle one
 class value 253 f2e667a91d9009b7
 class identity 29 6732645ab71b1403
 class repr 40 5d51803146634532
-class wire 1 16fdfb1ddc2975c2
+class wire 1 2f6d6a576f8c0e21
 step 03 align to the text top with margins
 class value 253 f2e667a91d9009b7
 class identity 29 6732645ab71b1403
 class repr 40 5d51803146634532
-class wire 1 fa727364b1944efd
+class wire 1 eaaeb3e8cb2ec80f
 step 04 edit the text and leave the objects
 class value 253 fed435b727057de4
 class identity 29 dcce0cbc3aa89b45
 class repr 40 6aca6a7f2c1a8c06
-class wire 1 4de8348ec8bc0e38
+class wire 1 f8f0aa37e5749c19
 step 05 narrow the measure and re-anchor
 class value 253 0f1b78c0d4c30f57
 class identity 29 1e7ac325c3953780
 class repr 40 bd31a3ce8c9bf079
-class wire 1 3253ebfeb9c75015
+class wire 1 1fe7b1a2f92dbb25
 step 06 remove every object
 class value 253 0f1b78c0d4c30f57
 class identity 29 1e7ac325c3953780
 class repr 40 bd31a3ce8c9bf079
-class wire 1 25e6c0bfc56f2b62
+class wire 1 49af4c11a8666a5f
 step 07 put two back
 class value 253 0f1b78c0d4c30f57
 class identity 29 1e7ac325c3953780
 class repr 40 bd31a3ce8c9bf079
-class wire 1 9ecf76faa76b998f
+class wire 1 d44edd0ce573daa2
 step 08 alter inline object 1
 class value 253 0f1b78c0d4c30f57
 class identity 29 1e7ac325c3953780
 class repr 40 bd31a3ce8c9bf079
-class wire 1 687cbc9d47a0faa7
+class wire 1 ca586f4653b845a3
 step 09 metrics size 11.5 spacing 0 line 1.2 word 0
 class value 253 0f13331f563883aa
 class identity 29 adf87726bb2723dd
 class repr 40 d6ef6d14e8a14ce4
-class wire 1 a6ce963b4dfda824
+class wire 1 f4ed2c097a50b27c
 step 10 remove an inline object + insert SpacedWord (3 units) at 27
 class value 253 6fbeb439facd96b4
 class identity 29 21efc6144875da19
 class repr 40 2ea0add2d1d8a2db
-class wire 1 fcb1e6238fe87868
+class wire 1 e8b0ecb1175490c6

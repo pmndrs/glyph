@@ -54,7 +54,7 @@ test('an edge glyph keeps its stable id when text inserted before it moves its o
     const paragraph = root.createText({
       font,
       text: before,
-      style: { fontSize: 24 },
+      style: { fontSize: 24, ligatures: 'normal' },
       layout: { wrap: 'word' },
       constraints: { width: { mode: 'exact', size: width } },
     });

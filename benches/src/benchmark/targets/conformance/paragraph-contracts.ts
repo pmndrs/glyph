@@ -102,6 +102,8 @@ type State =
       readonly cjk: BitmapFont;
     };
 
+/** The contracts were recorded with the default features of HarfBuzz. */
+const RECORDED_FEATURES = { ligatures: 'normal' } as const;
 const bidiContract = bidiContractJson as unknown as BidiContract;
 const cjkContract = cjkContractJson as unknown as CjkContract;
 
@@ -175,7 +177,7 @@ async function runContracts(state: Extract<State, { readonly kind: 'ready' }>, s
     const value = root.createText({
       font,
       text,
-      style,
+      style: { ...RECORDED_FEATURES, ...style },
       layout: layoutOnly(constraints),
       constraints: constraintsOnly(constraints),
     });
@@ -225,7 +227,7 @@ async function runContracts(state: Extract<State, { readonly kind: 'ready' }>, s
     uikitText = root.createText({
       font: state.inter,
       text: bidiContract.uikit.input.text,
-      style: bidiContract.uikit.input.style,
+      style: { ...RECORDED_FEATURES, ...bidiContract.uikit.input.style },
       layout: layoutOnly(bidiContract.uikit.policy),
     });
     const uikit = createUikitLayoutFixture(uikitText);

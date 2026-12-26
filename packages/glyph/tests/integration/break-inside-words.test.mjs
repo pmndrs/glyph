@@ -16,7 +16,13 @@ async function layout(t, name) {
   t.after(() => font.dispose());
   return (text, fontSize, width, wrap) => {
     const constraints = { width: { mode: 'exact', size: width } };
-    const node = three.createText({ font, text, style: { fontSize }, layout: { wrap }, constraints });
+    const node = three.createText({
+      font,
+      text,
+      style: { fontSize, ligatures: 'normal' },
+      layout: { wrap },
+      constraints,
+    });
     t.after(() => node.dispose());
     return node.glyphs();
   };

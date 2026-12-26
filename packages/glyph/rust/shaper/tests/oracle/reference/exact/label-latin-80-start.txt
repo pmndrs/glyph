@@ -21,7 +21,7 @@ stage public value 13 3bdf69a1a5a59001
 stage public identity 1 d6286bc48f80cee3
 stage view identity 4 8e0b95c8b1edd2dd
 stage view value 40 51254569738fa1f8
-stage wire wire 1 d03850317c6fa681
+stage wire wire 1 5bbba50f9ff9023a
 stage gather identity 7 e34c18847e571700
 stage gather value 36 8d220b3baaca889a
 stage gpu identity 2 3f9748bf71994428
@@ -30,14 +30,14 @@ step 01 add span 21..53 + delete 3 at 60
 class value 230 4c5fea7234f00464
 class identity 22 4162aa413e0f9123
 class repr 43 01b39884dc2905ca
-class wire 1 55a2d61c3a7d2db9
+class wire 1 076b1f928f2e8192
 step 02 width 260.01563
 class value 230 1f6904015b46d7ce
 class identity 22 4162aa413e0f9123
 class repr 43 01b39884dc2905ca
-class wire 1 11602d1e00d31d2e
+class wire 1 7d525a4b4a0333ed
 step 03 align 4
 class value 230 80beac529d78687c
 class identity 22 a56ad8ea33fb3e9b
 class repr 43 48bbbb7db84e7a55
-class wire 1 c8cf8f6dd89162b6
+class wire 1 90aee24aa14e204e

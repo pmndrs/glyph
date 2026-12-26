@@ -24,7 +24,7 @@ stage public value 13 ba310331054d853a
 stage public identity 1 2469504c5fb928f2
 stage view identity 4 ba783b8b2b171ed7
 stage view value 40 5dbeda02c3e995ac
-stage wire wire 1 35c7094ba2ec572f
+stage wire wire 1 7ca7a73e725a7e87
 stage gather identity 7 0158e53cf4f97f7c
 stage gather value 36 5dfbfba42140c9bd
 stage gpu identity 2 29d6f6c13061d4ac
@@ -36,58 +36,58 @@ class value 288 7ad7340acf972536
 class identity 31 03810ce1a700a62b
 class repr 63 403006604568a51f
 class cache 4 af3adcd6235c0ecd
-class wire 1 009759b2928de682
+class wire 1 3f093c3b4c6a9792
 step 02 delete in a later region
 class value 288 c39fe31384d37058
 class identity 31 24a4df37cc24e78b
 class repr 63 cf57750f73f34f77
 class cache 4 0634441bd25d9df3
-class wire 1 fbc0b2d07507fb13
+class wire 1 aa5262e30fcf5073
 step 03 narrower measure
 class value 288 aa650444c9b4b4a0
 class identity 31 6f67d8611ea30e8f
 class repr 63 743fdd6bc6332be9
 class cache 4 da15bfef64eedf6e
-class wire 1 58bccc58a8c56cbf
+class wire 1 9d4e441fd2fd99e9
 step 04 shorter regions
 class value 288 0819c3aa2f720521
 class identity 31 eb774a910ec952f8
 class repr 63 1343c84769744a94
 class cache 4 da15bfef64eedf6e
-class wire 1 62a41f18454923fe
+class wire 1 2efc1bdcc70e18eb
 step 05 three columns, wider gap
 class value 288 23576cacb45057f2
 class identity 31 efa91c705f62d4e8
 class repr 63 b531579482d20e17
 class cache 4 75662d47c843243a
-class wire 1 30d36b1a64bd99fd
+class wire 1 be3b1a17aa47ae89
 step 06 one region
 class value 288 95d6602795d2b03a
 class identity 31 fb788a278d529e1a
 class repr 63 d7154fd61cae6077
 class cache 4 6870e3ac8bf78a55
-class wire 1 c895503f85c28314
+class wire 1 3eb7cbcc8405de94
 step 07 the starting regions
 class value 288 c39fe31384d37058
 class identity 31 bc7a5fa1674d5c8f
 class repr 63 cf57750f73f34f77
 class cache 4 6870e3ac8bf78a55
-class wire 1 ef8ab3ac714378a3
+class wire 1 29d6e5fb409d3db8
 step 08 flip case at 708
 class value 288 f44d2a68062ae9e1
 class identity 31 2d3e5da718d85850
 class repr 63 eeba6d1a8b5fcf6f
 class cache 4 a2bbaa2e6847f01b
-class wire 1 3d70637f3d8f2b56
+class wire 1 40167c48c490e60f
 step 09 delete 4 at 235
 class value 288 f8ce4c60a395cbad
 class identity 31 59c8109f4aa47f39
 class repr 63 4b45e1c51e6ea4c0
 class cache 4 2b2a0c0174aa57e4
-class wire 1 523f7c67b37aee70
+class wire 1 b0f0638d4b7709dc
 step 10 width 567
 class value 288 d8f06dfc88bb8398
 class identity 31 ccfd0ce1f6917aa7
 class repr 63 e0db7a61fc40b667
 class cache 4 798929f05dcca1ce
-class wire 1 48a4138799abe4fe
+class wire 1 7dd1dd47ddc23a55

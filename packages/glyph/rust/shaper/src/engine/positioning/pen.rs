@@ -21,6 +21,7 @@ pub(super) fn apply_justification(
         *space_ordinal += 1;
     }
     if cluster < justify.gap_end
+        && clusters.advance_units[cluster] != 0
         && *gap_ordinal < i64::from(justify.gaps)
         && (justify.per_gap_units != 0 || justify.extra_gap_units != 0)
     {
@@ -242,23 +243,20 @@ pub(super) fn justification_adjustment(
         } else {
             deficit_units
         };
-        let gaps = u32::try_from(
-            span.trimmed_end
-                .saturating_sub(cluster_start)
-                .saturating_sub(1),
-        )
-        .unwrap_or(u32::MAX);
-        let remainder = deficit_units - space_growth;
-        let gap_growth = if controls.letter_space_expansion > 0.0 && gaps > 0 && remainder > 0 {
-            remainder.min(
-                crate::engine::layout_units::layout_units_from_scaled(f64::from(
-                    controls.letter_space_expansion,
-                ))
-                .saturating_mul(i64::from(gaps)),
-            )
+        // The rest of a ligature and an invisible character have no width and so no gap.
+        let gaps = if controls.letter_space_expansion > 0.0 {
+            let units = &clusters.advance_units[cluster_start..span.trimmed_end];
+            (units.iter().filter(|units| **units != 0).count() as u32).saturating_sub(1)
         } else {
             0
         };
+        let remainder = deficit_units - space_growth;
+        let gap_growth = remainder.min(
+            crate::engine::layout_units::layout_units_from_scaled(f64::from(
+                controls.letter_space_expansion,
+            ))
+            .saturating_mul(i64::from(gaps)),
+        );
         let (per_space_units, extra_space_units) = distribute_units(space_growth, span.spaces);
         let (per_gap_units, extra_gap_units) = distribute_units(gap_growth, gaps);
         JustifyDistribution {

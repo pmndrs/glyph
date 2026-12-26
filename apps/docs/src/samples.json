@@ -106,53 +106,53 @@
   },
   "type/ligatures": {
     "three": {
-      "code": "const word = three.createText({\n  font: serif,\n  text: 'waffle\\nfinish',\n  style: {\n    fontSize: 3.6,\n    lineHeight: 1.25,\n    letterSpacing: $tracking,\n    features: [{ tag: 'liga', value: $liga }],\n  },\n});\nscene.add(word);\n\nconst g = word.glyphs();\n\nfor (const [i, wide] of g.glyphAdvances.entries()) {\n  const shape = new Shape({\n    path: path((pen) =>\n      pen.rect(0.08, 0, wide - 0.16, 0.12),\n    ),\n    fill: gold,\n  });\n  shape.position.set(g.x[i], -g.y[i] - 0.35, 0);\n  scene.add(shape);\n}",
+      "code": "const word = three.createText({\n  font: serif,\n  text: 'waffle\\nfinish',\n  style: {\n    fontSize: 3.6,\n    lineHeight: 1.25,\n    letterSpacing: $tracking,\n    ligatures: '$ligatures',\n  },\n});\nscene.add(word);\n\nconst g = word.glyphs();\n\nfor (const [i, wide] of g.glyphAdvances.entries()) {\n  const shape = new Shape({\n    path: path((pen) =>\n      pen.rect(0.08, 0, wide - 0.16, 0.12),\n    ),\n    fill: gold,\n  });\n  shape.position.set(g.x[i], -g.y[i] - 0.35, 0);\n  scene.add(shape);\n}",
       "show": [[0, 9]]
     },
     "react": {
-      "code": "function Marks({ word }) {\n  const g = word.glyphs();\n  return (\n    <>\n      {Array.from(g.glyphAdvances).map((wide, i) => (\n        <Shape\n          key={i}\n          path={path((pen) =>\n            pen.rect(0.08, 0, wide - 0.16, 0.12),\n          )}\n          position={[g.x[i], -g.y[i] - 0.35, 0]}\n          fill={gold}\n        />\n      ))}\n    </>\n  );\n}\n\nexport function Example() {\n  const [word, setWord] = useState(null);\n  return (\n    <>\n      <Text\n        ref={setWord}\n        font={serif}\n        style={{\n          fontSize: 3.6,\n          lineHeight: 1.25,\n          letterSpacing: $tracking,\n          features: [{ tag: 'liga', value: $liga }],\n        }}\n      >\n        {'waffle\\nfinish'}\n      </Text>\n      {word && <Marks word={word} />}\n    </>\n  );\n}",
+      "code": "function Marks({ word }) {\n  const g = word.glyphs();\n  return (\n    <>\n      {Array.from(g.glyphAdvances).map((wide, i) => (\n        <Shape\n          key={i}\n          path={path((pen) =>\n            pen.rect(0.08, 0, wide - 0.16, 0.12),\n          )}\n          position={[g.x[i], -g.y[i] - 0.35, 0]}\n          fill={gold}\n        />\n      ))}\n    </>\n  );\n}\n\nexport function Example() {\n  const [word, setWord] = useState(null);\n  return (\n    <>\n      <Text\n        ref={setWord}\n        font={serif}\n        style={{\n          fontSize: 3.6,\n          lineHeight: 1.25,\n          letterSpacing: $tracking,\n          ligatures: '$ligatures',\n        }}\n      >\n        {'waffle\\nfinish'}\n      </Text>\n      {word && <Marks word={word} />}\n    </>\n  );\n}",
       "show": [[22, 33]]
     },
     "vue": {
-      "code": "<script setup>\nconst wordRef = useTemplateRef('word');\n\nconst marks = computed(() => {\n  const word = wordRef.value?.instance;\n  if (!word) return undefined;\n  const g = word.glyphs();\n  return { g };\n});\n</script>\n\n<template>\n  <Text\n    ref=\"word\"\n    :font=\"serif\"\n    :text-style=\"{\n      fontSize: 3.6,\n      lineHeight: 1.25,\n      letterSpacing: $tracking,\n      features: [{ tag: 'liga', value: $liga }],\n    }\"\n  >\n    {{ 'waffle\\nfinish' }}\n  </Text>\n  <template v-if=\"marks\">\n    <Shape\n      v-for=\"(wide, i) in Array.from(marks.g.glyphAdvances)\"\n      :key=\"i\"\n      :path=\"\n        path((pen) => pen.rect(0.08, 0, wide - 0.16, 0.12))\n      \"\n      :position=\"[marks.g.x[i], -marks.g.y[i] - 0.35, 0]\"\n      :fill=\"gold\"\n    />\n  </template>\n</template>",
+      "code": "<script setup>\nconst wordRef = useTemplateRef('word');\n\nconst marks = computed(() => {\n  const word = wordRef.value?.instance;\n  if (!word) return undefined;\n  const g = word.glyphs();\n  return { g };\n});\n</script>\n\n<template>\n  <Text\n    ref=\"word\"\n    :font=\"serif\"\n    :text-style=\"{\n      fontSize: 3.6,\n      lineHeight: 1.25,\n      letterSpacing: $tracking,\n      ligatures: '$ligatures',\n    }\"\n  >\n    {{ 'waffle\\nfinish' }}\n  </Text>\n  <template v-if=\"marks\">\n    <Shape\n      v-for=\"(wide, i) in Array.from(marks.g.glyphAdvances)\"\n      :key=\"i\"\n      :path=\"\n        path((pen) => pen.rect(0.08, 0, wide - 0.16, 0.12))\n      \"\n      :position=\"[marks.g.x[i], -marks.g.y[i] - 0.35, 0]\"\n      :fill=\"gold\"\n    />\n  </template>\n</template>",
       "show": [[12, 23]]
     },
     "typegpu": {
-      "code": "const word = surface.createText({\n  font: serif,\n  text: 'waffle\\nfinish',\n  style: {\n    fontSize: 3.6,\n    lineHeight: 1.25,\n    letterSpacing: $tracking,\n    features: [{ tag: 'liga', value: $liga }],\n  },\n});\n\nconst g = word.glyphs();\n\nfor (const [i, wide] of g.glyphAdvances.entries()) {\n  shapes.createShape({\n    path: path((pen) =>\n      pen.rect(0.08, 0, wide - 0.16, 0.12),\n    ),\n    fill: gold,\n    transform: [1, 0, 0, 1, g.x[i], g.y[i] + 0.35],\n  });\n}",
+      "code": "const word = surface.createText({\n  font: serif,\n  text: 'waffle\\nfinish',\n  style: {\n    fontSize: 3.6,\n    lineHeight: 1.25,\n    letterSpacing: $tracking,\n    ligatures: '$ligatures',\n  },\n});\n\nconst g = word.glyphs();\n\nfor (const [i, wide] of g.glyphAdvances.entries()) {\n  shapes.createShape({\n    path: path((pen) =>\n      pen.rect(0.08, 0, wide - 0.16, 0.12),\n    ),\n    fill: gold,\n    transform: [1, 0, 0, 1, g.x[i], g.y[i] + 0.35],\n  });\n}",
       "show": [[0, 9]]
     },
     "pixi": {
-      "code": "const word = pixi3d.createText({\n  font: serif,\n  text: 'waffle\\nfinish',\n  style: {\n    fontSize: 3.6,\n    lineHeight: 1.25,\n    letterSpacing: $tracking,\n    features: [{ tag: 'liga', value: $liga }],\n  },\n});\nview.root.addChild(word);\n\nconst g = word.glyphs();\n\nfor (const [i, wide] of g.glyphAdvances.entries()) {\n  const shape = new Pixi3DShape({\n    path: path((pen) =>\n      pen.rect(0.08, 0, wide - 0.16, 0.12),\n    ),\n    fill: gold,\n  });\n  shape.position.set(g.x[i], -g.y[i] - 0.35, 0);\n  view.root.addChild(shape);\n}",
+      "code": "const word = pixi3d.createText({\n  font: serif,\n  text: 'waffle\\nfinish',\n  style: {\n    fontSize: 3.6,\n    lineHeight: 1.25,\n    letterSpacing: $tracking,\n    ligatures: '$ligatures',\n  },\n});\nview.root.addChild(word);\n\nconst g = word.glyphs();\n\nfor (const [i, wide] of g.glyphAdvances.entries()) {\n  const shape = new Pixi3DShape({\n    path: path((pen) =>\n      pen.rect(0.08, 0, wide - 0.16, 0.12),\n    ),\n    fill: gold,\n  });\n  shape.position.set(g.x[i], -g.y[i] - 0.35, 0);\n  view.root.addChild(shape);\n}",
       "show": [[0, 9]]
     },
     "pixi-react": {
-      "code": "function Marks({ word }) {\n  const g = word.glyphs();\n  return (\n    <>\n      {Array.from(g.glyphAdvances).map((wide, i) => (\n        <Shape\n          key={i}\n          path={path((pen) =>\n            pen.rect(0.08, 0, wide - 0.16, 0.12),\n          )}\n          position={{ x: g.x[i], y: -g.y[i] - 0.35, z: 0 }}\n          fill={gold}\n        />\n      ))}\n    </>\n  );\n}\n\nexport function Example() {\n  const [word, setWord] = useState(null);\n  return (\n    <>\n      <Text\n        ref={setWord}\n        font={serif}\n        style={{\n          fontSize: 3.6,\n          lineHeight: 1.25,\n          letterSpacing: $tracking,\n          features: [{ tag: 'liga', value: $liga }],\n        }}\n      >\n        {'waffle\\nfinish'}\n      </Text>\n      {word && <Marks word={word} />}\n    </>\n  );\n}",
+      "code": "function Marks({ word }) {\n  const g = word.glyphs();\n  return (\n    <>\n      {Array.from(g.glyphAdvances).map((wide, i) => (\n        <Shape\n          key={i}\n          path={path((pen) =>\n            pen.rect(0.08, 0, wide - 0.16, 0.12),\n          )}\n          position={{ x: g.x[i], y: -g.y[i] - 0.35, z: 0 }}\n          fill={gold}\n        />\n      ))}\n    </>\n  );\n}\n\nexport function Example() {\n  const [word, setWord] = useState(null);\n  return (\n    <>\n      <Text\n        ref={setWord}\n        font={serif}\n        style={{\n          fontSize: 3.6,\n          lineHeight: 1.25,\n          letterSpacing: $tracking,\n          ligatures: '$ligatures',\n        }}\n      >\n        {'waffle\\nfinish'}\n      </Text>\n      {word && <Marks word={word} />}\n    </>\n  );\n}",
       "show": [[22, 33]]
     }
   },
   "type/code-ligatures": {
     "three": {
-      "code": "const signs = '=> !==\\n</ >=';\n\nscene.add(\n  three.createText({\n    font: mono,\n    text: signs,\n    style: {\n      fontSize: 3.6,\n      lineHeight: 1.25,\n      features: [{ tag: 'calt', value: $calt }],\n    },\n  }),\n);",
+      "code": "const signs = '=> !==\\n</ >=';\n\nscene.add(\n  three.createText({\n    font: mono,\n    text: signs,\n    style: {\n      fontSize: 3.6,\n      lineHeight: 1.25,\n      ligatures: '$ligatures',\n    },\n  }),\n);",
       "show": [[2, 12]]
     },
     "react": {
-      "code": "const signs = '=> !==\\n</ >=';\n\nexport function Example() {\n  return (\n    <Text\n      font={mono}\n      style={{\n        fontSize: 3.6,\n        lineHeight: 1.25,\n        features: [{ tag: 'calt', value: $calt }],\n      }}\n    >\n      {signs}\n    </Text>\n  );\n}",
+      "code": "const signs = '=> !==\\n</ >=';\n\nexport function Example() {\n  return (\n    <Text\n      font={mono}\n      style={{\n        fontSize: 3.6,\n        lineHeight: 1.25,\n        ligatures: '$ligatures',\n      }}\n    >\n      {signs}\n    </Text>\n  );\n}",
       "show": [[4, 13]]
     },
     "vue": {
-      "code": "<script setup>\nconst signs = '=> !==\\n</ >=';\n</script>\n\n<template>\n  <Text\n    :font=\"mono\"\n    :text-style=\"{\n      fontSize: 3.6,\n      lineHeight: 1.25,\n      features: [{ tag: 'calt', value: $calt }],\n    }\"\n  >\n    {{ signs }}\n  </Text>\n</template>",
+      "code": "<script setup>\nconst signs = '=> !==\\n</ >=';\n</script>\n\n<template>\n  <Text\n    :font=\"mono\"\n    :text-style=\"{\n      fontSize: 3.6,\n      lineHeight: 1.25,\n      ligatures: '$ligatures',\n    }\"\n  >\n    {{ signs }}\n  </Text>\n</template>",
       "show": [[5, 14]]
     },
     "typegpu": {
-      "code": "const signs = '=> !==\\n</ >=';\n\nsurface.createText({\n  font: mono,\n  text: signs,\n  style: {\n    fontSize: 3.6,\n    lineHeight: 1.25,\n    features: [{ tag: 'calt', value: $calt }],\n  },\n});",
+      "code": "const signs = '=> !==\\n</ >=';\n\nsurface.createText({\n  font: mono,\n  text: signs,\n  style: {\n    fontSize: 3.6,\n    lineHeight: 1.25,\n    ligatures: '$ligatures',\n  },\n});",
       "show": [[2, 10]]
     },
     "pixi": {
-      "code": "const signs = '=> !==\\n</ >=';\n\nview.root.addChild(\n  pixi3d.createText({\n    font: mono,\n    text: signs,\n    style: {\n      fontSize: 3.6,\n      lineHeight: 1.25,\n      features: [{ tag: 'calt', value: $calt }],\n    },\n  }),\n);",
+      "code": "const signs = '=> !==\\n</ >=';\n\nview.root.addChild(\n  pixi3d.createText({\n    font: mono,\n    text: signs,\n    style: {\n      fontSize: 3.6,\n      lineHeight: 1.25,\n      ligatures: '$ligatures',\n    },\n  }),\n);",
       "show": [[2, 12]]
     },
     "pixi-react": {
-      "code": "const signs = '=> !==\\n</ >=';\n\nexport function Example() {\n  return (\n    <Text\n      font={mono}\n      style={{\n        fontSize: 3.6,\n        lineHeight: 1.25,\n        features: [{ tag: 'calt', value: $calt }],\n      }}\n    >\n      {signs}\n    </Text>\n  );\n}",
+      "code": "const signs = '=> !==\\n</ >=';\n\nexport function Example() {\n  return (\n    <Text\n      font={mono}\n      style={{\n        fontSize: 3.6,\n        lineHeight: 1.25,\n        ligatures: '$ligatures',\n      }}\n    >\n      {signs}\n    </Text>\n  );\n}",
       "show": [[4, 13]]
     }
   },

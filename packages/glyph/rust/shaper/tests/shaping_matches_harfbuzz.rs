@@ -14,6 +14,9 @@
 //! `fonts/HebrewYodPatah.ttf` has empty glyphs for U+05B7, U+05D9, U+05F2 and U+FB1F, and no layout tables. HarfRust
 //! 0.12.0 made U+FB1F, a double yod with patah, of a single yod.
 //!
+//! `fonts/NotoNaskhArabic-Allah.ttf` has the word for God as one glyph of `liga`: `hb-subset --unicodes=20,627,644,647
+//! --layout-features='*' --layout-scripts='*'` on Noto Naskh Arabic 1.08. The Arabic shaper asks for `liga` itself.
+//!
 //! `cargo test --release --features oracle --test shaping_matches_harfbuzz`
 #![cfg(feature = "oracle")]
 
@@ -28,6 +31,7 @@ use pmndrs_glyph_shaper::engine::oracle::{
 const BENGALI: &[u8] = include_bytes!("fonts/NotoSansBengali-Conjuncts.ttf");
 const HANGUL: &[u8] = include_bytes!("fonts/HangulCalt.ttf");
 const HEBREW: &[u8] = include_bytes!("fonts/HebrewYodPatah.ttf");
+const NASKH: &[u8] = include_bytes!("fonts/NotoNaskhArabic-Allah.ttf");
 const FONT_SIZE: f32 = 16.0;
 
 /// Each word and its glyphs and advances, in units of 1000 to the em.
@@ -49,12 +53,23 @@ const SPACE: (u32, f32) = (1, 260.0);
 
 /// `text` has these glyphs and advances, in units of 1000 to the em, on this many lines.
 fn assert_glyphs(font: &[u8], text: &str, width: f32, lines: usize, expected: &[(u32, f32)]) {
+    assert_glyphs_with(true, font, text, width, lines, expected);
+}
+
+fn assert_glyphs_with(
+    ligatures: bool,
+    font: &[u8],
+    text: &str,
+    width: f32,
+    lines: usize,
+    expected: &[(u32, f32)],
+) {
     let mut library = FontLibrary::default();
     library
         .insert("font", font.to_vec())
         .expect("prepare the font");
     let mut session = Session::new(&library, &[&["font"]]).expect("session");
-    let model = Model {
+    let mut model = Model {
         text: utf16(text),
         layout: Layout {
             width,
@@ -62,6 +77,7 @@ fn assert_glyphs(font: &[u8], text: &str, width: f32, lines: usize, expected: &[
         },
         ..Model::default()
     };
+    model.root.ligatures = ligatures;
     let output = session.step(&model, &[], Route::FULL).expect("layout");
     let cold = capture(&session, &output).expect("capture");
     // A short text on one line is laid out on a path of its own, under other lane names.
@@ -118,4 +134,18 @@ fn yiddish_double_yod_takes_patah_and_a_single_yod_does_not() {
     let two = [(1, 0.0), (2, 300.0)];
     assert_glyphs(HEBREW, "\u{5d9}\u{5b7}", 1000.0, 1, &two);
     assert_glyphs(HEBREW, "\u{5f2}\u{5b7}", 1000.0, 1, &[(4, 700.0)]);
+}
+
+#[test]
+fn a_join_in_liga_is_drawn_in_arabic_with_and_without_ligatures() {
+    for ligatures in [true, false] {
+        let word = "\u{644}\u{644}\u{647}";
+        assert_glyphs_with(ligatures, NASKH, word, 1000.0, 1, &[(14, 952.0)]);
+    }
+}
+
+#[test]
+fn hangul_has_no_contextual_alternates_without_ligatures() {
+    let plain = [(4, 900.0), (1, 200.0), (4, 900.0)];
+    assert_glyphs_with(false, HANGUL, "\u{ac00} \u{ac00}", 1000.0, 1, &plain);
 }

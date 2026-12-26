@@ -620,8 +620,11 @@ bake rebuilds the prepared bytes from the retained original source (`*` and `-ta
 from HarfBuzz 14.4.0's `hb-subset`; no HarfBuzz binary runs. The CLI calls the same `bakeFont` host as programmatic
 consumers rather than maintaining an example-only composition path.
 
-`TextStyle.ligatures: 'none'` is encoded as `liga`, `clig` and `calt` at 0 ahead of the style's own `features`
-(`engineStyleValue`), so a tag named there wins, and a span that sets either replaces both.
+`TextStyle.ligatures` is one inherited bit of the engine's style, off unless a style says `'normal'`. It reaches the
+shaper as `FeatureSelection`, the bit and the named `features` in one value: plans are keyed by it, and every place that
+asks whether two styles shape alike compares it. Off means the plan does not switch on `liga`, `clig` and `calt` for
+every script; what a script's own shaper asks for (Arabic and Syriac: all three, Khmer: `clig`) and a named tag stay.
+The recorded layout references are shaped with it on.
 
 Project discovery uses Oxc Parser 0.150.0 for JS/JSX/TS/TSX syntax, Oxc Walker 1.1.1 for lexical scopes, and Oxc Resolver 11.24.2 for
 module resolution, including tsconfig paths and TypeScript source extension aliases. It scans `src` by default or the
@@ -1373,6 +1376,9 @@ result. Font size, letter spacing, word spacing, line height, and baseline chang
 positioning without treating glyph identities as newly shaped content. A public optimized-Wasm regression doubles a
 paragraph's font size and proves its retained inline advance doubles; the live Paragraph Stress scene additionally keeps
 correct spacing through intermediate animated sizes for Bitmap, MSDF, and Slug.
+Letter and word spacing stand behind a cluster that has a glyph. The letters a ligature absorbs have none and are zero
+wide, so a ligature has one letter space behind it inside a line as at a reshaped line edge. Justification
+counts its letter gaps the same way: only clusters with a width.
 Line boxes resolve vertical metrics from the font stack's primary face rather than the fallback face selected for an
 individual cluster. Natural line height retains nonnegative font leading; an explicit `lineHeight` is authoritative and
 may produce negative half-leading, so values below one em remain effective and mixed-script fallback cannot introduce

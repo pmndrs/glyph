@@ -21,7 +21,7 @@ stage public value 13 777afb1974f19c9f
 stage public identity 1 99169b7d132d8907
 stage view identity 4 42976b7d995fd255
 stage view value 40 0f57e1f594227a3f
-stage wire wire 1 e1c42793c5fcd6fe
+stage wire wire 1 c40d5f839fead896
 stage gather identity 7 eefb19a526dd0140
 stage gather value 36 0f2057a210912999
 stage gpu identity 2 6bb3548d83f09d8a
@@ -30,9 +30,9 @@ step 01 delete the letter
 class value 230 fb7998cae66ab474
 class identity 22 0c2f35bb1e97c781
 class repr 40 e45ea4b9de9dd8ad
-class wire 1 f5fa4177b1c819db
+class wire 1 953409f32fd79cbc
 step 02 restore
 class value 230 efb96b53231243de
 class identity 22 8715b6e26cde5969
 class repr 40 1e7f451e073a8725
-class wire 1 fefc9edb22f2fcfd
+class wire 1 404f8f2515583f51

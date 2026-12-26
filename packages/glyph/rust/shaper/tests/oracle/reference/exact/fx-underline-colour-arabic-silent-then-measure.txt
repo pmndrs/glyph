@@ -21,7 +21,7 @@ stage public value 13 8d745db684648007
 stage public identity 1 9f58ac2691d9d2e1
 stage view identity 4 b7b7f58c55341768
 stage view value 40 fd86c28b09143367
-stage wire wire 1 67efebef69042bba
+stage wire wire 1 7acbcfa3237bedc2
 stage gather identity 7 c2c572bffa9b1d93
 stage gather value 36 b291ba1f7ae0483c
 stage gpu identity 2 11f6365e1b348138
@@ -32,34 +32,34 @@ step 01 recolour
 class value 245 282af4167e6145e6
 class identity 27 14e205e1a4e70aea
 class repr 43 f1b5698fb85758d3
-class wire 1 94644a64afc43f2a
+class wire 1 b837355074f69e77
 step 02 recolour and width
 class value 245 bb82aeccdadfa18e
 class identity 27 7ad16d7d8062a904
 class repr 43 4e8dfa7f1fd26ec0
-class wire 1 83c049c8d910bf0a
+class wire 1 564ecccca822e06f
 step 03 thicker
 class value 245 696fbd18b3b30bb1
 class identity 27 88dbd1bcfc24f56c
 class repr 43 4e8dfa7f1fd26ec0
-class wire 1 d1584aacf6bcb96c
+class wire 1 a2ee82f98feaae9b
 step 04 double
 class value 245 08a616026b36ded3
 class identity 27 c47467e93fa27d58
 class repr 43 4e8dfa7f1fd26ec0
-class wire 1 52d8fd3e7cbf69ca
+class wire 1 c221b08dfab4ad02
 step 05 add strikethrough
 class value 245 8466124334a3633d
 class identity 27 044273aeb013d0aa
 class repr 43 4e8dfa7f1fd26ec0
-class wire 1 1485eb364e4cb1c5
+class wire 1 8c4242da436bc06f
 step 06 decoration off
 class value 233 f48e674db2584c3a
 class identity 27 044273aeb013d0aa
 class repr 43 4e8dfa7f1fd26ec0
-class wire 1 092cd7f4e719d47e
+class wire 1 d1e2cfa22804ac08
 step 07 decoration on with an edit
 class value 245 3360abf52a578173
 class identity 27 1daa9b031e74324d
 class repr 43 e2cc198e27a9ed10
-class wire 1 f3d53e5d7f3a3388
+class wire 1 9653f2ed080539fc
