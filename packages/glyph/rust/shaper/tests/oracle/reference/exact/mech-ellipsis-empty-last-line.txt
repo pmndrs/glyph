@@ -34,10 +34,10 @@ class identity 24 a179fe3586a48246
 class repr 60 186e10a56de79d87
 class wire 1 9c67b712a5ac6ab7
 step 02 hard breaks alone
-class value 144 1880f5470e2b72f6
+class value 144 9fe0825162b6be40
 class identity 11 20a6e697d5127050
 class repr 21 d346b66ce2be15c6
-class wire 1 4b1a0187d13a11a0
+class wire 1 39fa340c35f6947c
 step 03 restore
 class value 266 4f3246337cb981c3
 class identity 24 fe95835b66b432a6

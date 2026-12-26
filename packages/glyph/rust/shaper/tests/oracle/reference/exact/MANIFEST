@@ -440,7 +440,7 @@ afb0a5c30be3fe4c mech-bidi-first-strong-justify
 edaa6aa680917829 mech-bidi-isolate
 f2be3cd339749726 mech-bidi-isolate-justify
 2333156f4180df8a mech-ellipsis-cut-at-corrected-break
-ba7b17662c6b7d94 mech-ellipsis-empty-last-line
+e0027393fbf30543 mech-ellipsis-empty-last-line
 ae579d8730af3a28 mech-inter-case-chain
 de6de3c3fbd1a6fc mech-inter-case-chain-justify
 f28f93b0366f0054 mech-inter-hyphen-chain
@@ -609,4 +609,4 @@ d849d33b086cd52e rg-columns-3-justify-latin-measure-first
 9faf7beb1a26edfa rg-columns-3-justify-latin-silent
 9bdb60ac4f74d213 rg-columns-3-justify-latin-silent-then-measure
 a586cbd872806e6d rg-columns-3-paragraph-latin-full
-39516611d1f2b48d set
+4b8e3f3f8e11679b set

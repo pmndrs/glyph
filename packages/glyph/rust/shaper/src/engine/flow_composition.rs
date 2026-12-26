@@ -181,6 +181,8 @@ pub(crate) struct FlowLayoutArena {
     pub fragments: RetainedRope<FlowFragment>,
     pub drop_caps: Vec<FlowDropCap>,
     pub(crate) ellipsis_threads: Vec<u32>,
+    /// Threads whose regions or line limit ended before their last line, which may be an empty one.
+    pub(crate) unfinished_threads: Vec<u32>,
     // Candidate-owned scratch; retained=false revokes authority without dropping capacity.
     pub(crate) recomposed_lines: Vec<Range<usize>>,
     pub(crate) recomposed_lines_retained: bool,
@@ -336,6 +338,7 @@ impl FlowLayoutArena {
         self.fragments.clear();
         self.drop_caps.clear();
         self.ellipsis_threads.clear();
+        self.unfinished_threads.clear();
         self.recomposed_lines.clear();
         self.recomposed_lines_retained = false;
         self.fit_witnesses.clear();

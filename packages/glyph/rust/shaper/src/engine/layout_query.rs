@@ -185,7 +185,6 @@ fn semantic_line_record(
 pub(crate) struct LayoutExtents {
     pub width: f64,
     pub height: f64,
-    pub consumed_clusters: usize,
 }
 
 /// The query serializer consumes already prepared layout facts. General retains its rope
@@ -621,8 +620,6 @@ fn append_measurement_from_occurrences_source(
         paragraph_ink: InkBounds::default(),
         first_ascent: 0.0,
         line_count_emitted: 0,
-        consumed_clusters: usize::try_from(constraint.resume_cluster)
-            .map_err(|_| EngineError::InvalidRequest)?,
     };
     let mut glyphs = GlyphMeasurement {
         paragraph_id,
@@ -726,7 +723,6 @@ fn append_measurement_from_occurrences_source(
         MeasurementSummary {
             paragraph_id,
             text_length,
-            cluster_count,
             line_start,
             line_count,
             // Totals and ink derive from the same positioned result supplied by preparation.
@@ -805,9 +801,6 @@ impl LineRecordWriter<'_> {
                 .content_height
                 .max(cap.line.block_start + cap.line.height);
         }
-        totals.consumed_clusters = totals
-            .consumed_clusters
-            .max(usize::try_from(last.line.cluster_end).map_err(|_| EngineError::InvalidRequest)?);
         // Every measurement carries its lines' glyph spans, based at the record index where glyph
         // records would begin, so a view without glyph records reports the same spans as one with them.
         let item_start = u32::try_from(self.glyph_record_start)
@@ -858,7 +851,6 @@ struct MeasurementTotals {
     paragraph_ink: InkBounds,
     first_ascent: f64,
     line_count_emitted: usize,
-    consumed_clusters: usize,
 }
 
 /// The per-glyph half of a measurement: one positioned glyph at a time from the source.
@@ -929,7 +921,6 @@ fn glyph_record(paragraph_id: u32, glyph: super::positioning::SemanticGlyph) -> 
 struct MeasurementSummary {
     paragraph_id: u32,
     text_length: usize,
-    cluster_count: usize,
     line_start: u32,
     line_count: usize,
     visible_glyph_count: usize,
@@ -948,14 +939,13 @@ fn paragraph_measurement_record(
     let intrinsic = summary.intrinsic_extents.unwrap_or(LayoutExtents {
         width: content_width,
         height: content_height,
-        consumed_clusters: totals.consumed_clusters,
     });
     let full_content_width = content_width.max(intrinsic.width);
     let full_content_height = content_height.max(intrinsic.height);
     let width = resolve_axis(constraint.width_mode, constraint.width, content_width)?;
     let height = resolve_axis(constraint.height_mode, constraint.height, content_height)?;
-    let overflowed = totals.consumed_clusters < summary.cluster_count
-        || intrinsic.consumed_clusters < summary.cluster_count
+    // The caller measures the full text when the lines leave some of it out.
+    let overflowed = summary.intrinsic_extents.is_some()
         || axis_overflowed(constraint.width_mode, constraint.width, full_content_width)?
         || axis_overflowed(
             constraint.height_mode,
@@ -1018,9 +1008,6 @@ pub(crate) fn flow_extents(
         if fragments.is_empty() {
             continue;
         }
-        let Some(last) = fragments.last() else {
-            continue;
-        };
         extents.width = extents.width.max(line_inline_extent(
             flow,
             line,
@@ -1039,39 +1026,9 @@ pub(crate) fn flow_extents(
         {
             extents.height = extents.height.max(cap.line.block_start + cap.line.height);
         }
-        extents.consumed_clusters = extents
-            .consumed_clusters
-            .max(usize::try_from(last.line.cluster_end).map_err(|_| EngineError::InvalidRequest)?);
     }
     require_complete_fragment_traversal(&fragment_cursor)?;
     Ok(extents)
-}
-
-/// The clusters the lines of `flow_thread_id` consume: the `consumed_clusters` of
-/// [`flow_extents`] alone, without measuring a line. A measurement needs it to decide whether the
-/// visible layout fell short of the text before it measures the lines it writes.
-pub(crate) fn flow_consumed_clusters(
-    flow_thread_id: u32,
-    flow: &FlowLayoutArena,
-) -> Result<usize, EngineError> {
-    let mut consumed = 0_usize;
-    let mut fragment_cursor = flow
-        .fragments
-        .cursor_from(0)
-        .ok_or(EngineError::InvalidRequest)?;
-    for line in flow.lines.iter().copied() {
-        let fragments = next_line_fragments(line, &mut fragment_cursor)?;
-        if line.flow_thread_id != flow_thread_id {
-            continue;
-        }
-        let Some(last) = fragments.last() else {
-            continue;
-        };
-        consumed = consumed
-            .max(usize::try_from(last.line.cluster_end).map_err(|_| EngineError::InvalidRequest)?);
-    }
-    require_complete_fragment_traversal(&fragment_cursor)?;
-    Ok(consumed)
 }
 
 fn line_inline_extent(
@@ -1269,26 +1226,10 @@ mod tests {
         .unwrap();
         assert_eq!(extents.width, 11.0);
         assert_eq!(extents.height, 5.0);
-        assert_eq!(extents.consumed_clusters, 2);
         assert_eq!(
             super::super::work_attribution::snapshot().rope_iterator_starts,
             4,
             "one line traversal, one fragment cursor, and two fragment extent scans",
-        );
-        super::super::work_attribution::reset();
-        assert_eq!(
-            flow_consumed_clusters(11, &flow).unwrap(),
-            extents.consumed_clusters
-        );
-        assert_eq!(
-            super::super::work_attribution::snapshot().rope_iterator_starts,
-            2,
-            "the consumed clusters need one line traversal and one fragment cursor, no extent scan",
-        );
-        assert_eq!(
-            flow_consumed_clusters(12, &flow).unwrap(),
-            0,
-            "another thread consumes none"
         );
     }
 

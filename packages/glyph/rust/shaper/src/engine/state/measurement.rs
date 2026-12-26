@@ -230,21 +230,6 @@ pub(super) fn append_paragraph_measurement(
             include_layout_inspection,
         );
     }
-    let visible_consumed_clusters = {
-        let flow_thread_id = state
-            .geometry
-            .active()
-            .constraints
-            .first()
-            .ok_or(EngineError::InvalidRequest)?
-            .flow_thread_id;
-        crate::engine::layout_query::flow_consumed_clusters(
-            flow_thread_id,
-            state.flow_layout.active(),
-        )?
-    };
-    let active_flow = state.flow_layout.active();
-    let has_ellipsis = !active_flow.ellipsis_threads().is_empty();
     let cluster_count = state.clusters.active().starts.len();
     let constraint = state
         .geometry
@@ -263,7 +248,11 @@ pub(super) fn append_paragraph_measurement(
             state.intrinsic_widths_cache = Some((constraint.wrap, widths));
             widths
         });
-    let needs_intrinsic = visible_consumed_clusters < cluster_count || has_ellipsis;
+    let active_flow = state.flow_layout.active();
+    let needs_intrinsic = !active_flow.ellipsis_threads().is_empty()
+        || active_flow
+            .unfinished_threads
+            .contains(&constraint.flow_thread_id);
     let reuse_intrinsic = !state.has_pending_preparation()
         && *state.intrinsic_inspection.active() != IntrinsicInspection::None;
     if needs_intrinsic && !reuse_intrinsic {
