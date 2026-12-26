@@ -1478,11 +1478,15 @@ claims hidden-surface or material-coverage exactness.
 (the only region, the last column, the last `flow` region) ([decision](../planning/decisions/overflow-visible-clip-swap.md)).
 A line's line box fits when `block_start + height <= foot`, straddles when `block_start < foot < block_start + height`,
 and is outside when `block_start >= foot`; no band starts at or below a region's foot, so no mode lays out an outside
-line. The default `'visible'` keeps the straddling line (`composition_block_end` in `flow_composition/threads.rs` lets
-it reach past the foot); `'clip'` and `'ellipsis'` drop it, and `'ellipsis'` ends the last fitting line in an
-ellipsis. Layout reads read the drawn layout in every mode. `measure().overflowed` reports the overflow and
-`contentHeight` the full intrinsic extent in every mode. No mode assigns a clip id; the clip-identity plumbing that
-integrators see (`ClipIdentity`, binding-input `clip`, codec `batch.clip`, region `clip`) stays and carries zero.
+line. An edge arrives as f32 and the line heights are summed in f64, so equal offsets differ by their rounding:
+`offset_slack` (2^-22 of the offset, in `layout_units.rs`) is what counts as equal, at a region's foot, at the edges of
+its exclusions and in `overflowed`. Rounding both to layout units would not do: 1/65,536 is finer than f32 from 256 on,
+and rounded line heights drift from the edge by up to half a unit per line. The default `'visible'` keeps the straddling
+line (`composition_block_end` in `flow_composition/threads.rs` lets it reach past the foot); `'clip'` and `'ellipsis'`
+drop it, and `'ellipsis'` ends the last fitting line in an ellipsis. Layout reads read the drawn layout in every mode.
+`measure().overflowed` reports the overflow and `contentHeight` the full intrinsic extent in every mode. No mode assigns
+a clip id; the clip-identity plumbing that integrators see (`ClipIdentity`, binding-input `clip`, codec `batch.clip`,
+region `clip`) stays and carries zero.
 
 The shared paragraph layout surface also admits a same-source `dropCap` (its type, `DropCapLayout`, is a root export) with a bounded line span, cap-height text-top or
 baseline alignment, logical side, inline/block margins, and an optional caller-authored simple contour normalized over
