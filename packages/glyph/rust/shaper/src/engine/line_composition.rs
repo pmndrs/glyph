@@ -106,8 +106,8 @@ pub(crate) struct LineCursor {
     word_rest: Option<WordRest>,
 }
 
-/// The rest of a word that is wider than its line, once word wrap has read to its end: the next lines in the word
-/// are fitted without reading there again.
+/// The rest of a word that is wider than its line. Each line inside the word tests the width of all that is left of it;
+/// the word is read for that once, not once per line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct WordRest {
     /// The word's last cluster, behind the start of the line.
@@ -118,6 +118,26 @@ struct WordRest {
 }
 
 impl WordRest {
+    /// Reads the word from `start`, where a line begins.
+    #[inline(never)] // only long words come here
+    fn read(clusters: &ClusterLineFacts<'_>, start: usize) -> Option<Self> {
+        const ENDS: u8 = CLUSTER_ALLOWED_BREAK | CLUSTER_HARD_BREAK;
+        let ends = clusters.flags[start..]
+            .iter()
+            .position(|flags| flags & ENDS != 0);
+        let last = ends.map_or(clusters.flags.len() - 1, |length| start + length);
+        #[cfg(test)]
+        SCANNED.with(|scanned| scanned.set(scanned.get() + last - start));
+        let word = Self {
+            last,
+            base: (start..last).fold(Base::default(), |base, index| {
+                base.plus(clusters.sums(index))
+            }),
+            hanging: hanging_run(|index| clusters.at(index), start, last).1,
+        };
+        (last > start).then_some(word)
+    }
+
     /// What a `line` that ends inside the word leaves of it.
     #[inline(never)] // one copy for all kinds of corrections
     fn after(self, clusters: &ClusterLineFacts<'_>, line: Range<usize>) -> Option<Self> {
@@ -533,7 +553,7 @@ std::thread_local! {
     static CHUNK_SKIPS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
     // Counts the fits run on this thread; the reuse tests prove a repeated line runs none.
     static FITS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
-    // Counts the clusters and chunks the scalar fit reads on this thread.
+    // Counts the clusters and chunks read on this thread to find where a line ends.
     static SCANNED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
 }
 
@@ -857,6 +877,9 @@ pub(crate) fn layout_next_line_witnessed(
             layout_next_line_integer_scalar(&mut fit, cursor)?
         }
     };
+    if fit.wrap != wrap && cursor.word_rest.is_none() {
+        cursor.word_rest = WordRest::read(clusters, cursor.cluster);
+    }
     Ok(line.map(|line| {
         (
             line,
@@ -879,7 +902,18 @@ fn layout_next_line_integer_scalar<C: BreakCorrections>(
     let clusters = fit.clusters;
     let count = clusters.starts.len();
     let (line_start, wrap) = (fit.line_start, fit.wrap);
-    let mut scan = ScalarScan::default();
+    // The first width to test is at the end of the word the line starts in.
+    let (mut index, mut scan) = match cursor.word_rest.filter(|_| wrap == WRAP_WORD) {
+        Some(rest) => (
+            rest.last,
+            ScalarScan {
+                base: rest.base,
+                hanging: rest.hanging,
+                ..ScalarScan::default()
+            },
+        ),
+        None => (line_start, ScalarScan::default()),
+    };
     let mut selected_end = count;
     let mut selected_advance = 0_i64;
     let mut charge = EndCharge::NONE;
@@ -894,13 +928,6 @@ fn layout_next_line_integer_scalar<C: BreakCorrections>(
         && clusters.chunk_flags_or.len() == count.div_ceil(super::cluster_state::LAYOUT_CHUNK)
         && clusters.chunk_auxiliary_sums.len() == clusters.chunk_flags_or.len();
 
-    let mut index = line_start;
-    // The first width to test is at the end of the word the line starts in.
-    if let Some(rest) = cursor.word_rest
-        && wrap == WRAP_WORD
-    {
-        (index, scan.base, scan.hanging) = (rest.last, rest.base, rest.hanging);
-    }
     while index < count {
         #[cfg(test)]
         SCANNED.with(|scanned| scanned.set(scanned.get() + 1));
@@ -913,13 +940,6 @@ fn layout_next_line_integer_scalar<C: BreakCorrections>(
             break;
         }
         if fit.wrap != wrap {
-            if scan.last_allowed.is_none() && scan.pending_allowed.is_none() {
-                cursor.word_rest = Some(WordRest {
-                    last: index,
-                    base: scan.base,
-                    hanging: scan.hanging,
-                });
-            }
             fit.rescued = false;
             return layout_next_line_integer_scalar(fit, cursor);
         }
@@ -2276,6 +2296,8 @@ mod tests {
                                 );
                                 let mut moved = start;
                                 repeat_line(&clusters, &mut moved, &line, &mut table).unwrap();
+                                // What the refit learned of a long word is no part of the answer.
+                                refit_cursor.word_rest = moved.word_rest;
                                 assert_eq!(moved, refit_cursor, "{name} seed {seed}");
                                 repeated += 1;
                             }

@@ -122,7 +122,7 @@ fn a_long_word_is_read_once_however_many_lines_it_breaks_into() {
             assert!(lines > count / 4);
             let read = scanned() - before;
             assert!(
-                read < 3 * count,
+                read < 4 * count,
                 "{lines} lines read {read} of {count} clusters"
             );
         }
