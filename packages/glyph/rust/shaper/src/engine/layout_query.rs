@@ -987,7 +987,7 @@ fn paragraph_measurement_record(
         block_start: height,
         inline_extent: finite_nonnegative_measure_f32(full_content_width)?,
         block_extent: finite_nonnegative_measure_f32(full_content_height)?,
-        ascent: finite_nonnegative_f32(totals.first_ascent)?,
+        ascent: finite_f32(totals.first_ascent)?,
         min_content_width: finite_nonnegative_measure_f32(summary.intrinsics.min_content_width)?,
         max_content_width: finite_nonnegative_measure_f32(summary.intrinsics.max_content_width)?,
         ..SemanticRecord::default()

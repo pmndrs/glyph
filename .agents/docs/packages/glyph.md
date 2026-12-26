@@ -1474,6 +1474,14 @@ first body line, and accepts the suffix only when it matches the cold authority.
 drop-cap matrix belongs to
 [Milestone 12's fragment-relative reflow plan](../planning/fragment-relative-reflow.md); balanced columns remain deferred.
 
+A line is refused when the shapes leave its band no slot at all. `resolve_band_with_cut` then names the next offset to try:
+the first place where a shape that cuts the band can leave more room at once. That is the lower edge of a rectangle, the
+first flat lower edge or the end of a polygon exclusion, and the first flat upper edge inside a polygon region, so for
+shapes with upright sides no gap is missed. The direction of an edge tells upper from lower, because contours are
+normalized to one winding; a stop where room shrinks would move the later tries. Beside a slope the room grows from
+nothing and there is no such place; the next try is at most the foot of the band, one line lower.
+An exclusion only contributes a retry when its cut intersects a slot of the band before any exclusions are applied.
+
 The Three subpath exposes `projectTextFlowBounds` and `projectTextFlowSilhouette` for projected-object flow. The bounds
 helper computes the exact convex intersection of a conservative transformed `Box3` with the camera-side text-plane and
 camera-frustum half-spaces. The silhouette helper accepts an ordered finite object-local `Vector3` ring, clips its edges
@@ -1495,7 +1503,8 @@ line (`composition_block_end` in `flow_composition/threads.rs` lets it reach pas
 drop it, and `'ellipsis'` ends the last fitting line in an ellipsis. Layout reads read the drawn layout in every mode.
 `measure().overflowed` reports the overflow and `contentHeight` the full intrinsic extent in every mode. No mode assigns
 a clip id; the clip-identity plumbing that integrators see (`ClipIdentity`, binding-input `clip`, codec `batch.clip`,
-region `clip`) stays and carries zero.
+region `clip`) stays and carries zero. A region may lie above 0: the offsets in a measurement
+(`firstBaseline`) are signed, only its extents are not.
 
 The shared paragraph layout surface also admits a same-source `dropCap` (its type, `DropCapLayout`, is a root export) with a bounded line span, cap-height text-top or
 baseline alignment, logical side, inline/block margins, and an optional caller-authored simple contour normalized over
