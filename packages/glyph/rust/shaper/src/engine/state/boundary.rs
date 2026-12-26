@@ -1,6 +1,7 @@
 //! The boundary candidate: shaping across a paragraph's line edges to correct unsafe breaks.
 
 use super::*;
+use crate::engine::line_composition::is_corrected;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare_boundary_candidate(
@@ -195,21 +196,23 @@ pub(super) fn attach_line_edges(
     next_glyph_id: &mut u32,
 ) -> Result<(), EngineError> {
     let (out, previous) = out;
-    let mut fragment_lines = flow
-        .lines
-        .iter()
-        .copied()
-        .flat_map(|line| core::iter::repeat_n(line, usize::from(line.fragment_count)));
+    let (lines, flags) = (&flow.lines, &corrections.clusters.flags);
     let fragment_count = flow.fragments.len();
     flow.fragments
-        .update_ordered(0..fragment_count, |_, current| {
-            let line = fragment_lines.next().ok_or(EngineError::InvalidRequest)?;
-            let edges = corrections.line_edge_records(
-                *current,
-                line.flow_thread_id,
-                (out, previous),
-                next_glyph_id,
-            )?;
+        .update_ordered(0..fragment_count, |index, current| {
+            let ends = [current.line.cluster_start, current.line.cluster_end];
+            let edges = if ends.iter().any(|end| is_corrected(flags, *end as usize)) {
+                let line = lines.index_for_fragment(index);
+                let line = line.and_then(|line| lines.get(line));
+                corrections.line_edge_records(
+                    *current,
+                    line.ok_or(EngineError::InvalidRequest)?.flow_thread_id,
+                    (out, previous),
+                    next_glyph_id,
+                )?
+            } else {
+                (NO_BOUNDARY, NO_BOUNDARY)
+            };
             if (current.lead_index, current.tail_index) == edges {
                 return Ok(crate::engine::retained_rope::RopeUpdate::Keep);
             }
@@ -223,9 +226,6 @@ pub(super) fn attach_line_edges(
             RopeEditError::Storage => EngineError::ResultTooLarge,
             RopeEditError::Callback(error) => error,
         })?;
-    if fragment_lines.next().is_some() {
-        return Err(EngineError::InvalidRequest);
-    }
     Ok(())
 }
 

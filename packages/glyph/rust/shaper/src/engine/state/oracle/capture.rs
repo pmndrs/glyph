@@ -348,7 +348,7 @@ fn break_caches(capture: &mut Capture, clusters: &ClusterArena) {
     }
     for (slot, lane) in ["left", "right"].into_iter().enumerate() {
         let rows = slots.iter().flat_map(|entry| {
-            entry[slot].map_or([0; 4], |correction| {
+            entry[slot].map_or([0; 4], |(correction, _)| {
                 [1, correction.advance, correction.space, 0]
             })
         });

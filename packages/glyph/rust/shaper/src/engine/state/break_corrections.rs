@@ -11,15 +11,16 @@ pub(in crate::engine) struct ShapedBreakCorrections<'a, 'b> {
     pub(super) clusters: &'a ClusterArena,
 }
 impl ShapedBreakCorrections<'_, '_> {
-    /// The correction on `side` (0 = L, 1 = R) of `boundary`, zero unless it needs one, priced on first use.
+    /// The correction on `side` (0 = L, 1 = R) of `boundary`, zero unless it needs one, priced on first use, and
+    /// whether it draws other glyphs.
     pub(super) fn correction(
         &mut self,
         boundary: usize,
         side: usize,
-    ) -> Result<Correction, EngineError> {
+    ) -> Result<(Correction, bool), EngineError> {
         let c = self.clusters;
         if !is_corrected(&c.flags, boundary) || (side == 0 && self.keeps_end(boundary)) {
-            return Ok(Correction::ZERO);
+            return Ok((Correction::ZERO, false));
         }
         if let Some(correction) = c.break_correction(boundary, side) {
             return Ok(correction);
@@ -181,9 +182,6 @@ impl ShapedBreakCorrections<'_, '_> {
         // The island a line edge at `boundary` reshapes, when that boundary is a corrected break.
         let island =
             |boundary: usize| is_corrected(&c.flags, boundary).then(|| self.island(boundary));
-        if line_start >= c.starts.len() {
-            return Ok((NO_BOUNDARY, NO_BOUNDARY));
-        }
         let cut = out.record(fragment.boundary_index);
         let island_end = island(line_start).map(|(_, end)| end);
         let tail_island = island(line_end).filter(|_| !self.keeps_end(line_end) && cut.is_none());
@@ -272,13 +270,13 @@ impl ShapedBreakCorrections<'_, '_> {
         Ok((record(lead)?, record(tail)?))
     }
 
-    /// How far reshaping clusters `[start, end)` moves their base sums.
+    /// How far reshaping clusters `[start, end)` moves their base sums, and whether it draws other glyphs.
     pub(super) fn delta(
         &mut self,
         (start, end): (usize, usize),
         edges: (bool, bool),
         slot: Option<(usize, usize)>,
-    ) -> Result<Correction, EngineError> {
+    ) -> Result<(Correction, bool), EngineError> {
         let trail = edges.1;
         let c = self.clusters;
         let (from, to) = self.shaped_whole((start, end), edges);
@@ -286,13 +284,16 @@ impl ShapedBreakCorrections<'_, '_> {
         let style = self.runs[c.source_runs[start] as usize].style;
         let scale = f64::from(style.font_size) / c.units_per_em[start];
         let mut advances = alloc::vec![0.0; end - start];
-        let mut last = None;
+        let (mut last, mut ordinal) = (None, 0);
+        let mut drawn: u32 = c.glyph_counts[kept.clone()].iter().sum();
+        let mut same = true;
         self.with_island((start, end), edges, slot, &mut |shaped, run| {
             let run = shaped.runs[run];
             let glyphs = run.glyph_start as usize..(run.glyph_start + run.glyph_count) as usize;
-            for (cluster, advance) in shaped.clusters[glyphs.clone()]
+            for ((cluster, advance), id) in shaped.clusters[glyphs.clone()]
                 .iter()
-                .zip(&shaped.x_advances[glyphs])
+                .zip(&shaped.x_advances[glyphs.clone()])
+                .zip(&shaped.glyph_ids[glyphs])
             {
                 let owner = c.index_at[*cluster as usize] as usize;
                 if !kept.contains(&owner) {
@@ -302,8 +303,13 @@ impl ShapedBreakCorrections<'_, '_> {
                 // character whose glyph another one draws takes no spacing, as positioning lays the edge.
                 if last != Some(owner) {
                     advances[owner - start] = style.spacing(c.flags[owner]);
-                    last = Some(owner);
+                    (last, ordinal) = (Some(owner), 0);
                 }
+                // The paragraph keeps the glyphs of a cluster together, whatever the direction.
+                same &= ordinal < c.glyph_counts[owner]
+                    && c.glyph_ids[(c.glyph_starts[owner] + ordinal) as usize] == *id;
+                ordinal += 1;
+                drawn = drawn.wrapping_sub(1);
                 advances[owner - start] += f64::from(advance.unsigned_abs()) * scale;
             }
             Ok(())
@@ -319,20 +325,21 @@ impl ShapedBreakCorrections<'_, '_> {
             space += change * i64::from(!hung && is_space);
         }
         let unit = |value: i64| i32::try_from(value).map_err(|_| EngineError::ResultTooLarge);
-        Ok(Correction {
+        let correction = Correction {
             advance: unit(advance)?,
             space: unit(space)?,
-        })
+        };
+        Ok((correction, !same || drawn != 0))
     }
 }
 
 impl BreakCorrections for ShapedBreakCorrections<'_, '_> {
     fn left(&mut self, boundary: usize) -> Result<Correction, EngineError> {
-        self.correction(boundary, 0)
+        Ok(self.correction(boundary, 0)?.0)
     }
 
     fn right(&mut self, boundary: usize) -> Result<Correction, EngineError> {
-        self.correction(boundary, 1)
+        Ok(self.correction(boundary, 1)?.0)
     }
 
     fn whole_line(&mut self, start: usize, end: usize) -> Result<Option<Correction>, EngineError> {
@@ -346,45 +353,24 @@ impl BreakCorrections for ShapedBreakCorrections<'_, '_> {
         if self.island(start).1 <= tail.0 {
             return Ok(None);
         }
-        self.delta((start, end), (true, true), None).map(Some)
+        Ok(Some(self.delta((start, end), (true, true), None)?.0))
     }
 
     /// Signs are joined when the text on each side draws other glyphs alone. Spaces join nothing, and an island cut
     /// out of a longer chain cannot tell: the cut alone changes its glyphs.
     fn joined(&mut self, boundary: usize) -> Result<bool, EngineError> {
         let (c, before) = (self.clusters, boundary - 1);
-        let (start, end) = self.island(boundary);
         if c.flags[before] & (CLUSTER_HANGS | CLUSTER_NO_LETTER_SPACING) != 0
             || matches!(
                 self.text[c.starts[before] as usize],
                 0x1680 | 0x2000..=0x200a | 0x205f
             )
-            || self.shaped_whole((start, end), (false, false)) != (start, end)
         {
             return Ok(false);
         }
-        let mut joined = true;
-        for (side, range) in [(0, (start, boundary)), (1, (boundary, end))] {
-            let edges = (side != 0, side == 0);
-            let (from, to) = self.shaped_whole(range, edges);
-            self.with_island(range, edges, Some((boundary, side)), &mut |shaped, run| {
-                let run = shaped.runs[run];
-                let glyphs = run.glyph_start as usize..(run.glyph_start + run.glyph_count) as usize;
-                joined = joined
-                    && (from..to).any(|cluster| {
-                        let first = c.glyph_starts[cluster] as usize;
-                        let drawn = &c.glyph_ids[first..first + c.glyph_counts[cluster] as usize];
-                        let texts = shaped.clusters[glyphs.clone()].iter();
-                        let alone = texts.zip(&shaped.glyph_ids[glyphs.clone()]);
-                        let of = |text: u32| c.index_at[text as usize] as usize == cluster;
-                        !alone
-                            .filter(|(text, _)| of(**text))
-                            .map(|(_, id)| id)
-                            .eq(drawn)
-                    });
-                Ok(())
-            })?;
-        }
-        Ok(joined)
+        let island = self.island(boundary);
+        Ok(self.shaped_whole(island, (false, false)) == island
+            && self.correction(boundary, 0)?.1
+            && self.correction(boundary, 1)?.1)
     }
 }
