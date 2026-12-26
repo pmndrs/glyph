@@ -1486,7 +1486,8 @@ line (`composition_block_end` in `flow_composition/threads.rs` lets it reach pas
 drop it, and `'ellipsis'` ends the last fitting line in an ellipsis. Layout reads read the drawn layout in every mode.
 `measure().overflowed` reports the overflow and `contentHeight` the full intrinsic extent in every mode. No mode assigns
 a clip id; the clip-identity plumbing that integrators see (`ClipIdentity`, binding-input `clip`, codec `batch.clip`,
-region `clip`) stays and carries zero.
+region `clip`) stays and carries zero. A region may lie above 0: the offsets in a measurement
+(`firstBaseline`) are signed, only its extents are not.
 
 The shared paragraph layout surface also admits a same-source `dropCap` (its type, `DropCapLayout`, is a root export) with a bounded line span, cap-height text-top or
 baseline alignment, logical side, inline/block margins, and an optional caller-authored simple contour normalized over
