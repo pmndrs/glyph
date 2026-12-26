@@ -9,30 +9,34 @@ stage bidi value 8 72618ae7b32db95c
 stage style value 26 6c19b8173c97a9ef
 stage shaping_run value 5 789f05027a26de0a
 stage shape value 14 6a073158a54adbee
-stage cluster value 29 5090c5cab712dcf5
+stage cluster value 29 a2a19c4832f67417
 stage cluster identity 4 0b07d2d855d439dc
 stage cluster repr 11 0c836fb0c08f4070
+stage cluster cache 4 4c6900da07867f09
 stage run_local repr 16 092e544232cbf035
-stage flow value 35 082fa725dd79207f
-stage positioned identity 3 7971d54f60851028
-stage positioned value 13 7f1a1f6eda27e656
-stage positioned repr 16 ca204b5328ed8dbc
-stage public value 13 4c0afa737dfba950
+stage flow value 35 ef429f2c3285b3cb
+stage boundary value 28 a29b1e768fef53a7
+stage boundary identity 1 bbf5ca19fc5f16b8
+stage positioned identity 4 1def9ad740751a62
+stage positioned value 20 c36a9a7b5fa5ce09
+stage positioned repr 36 6deba2b4239ed49b
+stage public value 13 6a948e68b29fa982
 stage public identity 1 6285f57e48132986
-stage view identity 4 d8e2f1c99f839998
-stage view value 40 f4d0af3b89d63b02
-stage wire wire 1 f6cc7b2031a428a7
-stage gather identity 7 e5bf5903c95ce0ce
-stage gather value 36 3447615cbcb23d0e
-stage gpu identity 2 74fcd616e48578e5
-stage gpu value 3 76ff3265a2c85e2f
+stage view identity 4 7bf6337e1b3b25d6
+stage view value 40 83011744c3b73517
+stage wire wire 1 afd8fb0a66e4fb2c
+stage gather identity 7 32f8b828c9beb6c7
+stage gather value 36 2bb6d71684abc5a5
+stage gpu identity 2 0f1bc4de35064618
+stage gpu value 3 862689af78ac5d64
 step 01 lower first letter
 class value 230 ef9a575d2852150a
-class identity 22 a54ea3a011af7b31
+class identity 22 6f7c1798bcc57e03
 class repr 43 3c5850d837497f73
-class wire 1 c69730a91e59c8a7
+class wire 1 97849428039ec80e
 step 02 restore
-class value 230 c5a618eb8769cd78
-class identity 22 018c1aacbe1f13d5
-class repr 43 9468730d536d3630
-class wire 1 a1d37b0bf6c88359
+class value 265 267464470a090306
+class identity 24 5f5a9e944063d12a
+class repr 63 87311e48963770b3
+class cache 4 4c6900da07867f09
+class wire 1 acc3355f06523b1d

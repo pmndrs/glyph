@@ -9,10 +9,10 @@ stage bidi value 8 a7bb55b60e1dbdc2
 stage style value 26 a597fdfae2d2f090
 stage shaping_run value 5 ea9827547069e9a4
 stage shape value 14 50dabfdc472ae039
-stage cluster value 29 112b0d6567e2d67c
+stage cluster value 29 056df09b8630334e
 stage cluster identity 4 bd8ea23122705fa1
 stage cluster repr 11 843a65be51f6481d
-stage cluster cache 5 adae7fdb2a19cde8
+stage cluster cache 4 2c71cba5c613ec52
 stage run_local repr 16 45f8e9f187bab39e
 stage flow value 35 a8825da202cf2b5a
 stage boundary value 28 439c24358d100111
@@ -24,38 +24,38 @@ stage public value 13 76d2c60a469481ee
 stage public identity 1 44b75dd169e91bf2
 stage view identity 4 84c3efc36977ddfb
 stage view value 40 257d2b6a5648bcb0
-stage wire wire 1 a36ee9a6a426659c
+stage wire wire 1 625c38a0c8037328
 stage gather identity 7 2110940cf139cd67
 stage gather value 36 16f9fe6127268d3b
 stage gpu identity 2 6f9a98c6d7cb3b89
 stage gpu value 3 5558b05e63d9b85d
 step 01 one Arabic letter in paragraph two
-class value 265 de09b434e18e3766
+class value 265 4617b54f2731012d
 class identity 24 cdc5505c3f387a0c
 class repr 63 7a387defd88293ec
-class cache 5 8776d07c96643f6a
-class wire 1 e3e4add1b8b65189
+class cache 4 e0a751c52188c144
+class wire 1 2647a8a5c0f89eb6
 step 02 restore
-class value 265 a8e59c71d76b2b29
+class value 265 c8a9b81bebc5d67c
 class identity 24 5641374fd5c1f69c
 class repr 63 ece7db78810eee22
-class cache 5 adae7fdb2a19cde8
-class wire 1 afe35e0ccaba6d85
+class cache 4 2c71cba5c613ec52
+class wire 1 9c72a4fb407ab48f
 step 03 insert HardBreak (1 units) at 320 + insert Word (8 units) at 68 + replace 4 at 343
-class value 265 ba95027c5d3bebc8
+class value 265 80a2bd92de65099c
 class identity 24 ed58dd6363406ce9
 class repr 63 bcff6b0b9624471d
-class cache 5 8b75baad690b9a85
-class wire 1 a069e62b0fafcf68
+class cache 4 feedea970f2addf1
+class wire 1 897a2f10e7b422cf
 step 04 insert SpacedWord (209 units) at 379
-class value 265 e6dc368b67f207b4
+class value 265 26eed73bc94118ba
 class identity 24 68092514a2e95159
 class repr 63 0a95cf2cbd16fece
-class cache 5 40bebce89fa16028
-class wire 1 1a724a455c8ad059
+class cache 4 1d46264f5950e9a4
+class wire 1 070b33c3fdae1b3b
 step 05 width 709.5
-class value 265 aad9fd4f8812a3c9
+class value 265 0ca5d37235aca708
 class identity 24 768d72d5cebf3bf6
 class repr 63 67a50e149b998506
-class cache 5 5c617f5dcd2ca5c5
-class wire 1 1f3b2fc01f34b940
+class cache 4 d7e6e544bb846bfb
+class wire 1 478350fbac578147

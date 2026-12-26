@@ -9,7 +9,7 @@ stage bidi value 8 124378ee75efdcd5
 stage style value 26 8062b4b31c30fc9f
 stage shaping_run value 5 9db1ef1d63b5602a
 stage shape value 14 53707775cbb81024
-stage cluster value 29 8ac1a52e57c6470e
+stage cluster value 29 a9efd645926e2d09
 stage cluster identity 4 e56e8592ff4a4f1b
 stage cluster repr 8 6918967bdc673822
 stage run_local repr 16 6ed8a5243b1b8797
@@ -21,18 +21,18 @@ stage public value 13 777afb1974f19c9f
 stage public identity 1 99169b7d132d8907
 stage view identity 4 42976b7d995fd255
 stage view value 40 0f57e1f594227a3f
-stage wire wire 1 e1c42793c5fcd6fe
+stage wire wire 1 c40d5f839fead896
 stage gather identity 7 eefb19a526dd0140
 stage gather value 36 0f2057a210912999
 stage gpu identity 2 6bb3548d83f09d8a
 stage gpu value 3 9a08229832e0caee
 step 01 delete the letter
-class value 230 7768b7f3770420c3
+class value 230 fb7998cae66ab474
 class identity 22 0c2f35bb1e97c781
 class repr 40 e45ea4b9de9dd8ad
-class wire 1 f5fa4177b1c819db
+class wire 1 953409f32fd79cbc
 step 02 restore
-class value 230 5a7d5af241d11d79
+class value 230 efb96b53231243de
 class identity 22 8715b6e26cde5969
 class repr 40 1e7f451e073a8725
-class wire 1 fefc9edb22f2fcfd
+class wire 1 404f8f2515583f51

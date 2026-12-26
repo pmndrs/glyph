@@ -9,7 +9,7 @@ stage bidi value 8 7f1f6d789a4d626e
 stage style value 26 b2e9202d1dd549f0
 stage shaping_run value 5 67f70143f12927f6
 stage shape value 14 16c15dd2f50e934e
-stage cluster value 29 7840e1d27dd9d5e1
+stage cluster value 29 37f6ba91642677b7
 stage cluster identity 4 8df836659e71164c
 stage cluster repr 11 9aa7084a79e91b29
 stage run_local repr 16 ef0ac46fd394ee3b
@@ -21,43 +21,43 @@ stage public value 13 6d7426cf2bf92505
 stage public identity 1 7c3e91e2454a9f83
 stage view identity 4 6db300052aa18eee
 stage view value 40 b9b3a72df8ce275d
-stage wire wire 1 d878fb35835aca1e
+stage wire wire 1 e35f4b3915499fd9
 stage gather identity 7 cecbab21bc8891fb
 stage gather value 36 1b0c43e938864260
 stage gpu identity 2 c8b1ff4f2d1a1146
 stage gpu value 3 7fe05477691d8b2e
 step 01 width 417
-class value 230 5d88afaaccd962f0
+class value 230 997ee3f31435d65c
 class identity 22 f7fe1f9b3b4114d8
 class repr 43 388a6b40ad1fb52a
-class wire 1 2c2749895fa20a3a
+class wire 1 8cdee95001cda392
 step 02 width 418
-class value 230 2ad8f6f37baf8fa4
+class value 230 764f3e5508fd3863
 class identity 22 05e0c80ccc715402
 class repr 43 fff8c15ae64a26cb
-class wire 1 f56233e9eefd6524
+class wire 1 35ee46460f53d077
 step 03 width 233.5
-class value 230 8ec3d36388178377
+class value 230 249890cf4e9f41e7
 class identity 22 ef42f338eb1d9dcc
 class repr 43 5595453ebdcfae4e
-class wire 1 18a0804c3ae66233
+class wire 1 b4e882822cb530b5
 step 04 width 600
-class value 230 e951fc0d27a286f7
+class value 230 85f8370027aeef2f
 class identity 22 839b0e11d9755372
 class repr 43 f035c352bc8af29c
-class wire 1 0744471de20952e7
+class wire 1 04dd7f220bdd5fb5
 step 05 insert SpacedWord (164 units) at 976
-class value 230 7ce39699bc3c1fff
+class value 230 35e89030b6c02eb1
 class identity 22 d900f5cb759509a8
 class repr 43 af0f53d162dcbb09
-class wire 1 d72fd59d18427075
+class wire 1 0916d9dfa1e7dbcb
 step 06 width 599
-class value 230 181f76dd2134ac84
+class value 230 fd0446e5af354b74
 class identity 22 d0a72b27b34758f9
 class repr 43 dbc1a044ee90bbb5
-class wire 1 d679c229cdd97c27
+class wire 1 63229d57b70e29cb
 step 07 replace 2 at 0 + delete 3 at 2447 + align 4 + align 4
-class value 230 bfbfde5d7c45c081
+class value 230 28b8f5c7153a45dc
 class identity 22 9ebca6913d124f4b
 class repr 43 3c2d0cc617fe1ae2
-class wire 1 36626ae887713a8c
+class wire 1 098375d612c149a5

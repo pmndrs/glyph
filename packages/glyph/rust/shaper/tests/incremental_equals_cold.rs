@@ -341,7 +341,7 @@ fn reflow_into_the_trailing_empty_line_still_ends_with_one() {
 /// corrects a break at every space.
 #[test]
 fn metric_and_line_height_changes_equal_a_cold_layout_at_the_new_metrics() {
-    for font in ["inter", "fredoka"] {
+    for font in ["inter", "fredoka", "dancing-script"] {
         let model = Model {
             text: utf16(&format!("{}AVATAR To Wa office affine. ", prose(40))),
             ..Model::default()
@@ -942,4 +942,96 @@ fn an_edit_behind_the_break_inside_a_word_refits_the_line_before_it() {
         }],
     );
     assert_eq!(last.u32_rows("flow.fragment.cluster_end")[0], 11);
+}
+
+/// Edits in columns so narrow that lines end between kerned letters, also in chains longer than an island, where a
+/// changed letter must not decide about breaks far from it.
+#[test]
+fn edits_in_columns_that_part_kerned_words_equal_a_cold_layout() {
+    for font in ["inter", "fredoka", "dancing-script", "source-serif"] {
+        let library = library(&[font]);
+        let mut rng = Rng::new(20);
+        for run in 0..300 {
+            let kerned = [
+                "A", "V", "T", "Y", "A", "V", "W", "a", "o", "x", "n", "-", ">", "(", ")", "[",
+                ":", "1", "7", "/", "\"", "\u{201c}", "\u{2019}", "\u{2014}", "f", "i", "\u{ad}",
+                "\u{200b}",
+            ];
+            let mut text = String::new();
+            for _ in 0..4 + rng.below(20) {
+                let letters = [12, 90][rng.below(2)];
+                for _ in 0..1 + rng.below(letters) {
+                    text.push_str(kerned[rng.below(kerned.len())]);
+                }
+                text.push(if rng.chance(1, 6) { '\n' } else { ' ' });
+            }
+            let mut model = Model {
+                text: utf16(&text),
+                layout: Layout {
+                    width: 12.0 + rng.below(400) as f32 * 0.25,
+                    wrap: [WRAP_WORD, WRAP_CHARACTER][rng.below(2)],
+                    ..Layout::default()
+                },
+                ..Model::default()
+            };
+            let mut warm = Session::new(&library, &[&[font]]).expect("warm session");
+            warm.step(&model, &[], Route::FULL).expect("cold layout");
+            for step in 0..12 {
+                let at = rng.below(model.text.len());
+                let is_letter = model.text[at] > u16::from(b' ');
+                let edits = [replace(
+                    at as u32,
+                    u32::from(is_letter && rng.chance(9, 10)),
+                    [kerned[rng.below(kerned.len())], ""][usize::from(rng.chance(1, 12))],
+                )];
+                let next = edited(&model, &edits);
+                let warm_output = warm.step(&next, &edits, Route::FULL).expect("edit");
+                let mut cold = Session::new(&library, &[&[font]]).expect("cold session");
+                let cold_output = cold.step(&next, &[], Route::FULL).expect("cold layout");
+                let warm_capture = capture(&warm, &warm_output).expect("capture");
+                let cold_capture = capture(&cold, &cold_output).expect("capture");
+                let (differences, _) = incremental_differences(&warm_capture, &cold_capture);
+                assert!(
+                    differences.is_empty(),
+                    "{font}, run {run}, step {step}, {:?} at {}, {edits:?}: {}",
+                    String::from_utf16_lossy(&model.text),
+                    next.layout.width,
+                    differences[0].render()
+                );
+                model = next;
+            }
+        }
+    }
+}
+
+/// The case, the form and the kerning of a sign can come from letters far before it. A break shapes the letters around
+/// it, so none of that may refuse it: here `xo` fits on every line, however many follow.
+#[test]
+fn a_far_letter_does_not_decide_where_a_line_breaks() {
+    let library = library(&["inter"]);
+    for start in ["AVAVAVA)-", "AVAVAVa)-", "AVAVAVA"] {
+        for (width, wrap) in [(25.0, WRAP_WORD), (30.0, WRAP_WORD), (25.0, WRAP_CHARACTER)] {
+            let model = Model {
+                text: utf16(&format!("{start}{}", "xo".repeat(60))),
+                layout: Layout {
+                    width,
+                    wrap,
+                    ..Layout::default()
+                },
+                ..Model::default()
+            };
+            let mut session = Session::new(&library, &[&["inter"]]).expect("session");
+            let output = session.step(&model, &[], Route::FULL).expect("layout");
+            let ends = capture(&session, &output)
+                .expect("capture")
+                .u32_rows("flow.fragment.cluster_end");
+            // The first lines hold the letters before; the last one what is left.
+            let lengths: Vec<_> = ends.windows(2).map(|pair| pair[1] - pair[0]).collect();
+            let repeated = &lengths[8..lengths.len() - 1];
+            assert!(
+                repeated.iter().all(|length| *length == repeated[0]),
+                "{start}, {width}: {lengths:?}"
+            );
+        }
+    }
 }

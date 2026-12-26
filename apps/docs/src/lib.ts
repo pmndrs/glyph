@@ -97,7 +97,7 @@ export function letters(font: FontName, text: string, size: number, letterSpacin
   const line = handle.createText({
     font: faces[font],
     layout: { wrap: 'none' },
-    style: { fontSize: size, letterSpacing, lineHeight: 1 },
+    style: { fontSize: size, letterSpacing, ligatures: 'normal', lineHeight: 1 },
     text,
   });
   const placed = line.glyphs();

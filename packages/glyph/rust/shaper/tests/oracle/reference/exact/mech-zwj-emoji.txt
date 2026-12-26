@@ -21,7 +21,7 @@ stage public value 13 69abd5021d1e0052
 stage public identity 1 36589ec349b92d55
 stage view identity 4 f957c84202a9f940
 stage view value 40 bc1fb6d35483eac9
-stage wire wire 1 bf2d85d33f234740
+stage wire wire 1 c5e710750b845480
 stage gather identity 7 9aa9fe62e26e0363
 stage gather value 36 f60aa2ff66cecab7
 stage gpu identity 2 d943bb0c4aa22b5c
@@ -30,24 +30,24 @@ step 01 join two people
 class value 230 d1139e677021162f
 class identity 22 e4ae18d4402e72f8
 class repr 40 59d2fb6856a9ed8f
-class wire 1 a3e18991086614e3
+class wire 1 72d4d1e5a177e608
 step 02 restore
 class value 230 ede690461dd51daf
 class identity 22 f3a3e819212b7eb9
 class repr 40 667c6c08d844357f
-class wire 1 bd69b10dcbf33920
+class wire 1 02b428d70dcf0646
 step 03 insert Foreign (6 units) at 158 + insert Space (1 units) at 286 + delete 3 at 99 + metrics size 16 spacing 0 line 1.2 word 3
-class value 230 373b6fbe22aa81fb
+class value 230 a3ee37279e65e531
 class identity 22 c6bd2c444c476a9b
 class repr 40 15e0b63d40a77f76
-class wire 1 2f9f5078cc98d1da
+class wire 1 6d1e65c3779aad73
 step 04 insert Mark (1 units) at 20
-class value 230 7aed1a450959c819
+class value 230 17e08556be192c04
 class identity 22 888a869809e31d7c
 class repr 40 6132891d7a2e1b98
-class wire 1 87e47a47323616aa
+class wire 1 e96c2130568a5909
 step 05 direction 1 + insert Space (1 units) at 144
-class value 230 104267851f8f45ef
+class value 230 a7ad3d45a9943ebf
 class identity 22 307a4bea0cc18fcf
 class repr 40 9169435350e588f9
-class wire 1 3a06bca1cc4371a4
+class wire 1 4f529f2042bfbc6c

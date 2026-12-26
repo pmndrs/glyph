@@ -14,6 +14,7 @@ use super::{
     flow_composition::{FlowDropCap, FlowFragment, FlowLayoutArena, FlowLine},
     flow_geometry::FlowGeometryArena,
     frame::{AXIS_AT_MOST, AXIS_EXACT, AXIS_UNCONSTRAINED},
+    layout_units::offset_slack,
     placement_state::SegmentTranslation,
     positioning::{
         JustifyControls, LineInk, LineInkState, PositionedSemanticGlyph, justify_controls,
@@ -1138,7 +1139,7 @@ fn resolve_axis(mode: u8, requested: f32, content: f64) -> Result<f32, EngineErr
 fn axis_overflowed(mode: u8, requested: f32, content: f64) -> Result<bool, EngineError> {
     match mode {
         AXIS_UNCONSTRAINED => Ok(false),
-        AXIS_AT_MOST | AXIS_EXACT => Ok(content > f64::from(requested)),
+        AXIS_AT_MOST | AXIS_EXACT => Ok(content - offset_slack(0.0, content) > requested.into()),
         _ => Err(EngineError::InvalidRequest),
     }
 }

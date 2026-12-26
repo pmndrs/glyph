@@ -164,6 +164,12 @@ export interface TextStyle {
   readonly wordSpacing?: number;
   readonly language?: string;
   readonly direction?: 'auto' | 'ltr' | 'rtl';
+  /**
+   * `'normal'` lets the font join letters and signs, such as `fi` or `->`, with its features `liga`, `clig` and `calt`.
+   * `'none'`, the default, draws them apart. Joins that Arabic, Syriac and Khmer need stay in both. A span inherits it
+   * apart from `features`, and a tag named there wins.
+   */
+  readonly ligatures?: 'normal' | 'none';
   readonly features?: readonly FontFeature[];
   readonly decoration?: TextDecorationStyle;
   readonly color?: ColorInput;
@@ -264,6 +270,7 @@ export function assertTextStyle(value: TextStyle, label = 'text style'): void {
   if (value.direction !== undefined && !['auto', 'ltr', 'rtl'].includes(value.direction)) {
     throw new TypeError(`${label} direction is invalid`);
   }
+  optionalEnum(value.ligatures, ['normal', 'none'], `${label} ligatures`);
   if (value.features !== undefined) {
     if (!Array.isArray(value.features)) throw new TypeError(`${label} features must be an array`);
     for (const [index, feature] of value.features.entries()) assertFeature(feature, `${label} feature ${index}`);

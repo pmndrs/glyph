@@ -9,10 +9,10 @@ stage bidi value 8 7062e55c691117db
 stage style value 26 57dd8e5a7d04299d
 stage shaping_run value 5 548cbad69f4d75d4
 stage shape value 14 d61a9f6e2de17b92
-stage cluster value 29 37e9509a0ca311b1
+stage cluster value 29 969992e85af4368c
 stage cluster identity 4 80d1547dbea9946d
 stage cluster repr 11 f0b83836fa620336
-stage cluster cache 5 e3bc1a751abb08d3
+stage cluster cache 4 4277424b271442df
 stage run_local repr 16 74092203f37787f3
 stage flow value 36 e4ffdcaed068ff81
 stage boundary value 28 9a45565b1a872c1f
@@ -24,26 +24,26 @@ stage public value 13 89470ab07d7eefe6
 stage public identity 1 533c251eaf820005
 stage view identity 4 253f5f5603059304
 stage view value 40 7c1077bf9132447b
-stage wire wire 1 4629a0d677d85ebe
+stage wire wire 1 10a432355e3eafca
 stage gather identity 7 87e3a100a4b88a55
 stage gather value 36 4d03da129739f42b
 stage gpu identity 2 e43ac729b5e15deb
 stage gpu value 3 6f65337682901dce
 step 01 insert SpacedWord (9 units) at 814
-class value 266 4e6a216e0a316c29
+class value 266 69ec583d7eec2e44
 class identity 24 20624d0cb0f33ef2
 class repr 63 f7a2f548f1c8b1bd
-class cache 5 6564516cc14e501f
-class wire 1 1cac977f3d650221
+class cache 4 8c16ed84ecc961c6
+class wire 1 f354789b8cd73bb7
 step 02 add span 1632..1666 + delete 1 at 1205 + remove span 2
-class value 266 a0af15776eff91f4
+class value 266 e099200c14e1b4f1
 class identity 24 fcf1d55553e95129
 class repr 63 088f0d2995c35cb5
-class cache 5 7fa945f41c0838b0
-class wire 1 701d5110db04e471
+class cache 4 0100473e4191893e
+class wire 1 e15c76e688269c64
 step 03 add span 1240..1268
-class value 266 9a8aa2ec7c19576b
+class value 266 0ca7fff8590e4df0
 class identity 24 9d528a16c394d37b
 class repr 63 088f0d2995c35cb5
-class cache 5 7fa945f41c0838b0
-class wire 1 53a0262326e8d961
+class cache 4 0100473e4191893e
+class wire 1 2b031307e341c1dc

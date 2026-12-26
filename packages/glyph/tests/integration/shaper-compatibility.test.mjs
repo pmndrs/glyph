@@ -20,7 +20,7 @@ test('public initialization rejects incompatible modules before use and matched 
     const { glyph: isolatedGlyph } = await import(`../../dist/glyph.js?legacy-${runtimeId++}`);
     const initializing = isolatedGlyph.init({ wasm });
     assert.equal(isolatedGlyph.init({ wasm: matched }), initializing, 'callers during an attempt share it');
-    await assert.rejects(initializing, /incompatible text shaper Wasm ABI: expected 2, received 0/);
+    await assert.rejects(initializing, /incompatible text shaper Wasm ABI: expected 3, received 0/);
     assert.equal(isolatedGlyph.initialized, false);
     const retried = isolatedGlyph.init({ wasm: matched });
     assert.notEqual(retried, initializing, 'a rejected attempt is forgotten; the next call starts a new one');
@@ -32,13 +32,13 @@ test('public initialization rejects incompatible modules before use and matched 
   }
   const incompatible = binaryen.parseText(`(module
     (memory (export "memory") 1)
-    (func (export "pmndrs_glyph_shaper_abi_version") (result i32) (i32.const 3))
+    (func (export "pmndrs_glyph_shaper_abi_version") (result i32) (i32.const 4))
     (func (export "pmndrs_glyph_shaper_initialize") (result i32) unreachable))`);
   try {
     const { glyph: isolatedGlyph } = await import('../../dist/glyph.js?future-abi');
     await assert.rejects(
       isolatedGlyph.init({ wasm: incompatible.emitBinary() }),
-      /incompatible text shaper Wasm ABI: expected 2, received 3/,
+      /incompatible text shaper Wasm ABI: expected 3, received 4/,
     );
     assert.equal(isolatedGlyph.initialized, false);
   } finally {

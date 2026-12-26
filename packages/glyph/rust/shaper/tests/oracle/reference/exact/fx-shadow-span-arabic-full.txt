@@ -9,7 +9,7 @@ stage bidi value 8 29c5cdaf3ea9f587
 stage style value 26 2311e7915d7a1a2d
 stage shaping_run value 5 c7bf0d2877dba0d1
 stage shape value 14 10b65f881c74956b
-stage cluster value 29 8b6c4363f94d0fb7
+stage cluster value 29 23b04a86c55e9a81
 stage cluster identity 4 ee33e0566e267ff4
 stage cluster repr 11 98646f71a09161a7
 stage run_local repr 16 cd37f99ac10fc32c
@@ -21,7 +21,7 @@ stage public value 13 8d745db684648007
 stage public identity 1 9f58ac2691d9d2e1
 stage view identity 4 b7b7f58c55341768
 stage view value 40 fd86c28b09143367
-stage wire wire 1 67efebef69042bba
+stage wire wire 1 7acbcfa3237bedc2
 stage gather identity 7 c2c572bffa9b1d93
 stage gather value 36 b291ba1f7ae0483c
 stage gpu identity 2 11f6365e1b348138
@@ -29,42 +29,42 @@ stage gpu value 3 4ea2dcdc921d40a8
 stage plan value 23 bf342c97bf9cc38c
 stage plan identity 7 c0abddf879e48152
 step 01 shadow on
-class value 253 494a31e661089435
+class value 253 83e4e664adbecf2d
 class identity 29 4f4078ee003295e0
 class repr 43 f1b5698fb85758d3
-class wire 1 bbe68d6fe80fdbda
+class wire 1 316ee582d256d105
 step 02 moved
-class value 253 c70b0a7b58a604c0
+class value 253 1e0dba77acd030b2
 class identity 29 d060bead1d4dfd39
 class repr 43 f1b5698fb85758d3
-class wire 1 f5bfcac44811d009
+class wire 1 cce70ff2b664e0f0
 step 03 recolour and same-length edit
-class value 253 d6f7047bfe316cdd
+class value 253 41accc3250742b86
 class identity 29 ac1a680db8994fda
 class repr 43 169d7e541948e8a8
-class wire 1 c0188663f98c4e90
+class wire 1 41725b1d88aa94f5
 step 04 shadow off and edit
-class value 253 0ca59a9b285c0ff5
+class value 253 600d51ec6629f7bd
 class identity 29 e841ac198266a279
 class repr 43 9802df836202764a
-class wire 1 2f0c877793647c7b
+class wire 1 f4d72b41d6c3fe43
 step 05 shadow and outline on
-class value 253 7daa628d670b34e3
+class value 253 a9c244f52639aa0f
 class identity 29 17bd1935a333238d
 class repr 43 9802df836202764a
-class wire 1 2e026f73d8fc2012
+class wire 1 10c10661d7ec2a9d
 step 06 add span 102..112
-class value 265 1b6ceb0fe13d43da
+class value 265 23635ba0a40986a5
 class identity 29 a3107c4d05111974
 class repr 43 9802df836202764a
-class wire 1 a26834585517050c
+class wire 1 09e1e68d90d7a5a2
 step 07 delete 88 at 74
-class value 253 98030b8aafe2ae7a
+class value 253 d8146bbcae2eef31
 class identity 29 e434ad36e952f5fd
 class repr 43 e8d213f3cc04664d
-class wire 1 ac11df9945059949
+class wire 1 71e010107990ff37
 step 08 metrics size 16 spacing -0.25 line 1.2 word 0
-class value 253 9f5d822b7e55e931
+class value 253 d703e958897a03b7
 class identity 29 06444f0c007383b7
 class repr 43 a79ed4e20cc199a4
-class wire 1 5d7dfb2c6fda4c2a
+class wire 1 d0d4bfb83ada97e9

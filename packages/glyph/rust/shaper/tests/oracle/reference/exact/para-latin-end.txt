@@ -9,10 +9,10 @@ stage bidi value 8 7062e55c691117db
 stage style value 26 57dd8e5a7d04299d
 stage shaping_run value 5 548cbad69f4d75d4
 stage shape value 14 4d0f27a927284990
-stage cluster value 29 5464e7d8a18aa1c9
+stage cluster value 29 1aac9dab8ef26c25
 stage cluster identity 4 cdd8f8d1245a330b
 stage cluster repr 11 a8c120ef77b9ba4f
-stage cluster cache 3 cb18201ad8c33652
+stage cluster cache 2 21f9f70268c3c63b
 stage run_local repr 16 844c047bfc7f823d
 stage flow value 35 798cdd8285aeb03d
 stage positioned identity 3 5cf5b4344254b95a
@@ -22,32 +22,32 @@ stage public value 13 bb3449cf7c55293f
 stage public identity 1 3fc56f88fc243bf4
 stage view identity 4 b34ce2ebee5ef04a
 stage view value 40 11efea261e42538c
-stage wire wire 1 5615934b50eb4c6f
+stage wire wire 1 c6e0388bf9a597bc
 stage gather identity 7 9f1faba5b00e8222
 stage gather value 36 d21d40d2dc7f3ed7
 stage gpu identity 2 93f54a32314983a5
 stage gpu value 3 51cf215679b66262
 step 01 width 417
-class value 230 3079e8edaa982ec6
+class value 230 9860fd7a2f6ea7d3
 class identity 22 b7dc469573a6d82d
 class repr 43 1d1734745c2dc7dc
-class cache 3 cb18201ad8c33652
-class wire 1 c2787c12650508ea
+class cache 2 21f9f70268c3c63b
+class wire 1 00dc9f0f10d4c2c7
 step 02 width 418
-class value 230 94431d902a211303
+class value 230 bb854e4165a34277
 class identity 22 7cd4cc99f5b0595a
 class repr 43 9f5dbcb72ab7fac8
-class cache 3 cb18201ad8c33652
-class wire 1 b858f304e569c4b2
+class cache 2 21f9f70268c3c63b
+class wire 1 a854f04404b8adf1
 step 03 width 233.5
-class value 230 0283cf3c698836bd
+class value 230 6b1c19d06021ae01
 class identity 22 d12759e8e66372ee
 class repr 43 bf9e71d1d7073300
-class cache 5 cd1a66053b38895b
-class wire 1 0d1364f618f280cb
+class cache 4 f66fd844190472ee
+class wire 1 4fe344d823fd567d
 step 04 width 600
-class value 230 15ba9baf693acbe8
+class value 230 935898fbd9149dc3
 class identity 22 b0b9157d4fb3bc3a
 class repr 43 722fd5d3872a9fe4
-class cache 5 cd1a66053b38895b
-class wire 1 0e8e797e75ec6d27
+class cache 4 f66fd844190472ee
+class wire 1 8ad3cea37cbf344e

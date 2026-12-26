@@ -26,7 +26,7 @@ async function session(t, name, fixture) {
     font.dispose();
   });
   return (options) => {
-    const paragraph = root.createText({ font, style: { fontSize: 24 }, ...options });
+    const paragraph = root.createText({ font, style: { fontSize: 24, ligatures: 'normal' }, ...options });
     t.after(() => paragraph.dispose());
     return paragraph;
   };
@@ -119,7 +119,7 @@ test('retained clipped inspection matches cold layouts across clipping, ellipsis
 
 test('a text edit that also changes shaping features does not keep stale break corrections', async (t) => {
   const create = await session(t, 'edit-restyle', 'cross-space-bitmap-16.font.glb');
-  const style = { features: [{ tag: 'calt', value: 0 }] };
+  const style = { ligatures: 'normal', features: [{ tag: 'calt', value: 0 }] };
   const shape = (paragraph) => {
     const glyphs = paragraph.glyphs();
     return { lines: Array.from(glyphs.lineTextEnds), advances: Array.from(glyphs.lineAdvances) };

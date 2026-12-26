@@ -9,7 +9,7 @@ stage bidi value 8 feb4dce2d1e251eb
 stage style value 26 980e068f0ed89a5c
 stage shaping_run value 5 9a0d0601671f2668
 stage shape value 14 a4902e226dc269fe
-stage cluster value 29 841e97e9eeb76eda
+stage cluster value 29 28bddd6c16be3e4f
 stage cluster identity 4 345bd842a7dc3f0c
 stage cluster repr 11 2e92e75cafd61d01
 stage run_local repr 16 438d638eb9b11319
@@ -21,23 +21,23 @@ stage public value 13 423416fd620f3a39
 stage public identity 1 1944ca18b2ecabf9
 stage view identity 4 c925ec21bbc66862
 stage view value 40 160cc225f6df9a11
-stage wire wire 1 ef17174605f09732
+stage wire wire 1 8633af21aac7a71b
 stage gather identity 7 ea5664bde9bf5f92
 stage gather value 36 abbc1be36a4eed62
 stage gpu identity 2 e26d9016a9c218ce
 stage gpu value 3 97110c5200f717df
 step 01 insert Foreign (6 units) at 7 + width 267 + add span 14..65
-class value 230 b3d9160ff7e22963
+class value 230 35c37d4162421b05
 class identity 22 928d738964c15398
 class repr 43 b51721a56d5d01af
-class wire 1 dbc755fce3c00f4c
+class wire 1 705eacbed7cd187a
 step 02 width 266
-class value 230 1be9bb0624b1d09b
+class value 230 9dd8d0642cf69278
 class identity 22 928d738964c15398
 class repr 43 b51721a56d5d01af
-class wire 1 f831929d3dadf28a
+class wire 1 d88e4d9d846a5220
 step 03 width 0
-class value 230 3c17df33a6c5d6b4
+class value 230 f7e3879c9fbcf82b
 class identity 22 e449293ba5f6d386
 class repr 43 d18da147016c57a4
-class wire 1 648e70361f670e97
+class wire 1 948b1cb0866a56c1

@@ -1141,9 +1141,9 @@ The browser-import tooling test transforms the emitted diagnostics gate through 
 
 The packed-consumer lane packs the built Glyph package into an isolated Vite application and executes
 `@pmndrs/glyph/runtime-bake` through the installed module Worker in Chromium. Its offline dependency manifest pins
-`suspend-react`'s required React peer to the exact workspace-tested version already provisioned by the frozen lock;
+`suspend-react`'s required React peer and `ajv`'s `fast-deep-equal` to the exact versions provisioned by the frozen lock;
 installed-package Labs shares this core dependency manifest and adds its Three/TypeGPU peers. A tooling test checks the
-React pin against the installed workspace version, preventing a stale manual pin when the renderer catalog changes.
+pins against the installed workspace versions, preventing a stale manual pin when the lock changes.
 The install remains offline, with automatic peer installation disabled and no retry or online fallback. Canonical Inter must match the fixture manifest's exact
 artifact byte count and SHA-256. This closes the gap between source-workspace Worker evidence and what an installed
 consumer actually resolves. The explicit `--artifact`, `--expected-sha256`, and `--output` mode verifies a frozen archive and every installed JS/Wasm member before launching. It authenticates the actual font-baker Wasm response before the short-lived Worker retires, checks required JS delivery and all observed installed-module status, and binds Portless responses to the owned Vite instance. This workload exercises runtime baking and font loading; it does not exercise the shaper.

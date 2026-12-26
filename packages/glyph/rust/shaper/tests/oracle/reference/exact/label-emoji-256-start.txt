@@ -21,7 +21,7 @@ stage public value 13 eb845f193c984e75
 stage public identity 1 4f040436fc063ad4
 stage view identity 4 ba28e04e12b86f23
 stage view value 40 a7c20b73b58d2ad0
-stage wire wire 1 d4d13426b53545df
+stage wire wire 1 004d1dc0b76e3e8a
 stage gather identity 7 32f3c52e439c9366
 stage gather value 36 c4583ec59f8a680f
 stage gpu identity 2 da55b2e84af2fd36
@@ -30,16 +30,16 @@ step 01 delete 200 at 0
 class value 230 c0b68102980ffa63
 class identity 22 2eb74a3eb23b81c9
 class repr 40 41d593e46ac6cd26
-class wire 1 a3683149bbc9f267
+class wire 1 dd21dd97954ae61d
 step 02 insert Mark (1 units) at 39 + metrics size 24 spacing 0 line 1.2 word 0 + insert SpacedWord (2 units) at 24 + width 838.5
 class value 230 70fc5f6e6efa7023
 class identity 22 0046ff590a49938a
 class repr 40 304848ee446fe09b
-class cache 3 afcf64a761aba74e
-class wire 1 7758ef3804862375
+class cache 2 86692482212551f2
+class wire 1 43fbce35bd8a8ace
 step 03 insert SpacedWord (5 units) at 4
 class value 230 9adf6f09ba16ccab
 class identity 22 f342260550680253
 class repr 40 ca869c65aba1e3ec
-class cache 3 105c9cb18d7a4df0
-class wire 1 652a41450f5fe479
+class cache 2 a6a583e05ead2720
+class wire 1 06c7d2bb469e21b7

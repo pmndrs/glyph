@@ -142,6 +142,7 @@ export function engineStyleValue(
     ...(style.wordSpacing === undefined ? {} : { wordSpacing: style.wordSpacing }),
     ...(style.language === undefined ? {} : { language: style.language }),
     ...(style.direction === undefined ? {} : { direction: style.direction }),
+    ...(style.ligatures === undefined ? {} : { ligatures: style.ligatures === 'normal' }),
     ...(style.features === undefined
       ? {}
       : {

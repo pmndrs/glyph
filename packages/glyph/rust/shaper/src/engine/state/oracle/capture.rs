@@ -8,7 +8,10 @@
 use alloc::{format, string::String, vec::Vec};
 
 use crate::engine::{
-    cluster_state::{BoundaryRunRole, ClusterArena, LayoutRun, LayoutRunSourceKind},
+    cluster_state::{
+        BoundaryRunRole, CLUSTER_ALLOWED_BREAK, CLUSTER_BREAK_CORRECTION, ClusterArena, LayoutRun,
+        LayoutRunSourceKind,
+    },
     flow_composition::{FlowFragment, FlowLayoutArena, FlowLine},
     inline_leaf::InlineLeaf,
     placement_state::{GlyphSource, LayoutRunOwner, PlacementSegment},
@@ -330,12 +333,22 @@ fn cluster_lanes(capture: &mut Capture, clusters: &ClusterArena) {
     });
 }
 
-/// Line-edge break corrections `[L, R, S]` and the island shapes behind them. Both fill lazily
+/// Line-edge break corrections `[L, R]` and the island shapes behind them. Both fill lazily
 /// as the fitter asks, so each is a cache lane: four rows per boundary side, the first "present".
 fn break_caches(capture: &mut Capture, clusters: &ClusterArena) {
-    for (slot, lane) in ["left", "right", "whole"].into_iter().enumerate() {
-        let rows = clusters.break_corrections.iter().flat_map(|entry| {
-            entry[slot].get().map_or([0; 4], |correction| {
+    let mut slots = clusters.break_corrections.borrow().clone();
+    // The lane shows every boundary of a text with a break opportunity to correct, priced or not.
+    const CORRECTED: u8 = CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION;
+    if clusters
+        .flags
+        .iter()
+        .any(|flags| flags & CORRECTED == CORRECTED)
+    {
+        slots.resize(clusters.starts.len(), [None; 2]);
+    }
+    for (slot, lane) in ["left", "right"].into_iter().enumerate() {
+        let rows = slots.iter().flat_map(|entry| {
+            entry[slot].map_or([0; 4], |(correction, _)| {
                 [1, correction.advance, correction.space, 0]
             })
         });

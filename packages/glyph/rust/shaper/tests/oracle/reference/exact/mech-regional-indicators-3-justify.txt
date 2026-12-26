@@ -21,19 +21,18 @@ stage public value 13 b7d6228a790bf7bb
 stage public identity 1 e82358b9ddb1a814
 stage view identity 4 5bbb90863921d3d1
 stage view value 40 d61cbbdc723ea2f1
-stage wire wire 1 2134313aa805ebf5
+stage wire wire 1 e0e40e977b6e5433
 stage gather identity 7 974c6900a944972f
 stage gather value 36 37db1f10ba31c2a6
 stage gpu identity 2 865c012621bb652c
 stage gpu value 3 e4a18f2dbfda00e1
 step 01 insert one indicator
-class value 230 59a9d9fdf0ccc85d
+class value 230 6cc69947d8c235a8
 class identity 22 acd0d8dcfd6e3066
 class repr 40 6cd5775aa0ef2e8b
-class cache 3 70043c8c775f908d
-class wire 1 9994913bf2a79a54
+class wire 1 3dadb98c13cb0e90
 step 02 restore
 class value 230 84de7d2b1d078a7d
 class identity 22 4b07ee3e77c695ee
 class repr 40 2fdf66e8101a2b26
-class wire 1 c0bca2d70dd5b5c1
+class wire 1 694c9e0d38847303

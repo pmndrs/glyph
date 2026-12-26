@@ -21,34 +21,33 @@ stage public value 13 3aa8532813d081d6
 stage public identity 1 3a7ff0a69ae552f2
 stage view identity 4 23f0c4a5b04d09b5
 stage view value 40 60bb3c44846fb433
-stage wire wire 1 b3d34d2262ca849c
+stage wire wire 1 4ff12fcb2e501a2d
 stage gather identity 7 5521699f9e4c0789
 stage gather value 36 2d8a84f15e2c67ba
 stage gpu identity 2 86d51b6e17001f37
 stage gpu value 3 8219cdac8843cec3
 step 01 insert one indicator
-class value 230 a5ed574088c49c61
+class value 230 df68818e38bee33c
 class identity 22 19fe1cf901240326
 class repr 40 4f1282ce958ad94c
-class cache 5 c8579616ebf8c15a
-class wire 1 94897e5854dfe027
+class wire 1 883ecaa0ca03b68c
 step 02 restore
 class value 230 f1fb637bbb3d0516
 class identity 22 7305bebaf4c2e2c9
 class repr 40 eaadffe60ecd2636
-class wire 1 5f95edd3e57a0e2c
+class wire 1 ccc09f0c89260492
 step 03 insert Bidi (1 units) at 30
 class value 230 58c6d981eed28898
 class identity 22 9ca7369f744dcf11
 class repr 40 f31f63b4d9f93480
-class wire 1 92bfb50bd6107262
+class wire 1 f06c0fdf87df6fe2
 step 04 max lines 12 + delete 6 at 0 + width 119
 class value 230 c0e89e78c47706b2
 class identity 22 0e54a2edd3a27fbe
 class repr 40 834dd7e55ca46e3b
-class wire 1 85e106a2f4f7d730
+class wire 1 c5c81e2b3bd065d3
 step 05 max lines 0 + metrics size 16 spacing 0 line 1.2 word 0 + max lines 3
 class value 230 c0e89e78c47706b2
 class identity 22 0e54a2edd3a27fbe
 class repr 40 834dd7e55ca46e3b
-class wire 1 c0d6f146c4f604f2
+class wire 1 1c261a8d690fad6e

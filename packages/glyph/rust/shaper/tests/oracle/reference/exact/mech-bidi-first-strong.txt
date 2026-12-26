@@ -9,7 +9,7 @@ stage bidi value 8 c2c2545b438ceaef
 stage style value 26 101280b3c21673bb
 stage shaping_run value 5 b880963c32c52ca8
 stage shape value 14 44b15acadb94ffba
-stage cluster value 29 5b5b27e1c5a2c366
+stage cluster value 29 970cfb7348674160
 stage cluster identity 4 e28bb7fbbb69b31f
 stage cluster repr 8 e8ff16cd04976a9b
 stage run_local repr 16 a37e3d6880f3ca25
@@ -21,33 +21,35 @@ stage public value 13 c4300e78a4e1440d
 stage public identity 1 a09ee6e81fe5b3ab
 stage view identity 4 86f3bf566a793791
 stage view value 40 99cb113f24662d76
-stage wire wire 1 950ea6eaa9194e5f
+stage wire wire 1 71a621d79c18d1c0
 stage gather identity 7 65250a84ba37de35
 stage gather value 36 3b78ac61bf6aa509
 stage gpu identity 2 c4d90d243990a720
 stage gpu value 3 7068fceda19b20bb
 step 01 prepend a Hebrew letter
-class value 230 5d47a73745c1bb23
+class value 230 75a21f998e496a00
 class identity 22 30a4e5cf8e9936f1
 class repr 40 f123f23812c9dc13
-class wire 1 df7c118b7482a3da
+class wire 1 5631f8d8a0d07d1f
 step 02 restore
-class value 230 49950839dffa4296
+class value 230 bd135fc3d8ee63b9
 class identity 22 35d5f26044fb005a
 class repr 40 2b2b76576455c1ec
-class wire 1 1f8437e5c84056a1
+class wire 1 d8749fa14736f4c8
 step 03 delete 2 at 8
-class value 230 5a3ed12e957a6ace
+class value 230 fb9c1eb23d7403f9
 class identity 22 0b811831542b11e5
 class repr 40 f24e17fa1b951d0d
-class wire 1 76e03c65efc574a2
+class wire 1 e05db8c7a393c4e8
 step 04 width 119.75 + width 86.75 + insert Bidi (1 units) at 0 + insert Word (211 units) at 9
-class value 230 7c59343b92c569f7
-class identity 22 85f68c0f9e3787c6
-class repr 43 ed906a19723c6cfd
-class wire 1 3ab508516fc94f18
+class value 265 015c935f91d7384c
+class identity 24 4507589b00637a58
+class repr 63 ee6f5e006ca6c05b
+class cache 4 0070527d8c6640b6
+class wire 1 be66933ca3665c7d
 step 05 flip case at 188
-class value 230 a8081106fcb1891f
-class identity 22 4aa710674145813d
-class repr 43 bb6afc22691d6ecc
-class wire 1 2b5683534bcf9dfc
+class value 265 118489efbe351a0b
+class identity 24 ea10685d32448898
+class repr 63 c64e3210bff629c9
+class cache 4 084c14cc877f57cd
+class wire 1 27d2f860b35e68f6

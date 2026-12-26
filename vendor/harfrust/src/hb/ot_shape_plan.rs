@@ -89,18 +89,20 @@ impl hb_ot_shape_plan_t {
         language: Option<&Language>,
         user_features: &[Feature],
     ) -> Self {
-        Self::build(font, direction, script, language, None, user_features)
+        Self::build(font, direction, script, language, None, true, user_features)
     }
 
     /// Returns a plan like [`new`](Self::new) whose OpenType language systems are chosen from
     /// `language_tags`, best first, instead of being resolved from `language`. `language` still
-    /// identifies the plan and still supplies an `-x-hbsc` script override.
+    /// identifies the plan and still supplies an `-x-hbsc` script override. Without `ligatures`,
+    /// `liga`, `clig` and `calt` are on only where the script's own shaper or `user_features` ask.
     pub fn new_with_language_tags(
         font: &impl AnyFont,
         direction: Direction,
         script: Option<Script>,
         language: Option<&Language>,
         language_tags: &[Tag],
+        ligatures: bool,
         user_features: &[Feature],
     ) -> Self {
         Self::build(
@@ -109,6 +111,7 @@ impl hb_ot_shape_plan_t {
             script,
             language,
             Some(language_tags),
+            ligatures,
             user_features,
         )
     }
@@ -119,6 +122,7 @@ impl hb_ot_shape_plan_t {
         script: Option<Script>,
         language: Option<&Language>,
         language_tags: Option<&[Tag]>,
+        ligatures: bool,
         user_features: &[Feature],
     ) -> Self {
         assert_ne!(
@@ -130,7 +134,7 @@ impl hb_ot_shape_plan_t {
             let font = font.expect("font should be available for shaping");
             let mut planner =
                 hb_ot_shape_planner_t::new(font, direction, script, language, language_tags);
-            planner.collect_features(user_features);
+            planner.collect_features(ligatures, user_features);
             planner.compile(user_features)
         })
     }

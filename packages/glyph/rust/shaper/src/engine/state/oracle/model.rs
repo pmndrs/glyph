@@ -16,11 +16,11 @@ use crate::{
         OVERFLOW_VISIBLE, PARAGRAPH_MUTATION_REMOVE, PARAGRAPH_MUTATION_UPSERT, SHAPE_POLYGON,
         SHAPE_RECTANGLE, STYLE_FIELD_BASELINE_SHIFT, STYLE_FIELD_DECORATION, STYLE_FIELD_DIRECTION,
         STYLE_FIELD_FONT_SIZE, STYLE_FIELD_FONT_STACK, STYLE_FIELD_FOREGROUND,
-        STYLE_FIELD_LETTER_SPACING, STYLE_FIELD_LINE_HEIGHT, STYLE_FIELD_MATERIAL,
-        STYLE_FIELD_OPACITY, STYLE_FIELD_OUTLINE, STYLE_FIELD_RASTER_PIXEL_RATIO,
-        STYLE_FIELD_SHADOW, STYLE_FIELD_WORD_SPACING, STYLE_FLAG_ROOT, STYLE_MUTATION_REMOVE,
-        STYLE_MUTATION_UPSERT, TEXT_ENCODING_UTF16_LE, TEXT_MUTATION_REPLACE_UTF16, WRAP_WORD,
-        WRITING_HORIZONTAL_TB,
+        STYLE_FIELD_LETTER_SPACING, STYLE_FIELD_LIGATURES, STYLE_FIELD_LINE_HEIGHT,
+        STYLE_FIELD_MATERIAL, STYLE_FIELD_OPACITY, STYLE_FIELD_OUTLINE,
+        STYLE_FIELD_RASTER_PIXEL_RATIO, STYLE_FIELD_SHADOW, STYLE_FIELD_WORD_SPACING,
+        STYLE_FLAG_LIGATURES, STYLE_FLAG_ROOT, STYLE_MUTATION_REMOVE, STYLE_MUTATION_UPSERT,
+        TEXT_ENCODING_UTF16_LE, TEXT_MUTATION_REPLACE_UTF16, WRAP_WORD, WRITING_HORIZONTAL_TB,
     },
     wire::write_u32,
 };
@@ -70,6 +70,8 @@ pub struct RootStyle {
     pub line_height: f32,
     pub letter_spacing: f32,
     pub word_spacing: f32,
+    /// On here, although a host's default is off: a font's joins ask more of the engine.
+    pub ligatures: bool,
     pub direction: u8,
     pub paint: Paint,
 }
@@ -82,6 +84,7 @@ impl Default for RootStyle {
             line_height: 1.2,
             letter_spacing: 0.0,
             word_spacing: 0.0,
+            ligatures: true,
             direction: DIRECTION_AUTO,
             paint: Paint::default(),
         }
@@ -94,6 +97,7 @@ pub struct SpanStyle {
     pub font_stack: Option<u32>,
     pub font_size: Option<f32>,
     pub letter_spacing: Option<f32>,
+    pub ligatures: Option<bool>,
     pub baseline_shift: Option<f32>,
     pub foreground: Option<u32>,
     pub underline: bool,
@@ -695,14 +699,16 @@ impl RequestWriter {
             | STYLE_FIELD_LINE_HEIGHT
             | STYLE_FIELD_RASTER_PIXEL_RATIO
             | STYLE_FIELD_LETTER_SPACING
-            | STYLE_FIELD_WORD_SPACING;
+            | STYLE_FIELD_WORD_SPACING
+            | STYLE_FIELD_LIGATURES;
         if root.direction != DIRECTION_AUTO {
             mask |= STYLE_FIELD_DIRECTION;
             self.bytes[record + abi::ENGINE_STYLE_MUTATION_DIRECTION] = root.direction;
         }
         mask |= self.paint(record, root.paint);
         self.style_record(record, (paragraph, ROOT_STYLE_ID), (0, length), mask);
-        self.bytes[record + abi::ENGINE_STYLE_MUTATION_FLAGS] = STYLE_FLAG_ROOT;
+        self.bytes[record + abi::ENGINE_STYLE_MUTATION_FLAGS] =
+            STYLE_FLAG_ROOT | ligature_flag(root.ligatures);
         self.u32(
             record + abi::ENGINE_STYLE_MUTATION_FONT_STACK_HANDLE,
             FIRST_STACK_HANDLE + root.font_stack,
@@ -754,6 +760,10 @@ impl RequestWriter {
                 mask |= field;
                 self.f32(record + offset, value);
             }
+        }
+        if let Some(ligatures) = style.ligatures {
+            mask |= STYLE_FIELD_LIGATURES;
+            self.bytes[record + abi::ENGINE_STYLE_MUTATION_FLAGS] = ligature_flag(ligatures);
         }
         if let Some(foreground) = style.foreground {
             mask |= STYLE_FIELD_FOREGROUND;
@@ -1229,4 +1239,8 @@ fn region_id(paragraph: u32, layout: &Layout, column: usize) -> u32 {
 /// Exclusion ids, likewise unique, with the first paragraph's unchanged.
 fn exclusion_id(paragraph: u32) -> u32 {
     (paragraph - 1) * 64 + 2
+}
+
+fn ligature_flag(on: bool) -> u8 {
+    if on { STYLE_FLAG_LIGATURES } else { 0 }
 }

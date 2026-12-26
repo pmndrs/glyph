@@ -9,7 +9,7 @@ stage bidi value 8 ec354c2c8e20359f
 stage style value 26 016d1abaa9fbd1a8
 stage shaping_run value 5 2992ec16a9003284
 stage shape value 14 a94d5c2a51e40fab
-stage cluster value 29 9e2a8e0a12d79343
+stage cluster value 29 dead800d7e9d852a
 stage cluster identity 4 a4c6b504746f14a1
 stage cluster repr 11 a5a7bcd3e51fbbeb
 stage run_local repr 16 98a103cd923529b1
@@ -27,7 +27,7 @@ stage p2:bidi value 8 0d022813043911b0
 stage p2:style value 26 7b71bb2daaa66822
 stage p2:shaping_run value 5 8761f4b1a8393cf6
 stage p2:shape value 14 b93b69e579983b83
-stage p2:cluster value 29 2e7c955075fbb2ff
+stage p2:cluster value 29 20746024cc284bf7
 stage p2:cluster identity 4 c4af0341d5d49973
 stage p2:cluster repr 11 d370c5f303fa2239
 stage p2:run_local repr 16 67b0b7d4703c0a16
@@ -41,7 +41,7 @@ stage view identity 4 6febe55fb4844682
 stage view value 40 a06df79d73390dd3
 stage p2:view identity 2 e49feed775e6513d
 stage p2:view value 20 65ecf3da602a32ca
-stage wire wire 1 b19f6eab99681697
+stage wire wire 1 bff6f028d00ec732
 stage gather identity 7 fff8212120892229
 stage gather value 36 1569bf15551f4e16
 stage gpu identity 2 0444635c868d5457
@@ -50,16 +50,16 @@ stage plan value 23 c6fac25bf3f88c92
 stage plan identity 7 e4589a0e40621213
 stage doc value 3 78f7e067128eb5cb
 step 01 remove every paragraph
-class wire 1 0649ab69cbd3b11a
+class wire 1 e50548d1aa869c92
 class identity 1 8923b0b5434d63d4
 class value 1 16373847b11b5f2e
 step 02 nothing, on an empty root
-class wire 1 fbb592b5158a9110
+class wire 1 7b13d2fcbdd684a4
 class identity 1 8923b0b5434d63d4
 class value 1 16373847b11b5f2e
 step 03 three new paragraphs
-class value 538 622f0b1f1671163b
+class value 538 2b291d0e958cad09
 class identity 45 dbc399a89e6eaf93
 class repr 126 840f2d77723e406a
-class cache 3 bd7bf1e48747bc49
-class wire 1 29459fd4a45f0440
+class cache 2 7988eb5de11eddbf
+class wire 1 8a5ee053047776e5

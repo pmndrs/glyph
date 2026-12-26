@@ -9,10 +9,10 @@ stage bidi value 8 59757ab16976f5de
 stage style value 26 059a2838df0c01a5
 stage shaping_run value 5 cec9f8a8c8db940a
 stage shape value 14 f11c55b9781c1967
-stage cluster value 29 c44a53920e6235e8
+stage cluster value 29 e26f86e05eeedb27
 stage cluster identity 4 6ec3715871473138
 stage cluster repr 11 b638dbf8f2ba65e5
-stage cluster cache 5 dbefe5cd84917379
+stage cluster cache 4 e256a4a99f931758
 stage run_local repr 16 ad97798dd341638b
 stage flow value 35 3fdcac2a125c2ef4
 stage boundary value 28 8078d3a8c15bf90e
@@ -24,32 +24,32 @@ stage public value 13 1193ba777d8773ae
 stage public identity 1 12149de89122504c
 stage view identity 4 bc959db5615da8aa
 stage view value 40 33d2d23c421f47f7
-stage wire wire 1 b9aa94cf43bbd09c
+stage wire wire 1 c8095b4614df384a
 stage gather identity 7 bc4230e718d152f6
 stage gather value 36 ae202fa9d33fb40b
 stage gpu identity 2 d91770b1b5f87fbb
 stage gpu value 3 46d436b18fd7dba8
 step 01 width 417
-class value 265 92aa462f6ec41401
+class value 265 868021cc189a73f0
 class identity 24 c63e27685b5bb92b
 class repr 63 97a84727c20fb3bb
-class cache 5 006127c47987ca3f
-class wire 1 7080e637b9c92772
+class cache 4 1a2d774cc44baee3
+class wire 1 673357f049c8a82f
 step 02 width 418
-class value 265 968158c91bf12ec1
+class value 265 5891d5298c85a70e
 class identity 24 e09699173ffdc333
 class repr 63 9a891810ae4179b5
-class cache 5 006127c47987ca3f
-class wire 1 d42cc61553f9a19b
+class cache 4 1a2d774cc44baee3
+class wire 1 92868c96966e7046
 step 03 width 233.5
-class value 265 c46226da7b1a89c0
+class value 265 eb99b16fb56da6d9
 class identity 24 0949a3eeb474f2cf
 class repr 63 a4080cb5b4cc10fa
-class cache 5 38f4bbabf6de5ef5
-class wire 1 9a35c708ec24ba3e
+class cache 4 ce5585456224b737
+class wire 1 7319f74c86123bec
 step 04 width 600
-class value 265 85555d591aa82ab6
+class value 265 db1a75064b0b5bb1
 class identity 24 98a4295d8d272c33
 class repr 63 9348414fe42be146
-class cache 5 38f4bbabf6de5ef5
-class wire 1 8ca342dbf116454f
+class cache 4 ce5585456224b737
+class wire 1 dd663dabdb5ffd07

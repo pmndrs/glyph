@@ -9,10 +9,10 @@ stage bidi value 8 7062e55c691117db
 stage style value 26 57dd8e5a7d04299d
 stage shaping_run value 5 548cbad69f4d75d4
 stage shape value 14 e16979138391e335
-stage cluster value 29 a949a6d7fcb8947f
+stage cluster value 29 1cc37b8de24bc1fe
 stage cluster identity 4 43048e39e5fe6c6c
 stage cluster repr 11 8d0cf20a96aac162
-stage cluster cache 3 cb18201ad8c33652
+stage cluster cache 2 21f9f70268c3c63b
 stage run_local repr 16 11df4c2251e90dcb
 stage flow value 35 b5beaa2b24b1742d
 stage positioned identity 3 77203af150619417
@@ -22,50 +22,50 @@ stage public value 13 78a58d397de28c26
 stage public identity 1 0cf2aadb2fd4e082
 stage view identity 4 b244619e6382ea09
 stage view value 40 39c4e6cc24ab5f3a
-stage wire wire 1 886034793d3a5e0b
+stage wire wire 1 e7ba1444b404d01b
 stage gather identity 7 c089a66aadb4171e
 stage gather value 36 3a1791c2c94a272a
 stage gpu identity 2 836c70a46707e234
 stage gpu value 3 693e4ead8e46aba2
 step 01 width 417
-class value 230 c02aee36bd1232bb
+class value 230 c807234824229767
 class identity 22 87e745abf29969f5
 class repr 43 1b5241de77cb30de
-class cache 5 c52f5643bdc3aa07
-class wire 1 edd296ac839ecc57
+class cache 4 35949679912d4b5a
+class wire 1 0639cc2eca5a1253
 step 02 width 418
-class value 230 f35fbc68946b4d61
+class value 230 0e2fbb4c17a6ad77
 class identity 22 bbdcd7850e491d97
 class repr 43 3642279545f358b3
-class cache 5 c52f5643bdc3aa07
-class wire 1 307788ef02535b3c
+class cache 4 35949679912d4b5a
+class wire 1 7c6bfe6a5b112bff
 step 03 width 233.5
-class value 230 fd202fb7eca3a68a
+class value 230 f5fac12dda6c38aa
 class identity 22 1d301718d7875461
 class repr 43 0cf7a7f4454bf5ea
-class cache 5 c52f5643bdc3aa07
-class wire 1 1c4bf4de14f67a37
+class cache 4 35949679912d4b5a
+class wire 1 c8b7639b18606b2f
 step 04 width 600
-class value 230 72035589ab9a453a
+class value 230 a743f53f66109f84
 class identity 22 48b255c8c4a881dd
 class repr 43 c77e0817d3b835fb
-class cache 5 c52f5643bdc3aa07
-class wire 1 18f081aae0f648b9
+class cache 4 35949679912d4b5a
+class wire 1 6cd12c9bc00a43af
 step 05 replace 1 at 0
-class value 230 92f966e21998d876
+class value 230 89bc6082e55182fa
 class identity 22 1788e95d4c01a30a
 class repr 43 15d3edb175c10359
-class cache 3 cb18201ad8c33652
-class wire 1 bd6bf5336142f848
+class cache 2 21f9f70268c3c63b
+class wire 1 06cddf582c713bf6
 step 06 insert Word (215 units) at 1546 + direction 1
-class value 230 1766f03ba5e08fad
+class value 230 6642238cb2da283b
 class identity 22 d0c7d107ab46af15
 class repr 43 d617115a698f24e0
-class cache 3 f1d5434f3d4b74e3
-class wire 1 286deb52f0c53504
+class cache 2 738339db3848f5f9
+class wire 1 53d19590931aa8f1
 step 07 flip case at 996
-class value 230 4b098624fcc28ab2
+class value 230 fd2b6f32283d642b
 class identity 22 971bb7978d648f68
 class repr 43 85a63f838e2cdd4a
-class cache 3 f1d5434f3d4b74e3
-class wire 1 1c746a7732f74730
+class cache 2 738339db3848f5f9
+class wire 1 491974990670b5ad

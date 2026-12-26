@@ -24,7 +24,7 @@ async function layout(t, name = 'inter') {
 
 test('the space after a word that is wider than its line stays behind the word', async (t) => {
   const lay = await layout(t);
-  assert.deepEqual([...lay('aa WWWW bb', 30).lineTextStarts], [0, 3, 8]);
+  assert.deepEqual([...lay('aa WWWW bb', 30).lineTextStarts], [0, 3, 4, 5, 6, 8]);
   assert.deepEqual([...lay('a W b', 10).lineTextStarts], [0, 2, 4]);
   assert.deepEqual([...lay('a W b', 10, { layout: { wrap: 'character' } }).lineTextStarts], [0, 2, 4]);
 });
@@ -42,12 +42,16 @@ for (const [name, space] of [
 }
 
 // Source Serif moves the T closer to the space, so both sides are shaped again where the line breaks between them.
-for (const wrap of ['word', 'character']) {
+// By letters, the first line has room for the T as well.
+for (const [wrap, second] of [
+  ['word', 4],
+  ['character', 5],
+]) {
   test(`a line breaks behind a space that is kerned with the next letter, wrap ${wrap}`, async (t) => {
     const lay = await layout(t, 'source-serif-4');
     const lines = (text, width) => [...lay(text, width, { layout: { wrap } }).lineTextStarts];
     assert.deepEqual(lines('e T', 15.75), [0, 2]);
-    assert.deepEqual(lines('rd  To', 38.5), [0, 4]);
+    assert.deepEqual(lines('rd  To', 38.5), [0, second]);
   });
 }
 
@@ -139,6 +143,7 @@ test('a line ends behind every character that allows a break and draws nothing',
     assert.deepEqual(starts(String.fromCharCode(code)), [0, 5], `U+${code.toString(16)}`);
   // Inter has no ogham space mark and draws a box for it, which needs its room.
   assert.deepEqual(starts('\u1680', 60), [0, 5]);
+  // Where no break is allowed, the word parts where it leaves its line: with this room behind its "a".
   for (const code of [0xa0, 0x2007, 0x202f, 0x2060])
-    assert.notDeepEqual(starts(String.fromCharCode(code)), [0, 5], `U+${code.toString(16)}`);
+    assert.notDeepEqual(starts(String.fromCharCode(code), 50), [0, 5], `U+${code.toString(16)}`);
 });

@@ -160,6 +160,7 @@ struct PlanKey {
     direction: u8,
     script: u32,
     language: Option<Vec<u8>>,
+    ligatures: bool,
     features: Vec<PlanFeatureKey>,
 }
 
@@ -178,6 +179,14 @@ pub struct FeatureRecord {
     pub end: u32,
 }
 
+/// The font features a style asks for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FeatureSelection<'a> {
+    /// Whether `liga`, `clig` and `calt` are on without being named.
+    pub ligatures: bool,
+    pub named: &'a [FeatureRecord],
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct ShapeRangeRef {
     pub item_start: u32,
@@ -193,7 +202,7 @@ pub(crate) struct ShapeRunRef<'a> {
     pub text_end: u32,
     pub script: u32,
     pub language: Option<&'a [u8]>,
-    pub features: &'a [FeatureRecord],
+    pub features: FeatureSelection<'a>,
     pub direction: u8,
     /// Where the text's graphemes start: the clusters the shaper is given.
     pub graphemes: &'a [u32],
@@ -630,6 +639,7 @@ fn shape_segment_inner(
             Some(script),
             language.as_ref(),
             language_tags.as_slice(),
+            run.features.ligatures,
             features,
         );
         if font.plans.len() == MAX_CACHED_PLANS_PER_FONT {
@@ -639,6 +649,7 @@ fn shape_segment_inner(
             direction: run.direction,
             script: run.script,
             language: language.as_ref().map(|value| value.as_bytes().to_vec()),
+            ligatures: run.features.ligatures,
             features: features
                 .iter()
                 .map(|feature| PlanFeatureKey {
@@ -701,6 +712,7 @@ fn plan_key_matches(
     key.direction == run.direction
         && key.script == run.script
         && key.language.as_deref() == language.map(Language::as_bytes)
+        && key.ligatures == run.features.ligatures
         && key.features.len() == features.len()
         && key.features.iter().zip(features).all(|(cached, feature)| {
             cached.tag == u32::from_be_bytes(feature.tag.to_be_bytes())
@@ -716,9 +728,9 @@ fn shape_features(
 ) -> Result<(), u32> {
     output.clear();
     output
-        .try_reserve_cold(run.features.len())
+        .try_reserve_cold(run.features.named.len())
         .map_err(|_| STATUS_RESULT_TOO_LARGE)?;
-    output.extend(run.features.iter().map(|feature| {
+    output.extend(run.features.named.iter().map(|feature| {
         let global = feature.start <= range.item_start && feature.end >= range.item_end;
         Feature {
             tag: Tag::from_be_bytes(feature.tag.to_be_bytes()),

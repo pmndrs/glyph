@@ -9,10 +9,10 @@ stage bidi value 8 ab104938b3dbdeb0
 stage style value 26 f19eb437e911c514
 stage shaping_run value 5 e54d376afaa549ab
 stage shape value 14 24b92d1b65ee1bd5
-stage cluster value 29 d8095700deda6419
+stage cluster value 29 3095f391ff29fa15
 stage cluster identity 4 37cfc85c6b632d56
 stage cluster repr 11 41cf8fcd4de5d49b
-stage cluster cache 5 9a171a5d788bd92e
+stage cluster cache 4 886e028b3d488c23
 stage run_local repr 16 8e77c8dac08a7c8c
 stage flow value 35 e28da5d529da5e0c
 stage boundary value 28 1f66ff6713673786
@@ -24,26 +24,26 @@ stage public value 13 3390e725fcfc2643
 stage public identity 1 98bc703727297dd8
 stage view identity 4 c1bfebb0c5c21982
 stage view value 40 bc1f2f129bec50d0
-stage wire wire 1 5ae8644203680b71
+stage wire wire 1 4bdd064c867983d6
 stage gather identity 7 7bb6ab0c2514d3fc
 stage gather value 36 58b1befb8a28375e
 stage gpu identity 2 46a64bf96d9d34e6
 stage gpu value 3 1d491dbc12551f3e
 step 01 align 4 + insert Mark (205 units) at 85 + width 249 + width 256
-class value 265 635a133232986a30
+class value 265 a13c94c14d12a137
 class identity 24 cee55c075796d7d4
 class repr 63 f2d9b16355ad58c6
-class cache 5 7f4135305195fa88
-class wire 1 711e333b9f312bfc
+class cache 4 cc639276f2583299
+class wire 1 ead71d77f880d8b1
 step 02 width 263 + insert Space (1 units) at 225 + insert Space (1 units) at 56
-class value 265 18c470e022406234
+class value 265 a91e2fa656b61774
 class identity 24 f592ecdcdb0e39e3
 class repr 63 e9f0d5e6fb35d3e3
-class cache 5 96ff2dd3050ebd9e
-class wire 1 b0cc6bcb29bba4cc
+class cache 4 b7c37c7a07e50988
+class wire 1 0b0e88f4de1c4b91
 step 03 insert HardBreak (1 units) at 73 + metrics size 16 spacing 2 line 1.2 word 0 + replace 3 at 269 + delete 5 at 1
-class value 265 a8e211b16ab794c5
-class identity 24 7e9b76d9f8b19772
-class repr 63 abb392341d0088c2
-class cache 5 2b28f19647ad657f
-class wire 1 f8dd5bece7968df7
+class value 265 6609b030b246fe00
+class identity 24 fbff5f214d2d5598
+class repr 63 3943f3e031bf68e0
+class cache 4 5bf57756d30c0154
+class wire 1 56b91d1c9bf261fd

@@ -83,7 +83,9 @@ impl ClusterArena {
         copy_lane!(index_at);
         copy_lane!(shaped);
         copy_lane!(unsafe_before);
-        copy_lane!(break_corrections);
+        self.break_corrections
+            .get_mut()
+            .extend_from_slice(&source.break_corrections.borrow());
         if preserve_layout {
             copy_lane!(advance_units);
             reserve(

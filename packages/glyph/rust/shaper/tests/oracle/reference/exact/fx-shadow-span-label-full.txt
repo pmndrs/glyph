@@ -15,7 +15,7 @@ stage public value 13 0073e209450629ad
 stage public identity 1 a7565d089b77c68d
 stage view identity 4 1214032c5184c4a2
 stage view value 40 2c36ba31d1530b11
-stage wire wire 1 f37352e3c1b62cd2
+stage wire wire 1 2e433953fdaa4b64
 stage gather identity 7 850d47eb73e2c483
 stage gather value 36 2f8015f9c5ede1c6
 stage gpu identity 2 68fc66a75be58a57
@@ -23,42 +23,42 @@ stage gpu value 3 078907d31cb5d992
 stage plan value 23 84d23bc5caf17d6e
 stage plan identity 7 b65a14036160df65
 step 01 shadow on
-class value 253 13cc19b7c79547da
-class identity 29 12da22ea20f067fb
+class value 253 b466d55a75e0d08d
+class identity 29 523f88a20921c7ea
 class repr 40 57ff61d7f928762f
-class wire 1 e203a62551c39c48
+class wire 1 49d6644b1b07387d
 step 02 moved
-class value 253 4afe675d1b3357ca
-class identity 29 d57bd0846fae9cf2
+class value 253 9d2d580cc3b44d22
+class identity 29 7af7c75ea2cb26ae
 class repr 40 57ff61d7f928762f
-class wire 1 e8ac74045acd3482
+class wire 1 b2f3928b92b39c26
 step 03 recolour and same-length edit
-class value 253 f25ea8beb29c1b30
-class identity 29 4e6c0e9adfa3a4d5
+class value 253 b42e50ab93bd032f
+class identity 29 65e0b3e20cab260e
 class repr 40 efc7b15e21b45684
-class wire 1 6be197ee01a896f1
+class wire 1 5effaccc77802996
 step 04 shadow off and edit
-class value 253 98119c9eb05a9317
-class identity 29 a8e4bcfb4f8ba174
+class value 253 72e6e555a0684a0e
+class identity 29 174ff2cc91b692db
 class repr 40 a0243ea14f133f12
-class wire 1 cd38b7ca6f820e59
+class wire 1 b09378fb0c7ad330
 step 05 shadow and outline on
-class value 253 b4d08cbef92121d7
-class identity 29 d26b235074f388c2
+class value 253 b61211d0808fa10e
+class identity 29 49592263b01d7b5b
 class repr 40 a0243ea14f133f12
-class wire 1 edae6beb67f680d3
+class wire 1 a7e0e82bcde1617d
 step 06 opacity of the root
-class value 253 8b27f077a7e1762f
-class identity 29 8b0d4890424274e7
+class value 253 5771061efbb639b2
+class identity 29 98957bfce5959bbe
 class repr 40 a0243ea14f133f12
-class wire 1 716a61a6342f94fb
+class wire 1 de16367ede883509
 step 07 delete 3 at 1 + insert SpacedWord (4 units) at 0 + insert Foreign (3 units) at 11 + foreground of the root
-class value 253 717696966c901066
-class identity 29 df13388c57625c9c
+class value 253 f94cf53f37148e2a
+class identity 29 78066383c0ac71bc
 class repr 40 d8a8a99fd2d444b7
-class wire 1 b26f3c47f02972e9
+class wire 1 41eff9b417a475d1
 step 08 insert SpacedWord (5 units) at 1
-class value 253 6a147524454bb8d4
-class identity 29 ce9255ab4630c617
+class value 253 40d469e65e83d902
+class identity 29 15823cd1f0c8c38b
 class repr 40 96a3ebb33c2788e7
-class wire 1 a46a9a18f6001673
+class wire 1 cf93bbc7ee446f37

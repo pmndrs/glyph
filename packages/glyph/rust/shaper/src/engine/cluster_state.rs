@@ -1,9 +1,6 @@
 use crate::cold_growth::ColdGrowth as _;
 use alloc::vec::Vec;
-use core::{
-    cell::{Cell, RefCell},
-    num::NonZeroU32,
-};
+use core::{cell::RefCell, num::NonZeroU32};
 
 use crate::{FontGlyphExtents, FontInkTable, FontMetrics, unicode::UnicodeAnalysis};
 
@@ -30,7 +27,6 @@ pub(crate) use splice::{RunWindow, SourceRunSplice};
 
 use super::{
     EngineError, FrameFault,
-    frame::{WRAP_CHARACTER, WRAP_NONE, WRAP_WORD},
     identity_index::{IdentityIndex, identity_index_error},
     line_composition::Correction,
     reserve_vec as reserve,
@@ -48,11 +44,11 @@ pub(crate) const CLUSTER_SPACE: u8 = 1 << 4;
 pub(crate) const CLUSTER_HANGS: u8 = 1 << 1;
 /// Chunk-summary marker for a negative advance, packed above the cluster flag domain.
 pub(crate) const CHUNK_NEGATIVE_ADVANCE: u8 = 1 << 5;
-/// A UAX #14 optional break opportunity that ends this cluster but is not shaping-safe:
-/// the glyphs on either side kern or ligate across it (#216). A line that breaks here needs
-/// the boundary reshaped, so the fitter charges a break correction to lines ending or
-/// starting at this cluster boundary instead of dropping the opportunity. The chunk
-/// summaries exclude this bit; corrections are paid only where a break is evaluated.
+/// The boundary that ends this cluster is not shaping-safe: the glyphs on either side kern or
+/// ligate across it (#216), in one font. A line that breaks here, at a UAX #14 opportunity or
+/// inside a word that is too wide, needs the boundary reshaped, so the fitter charges a break
+/// correction to lines ending or starting there. The chunk summaries exclude this bit;
+/// corrections are paid only where a break is evaluated.
 pub(crate) const CLUSTER_BREAK_CORRECTION: u8 = 1 << 6;
 /// The cluster takes no letter spacing: every character of it is invisible.
 pub(crate) const CLUSTER_NO_LETTER_SPACING: u8 = 1 << 7;
@@ -102,9 +98,9 @@ impl StageClock {
 
 pub(crate) const NO_SOURCE_RUN: u32 = u32::MAX;
 pub(super) const SHAPING_CONTEXT: usize = 5;
-/// The most clusters an island may span and still be reshaped: real ones (a ligature, a contextual arrow) cover a
-/// few, so a longer chain is a font that flags every boundary unsafe, and its breaks stay uncorrected, as on main.
-pub(super) const ISLAND_CAP: usize = 32;
+/// The most clusters an island reaches to either side of its boundary: real ones (a ligature, a contextual arrow)
+/// cover a few, so a longer chain is a font that flags every boundary unsafe, and it is cut there.
+pub(crate) const ISLAND_CAP: usize = 32;
 /// Cluster count per chunk summary (D-245).
 pub(crate) const LAYOUT_CHUNK: usize = 64;
 
@@ -338,6 +334,9 @@ pub(super) struct IslandShapes {
     pub(super) slots: Vec<[u32; 2]>,
 }
 
+/// What a line edge adds to the base sums, and whether it draws other glyphs than the paragraph.
+pub(super) type PricedEdge = (Correction, bool);
+
 #[derive(Default)]
 pub(crate) struct ClusterArena {
     pub starts: Vec<u32>,
@@ -384,13 +383,13 @@ pub(crate) struct ClusterArena {
     pub index_at: Vec<u32>,
     pub(super) shaped: Vec<u8>,
     pub(super) unsafe_before: Vec<u8>,
-    /// `[L, R, S]` for the boundary after each cluster, filled lazily by the fitter: the corrections (#216), and `S`
-    /// set when L's shaping drew other glyphs than the paragraph, so the font shapes the break as one unit.
-    pub(super) break_corrections: Vec<[Cell<Option<Correction>>; 3]>,
+    /// `[L, R]` for the boundary after each cluster, the corrections (#216) the fitter fills lazily. Empty until the
+    /// first one is priced.
+    pub(super) break_corrections: RefCell<Vec<[Option<PricedEdge>; 2]>>,
     /// The glyphs the islands behind `break_corrections` shape alone, kept for the line edges that draw them. Like
     /// the corrections it is a cache, but only a build or a derived copy empties it, so a relayout shapes nothing.
     pub(super) islands: RefCell<IslandShapes>,
-    /// No run is right-to-left or overridden: only then do line edges shape alone, so only then are breaks corrected.
+    /// No run is right-to-left or overridden, so a line draws its clusters in the order of the text.
     pub(super) ltr: bool,
     pub(super) layout_runs: LayoutRunArena,
     pub(super) run_local: RunLocalArena,
@@ -521,38 +520,37 @@ impl ClusterArena {
         reserve(&mut self.index_at, capacity.saturating_add(1))?;
         reserve(&mut self.shaped, capacity)?;
         reserve(&mut self.unsafe_before, capacity)?;
-        reserve(&mut self.break_corrections, capacity)?;
         Ok(())
     }
 
-    fn same_owner(&self, a: usize, b: usize) -> bool {
+    pub(super) fn same_owner(&self, a: usize, b: usize) -> bool {
         [&self.source_runs, &self.binding_handles, &self.font_handles]
             .iter()
             .all(|lane| lane[a] == lane[b])
     }
 
-    /// The clusters `[start, end)` around `boundary` between shaping-safe boundaries and font owners.
+    /// Whether one font shapes across the start of cluster `index`.
+    pub(super) fn joined_before(&self, index: usize) -> bool {
+        (1..self.starts.len()).contains(&index)
+            && self.flags[index] & CLUSTER_SAFE_BEFORE == 0
+            && self.same_owner(index - 1, index)
+    }
+
+    /// The clusters `[start, end)` around `boundary` that one font shapes together, at most [`ISLAND_CAP`] to either
+    /// side and never cut inside a ligature.
     pub(super) fn island(&self, boundary: usize) -> (usize, usize) {
         let (mut start, mut end) = (boundary, boundary + 1);
-        // Each walk stops one cluster past the cap, which is all it takes to see an island is too long.
-        let (lowest, highest) = (
-            boundary.saturating_sub(ISLAND_CAP + 1),
-            (boundary + ISLAND_CAP + 1).min(self.starts.len()),
-        );
-        let unsafe_before = |i: usize| self.flags[i] & CLUSTER_SAFE_BEFORE == 0;
-        while start > lowest && self.same_owner(start - 1, boundary) && unsafe_before(start) {
+        let within = |index: usize| {
+            self.joined_before(index)
+                && (index.abs_diff(boundary) < ISLAND_CAP || self.glyph_counts[index] == 0)
+        };
+        while within(start) {
             start -= 1;
         }
-        while end < highest && self.same_owner(end, boundary) && unsafe_before(end) {
+        while within(end) {
             end += 1;
         }
         (start, end)
-    }
-
-    /// The island around `boundary`, unless it is too long to reshape.
-    pub(super) fn reshapable_island(&self, boundary: usize) -> Option<(usize, usize)> {
-        let (start, end) = self.island(boundary);
-        (end - start <= ISLAND_CAP).then_some((start, end))
     }
 
     /// Whether a cluster is a tab, which ends every piece of text that is shaped anew.
@@ -560,10 +558,23 @@ impl ClusterArena {
         text[self.starts[cluster] as usize] == u16::from(b'\t')
     }
 
-    fn reset_break_corrections(&self, start: usize, end: usize) {
-        let end = end.min(self.break_corrections.len());
-        let slots = self.break_corrections[start.min(end)..end].iter();
-        slots.flatten().for_each(|slot| slot.set(None));
+    /// The price of the line edge on one side of `boundary`.
+    pub(super) fn break_correction(&self, boundary: usize, slot: usize) -> Option<PricedEdge> {
+        self.break_corrections
+            .borrow()
+            .get(boundary.wrapping_sub(1))?[slot]
+    }
+
+    pub(super) fn set_break_correction(&self, boundary: usize, slot: usize, value: PricedEdge) {
+        let mut slots = self.break_corrections.borrow_mut();
+        slots.resize(self.starts.len(), [None; 2]);
+        slots[boundary - 1][slot] = Some(value);
+    }
+
+    fn reset_break_corrections(&mut self, start: usize, end: usize) {
+        let slots = self.break_corrections.get_mut();
+        let end = end.min(slots.len());
+        slots[start.min(end)..end].fill([None; 2]);
     }
 
     /// Builds every lane from the shaped paragraph. Run-local ink is left to the next
@@ -618,7 +629,7 @@ impl ClusterArena {
             self.run_local.keep_ink();
         }
         self.rebuild_layout_runs_for_shaping(runs)?;
-        self.apply_break_flags(unicode)?;
+        self.apply_break_flags(text, unicode)?;
         self.refresh_layout_units()?;
         #[cfg(test)]
         super::work_attribution::record(|work| work.cluster_full_builds += 1);
@@ -656,7 +667,7 @@ impl ClusterArena {
         self.index_at.clear();
         self.shaped.clear();
         self.unsafe_before.clear();
-        self.break_corrections.clear();
+        self.break_corrections.get_mut().clear();
         let islands = self.islands.get_mut();
         islands.shape.clear();
         islands.once.clear();
@@ -745,6 +756,7 @@ fn run_layout_compatible(left: ResolvedStyle, right: ResolvedStyle) -> bool {
 mod tests {
     use super::*;
     use crate::engine::{
+        frame::{WRAP_CHARACTER, WRAP_NONE},
         shaping_state::{ShapedRun, ShapingRun},
         style_state::{ResolvedStyle, StyleSegment},
     };
@@ -879,7 +891,7 @@ mod tests {
     }
 
     #[test]
-    fn layout_dirty_ranges_require_exact_coordinates_and_safe_boundaries() {
+    fn layout_dirty_ranges_require_exact_coordinates() {
         let style = ResolvedStyle::test_typography(10.0, 0.0, 0.0);
         let previous = canonical_fixture(
             &[97, 98, 99, 100, 101],
@@ -890,17 +902,15 @@ mod tests {
         let mut dirty = LayoutDirtyRanges::default();
         let mut index = IdentityIndex::default();
         let mut next_revision = 20;
-        for negative in 0..3 {
+        for moved in [false, true] {
             let mut current = canonical_fixture(
                 &[97, 120, 99, 121, 101],
                 &[10, 21, 12, 23, 14],
                 &[0; 5],
                 style,
             );
-            if negative == 1 {
+            if moved {
                 current.arena.starts[2] = 1;
-            } else if negative == 2 {
-                current.arena.flags[4] |= CLUSTER_BREAK_CORRECTION;
             }
             finalize_fixture_with_dirty(
                 &mut current,
@@ -909,7 +919,7 @@ mod tests {
                 &mut next_revision,
                 Some((&mut dirty, false)),
             );
-            if negative == 0 {
+            if !moved {
                 assert!(dirty.valid);
                 assert_eq!(dirty.ranges, [1..2, 3..4]);
             } else {

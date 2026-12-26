@@ -5,7 +5,7 @@ use super::id_map::IdMap;
 use core::{cell::RefCell, num::NonZeroU32};
 
 use crate::{
-    STATUS_RESULT_TOO_LARGE, ShapeRangeRef, ShapeRunRef, ShaperRegistry,
+    FeatureSelection, STATUS_RESULT_TOO_LARGE, ShapeRangeRef, ShapeRunRef, ShaperRegistry,
     bidi::{BidiAnalysis, BidiError, DIRECTION_AUTO, analyze_into as analyze_bidi_into},
     unicode::{UnicodeAnalysis, UnicodeError},
     valid_utf16_boundary,
@@ -13,10 +13,9 @@ use crate::{
 
 use super::{
     cluster_state::{
-        CLUSTER_ALLOWED_BREAK, CLUSTER_BREAK_CORRECTION, CLUSTER_HANGS, CLUSTER_NO_LETTER_SPACING,
-        CLUSTER_SPACE, CanonicalClusterView, ClusterArena, ClusterBuildInput, LayoutDirtyRanges,
-        LayoutRunSourceKind, NO_SOURCE_RUN, RunCanonicalInput, RunWindow, SHAPING_CONTEXT,
-        SourceRunSplice,
+        CLUSTER_HANGS, CLUSTER_SPACE, CanonicalClusterView, ClusterArena, ClusterBuildInput,
+        LayoutDirtyRanges, LayoutRunSourceKind, NO_SOURCE_RUN, RunCanonicalInput, RunWindow,
+        SHAPING_CONTEXT, SourceRunSplice,
     },
     codec::{CapabilitySetId, ValidatedCodec},
     codec_gather::{
@@ -1119,10 +1118,11 @@ mod tests {
                 LAST_LINE_AUTO, ORIENTATION_MIXED, PARAGRAPH_MUTATION_REMOVE,
                 PARAGRAPH_MUTATION_UPSERT, SHAPE_RECTANGLE, STYLE_FIELD_DECORATION,
                 STYLE_FIELD_DIRECTION, STYLE_FIELD_FONT_SIZE, STYLE_FIELD_FONT_STACK,
-                STYLE_FIELD_FOREGROUND, STYLE_FIELD_LINE_HEIGHT, STYLE_FIELD_MATERIAL,
-                STYLE_FIELD_OUTLINE, STYLE_FIELD_RASTER_PIXEL_RATIO, STYLE_FLAG_ROOT,
-                STYLE_MUTATION_REMOVE, STYLE_MUTATION_UPSERT, TEXT_ENCODING_UTF16_LE,
-                TEXT_MUTATION_REPLACE_UTF16, WRITING_HORIZONTAL_TB,
+                STYLE_FIELD_FOREGROUND, STYLE_FIELD_LIGATURES, STYLE_FIELD_LINE_HEIGHT,
+                STYLE_FIELD_MATERIAL, STYLE_FIELD_OUTLINE, STYLE_FIELD_RASTER_PIXEL_RATIO,
+                STYLE_FLAG_LIGATURES, STYLE_FLAG_ROOT, STYLE_MUTATION_REMOVE,
+                STYLE_MUTATION_UPSERT, TEXT_ENCODING_UTF16_LE, TEXT_MUTATION_REPLACE_UTF16,
+                WRITING_HORIZONTAL_TB,
             },
             semantic_wire::{
                 parse_geometry, parse_paragraph_mutations, parse_paragraph_order_mutations,
@@ -4846,7 +4846,8 @@ mod tests {
                             clusters.source_runs[index],
                             style,
                             styles.arena.resolved_language(style).map(<[u8]>::to_vec),
-                            styles.arena.resolved_features(style).to_vec(),
+                            styles.arena.resolved_features(style).ligatures,
+                            styles.arena.resolved_features(style).named.to_vec(),
                             direction,
                             text.units[start..end].to_vec(),
                             text.unit_ids[start..end].to_vec(),
@@ -8071,7 +8072,8 @@ mod tests {
         let record = ENGINE_UPDATE_REQUEST_HEADER_SIZE as usize;
         let mut bytes = vec![0; record + abi::ENGINE_STYLE_MUTATION_RECORD_SIZE as usize];
         bytes[record + abi::ENGINE_STYLE_MUTATION_OPCODE] = STYLE_MUTATION_UPSERT;
-        bytes[record + abi::ENGINE_STYLE_MUTATION_FLAGS] = STYLE_FLAG_ROOT;
+        // Off is the default; joins ask more of an edit.
+        bytes[record + abi::ENGINE_STYLE_MUTATION_FLAGS] = STYLE_FLAG_ROOT | STYLE_FLAG_LIGATURES;
         write_u32(&mut bytes, record + abi::ENGINE_STYLE_MUTATION_STYLE_ID, 1);
         write_u32(
             &mut bytes,
@@ -8084,6 +8086,7 @@ mod tests {
             STYLE_FIELD_FONT_STACK
                 | STYLE_FIELD_FONT_SIZE
                 | STYLE_FIELD_LINE_HEIGHT
+                | STYLE_FIELD_LIGATURES
                 | STYLE_FIELD_RASTER_PIXEL_RATIO
                 | direction.map_or(0, |_| STYLE_FIELD_DIRECTION),
         );

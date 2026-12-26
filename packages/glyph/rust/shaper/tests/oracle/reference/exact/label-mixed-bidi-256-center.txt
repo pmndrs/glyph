@@ -9,7 +9,7 @@ stage bidi value 8 6449732d9ad6f19c
 stage style value 26 ac5f5006c8d9563f
 stage shaping_run value 5 fce7e043f2361946
 stage shape value 14 da4ef1bfaf25718a
-stage cluster value 29 22af73013a175c10
+stage cluster value 29 b9f671b9fdb3fc21
 stage cluster identity 4 59213812a2db6302
 stage cluster repr 11 3f98d86cfaec12b1
 stage run_local repr 16 d83b699a71551fe0
@@ -21,7 +21,7 @@ stage public value 13 37f00ccd82c1759c
 stage public identity 1 e1b7e7a13427ed20
 stage view identity 4 573fdde46f50a9d7
 stage view value 40 ca2c11a3e160fb4e
-stage wire wire 1 57d8c70c62bd5a20
+stage wire wire 1 b81ecb1945955c54
 stage gather identity 7 c0f4d2720189c019
 stage gather value 36 5b465fd4ea06f8a6
 stage gpu identity 2 6ba46d06539af6d3

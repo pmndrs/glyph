@@ -9,7 +9,7 @@ stage bidi value 8 a7e9f1055db59fb7
 stage style value 26 ca6079df275c3fa3
 stage shaping_run value 5 31477ea3d3df3570
 stage shape value 14 f0eb794aad841f69
-stage cluster value 29 f82e869d830f19f5
+stage cluster value 29 7a77597666d734fa
 stage cluster identity 4 f59f266359f8fdd5
 stage cluster repr 8 e7b54e0d26a23871
 stage run_local repr 16 49dfa0de8634ec3b
@@ -21,7 +21,7 @@ stage public value 13 0073e209450629ad
 stage public identity 1 a7565d089b77c68d
 stage view identity 4 1214032c5184c4a2
 stage view value 40 2c36ba31d1530b11
-stage wire wire 1 f37352e3c1b62cd2
+stage wire wire 1 2e433953fdaa4b64
 stage gather identity 7 850d47eb73e2c483
 stage gather value 36 2f8015f9c5ede1c6
 stage gpu identity 2 68fc66a75be58a57
@@ -29,52 +29,52 @@ stage gpu value 3 078907d31cb5d992
 stage plan value 23 84d23bc5caf17d6e
 stage plan identity 7 b65a14036160df65
 step 01 recolour
-class value 265 6230413db325306d
+class value 265 d88359e2a313f7fc
 class identity 29 12da22ea20f067fb
 class repr 40 57ff61d7f928762f
-class wire 1 e203a62551c39c48
+class wire 1 49d6644b1b07387d
 step 02 recolour and width
-class value 265 2dfc6a98cd0561da
+class value 265 01f54bf9130ca28b
 class identity 29 22e11050c9216f33
 class repr 40 57ff61d7f928762f
-class wire 1 25e01e0a9607d5f0
+class wire 1 8bf781e7edeabb94
 step 03 thicker
-class value 265 2d2f5626f20657d1
+class value 265 016a016a9f0047dc
 class identity 29 8ad6a3d5ec8c9965
 class repr 40 57ff61d7f928762f
-class wire 1 f211e5b0cad4ed6b
+class wire 1 102dc7c82fd435df
 step 04 double
-class value 265 dd36e3cea8ab1388
+class value 265 d66f547df9ba372f
 class identity 29 5c307be37e40a258
 class repr 40 57ff61d7f928762f
-class wire 1 9466829ad9418d06
+class wire 1 bf014328e76313db
 step 05 add strikethrough
-class value 265 6ecd563698c1e6c8
+class value 265 6fd58e435d4aac2a
 class identity 29 7841722420bf490f
 class repr 40 57ff61d7f928762f
-class wire 1 1068b25efbb12518
+class wire 1 0433b6ec5cbdabd7
 step 06 decoration off
-class value 253 5a1cb73c876d2b61
+class value 253 c3b54b757446b1e2
 class identity 29 7841722420bf490f
 class repr 40 57ff61d7f928762f
-class wire 1 d5947ec456a1bfc7
+class wire 1 85c081533d9d9e23
 step 07 decoration on with an edit
-class value 265 3803cdb3b8d59460
+class value 265 265fe3bd43db1ad0
 class identity 29 126ea1aa35635cd5
 class repr 40 688c9e99944c4cdb
-class wire 1 57f1a8f3068db15e
+class wire 1 090d1001cc7c2240
 step 08 material of the root + decoration of the root
-class value 265 7cc530a83ed0f288
+class value 265 ce171d7d37e1d7de
 class identity 29 a9d9a4d94067e8d2
 class repr 40 688c9e99944c4cdb
-class wire 1 f258d054543d096f
+class wire 1 1d0bf0fd51bcf9a6
 step 09 flip case at 15 + add span 11..18 + outline of the root
-class value 265 aecaa0f235781282
+class value 265 c1675feda59b25ea
 class identity 29 e38082776efd3f10
 class repr 40 1122db6c5c672b50
-class wire 1 2ede33927d49f906
+class wire 1 53c01371682f3cb4
 step 10 delete 1 at 18
-class value 265 dfe03d48c64e2dad
+class value 265 2eed7c4644f67566
 class identity 29 844f668364f8fd1c
 class repr 40 96316be6acf84c52
-class wire 1 f98093f143842fc9
+class wire 1 25ace4031940cd60

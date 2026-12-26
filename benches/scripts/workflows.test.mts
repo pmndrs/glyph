@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
+import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Project, SyntaxKind } from 'ts-morph';
 import { version as reactVersion } from 'react';
@@ -532,16 +533,21 @@ test('installs the archive emitted by pnpm pack regardless of package version', 
   );
 });
 
-test('pins the transitive React peer to the frozen workspace installation for offline core consumers', () => {
+test('pins React and fast-deep-equal to the frozen workspace installation for offline core consumers', () => {
   const dependencies = installedCoreDependencies('file:archives/glyph.tgz');
-  assert.deepEqual(dependencies, { '@pmndrs/glyph': 'file:archives/glyph.tgz', react: reactVersion });
+  const fromGlyph = createRequire(new URL('../../packages/glyph/package.json', import.meta.url));
+  const fromAjv = createRequire(fromGlyph.resolve('ajv/package.json'));
+  assert.deepEqual(dependencies, {
+    '@pmndrs/glyph': 'file:archives/glyph.tgz',
+    react: reactVersion,
+    'fast-deep-equal': fromAjv('fast-deep-equal/package.json').version,
+  });
   assert.match(dependencies.react, /^\d+\.\d+\.\d+$/u, 'offline consumers must request an exact provisioned version');
 });
 
 test('installs the optional peers exercised by installed-package Labs', () => {
   assert.deepEqual(installedPackageDependencies('file:archives/glyph.tgz'), {
-    '@pmndrs/glyph': 'file:archives/glyph.tgz',
-    react: reactVersion,
+    ...installedCoreDependencies('file:archives/glyph.tgz'),
     three: '0.187.0',
     typegpu: '0.12.12',
   });

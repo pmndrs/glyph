@@ -9,7 +9,7 @@ stage bidi value 8 29c5cdaf3ea9f587
 stage style value 26 2311e7915d7a1a2d
 stage shaping_run value 5 c7bf0d2877dba0d1
 stage shape value 14 10b65f881c74956b
-stage cluster value 29 8b6c4363f94d0fb7
+stage cluster value 29 23b04a86c55e9a81
 stage cluster identity 4 ee33e0566e267ff4
 stage cluster repr 11 98646f71a09161a7
 stage run_local repr 16 cd37f99ac10fc32c
@@ -21,7 +21,7 @@ stage public value 13 ba6485582df55010
 stage public identity 1 439e606845cfd80b
 stage view identity 4 a5a25d18841c291d
 stage view value 40 362ce6b2107b2e30
-stage wire wire 1 677c2176bf30fc62
+stage wire wire 1 9a948b22b5ebefb6
 stage gather identity 7 a06cdc106a1e2f1c
 stage gather value 36 78d5b373d417107c
 stage gpu identity 2 f0efabe4f3e976da
@@ -29,37 +29,37 @@ stage gpu value 3 5d82a80061efb341
 stage plan value 23 7c5d8d2630c52a97
 stage plan identity 7 e1b57f2b6239baf7
 step 01 add one at the end
-class value 233 25b69f1aa0005c21
+class value 233 2981a190856bfe14
 class identity 27 3bd1658b58b9a2e5
 class repr 43 73087cdaaac60c24
-class wire 1 94644a64afc43f2a
+class wire 1 b837355074f69e77
 step 02 move and grow the middle one
-class value 233 25b69f1aa0005c21
+class value 233 2981a190856bfe14
 class identity 27 3bd1658b58b9a2e5
 class repr 43 73087cdaaac60c24
-class wire 1 6889dcc9c8c868ab
+class wire 1 70259d8a011d9bd6
 step 03 align to the text top with margins
-class value 233 25b69f1aa0005c21
+class value 233 2981a190856bfe14
 class identity 27 3bd1658b58b9a2e5
 class repr 43 73087cdaaac60c24
-class wire 1 d1584aacf6bcb96c
+class wire 1 a2ee82f98feaae9b
 step 04 edit the text and leave the objects
-class value 233 881f7c5df10ae0a4
+class value 233 6161f1fb1fb2eb85
 class identity 27 c1299e63a98d5d1f
 class repr 43 db5cbe2cf4ab0d8d
-class wire 1 023d8788356eb5fd
+class wire 1 09a62d11a824f589
 step 05 narrow the measure and re-anchor
-class value 233 b5bc41c4ee1e4885
+class value 233 ce95d78a617d72e4
 class identity 27 afa37467b63d814a
 class repr 43 670692b482158a42
-class wire 1 0c37309982bcab84
+class wire 1 f007b446d0065e04
 step 06 remove every object
-class value 233 b5bc41c4ee1e4885
+class value 233 ce95d78a617d72e4
 class identity 27 afa37467b63d814a
 class repr 43 670692b482158a42
-class wire 1 092cd7f4e719d47e
+class wire 1 d1e2cfa22804ac08
 step 07 put two back
-class value 233 b5bc41c4ee1e4885
+class value 233 ce95d78a617d72e4
 class identity 27 afa37467b63d814a
 class repr 43 670692b482158a42
-class wire 1 4e77c336b1d547fc
+class wire 1 21a9e852e9000a10

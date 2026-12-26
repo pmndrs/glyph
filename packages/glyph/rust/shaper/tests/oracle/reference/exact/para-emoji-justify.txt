@@ -21,7 +21,7 @@ stage public value 13 225bd69a5a9c80d6
 stage public identity 1 9795bc021d10777b
 stage view identity 4 f420fc484e3b52a6
 stage view value 40 51d506c62569348d
-stage wire wire 1 363ef1612631954c
+stage wire wire 1 16ed8eb09ca4e5a6
 stage gather identity 7 3e233e13e9a7a1db
 stage gather value 36 d95c8850abd68e84
 stage gpu identity 2 b8203d34bdf7569d
@@ -30,36 +30,34 @@ step 01 width 417
 class value 230 e4b6910564d5caab
 class identity 22 0b9dcb103a377e7e
 class repr 43 9898b6b272aa15f6
-class wire 1 4f4c220460a37b5b
+class wire 1 70257abb5501405c
 step 02 width 418
 class value 230 d32ccf03b2c79660
 class identity 22 dcd3d3de17e2ecff
 class repr 43 e77afdc2c783e0ec
-class wire 1 21a7589d873c04d2
+class wire 1 94f710f3d9943e0c
 step 03 width 233.5
 class value 230 ef0e567af72796ab
 class identity 22 a3d149a4a4d4ba9e
 class repr 43 3f8e2aa3eaaa5409
-class wire 1 9d7d52dfa8cc0666
+class wire 1 f57bc4353c141fe4
 step 04 width 600
 class value 230 e22238ea87bd383c
 class identity 22 f87720e958999741
 class repr 43 89b5961a62782562
-class wire 1 4d39d8113762b298
+class wire 1 af7baca9cee269ce
 step 05 insert Space (191 units) at 3059
 class value 230 4c445e00498dea1d
 class identity 22 7b24dad6ad5e7a8d
 class repr 43 b96d0ed26cfb024e
-class wire 1 1594d527a0dcca60
+class wire 1 8d5145296658ebfb
 step 06 insert Foreign (2 units) at 2320 + insert Mark (1 units) at 3641 + add span 3740..3792
-class value 230 ceb6bcf5152c7746
+class value 230 f5d4fbfdd86c396b
 class identity 22 ade46d55d43b9a8a
-class repr 43 8e3d36e948489e7e
-class cache 3 e7dcbc18847e1c7d
-class wire 1 29890f8119009ec1
+class repr 43 cd47f52dfafa43eb
+class wire 1 06039b92e14774d5
 step 07 width 720
-class value 230 eedb0e9f5c5f9d64
+class value 230 b0b24a6995a410d0
 class identity 22 3e8a3fff3e642ff1
-class repr 43 efc08b1256e3c30f
-class cache 3 e7dcbc18847e1c7d
-class wire 1 d8fdcc14634e8395
+class repr 43 200d6faae4ff0f24
+class wire 1 b7b1e12283eebabc

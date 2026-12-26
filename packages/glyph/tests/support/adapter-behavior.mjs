@@ -258,6 +258,31 @@ export function adapterBehavior(name, mount, inline) {
     }
   });
 
+  test(`${name}: a nested Text inherits the ligatures around it and can turn them on or off`, async () => {
+    const font = await adapterFont();
+    const nested = (outer, inner) => ({
+      font: font.face,
+      style: { fontSize: 16, ...outer },
+      text: ['->', inline({ style: inner }, '->')],
+    });
+    const [on, off] = [{ ligatures: 'normal' }, { ligatures: 'none' }];
+    const host = await mount(nested({}, {}));
+    const ids = async (outer, inner) => {
+      await host.update(nested(outer, inner));
+      return Array.from(host.text.glyphs().glyphIds);
+    };
+    try {
+      const parted = await ids({}, {});
+      const joined = await ids(on, { features: [{ tag: 'kern', value: 0 }] });
+      assert.notDeepEqual(joined, parted);
+      assert.deepEqual(await ids(off, on), [...parted.slice(0, 2), ...joined.slice(-(joined.length / 2))]);
+      assert.deepEqual(await ids(on, off), [...joined.slice(0, joined.length / 2), ...parted.slice(-2)]);
+    } finally {
+      await host.unmount();
+      font.dispose();
+    }
+  });
+
   test(`${name}: a re-render with an identical paragraph snapshot does not request a frame`, async () => {
     const font = await adapterFont();
     const initial = {

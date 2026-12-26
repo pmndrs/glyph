@@ -9,10 +9,10 @@ stage bidi value 8 af0e549dc355ed1f
 stage style value 26 97310a081f23d310
 stage shaping_run value 5 2a2ab56d69b0ec95
 stage shape value 14 ccc84c9d892ecf3f
-stage cluster value 29 25880d4848c0f476
+stage cluster value 29 880a594561d5161d
 stage cluster identity 4 09178f29e74ac809
 stage cluster repr 11 1c783fa393fde75a
-stage cluster cache 3 d6afe9aee46bd2c8
+stage cluster cache 2 a2efd2641a3c29b1
 stage run_local repr 16 01f1c13c9fd9e69e
 stage flow value 35 b25f0a2b72e40f9f
 stage positioned identity 3 ce27d2a0888ec421
@@ -22,32 +22,32 @@ stage public value 13 cecd58681fedf6f4
 stage public identity 1 37cc247c9fb347fc
 stage view identity 4 b2885d4e83914ce3
 stage view value 40 40ca457c27ba479e
-stage wire wire 1 f441611ca5950560
+stage wire wire 1 9e7dff29665a9d2d
 stage gather identity 7 de97b2d56101ddd0
 stage gather value 36 30d68b79fa8b8685
 stage gpu identity 2 a11c1fae193b24d9
 stage gpu value 3 62b46e4fac73d3e1
 step 01 width 417
-class value 230 5e97db738a34f4b7
+class value 230 8e99153a0cc55b25
 class identity 22 aa553652b59191ac
 class repr 43 25d26ec19aa2c336
-class cache 3 d6afe9aee46bd2c8
-class wire 1 96c871dc83b26530
+class cache 2 a2efd2641a3c29b1
+class wire 1 527c6cc6051c9523
 step 02 width 418
-class value 265 e895c54543809bc7
+class value 265 ea910c58f3e1d05f
 class identity 24 22e362b60fb6ab83
 class repr 63 61c2cdfb1ca8ea42
-class cache 5 81de865cb94477cf
-class wire 1 4a343815eda1628a
+class cache 4 c1e7c4bf387c9a99
+class wire 1 5163dec685a6881b
 step 03 width 233.5
-class value 265 a0909f296823dd2b
+class value 265 8fbc81244924664d
 class identity 24 a9dfc9ad0f8c0729
 class repr 63 eeee0bbbc32d0c1b
-class cache 5 81de865cb94477cf
-class wire 1 d9cb72c6b27ff6d3
+class cache 4 c1e7c4bf387c9a99
+class wire 1 117de45d37570d73
 step 04 width 600
-class value 230 a865b50a7db44eec
+class value 230 cc6b60d7b2979df5
 class identity 22 8c931650e10ae25e
 class repr 43 a5e3b18c78b0ce03
-class cache 5 81de865cb94477cf
-class wire 1 6ec5dc2dfaa29b23
+class cache 4 c1e7c4bf387c9a99
+class wire 1 dc551ac3f204d866

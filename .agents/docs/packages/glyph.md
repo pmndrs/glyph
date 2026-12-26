@@ -620,6 +620,12 @@ bake rebuilds the prepared bytes from the retained original source (`*` and `-ta
 from HarfBuzz 14.4.0's `hb-subset`; no HarfBuzz binary runs. The CLI calls the same `bakeFont` host as programmatic
 consumers rather than maintaining an example-only composition path.
 
+`TextStyle.ligatures` is one inherited bit of the engine's style, off unless a style says `'normal'`. It reaches the
+shaper as `FeatureSelection`, the bit and the named `features` in one value: plans are keyed by it, and every place that
+asks whether two styles shape alike compares it. Off means the plan does not switch on `liga`, `clig` and `calt` for
+every script; what a script's own shaper asks for (Arabic and Syriac: all three, Khmer: `clig`) and a named tag stay.
+The recorded layout references are shaped with it on.
+
 Project discovery uses Oxc Parser 0.150.0 for JS/JSX/TS/TSX syntax, Oxc Walker 1.1.1 for lexical scopes, and Oxc Resolver 11.24.2 for
 module resolution, including tsconfig paths and TypeScript source extension aliases. It scans `src` by default or the
 explicit entry files, then follows project-local ESM imports and re-exports. It resolves literal options and imported
@@ -1370,6 +1376,9 @@ result. Font size, letter spacing, word spacing, line height, and baseline chang
 positioning without treating glyph identities as newly shaped content. A public optimized-Wasm regression doubles a
 paragraph's font size and proves its retained inline advance doubles; the live Paragraph Stress scene additionally keeps
 correct spacing through intermediate animated sizes for Bitmap, MSDF, and Slug.
+Letter and word spacing stand behind a cluster that has a glyph. The letters a ligature absorbs have none and are zero
+wide, so a ligature has one letter space behind it inside a line as at a reshaped line edge. Justification
+counts its letter gaps the same way: only clusters with a width.
 Line boxes resolve vertical metrics from the font stack's primary face rather than the fallback face selected for an
 individual cluster. Natural line height retains nonnegative font leading; an explicit `lineHeight` is authoritative and
 may produce negative half-leading, so values below one em remain effective and mixed-script fallback cannot introduce
@@ -1475,11 +1484,15 @@ claims hidden-surface or material-coverage exactness.
 (the only region, the last column, the last `flow` region) ([decision](../planning/decisions/overflow-visible-clip-swap.md)).
 A line's line box fits when `block_start + height <= foot`, straddles when `block_start < foot < block_start + height`,
 and is outside when `block_start >= foot`; no band starts at or below a region's foot, so no mode lays out an outside
-line. The default `'visible'` keeps the straddling line (`composition_block_end` in `flow_composition/threads.rs` lets
-it reach past the foot); `'clip'` and `'ellipsis'` drop it, and `'ellipsis'` ends the last fitting line in an
-ellipsis. Layout reads read the drawn layout in every mode. `measure().overflowed` reports the overflow and
-`contentHeight` the full intrinsic extent in every mode. No mode assigns a clip id; the clip-identity plumbing that
-integrators see (`ClipIdentity`, binding-input `clip`, codec `batch.clip`, region `clip`) stays and carries zero.
+line. An edge arrives as f32 and the line heights are summed in f64, so equal offsets differ by their rounding:
+`offset_slack` (2^-22 of the offset, in `layout_units.rs`) is what counts as equal, at a region's foot, at the edges of
+its exclusions and in `overflowed`. Rounding both to layout units would not do: 1/65,536 is finer than f32 from 256 on,
+and rounded line heights drift from the edge by up to half a unit per line. The default `'visible'` keeps the straddling
+line (`composition_block_end` in `flow_composition/threads.rs` lets it reach past the foot); `'clip'` and `'ellipsis'`
+drop it, and `'ellipsis'` ends the last fitting line in an ellipsis. Layout reads read the drawn layout in every mode.
+`measure().overflowed` reports the overflow and `contentHeight` the full intrinsic extent in every mode. No mode assigns
+a clip id; the clip-identity plumbing that integrators see (`ClipIdentity`, binding-input `clip`, codec `batch.clip`,
+region `clip`) stays and carries zero.
 
 The shared paragraph layout surface also admits a same-source `dropCap` (its type, `DropCapLayout`, is a root export) with a bounded line span, cap-height text-top or
 baseline alignment, logical side, inline/block margins, and an optional caller-authored simple contour normalized over
@@ -1612,6 +1625,13 @@ TypeGPU-based path reads level 0 only. `/three/typegpu` accepts the TSL `msdfSha
 mips, since it only binds Glyph's one-level atlas. Public `/shaders/typegpu` hosts use `msdfMinifiedFragment`; its
 `msdfSampleSlot` must read an explicit level because the four taps sit in a non-uniform branch. With the option off,
 every program is the one compiled before. The shadow keeps one sample.
+
+The field saturates half `pixelRange` texels outside the ink, so it cannot place an outline edge beyond that. Outline
+coverage is therefore the smaller of the plain edge and a ramp from zero at the saturated distance to one half a screen
+pixel inside it, `outlineOuterCoverage` in the same file and its TSL form. An outline whose edge stays half a pixel
+inside the range is unchanged; a wider one stops at the range instead of covering the whole glyph quad. A wider
+`pixel-range` bake allows a wider outline. Where a flat side of a glyph sits at the cell padding, the outermost atlas
+texel is half a texel inside saturation, so a full-width outline ends there without antialiasing.
 
 The filter is for small text that moves, as in a 3D scene or VR; it does not sharpen still text, which is why it is off
 by default. Measured once on still fill text (TypeGPU on WebGPU, Inter at 64 px/em, 16 subpixel offsets), the mean
@@ -3024,19 +3044,20 @@ record per character even when shaping produces a negative advance. Paragraphs s
 chunk also stay on the allocation-free scalar path, so ordinary labels never construct the word index. The existing
 chunk flag byte marks negative advances, and its existing auxiliary `i64` lane is interpreted by those flags as either
 the shrinkable-space sum or, for a negative space-free chunk, the largest advance prefix. This proves that every local
-break boundary fits before skipping that chunk. A chunk combining spaces with a negative advance takes the exact scalar
-path, preserving hanging-space and shrink semantics without another lane, Wasm ABI field, glyph-record byte, or warm
-allocation. Word fitting consumes complete shaped segments before testing the width, including the same word-space
-shrink budget used by justification. This fixes the case where an early positive glyph advance followed by a negative
-shaping adjustment incorrectly pushed a word to the next line even though the completed word fit. It does not reshape
-or split a previously shaped word.
+break boundary fits before skipping that chunk. A chunk in which no line can end has no width to test and is skipped
+untested, so each line inside a word wider than the column reads the rest of the word in chunks. Any other chunk
+combining spaces with a negative advance takes the exact scalar path, preserving hanging-space and shrink semantics
+without another lane, Wasm ABI field, glyph-record byte, or warm allocation. Word fitting consumes complete shaped
+segments before testing the width, including the same word-space shrink budget used by justification. This fixes the
+case where an early positive glyph advance followed by a negative shaping adjustment incorrectly pushed a word to the
+next line even though the completed word fit. It does not reshape or split a previously shaped word.
 
 The legal stream begins with Unicode 17 UAX #14 opportunities, without those inside `!=`, `|>`, `++` and `->` (`parts_operator` in `line_break.rs`), discards any optional opportunity that falls inside a
 UAX #29 extended grapheme, and intersects the result with HarfRust unsafe-to-break shaping boundaries. The default has
 no dictionary segmentation, language-specific hyphenation, or locale tailoring. A Unicode-legal break that HarfRust
 marks unsafe stays allowed within one run, binding, and font, as in browser line breaking: the line fitter prices it
 from boundary-local shaping corrections, computed lazily per boundary and stored in a cluster lane, so line layout is
-exact at the breaks it takes (D-372). A break that is not behind a space or an invisible character is refused when its island shaped alone draws other glyph ids than the paragraph (a ligature or contextual unit), so Glyph never splits such a unit, unlike Chromium; a positioning-only difference keeps the break. The check is lazy: it rides the `L` pricing shaping at the breaks the fitter evaluates, and an island longer than `ISLAND_CAP` clusters is never reshaped and stays a non-break. Min-content reads the paragraph shaping's word widths uncorrected, like Blink's fast
+exact at the breaks it takes (D-372). No line parts a ligature, unless a space or an invisible character such as a soft hyphen stands there, or letters drawn as one (joined Arabic letters, a consonant behind a virama); under word wrap, no line parts signs the font joins, which draw other glyphs on both sides when parted (Fira Code `/=`; `BreakCorrections::joined`). Every other place the font shapes across is a break whose two edges are shaped anew. The fitter tests a width only where a line can end: a ligature's whole width stands on its first letter, so a test inside one would refuse the letters that fit once it is parted behind them. An island is cut `ISLAND_CAP` clusters to either side of its boundary. Breaks inside a word that is too wide, and under `wrap: 'character'`, follow the same rule. Min-content reads the paragraph shaping's word widths uncorrected, like Blink's fast
 min-content path, so it never prices every corrected boundary. A line that starts at such a corrected boundary draws the glyphs of the island it opens shaped alone, in
 the same pass that prices it (`line_edge_records`, boundary-shape records beside the ellipsis one), so it matches the
 line shaped by itself. A line that ends at one, unless a space ends it, draws the island it closes shaped alone too
@@ -3048,7 +3069,14 @@ witnesses to the new build, which reuses a fit whose start cursor matches and wh
 runs the fitter for every other line; output is unchanged by construction and proven against whole builds
 ([experiments-reflow-2026-11-22.md](../planning/experiments-reflow-2026-11-22.md)).
 Edge records lay out cluster by cluster, so spans that split only paint or decoration keep their own extents and
-justification. A paragraph with a right-to-left or overridden run marks no unsafe break as correctable, as on main, so its widths and drawn glyphs cannot disagree (known limitation until edge records follow visual order). Optional language-resource imports,
+justification. Right-to-left and overridden runs are corrected the same way.
+
+Two limits are known. `minContentWidth` under `character` wrap leaves out the breaks inside a word that need a
+correction, because their width is not known without shaping. It is then wider than the narrowest column the text needs,
+never narrower; CSS counts those breaks, as for `break-all`. And a line
+edge ends its island where the paragraph's shaping calls a boundary safe, which need not hold for the line alone: Inter
+gives a dash the form for capitals before a digit, so "—2/3" starts with that form, but in "AVA T—2/3" broken before the
+dash it starts with the plain one. English prose showed this at none of 568,530 line starts in six fonts. Optional language-resource imports,
 including a versioned linear-memory ABI that can move language tables out of the default Wasm payload, are tracked in
 [#163](https://github.com/pmndrs/glyph/issues/163); no renderer adapter may become a second layout implementation.
 

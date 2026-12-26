@@ -12,7 +12,7 @@ stage shape value 14 7b84465fc36506d1
 stage cluster value 29 01320b50e6a71890
 stage cluster identity 4 c3fe8e3acf7295cc
 stage cluster repr 11 2415c1f4b7e3b329
-stage cluster cache 5 49610352933104b9
+stage cluster cache 4 f88bf015f2d7ada4
 stage run_local repr 16 7f79ff03ae604dd4
 stage flow value 35 d632c6d70dce52bd
 stage boundary value 28 60ac62941701ae4d
@@ -24,7 +24,7 @@ stage public value 13 fea2223cc00c5210
 stage public identity 1 eb05a14d2af00f93
 stage view identity 4 14c1295ce927a575
 stage view value 40 6053aef261e0a1ed
-stage wire wire 1 24477401d5bd9f23
+stage wire wire 1 2eda89ea782b9a78
 stage gather identity 7 5dd3784317a92f8c
 stage gather value 36 58638d6a3dafda18
 stage gpu identity 2 64477fe834df4d16

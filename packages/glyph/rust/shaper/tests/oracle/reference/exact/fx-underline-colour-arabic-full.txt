@@ -9,7 +9,7 @@ stage bidi value 8 29c5cdaf3ea9f587
 stage style value 26 ba13c5c6cb9c549a
 stage shaping_run value 5 c7bf0d2877dba0d1
 stage shape value 14 10b65f881c74956b
-stage cluster value 29 8b6c4363f94d0fb7
+stage cluster value 29 23b04a86c55e9a81
 stage cluster identity 4 ee33e0566e267ff4
 stage cluster repr 11 98646f71a09161a7
 stage run_local repr 16 cd37f99ac10fc32c
@@ -21,7 +21,7 @@ stage public value 13 8d745db684648007
 stage public identity 1 9f58ac2691d9d2e1
 stage view identity 4 b7b7f58c55341768
 stage view value 40 fd86c28b09143367
-stage wire wire 1 67efebef69042bba
+stage wire wire 1 7acbcfa3237bedc2
 stage gather identity 7 c2c572bffa9b1d93
 stage gather value 36 b291ba1f7ae0483c
 stage gpu identity 2 11f6365e1b348138
@@ -29,52 +29,52 @@ stage gpu value 3 4ea2dcdc921d40a8
 stage plan value 23 bf342c97bf9cc38c
 stage plan identity 7 c0abddf879e48152
 step 01 recolour
-class value 265 7533f16aa3797066
+class value 265 6e1bd278023fceb2
 class identity 29 c7422fd082c998b2
 class repr 43 f1b5698fb85758d3
-class wire 1 bbe68d6fe80fdbda
+class wire 1 316ee582d256d105
 step 02 recolour and width
-class value 265 ae7fa1f7e35eda70
+class value 265 825ad427ef43de3d
 class identity 29 698242d7f9670d52
 class repr 43 4e8dfa7f1fd26ec0
-class wire 1 c67b6b4c83fe78a2
+class wire 1 da24b6a44f5da46d
 step 03 thicker
-class value 265 5da3f4183bf8ffe8
+class value 265 902ea4880dc31d89
 class identity 29 406af8fbbc1d8caf
 class repr 43 4e8dfa7f1fd26ec0
-class wire 1 eab587f49d92953f
+class wire 1 af2c2cc6d7759761
 step 04 double
-class value 265 c42e612f117c0301
+class value 265 e9c1696ba9d75ce2
 class identity 29 fbcd2303a97566ab
 class repr 43 4e8dfa7f1fd26ec0
-class wire 1 396257edda2a3478
+class wire 1 27c9852aeebc6a71
 step 05 add strikethrough
-class value 265 0737e67d72d136e1
+class value 265 3a0897be38a9c839
 class identity 29 2f0259a69c8f0303
 class repr 43 4e8dfa7f1fd26ec0
-class wire 1 91268d3c84edab7c
+class wire 1 a23b08fc6e5cef92
 step 06 decoration off
-class value 253 ffa56b24b20a4329
+class value 253 d7b977af4f1892a0
 class identity 29 2f0259a69c8f0303
 class repr 43 4e8dfa7f1fd26ec0
-class wire 1 26b6065a7e0b8e70
+class wire 1 b24e8b6218147af6
 step 07 decoration on with an edit
-class value 265 9b6ed071de3bc628
+class value 265 3397945248c3b9c4
 class identity 29 57fcb8c5c9b54d03
 class repr 43 e2cc198e27a9ed10
-class wire 1 36c61e68fbb754b9
+class wire 1 41d19c22aeb7f728
 step 08 width 332 + align 2
-class value 265 4ddce844b045f521
+class value 265 f9b40acf1e6ca64d
 class identity 29 4ae8267967215ce6
 class repr 43 e736525b62685b48
-class wire 1 f4f6ebace7c25388
+class wire 1 b6a679ba80029e18
 step 09 shadow of the root
-class value 265 74eec56a0471d9cd
+class value 265 8c31045b98a2e7e1
 class identity 29 04304d16d6d4a27e
 class repr 43 e736525b62685b48
-class wire 1 2c48de7d5c7ee0c4
+class wire 1 818ecb6211791a3a
 step 10 delete 6 at 138
-class value 265 c0556c4d248d0e8d
+class value 265 80a1e922c35a9bd3
 class identity 29 5b8647b9e0945df1
 class repr 43 dec8aef96ff71ad7
-class wire 1 b781d61dd7bff3e9
+class wire 1 6948e39c34d8a1c3

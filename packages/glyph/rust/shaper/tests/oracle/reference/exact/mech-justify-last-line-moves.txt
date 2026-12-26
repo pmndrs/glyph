@@ -9,7 +9,7 @@ stage bidi value 8 c12d7b90e0cb00d6
 stage style value 26 d8e961640812f7a0
 stage shaping_run value 5 c04b2c99301561f8
 stage shape value 14 5ca2429e2d4e68e0
-stage cluster value 29 b1d80424ffe50f91
+stage cluster value 29 7e989efd2c344fce
 stage cluster identity 4 7709950db8e94e35
 stage cluster repr 11 e2054f718212ec79
 stage run_local repr 16 4a1f9f1f434f0d12
@@ -21,34 +21,34 @@ stage public value 13 3a65e34f5b035759
 stage public identity 1 2ad2ff017860f003
 stage view identity 4 2582fcb2bb4e9f98
 stage view value 40 f992689b2316b674
-stage wire wire 1 3282b82d52b132de
+stage wire wire 1 49b1f0d400585374
 stage gather identity 7 3ed819e8043df449
 stage gather value 36 9b82996eddeb8f7f
 stage gpu identity 2 ed1a772f654208f2
 stage gpu value 3 19b35e5a8f800fe4
 step 01 append a line
-class value 230 fe10b988e5b5ce32
+class value 230 43cff8f4c9d289f5
 class identity 22 fa07d01bdec1aa85
 class repr 43 3c8c0ae3ac0e9dc7
-class wire 1 29f68a9f7e69610c
+class wire 1 36a97c2201a5fad7
 step 02 restore
-class value 230 76c2bea55fa646c4
+class value 230 25a1912495411b49
 class identity 22 883613a8e1b15cf7
 class repr 43 3cd95419d163176c
-class wire 1 de9b0ab4112532af
+class wire 1 04ea9d6cdee9cbb1
 step 03 replace 6 at 86
-class value 230 4879a57e25c7966c
+class value 230 b81b1e8200a1d28f
 class identity 22 b81e16da91225cd1
 class repr 43 7611bd0d4dafd995
-class wire 1 cc42a1777d21700a
+class wire 1 bb274ac1628def3a
 step 04 delete 1 at 53
-class value 230 f43fe367be563cfe
+class value 230 c19f83f53b7b75d7
 class identity 22 85173d9a0687a0b2
 class repr 43 6e7c04b23f855bf7
-class wire 1 c6e4b270f14788f0
+class wire 1 48c99db87b41ef7e
 step 05 insert Foreign (201 units) at 180
-class value 230 8cbf13f985cc35e5
+class value 230 6e06aaa9ef1c1909
 class identity 22 ef21da739a79a72d
 class repr 43 f6a64e1543a2bda6
-class cache 3 e898144f04bc3af4
-class wire 1 90299fba421e12e9
+class cache 2 903bb6b77bc1ca81
+class wire 1 8156faa070560130

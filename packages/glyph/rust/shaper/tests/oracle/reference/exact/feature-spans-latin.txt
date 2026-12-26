@@ -9,39 +9,39 @@ stage bidi value 8 7062e55c691117db
 stage style value 26 21f7c94c1eb3022f
 stage shaping_run value 5 6cc29d988d6dc121
 stage shape value 14 067dfba9001f728a
-stage cluster value 29 c00c6175e95ce423
+stage cluster value 29 98e386c698c2bcd1
 stage cluster identity 4 1f5449bfbcf993d5
-stage cluster repr 11 da0684a5a27caa1e
-stage cluster cache 3 cb18201ad8c33652
-stage run_local repr 16 b6000f31cdbc7300
-stage flow value 35 a04ccf0c15cf9859
+stage cluster repr 11 451f8063df56f699
+stage cluster cache 2 21f9f70268c3c63b
+stage run_local repr 16 718e39e879c57e1a
+stage flow value 35 28de46fefbee086b
 stage positioned identity 3 f22393fbc357e9cd
-stage positioned value 25 e2dc6d36738fc420
-stage positioned repr 16 5464c26f43b478e1
-stage public value 13 0db62436963417d0
+stage positioned value 25 a0a2bc69a2348b45
+stage positioned repr 16 75e9da5aac0eab2b
+stage public value 13 ef9db4850c541bd4
 stage public identity 1 836e4dffe357b3f2
 stage view identity 4 882471bacbbeb6b5
-stage view value 40 a01f7150b5cc1a98
-stage wire wire 1 86ea5eb65a81a873
+stage view value 40 90ca7555532cde71
+stage wire wire 1 d79d46e8d2891004
 stage gather identity 7 7a3395ea3851f36a
-stage gather value 36 553e29b885bce012
-stage gpu identity 2 c83e32cf10a4dabc
-stage gpu value 3 217a717913e9db01
+stage gather value 36 49869fe82d7b81a0
+stage gpu identity 2 70cee87390e1eabf
+stage gpu value 3 8e27ef7c0cb55811
 step 01 direction 2 + replace 3 at 2308
-class value 242 800300d6a404dbc9
-class identity 22 2286a75af42e71c4
-class repr 43 2bc5f206f33caaba
-class cache 3 cb18201ad8c33652
-class wire 1 a1cf27421f2d8178
+class value 242 65329ac92a274058
+class identity 22 16f81ac1f554c10a
+class repr 43 ab5fc70f9772ae2b
+class cache 2 21f9f70268c3c63b
+class wire 1 f7a03a9bf3bc9bb6
 step 02 remove span 5
-class value 242 84e1fff3f410ed4a
-class identity 22 aedb401c6cec844d
+class value 242 ea341dbfa7278e4e
+class identity 22 afadc7be2bb78ed5
 class repr 43 b2f565bbc690888f
-class cache 3 cb18201ad8c33652
-class wire 1 7c4e9c2340a38c85
+class cache 2 21f9f70268c3c63b
+class wire 1 1b47278e7fcd6d97
 step 03 delete 3 at 1880
-class value 242 1cd227554e4248c8
-class identity 22 701802a9103707ce
+class value 242 2222583bec0a85b1
+class identity 22 e6977bef08fa84af
 class repr 43 81be935d35aaf5dd
-class cache 3 6abb103abe091558
-class wire 1 32d8e6e43fa5c246
+class cache 2 f2e061df7cad6da0
+class wire 1 8a9fdc8dea9aa4b4

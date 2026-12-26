@@ -9,7 +9,7 @@ stage bidi value 8 6449732d9ad6f19c
 stage style value 26 ac5f5006c8d9563f
 stage shaping_run value 5 fce7e043f2361946
 stage shape value 14 da4ef1bfaf25718a
-stage cluster value 29 22af73013a175c10
+stage cluster value 29 b9f671b9fdb3fc21
 stage cluster identity 4 59213812a2db6302
 stage cluster repr 11 3f98d86cfaec12b1
 stage run_local repr 16 d83b699a71551fe0
@@ -21,25 +21,25 @@ stage public value 13 973e42562691a824
 stage public identity 1 e1b7e7a13427ed20
 stage view identity 4 573fdde46f50a9d7
 stage view value 40 02e62fcb417276d9
-stage wire wire 1 775e60ee7278436b
+stage wire wire 1 5920b0caa20833ec
 stage gather identity 7 c0f4d2720189c019
 stage gather value 36 e233911f6bde2c5e
 stage gpu identity 2 df195d8b31f5aeb1
 stage gpu value 3 0786b3ec7c4a44e2
 step 01 insert Word (9 units) at 109 + flip case at 80 + replace 3 at 223 + align 4
-class value 230 3078e865964f448d
+class value 230 70ff7fa3a03e6598
 class identity 22 e4cf5e8a6bb70897
 class repr 43 5ba85a845961bf23
-class wire 1 91cd3337d63036c2
+class wire 1 79a3ff731cd773d5
 step 02 insert HardBreak (199 units) at 198 + align 2
-class value 265 44f8a9dac06a323b
+class value 265 8de03440889aa6ca
 class identity 24 30308ae0417dd046
 class repr 63 66a5e48d58d60fe8
-class cache 5 36fc91d668c38fd7
-class wire 1 6b664700aaa188ed
+class cache 4 c6d175605722608c
+class wire 1 421f768d26926e48
 step 03 metrics size 16 spacing 0 line 1.2 word 0 + width 347.5 + replace 1 at 237
-class value 230 a69f6066484f477b
+class value 230 cf1225dd8410168d
 class identity 22 7eb9e5a27283485e
 class repr 43 37f3002b4025670d
-class cache 3 686d4d9722173ef8
-class wire 1 0e52b5de56be3421
+class cache 2 72c5666127b193c4
+class wire 1 1487097668259304

@@ -9,7 +9,7 @@ stage bidi value 8 e5ae8899089b85c1
 stage style value 26 25773006d8b07fcc
 stage shaping_run value 5 315b1f605ad44504
 stage shape value 14 2e46fa090e1606e7
-stage cluster value 29 53231954bcae3590
+stage cluster value 29 44527e0141ec34e1
 stage cluster identity 4 24e46c8f57681cc4
 stage cluster repr 8 d03107ab3efd4c15
 stage run_local repr 16 3a43cfc65e3fc907
@@ -21,33 +21,33 @@ stage public value 13 c7462f912be8fcf1
 stage public identity 1 682793ef2e730f59
 stage view identity 4 18b7f09f4b1179c2
 stage view value 40 38cd26c8d7ffc681
-stage wire wire 1 17bb3719fede3ace
+stage wire wire 1 0b405d452150c2b5
 stage gather identity 7 3c568f56be547539
 stage gather value 36 4fdeaebbf5cf2fd2
 stage gpu identity 2 318ba3c11d859277
 stage gpu value 3 68338746cc442c1f
 step 01 open an isolate
-class value 230 1ba96deca87cc50c
+class value 230 af017090088c53a0
 class identity 22 9834f2dad0ec8706
 class repr 40 d0b22cdbd87f3f62
-class wire 1 ecc83961648441a7
+class wire 1 ff4f61011b231aeb
 step 02 restore
-class value 230 3770a2cdb193f39e
+class value 230 a6890f642a8bb2bf
 class identity 22 38a80926de946a83
 class repr 40 19dddb5f0d009529
-class wire 1 d351eaf3c092d211
+class wire 1 30818aa834595323
 step 03 insert HardBreak (1 units) at 25
-class value 230 91a1c9862caba819
+class value 230 fbed9e79d9fb9fbd
 class identity 22 b6ec33384844b4b5
 class repr 40 f8818ef0846930c9
-class wire 1 f91c5f0f2b1d8211
+class wire 1 b0f12515535b58d9
 step 04 flip case at 18
-class value 230 1013c7b59ddcfe32
+class value 230 12f98d073d2e4f97
 class identity 22 b68c9c50546b7f69
 class repr 40 23540b7a2c135cb3
-class wire 1 28779e83052365c1
+class wire 1 66bf7e07e2a3d6b2
 step 05 add span 1..5 + delete 18 at 9
 class value 242 81101e5ac74a9e65
 class identity 22 49106b5bebba16cc
 class repr 40 6a400a4f4352b2f5
-class wire 1 9cd36ee697a6cc71
+class wire 1 2e11e4d974cb6996

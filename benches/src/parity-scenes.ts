@@ -145,7 +145,7 @@ function smallScene(left = 8, top = 8.3): Scene {
   // y-flipped WebGL path gives to the other row.
   let y = top;
   for (const size of [8, 12, 16, 20]) {
-    // An outline inside the baked distance range: a wider one paints the whole quad at these sizes.
+    // An outline inside the baked distance range; `msdf-outline-limit` holds the ones at and past it.
     const outline = { color: '#ff3030', width: size / 32 };
     items.push({ font: 'inter', text: SAMPLE, x: left, y, style: { fontSize: size, color: '#ffffff' } });
     items.push({
@@ -168,6 +168,28 @@ function smallScene(left = 8, top = 8.3): Scene {
     y += size * 1.5 + 4;
   }
   return { items, minification: true };
+}
+
+/** Outlines at and past the reach of the baked distance field, where only a saturated distance is left. */
+function outlineLimitScene(): Scene {
+  const items: Item[] = [];
+  let y = 8.3;
+  // Size and outline width: 1/16 of the size is the baked reach, and 1/8 is well past it.
+  for (const [size, width] of [
+    [8, 8 / 16],
+    [12, 12 / 16],
+    [12, 1],
+    [16, 16 / 16],
+    [32, 32 / 16],
+    [48, 48 / 16],
+    [32, 32 / 8],
+  ] as const) {
+    const style = { fontSize: size, color: '#ffffff', outline: { color: '#ff3030', width } };
+    // `Wy` and `fj` overlap their neighbors, whose quads must not paint over them.
+    items.push({ font: 'inter', text: 'Wy fj Ag @%', x: 8.3, y, style });
+    y += size * 1.5 + 4;
+  }
+  return { items };
 }
 
 /** The small text near the page centre, turned about it, so every turn keeps it on screen. */
@@ -466,6 +488,8 @@ export const scenes: Readonly<Record<string, Scene>> = {
   },
   // Glyphs with a curve that ends on the last texel of a curve row. The driver holds Slug to MSDF on this pair.
   'msdf-row-end': rowEndScene('inter'),
+  'msdf-outline-limit': outlineLimitScene(),
+  'msdf-outline-limit-filtered': { ...outlineLimitScene(), minification: true },
   'msdf-small': smallScene(),
   'msdf-small-sdf': { ...smallScene(), sdf: true },
   'msdf-small-info': { ...smallScene(), glyphInfo: true },

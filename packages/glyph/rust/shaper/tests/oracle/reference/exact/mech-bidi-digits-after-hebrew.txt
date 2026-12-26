@@ -21,36 +21,36 @@ stage public value 13 fd7a303e1433c9ab
 stage public identity 1 3708d9bde4875dcd
 stage view identity 4 c770d4332c3d7ab5
 stage view value 40 537a6c791b9ab048
-stage wire wire 1 762667373cdbcd64
+stage wire wire 1 d0ef2858408efa5e
 stage gather identity 7 9d1af08e946b13e0
 stage gather value 36 d8faff87cd5dcdb4
 stage gpu identity 2 df17dc44075fe8df
 stage gpu value 3 49225c61d5e87929
 step 01 delete the Hebrew letter
-class value 230 48ced7657ae3fc8b
+class value 230 9aa980a526bcd971
 class identity 22 356b783763c42426
 class repr 40 b03cc46c308ac050
-class cache 3 3a00ff05508e51b8
-class wire 1 15ebf3c135837118
+class cache 2 70a56d1cc8c67f54
+class wire 1 90caab8a17773e9a
 step 02 restore
 class value 230 fd5722972f08c978
 class identity 22 77930a994168bbc3
 class repr 40 a98a0270a960ec54
-class wire 1 ba3dabb6ff4a8493
+class wire 1 b90148b90ae0117f
 step 03 width 882.25 + max lines 0 + replace 3 at 21
 class value 230 8deb6450320d3168
 class identity 22 dbdbb9112546f419
 class repr 40 628f0632fafa862f
-class wire 1 5569dcb58a6d5bed
+class wire 1 d0a23616f745a1ad
 step 04 insert Bidi (213 units) at 33
-class value 265 5dce046de00e1f11
+class value 265 9c08e7078f012b73
 class identity 24 6fb0e57a258f122c
 class repr 63 840387a539a79d3e
-class cache 5 303915befcb4a523
-class wire 1 ed5ee5d771544a56
+class cache 4 13cd44ff1f51de84
+class wire 1 60da87005bcbb2a5
 step 05 width 156.25
-class value 265 48ab71cd33fde4be
+class value 265 7c7219b47a5d0786
 class identity 24 dbd7d191049565c0
 class repr 63 4c1ad5bf08c8024d
-class cache 5 303915befcb4a523
-class wire 1 3ab684b197328677
+class cache 4 13cd44ff1f51de84
+class wire 1 24fb958bac3eb987
