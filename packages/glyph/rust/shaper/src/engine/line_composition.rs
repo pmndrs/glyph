@@ -1,4 +1,4 @@
-use core::cell::Cell;
+use core::{cell::Cell, ops::Range};
 
 use super::{
     EngineError,
@@ -103,6 +103,29 @@ pub(crate) struct LineCursor {
     trailing_empty: bool,
     /// `R(cluster)` for the line about to compose (rule 1); zero after an uncorrected end.
     pub(crate) start_correction: Correction,
+    word_rest: Option<WordRest>,
+}
+
+/// The rest of a word that is wider than its line, once word wrap has read to its end: the next lines in the word
+/// are fitted without reading there again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WordRest {
+    /// The word's last cluster, behind the start of the line.
+    last: usize,
+    /// The sums from the start of the line up to `last`, and of what hangs right before it.
+    base: Base,
+    hanging: Base,
+}
+
+impl WordRest {
+    /// What a `line` that ends inside the word leaves of it.
+    #[inline(never)] // one copy for all kinds of corrections
+    fn after(self, clusters: &ClusterLineFacts<'_>, line: Range<usize>) -> Option<Self> {
+        (line.end < self.last).then(|| Self {
+            base: line.fold(self.base, |rest, index| rest.minus(clusters.sums(index))),
+            ..self
+        })
+    }
 }
 
 impl LineCursor {
@@ -111,6 +134,7 @@ impl LineCursor {
             cluster,
             trailing_empty: false,
             start_correction: Correction::ZERO,
+            word_rest: None,
         }
     }
 
@@ -121,6 +145,7 @@ impl LineCursor {
             cluster: 0,
             trailing_empty: true,
             start_correction: Correction::ZERO,
+            word_rest: None,
         }
     }
 
@@ -141,6 +166,9 @@ impl LineCursor {
         end: usize,
         hard_break: bool,
     ) -> Result<(), EngineError> {
+        if let Some(rest) = self.word_rest {
+            self.word_rest = rest.after(clusters, self.cluster..end);
+        }
         self.cluster = end;
         self.trailing_empty = end == clusters.starts.len() && hard_break;
         self.start_correction = if is_corrected(clusters.flags, end) {
@@ -233,7 +261,7 @@ impl EndCharge {
 }
 
 /// Sums over a run of clusters: its width, and the part of it that is spaces, which shrink.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Base {
     advance: i64,
     space: i64,
@@ -505,6 +533,8 @@ std::thread_local! {
     static CHUNK_SKIPS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
     // Counts the fits run on this thread; the reuse tests prove a repeated line runs none.
     static FITS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    // Counts the clusters and chunks the scalar fit reads on this thread.
+    static SCANNED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
 }
 
 /// The fits run on this thread so far.
@@ -865,7 +895,15 @@ fn layout_next_line_integer_scalar<C: BreakCorrections>(
         && clusters.chunk_auxiliary_sums.len() == clusters.chunk_flags_or.len();
 
     let mut index = line_start;
+    // The first width to test is at the end of the word the line starts in.
+    if let Some(rest) = cursor.word_rest
+        && wrap == WRAP_WORD
+    {
+        (index, scan.base, scan.hanging) = (rest.last, rest.base, rest.hanging);
+    }
     while index < count {
+        #[cfg(test)]
+        SCANNED.with(|scanned| scanned.set(scanned.get() + 1));
         if chunk_summaries && scan.skip_chunk(fit, index) {
             index += super::cluster_state::LAYOUT_CHUNK;
             continue;
@@ -875,6 +913,13 @@ fn layout_next_line_integer_scalar<C: BreakCorrections>(
             break;
         }
         if fit.wrap != wrap {
+            if scan.last_allowed.is_none() && scan.pending_allowed.is_none() {
+                cursor.word_rest = Some(WordRest {
+                    last: index,
+                    base: scan.base,
+                    hanging: scan.hanging,
+                });
+            }
             fit.rescued = false;
             return layout_next_line_integer_scalar(fit, cursor);
         }
@@ -1148,6 +1193,8 @@ fn last_allowed_in_chunk(
 
 #[cfg(test)]
 mod tests {
+    mod long_words;
+
     use super::super::cluster_state::CLUSTER_SAFE_BEFORE;
 
     use super::*;
@@ -2269,9 +2316,8 @@ mod tests {
             let mut table = TableCorrections::default();
             table.whole.insert((1, count), Correction::ZERO);
             let mut cursor = LineCursor {
-                cluster: 1,
-                trailing_empty: false,
                 start_correction: units(1, 0),
+                ..LineCursor::at_cluster(1)
             };
             let line = layout_next_line_integer(
                 clusters,
