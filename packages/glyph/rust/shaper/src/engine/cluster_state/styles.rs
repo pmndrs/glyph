@@ -42,7 +42,7 @@ impl ClusterArena {
                 continue;
             }
             let flags = self.flags[cluster];
-            let mut advance = segment.style.spacing(flags);
+            let mut advance = 0.0;
             let glyph_start = usize::try_from(self.glyph_starts[cluster])
                 .map_err(|_| EngineError::InvalidRequest)?;
             let glyph_end = glyph_start
@@ -56,6 +56,7 @@ impl ClusterArena {
                 return Ok(None);
             }
             if glyph_end > glyph_start {
+                advance = segment.style.spacing(flags);
                 let units_per_em = self.units_per_em[cluster];
                 if units_per_em == 0.0 {
                     self.clear();

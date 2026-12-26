@@ -1373,6 +1373,8 @@ result. Font size, letter spacing, word spacing, line height, and baseline chang
 positioning without treating glyph identities as newly shaped content. A public optimized-Wasm regression doubles a
 paragraph's font size and proves its retained inline advance doubles; the live Paragraph Stress scene additionally keeps
 correct spacing through intermediate animated sizes for Bitmap, MSDF, and Slug.
+Letter and word spacing stand behind a cluster that has a glyph. The letters a ligature absorbs have none and are zero
+wide, so a ligature has one letter space behind it inside a line as at a reshaped line edge.
 Line boxes resolve vertical metrics from the font stack's primary face rather than the fallback face selected for an
 individual cluster. Natural line height retains nonnegative font leading; an explicit `lineHeight` is authoritative and
 may produce negative half-leading, so values below one em remain effective and mixed-script fallback cannot introduce

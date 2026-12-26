@@ -65,7 +65,7 @@ dc1daf99a9e35594 feature-size-8-latin
 0d665e1a0c6f98fa feature-spacing-indent-latin
 d82f2ac8f93fd89c feature-spans-arabic
 40f50e6ac1e7e822 feature-spans-cjk
-f067071ddd985660 feature-spans-latin
+a43e9546a02a4047 feature-spans-latin
 37835eb97e9d71fc feature-unconstrained-latin
 042d1f6268ed0ce4 feature-visible-height-latin
 e729b15ad7131d83 feature-wrap-character-latin
@@ -303,7 +303,7 @@ f8e1a928e22d4b0e label-emoji-ellipsis
 6878c7bf99b7e9fc label-fredoka-12-start
 54cb38eb57b8ebc5 label-fredoka-128-center
 990c067fe3e92bdb label-fredoka-128-end
-6b4039c882c8e781 label-fredoka-128-start
+877ad94e33c60c6a label-fredoka-128-start
 edaaabd2ec97d8a8 label-fredoka-256-center
 db9daf647e10f609 label-fredoka-256-end
 e4069459b6595ac1 label-fredoka-256-start
@@ -312,7 +312,7 @@ e4069459b6595ac1 label-fredoka-256-start
 864122ec24722afe label-fredoka-48-start
 bda08ee5e29465d6 label-fredoka-64-center
 d395398b78d32c70 label-fredoka-64-end
-1d631c730865b4fc label-fredoka-64-start
+ccfd656fe2b51f0a label-fredoka-64-start
 23471883603eb270 label-fredoka-80-center
 e63707bca9f58281 label-fredoka-80-end
 c66f816eaf548227 label-fredoka-80-start
@@ -609,4 +609,4 @@ d849d33b086cd52e rg-columns-3-justify-latin-measure-first
 9faf7beb1a26edfa rg-columns-3-justify-latin-silent
 9bdb60ac4f74d213 rg-columns-3-justify-latin-silent-then-measure
 a586cbd872806e6d rg-columns-3-paragraph-latin-full
-17045eae0a410235 set
+e9e678f0deaf46dd set
