@@ -1477,6 +1477,7 @@ first flat lower edge or the end of a polygon exclusion, and the first flat uppe
 shapes with upright sides no gap is missed. The direction of an edge tells upper from lower, because contours are
 normalized to one winding; a stop where room shrinks would move the later tries. Beside a slope the room grows from
 nothing and there is no such place; the next try is at most the foot of the band, one line lower.
+An exclusion only contributes a retry when its cut intersects a slot of the band before any exclusions are applied.
 
 The Three subpath exposes `projectTextFlowBounds` and `projectTextFlowSilhouette` for projected-object flow. The bounds
 helper computes the exact convex intersection of a conservative transformed `Box3` with the camera-side text-plane and

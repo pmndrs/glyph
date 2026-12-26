@@ -73,6 +73,10 @@ test('a line that does not fit is tried again where the shape changes', async (t
   const polygon = (...vertices) => ({ kind: 'polygon', vertices });
   const box = (left, top, right, bottom) => polygon([left, top], [right, top], [right, bottom], [left, bottom]);
   const column = rectangle(0, 0, 80, 300);
+  const slopedExclusion = polygon([-60, 4], [140, 4], [40, 68]);
+  const outsideExclusion = box(100, 0, 110, 4);
+  const steppedRegion = polygon([0, 0], [40, 0], [40, 100], [80, 100], [80, 300], [0, 300]);
+  const narrowExclusion = polygon([-30, 4], [70, 4], [20, 68]);
   // A line is refused where the shapes leave it no width at all.
   for (const [name, shape, boxes, expected] of [
     ['a gap between two boxes', column, [box(0, 0, 80, 9), box(0, 25, 80, 85)], 9],
@@ -85,7 +89,17 @@ test('a line that does not fit is tried again where the shape changes', async (t
     // Room beside a slope grows from nothing: a line that starts at 5 would put one letter in it.
     ['a contour with a slope to its end', column, [polygon([0, 0], [80, 0], [80, 5], [40, 9], [0, 5])], 9],
     // A top edge takes room away. A stop there would move every later step down.
-    ['a triangle that starts beside the line', column, [polygon([-60, 4], [140, 4], [40, 68])], 48],
+    ['a triangle that starts beside the line', column, [slopedExclusion], 48],
+    ['a disjoint exclusion before the triangle', column, [outsideExclusion, slopedExclusion], 48],
+    ['a disjoint exclusion after the triangle', column, [slopedExclusion, outsideExclusion], 48],
+    ['an exclusion touching the region', column, [slopedExclusion, box(80, 0, 110, 4)], 48],
+    ['a triangle in the narrow part of a polygon region', steppedRegion, [narrowExclusion], 48],
+    [
+      'an exclusion inside the polygon bounds but outside its band',
+      steppedRegion,
+      [narrowExclusion, box(60, 0, 70, 4)],
+      48,
+    ],
     [
       'two such triangles',
       column,

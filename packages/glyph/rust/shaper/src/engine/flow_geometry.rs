@@ -338,23 +338,30 @@ impl InlineSlotArena {
         let slack = offset_slack(region.record.block_start.into(), block_end)
             .min((block_end - block_start) * 0.25);
         let (top, bottom) = (block_start + slack, block_end - slack);
+        let bounds = InlineSlot {
+            start: f64::from(region.record.inline_start),
+            end: f64::from(region.record.inline_end),
+        };
         let mut next_block = f64::INFINITY;
-        match region.record.shape {
-            SHAPE_RECTANGLE => self.slots.push(InlineSlot {
-                start: f64::from(region.record.inline_start),
-                end: f64::from(region.record.inline_end),
-            }),
+        let region_slots: &[InlineSlot] = match region.record.shape {
+            SHAPE_RECTANGLE => {
+                self.slots.push(bounds);
+                core::slice::from_ref(&bounds)
+            }
             SHAPE_POLYGON => {
-                self.slots.push(InlineSlot {
-                    start: f64::from(region.record.inline_start),
-                    end: f64::from(region.record.inline_end),
-                });
+                self.slots.push(bounds);
                 next_block = self
                     .resolve_polygon_region(geometry, region, top, bottom, max_slots)?
                     .min(block_end);
+                self.section.clear();
+                if region.record.exclusion_count != 0 {
+                    reserve(&mut self.section, self.slots.len())?;
+                    self.section.extend_from_slice(&self.slots);
+                }
+                &self.section
             }
             _ => return Err(EngineError::InvalidRequest),
-        }
+        };
         let exclusion_start = usize::from(region.record.exclusion_start);
         let exclusion_end = exclusion_start
             .checked_add(usize::from(region.record.exclusion_count))
@@ -392,6 +399,13 @@ impl InlineSlotArena {
                 _ => return Err(EngineError::InvalidRequest),
             };
             let Some(cut) = cut else { continue };
+            // Earlier exclusions may already have removed every slot in the region.
+            if !region_slots
+                .iter()
+                .any(|slot| slot.start < cut.end && cut.start < slot.end)
+            {
+                continue;
+            }
             next_block = next_block.min(lower_edge);
             self.scratch.clear();
             for slot in self.slots.iter().copied() {
