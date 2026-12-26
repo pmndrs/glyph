@@ -3027,12 +3027,13 @@ record per character even when shaping produces a negative advance. Paragraphs s
 chunk also stay on the allocation-free scalar path, so ordinary labels never construct the word index. The existing
 chunk flag byte marks negative advances, and its existing auxiliary `i64` lane is interpreted by those flags as either
 the shrinkable-space sum or, for a negative space-free chunk, the largest advance prefix. This proves that every local
-break boundary fits before skipping that chunk. A chunk combining spaces with a negative advance takes the exact scalar
-path, preserving hanging-space and shrink semantics without another lane, Wasm ABI field, glyph-record byte, or warm
-allocation. Word fitting consumes complete shaped segments before testing the width, including the same word-space
-shrink budget used by justification. This fixes the case where an early positive glyph advance followed by a negative
-shaping adjustment incorrectly pushed a word to the next line even though the completed word fit. It does not reshape
-or split a previously shaped word.
+break boundary fits before skipping that chunk. A chunk in which no line can end has no width to test and is skipped
+untested, so each line inside a word wider than the column reads the rest of the word in chunks. Any other chunk
+combining spaces with a negative advance takes the exact scalar path, preserving hanging-space and shrink semantics
+without another lane, Wasm ABI field, glyph-record byte, or warm allocation. Word fitting consumes complete shaped
+segments before testing the width, including the same word-space shrink budget used by justification. This fixes the
+case where an early positive glyph advance followed by a negative shaping adjustment incorrectly pushed a word to the
+next line even though the completed word fit. It does not reshape or split a previously shaped word.
 
 The legal stream begins with Unicode 17 UAX #14 opportunities, without those inside `!=`, `|>`, `++` and `->` (`parts_operator` in `line_break.rs`), discards any optional opportunity that falls inside a
 UAX #29 extended grapheme, and intersects the result with HarfRust unsafe-to-break shaping boundaries. The default has
