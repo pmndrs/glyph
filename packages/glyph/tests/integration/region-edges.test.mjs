@@ -67,3 +67,31 @@ test('a text above the origin is read as it is below it', async (t) => {
     assert.deepEqual(read(0), read(down), name);
   }
 });
+
+test('a line that does not fit is tried again where the shape changes', async (t) => {
+  const lay = await setup(t);
+  const polygon = (...vertices) => ({ kind: 'polygon', vertices });
+  const box = (left, top, right, bottom) => polygon([left, top], [right, top], [right, bottom], [left, bottom]);
+  const column = rectangle(0, 0, 80, 300);
+  // A line is refused where the shapes leave it no width at all.
+  for (const [name, shape, boxes, expected] of [
+    ['a gap between two boxes', column, [box(0, 0, 80, 9), box(0, 25, 80, 85)], 9],
+    ['a gap between two boxes, the lower one first', column, [box(0, 25, 80, 85), box(0, 0, 80, 9)], 9],
+    ['a gap too low for the line', column, [box(0, 0, 80, 9), box(0, 24, 80, 85)], 85],
+    ['a box lower than several lines', column, [box(0, 0, 80, 85)], 85],
+    ['a rectangle, then a polygon', column, [rectangle(0, 0, 80, 9), box(0, 9, 80, 30)], 30],
+    ['a step that leaves room', column, [polygon([0, 0], [80, 0], [80, 5], [40, 5], [40, 9], [0, 9])], 5],
+    ['a contour that ends in a point', column, [polygon([-90, 0], [170, 0], [40, 9])], 9],
+    // Room beside a slope grows from nothing: a line that starts at 5 would put one letter in it.
+    ['a contour with a slope to its end', column, [polygon([0, 0], [80, 0], [80, 5], [40, 9], [0, 5])], 9],
+    [
+      'a region with a bend',
+      polygon([0, 0], [30, 0], [30, 10], [80, 10], [80, 300], [50, 300], [50, 13], [0, 13]),
+      [],
+      10,
+    ],
+  ]) {
+    const top = lay('iiii', shape, boxes, (node) => node.caret({ offset: 0, affinity: 'downstream' }).rect.y);
+    assert.equal(top, expected, name);
+  }
+});
