@@ -1,7 +1,7 @@
 /* @workflow {
   "name": "benchmark:packed-consumer",
   "summary": "Pack Glyph or install a frozen archive and prove direct browser ESM import and runtime font baking from an isolated browser consumer, which loads a baker only when it bakes.",
-  "requirements": "Built Glyph package, pnpm offline cache, and Playwright Chromium. For a frozen archive pass --artifact, --expected-sha256, and --output together.",
+  "requirements": "Built Glyph package, the npm registry for packages the pnpm store lacks, and Playwright Chromium. For a frozen archive pass --artifact, --expected-sha256, and --output together.",
   "writes": "Ignored temporary files under benches/.cache, removed before exit; optional JSON receipt at --output."
 } */
 import { execFile as execFileCallback } from 'node:child_process';
@@ -108,7 +108,13 @@ try {
   ]);
   await execFile(
     'pnpm',
-    ['install', '--ignore-workspace', '--offline', '--config.node-linker=hoisted', '--config.auto-install-peers=false'],
+    [
+      'install',
+      '--ignore-workspace',
+      '--prefer-offline',
+      '--config.node-linker=hoisted',
+      '--config.auto-install-peers=false',
+    ],
     {
       cwd: consumerDirectory,
       env: { ...process.env, CI: 'true' },

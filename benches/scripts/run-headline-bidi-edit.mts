@@ -107,7 +107,13 @@ async function buildConsumer(arm: Arm, archive: string): Promise<string> {
   ]);
   await execFile(
     'pnpm',
-    ['install', '--ignore-workspace', '--offline', '--config.node-linker=hoisted', '--config.auto-install-peers=false'],
+    [
+      'install',
+      '--ignore-workspace',
+      '--prefer-offline',
+      '--config.node-linker=hoisted',
+      '--config.auto-install-peers=false',
+    ],
     { cwd: consumer, env: { ...process.env, CI: 'true' } },
   );
   await build({
