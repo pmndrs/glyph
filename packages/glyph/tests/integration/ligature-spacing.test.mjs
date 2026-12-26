@@ -73,3 +73,22 @@ test('a ligature keeps one letter space when the spacing changes', async (t) => 
   // Seven glyphs, and so seven letter spaces, each 3 px wider.
   assert.ok(Math.abs(node.glyphs().lineAdvances[0] - width - 21) < 0.01);
 });
+
+test('justified text grows between glyphs, once behind a ligature and not at an invisible character', async (t) => {
+  const lay = await layout(t);
+  const style = { fontSize: 16, ligatures: 'normal' };
+  const justify = { maxWordSpaceRatio: 1, letterSpaceExpansion: 2 };
+  for (const text of ['ab ffi cd', 'ab cd ffi', 'ab c\u200bd fg', 'ab cd fg']) {
+    const natural = lay(text, 200, { style });
+    const inked = [...natural.glyphAdvances].flatMap((advance, index) => (advance > 0 ? [index] : []));
+    const room = 1.5 * (inked.length - 1);
+    const grown = lay(text, natural.lineAdvances[0] + room, {
+      style,
+      layout: { wrap: 'word', align: 'justify', lastLine: 'justify', justify },
+    });
+    const moved = inked.map((index) => grown.x[index] - natural.x[index]);
+    for (const [index, shift] of moved.entries()) {
+      assert.ok(Math.abs(shift - 1.5 * index) < 0.05, `${JSON.stringify(text)}: glyph ${index} moved ${shift}`);
+    }
+  }
+});

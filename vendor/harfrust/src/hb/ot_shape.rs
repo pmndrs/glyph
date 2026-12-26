@@ -100,17 +100,15 @@ impl<'a> hb_ot_shape_planner_t<'a> {
             (hb_tag_t::new(b"rlig"), F_GLOBAL),
         ];
 
+        /// The first three draw ligatures.
         static HORIZONTAL_FEATURES: &[(hb_tag_t, hb_ot_map_feature_flags_t)] = &[
+            (hb_tag_t::new(b"calt"), F_GLOBAL),
+            (hb_tag_t::new(b"clig"), F_GLOBAL),
+            (hb_tag_t::new(b"liga"), F_GLOBAL),
             (hb_tag_t::new(b"curs"), F_GLOBAL),
             (hb_tag_t::new(b"dist"), F_GLOBAL),
             (hb_tag_t::new(b"kern"), F_GLOBAL_HAS_FALLBACK),
             (hb_tag_t::new(b"rclt"), F_GLOBAL),
-        ];
-
-        static LIGATURE_FEATURES: &[(hb_tag_t, hb_ot_map_feature_flags_t)] = &[
-            (hb_tag_t::new(b"calt"), F_GLOBAL),
-            (hb_tag_t::new(b"clig"), F_GLOBAL),
-            (hb_tag_t::new(b"liga"), F_GLOBAL),
         ];
 
         let empty = F_NONE;
@@ -163,13 +161,8 @@ impl<'a> hb_ot_shape_planner_t<'a> {
         }
 
         if self.direction.is_horizontal() {
-            for &(tag, flags) in HORIZONTAL_FEATURES {
+            for &(tag, flags) in HORIZONTAL_FEATURES.iter().skip(if ligatures { 0 } else { 3 }) {
                 self.ot_map.add_feature(tag, flags, 1);
-            }
-            if ligatures {
-                for &(tag, flags) in LIGATURE_FEATURES {
-                    self.ot_map.add_feature(tag, flags, 1);
-                }
             }
         } else {
             // We only apply `vert` feature. See:

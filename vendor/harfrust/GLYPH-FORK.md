@@ -94,10 +94,10 @@ script. Features the script's shaper adds itself (Arabic and Syriac: all three, 
 features stay, which a caller cannot say with features alone: a user `liga` of 0 also turns off the ones a script needs.
 `new` passes `true` and shapes as before.
 
-| File                      | Change                                                                        |
-| ------------------------- | ----------------------------------------------------------------------------- |
-| `src/hb/ot_shape.rs`      | `collect_features` adds the three from their own list, only with `ligatures`. |
-| `src/hb/ot_shape_plan.rs` | `new_with_language_tags` and `build` pass `ligatures` through.                |
+| File                      | Change                                                                                             |
+| ------------------------- | -------------------------------------------------------------------------------------------------- |
+| `src/hb/ot_shape.rs`      | The three stand first in `HORIZONTAL_FEATURES`; `collect_features` skips them without `ligatures`. |
+| `src/hb/ot_shape_plan.rs` | `new_with_language_tags` and `build` pass `ligatures` through.                                     |
 
 ### `is_default_ignorable`
 
