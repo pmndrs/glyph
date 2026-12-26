@@ -3,7 +3,7 @@
 use super::*;
 use crate::engine::{
     cluster_state::{CLUSTER_NO_LETTER_SPACING, PricedEdge},
-    line_composition::is_corrected,
+    line_composition::{LongWord, is_corrected},
 };
 
 pub(in crate::engine) struct ShapedBreakCorrections<'a, 'b> {
@@ -12,6 +12,7 @@ pub(in crate::engine) struct ShapedBreakCorrections<'a, 'b> {
     pub(super) runs: &'a [ShapingRun],
     pub(super) styles: &'a StyleArena,
     pub(super) clusters: &'a ClusterArena,
+    pub(super) long_word: LongWord,
 }
 impl ShapedBreakCorrections<'_, '_> {
     /// The correction on `side` (0 = L, 1 = R) of `boundary`, zero unless it needs one, priced on first use.
@@ -356,6 +357,10 @@ impl BreakCorrections for ShapedBreakCorrections<'_, '_> {
             return Ok(None);
         }
         Ok(Some(self.delta((start, end), (true, true), None)?.0))
+    }
+
+    fn long_word(&mut self) -> Option<&mut LongWord> {
+        Some(&mut self.long_word)
     }
 
     /// Signs are joined when the text on each side draws other glyphs alone. Spaces join nothing, and an island cut

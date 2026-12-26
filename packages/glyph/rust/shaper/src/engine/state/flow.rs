@@ -1,6 +1,7 @@
 //! Flow layout and positioning of one paragraph, and the unclipped intrinsic inspection layout.
 
 use super::*;
+use crate::engine::line_composition::LongWord;
 
 impl ParagraphState {
     #[inline(never)]
@@ -29,6 +30,7 @@ impl ParagraphState {
             runs: self.shaping_runs.active().runs(),
             styles: &self.styles.active().arena,
             clusters: self.clusters.active(),
+            long_word: LongWord::default(),
         };
         attach_line_edges(
             &mut corrections,
@@ -90,6 +92,7 @@ impl ParagraphState {
             runs,
             styles: style_storage,
             clusters,
+            long_word: LongWord::default(),
         };
         let first_font_for_stack = |stack_handle| {
             font_stacks
@@ -393,6 +396,7 @@ impl ParagraphState {
             runs: self.shaping_runs.active().runs(),
             styles: &self.styles.active().arena,
             clusters,
+            long_word: LongWord::default(),
         };
         self.intrinsic_flow_layout_scratch
             .build_with_drop_cap_context(

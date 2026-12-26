@@ -8,7 +8,7 @@ use crate::engine::{
         CLUSTER_ALLOWED_BREAK, CLUSTER_BREAK_CORRECTION, CLUSTER_SAFE_BEFORE, ISLAND_CAP,
     },
     frame::WRAP_WORD,
-    line_composition::{LineCursor, layout_next_line_integer},
+    line_composition::{LineCursor, LongWord, layout_next_line_integer},
 };
 
 const UNIT: i64 = 1 << 16;
@@ -144,6 +144,7 @@ fn lay_out(
         runs: &[run],
         styles: &styles,
         clusters,
+        long_word: LongWord::default(),
     };
     let mut cursor = LineCursor::at_cluster(0);
     let mut out = BoundaryShapeArena::default();
