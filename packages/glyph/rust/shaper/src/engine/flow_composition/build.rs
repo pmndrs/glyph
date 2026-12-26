@@ -208,6 +208,7 @@ impl FlowLayoutArena {
             let slack = offset_slack(region.block_start.into(), region.block_end.into());
             let foot = f64::from(region.block_end) - slack;
             let fit_end = composition_block_end(constraint, region_index, region.block_end) + slack;
+            let mut word_fit = WordFit::BesideShape;
             while !cursor.is_complete(clusters.starts.len())
                 && self.lines.len() < line_end
                 && block < foot
@@ -220,7 +221,7 @@ impl FlowLayoutArena {
                     first_font_for_stack,
                 )?;
                 let line_index = self.lines.len();
-                block = self.compose_band(
+                let (next_block, deferred) = self.compose_band(
                     geometry,
                     region_index,
                     constraint.flow_thread_id,
@@ -245,6 +246,7 @@ impl FlowLayoutArena {
                     },
                     &mut read_end,
                     constraint.wrap,
+                    word_fit,
                     constraint.align,
                     constraint.width_mode != AXIS_EXACT,
                     f64::from(constraint.first_line_indent),
@@ -256,8 +258,22 @@ impl FlowLayoutArena {
                     reuse.as_deref_mut(),
                 )?;
                 if self.lines.len() == line_index {
+                    if deferred && matches!(word_fit, WordFit::BesideShape) {
+                        word_fit = WordFit::BelowShape(block);
+                    }
+                    // Search only down this region. If it holds no full word, retry the first
+                    // refused band once with the ordinary word-wrap fallback.
+                    block = if next_block > block { next_block } else { foot };
+                    if block >= foot
+                        && let WordFit::BelowShape(first) = word_fit
+                    {
+                        block = first;
+                        word_fit = WordFit::AllowSplit;
+                    }
                     continue;
                 }
+                block = next_block;
+                word_fit = WordFit::BesideShape;
                 if self.lines.len() == thread_line_start + 1
                     && let (Some(cap), Some(line)) =
                         (drop_cap.as_mut(), self.lines.iter().next_back())
