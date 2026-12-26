@@ -505,6 +505,8 @@ std::thread_local! {
     static CHUNK_SKIPS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
     // Counts the fits run on this thread; the reuse tests prove a repeated line runs none.
     static FITS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    // Counts the clusters and chunks read on this thread to find where a line ends.
+    static SCANNED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
 }
 
 /// The fits run on this thread so far.
@@ -854,18 +856,21 @@ fn layout_next_line_integer_scalar<C: BreakCorrections>(
     let mut selected_advance = 0_i64;
     let mut charge = EndCharge::NONE;
     // Chunk-64 fast path (D-245, word wrap only): a chunk whose summary fits in
-    // full is consumed with three loads instead of sixty-four iterations. The last
-    // break candidate inside a skipped chunk is deferred — resolved only if a break
-    // is actually needed and no later scalar candidate superseded it, which the
-    // monotonic scan guarantees by clearing the pending entry on any later scalar
-    // candidate. Exactness holds because integer chunk sums equal the per-cluster
-    // sums.
+    // full is consumed with three loads instead of sixty-four iterations. So is one in
+    // which no line can end, whether it fits or not: the rest of a word that is wider
+    // than its lines is read again for each of them. The last break candidate inside a
+    // skipped chunk is deferred — resolved only if a break is actually needed and no
+    // later scalar candidate superseded it, which the monotonic scan guarantees by
+    // clearing the pending entry on any later scalar candidate. Exactness holds because
+    // integer chunk sums equal the per-cluster sums.
     let chunk_summaries = wrap == WRAP_WORD
         && clusters.chunk_flags_or.len() == count.div_ceil(super::cluster_state::LAYOUT_CHUNK)
         && clusters.chunk_auxiliary_sums.len() == clusters.chunk_flags_or.len();
 
     let mut index = line_start;
     while index < count {
+        #[cfg(test)]
+        SCANNED.with(|scanned| scanned.set(scanned.get() + 1));
         if chunk_summaries && scan.skip_chunk(fit, index) {
             index += super::cluster_state::LAYOUT_CHUNK;
             continue;
@@ -911,8 +916,8 @@ struct ScalarScan {
 }
 
 impl ScalarScan {
-    /// Consumes the whole chunk starting at `index` when its summary fits, deferring the last
-    /// break candidate inside it. Returns whether it did.
+    /// Consumes the whole chunk starting at `index` when its summary fits or no line can end in
+    /// it, deferring the last break candidate inside it. Returns whether it did.
     #[inline(always)]
     fn skip_chunk<C: BreakCorrections>(&mut self, fit: &LineFit<'_, C>, index: usize) -> bool {
         let clusters = fit.clusters;
@@ -932,7 +937,9 @@ impl ScalarScan {
             advance: clusters.chunk_advance_sums[chunk],
             space: if has_spaces { auxiliary } else { 0 },
         });
-        let fits = if flags_or & CHUNK_NEGATIVE_ADVANCE == 0 {
+        let fits = if flags_or & CLUSTER_ALLOWED_BREAK == 0 && end < clusters.starts.len() {
+            true
+        } else if flags_or & CHUNK_NEGATIVE_ADVANCE == 0 {
             fit.fits(next, EndCharge::NONE)
         } else if !has_spaces {
             // The tagged auxiliary is this chunk's maximum advance prefix; preceding
@@ -1148,6 +1155,8 @@ fn last_allowed_in_chunk(
 
 #[cfg(test)]
 mod tests {
+    mod long_words;
+
     use super::super::cluster_state::CLUSTER_SAFE_BEFORE;
 
     use super::*;
