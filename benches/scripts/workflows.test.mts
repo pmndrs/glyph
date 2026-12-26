@@ -383,8 +383,8 @@ test('runs affected files within the pull-request budget and names what it defer
 
   const broad = plan(['package/edit-sized.bench.ts', 'package/lifecycle.bench.ts']);
   assert.deepEqual(broad.shards, [
-    { name: 'affected-1', suite: 'full', files: 'package/edit-sized.bench.ts' },
-    { name: 'affected-2', suite: 'full', files: 'package/lifecycle.bench.ts' },
+    { name: 'label-edits', suite: 'full', files: 'package/edit-sized.bench.ts' },
+    { name: 'label-lifecycle', suite: 'full', files: 'package/lifecycle.bench.ts' },
   ]);
   assert.match(broad.report, /^Runs the 2 affected bench files \(in 2 parts, longest about 12 min compared\)\./u);
 
@@ -402,16 +402,25 @@ test('runs affected files within the pull-request budget and names what it defer
   }
   assert.deepEqual(
     every.map((shard) => shard.name),
-    ['affected-1', 'affected-2', 'affected-3', 'affected-4', 'adapters'],
+    ['label-edits', 'label-lifecycle', 'long-text', 'text-operations', 'adapters'],
   );
 
-  // An unknown file counts 5 minutes per version: two per part fit the budget, three do not.
-  const unknown = Array.from({ length: 9 }, (_, index) => `package/new-${index}.bench.ts`);
-  assert.equal(plan(unknown.slice(1), unknown).shards.length, 4);
-  const over = plan(unknown, unknown);
+  // A new benchmark counts 5 minutes per version until it gets a timing and topic.
+  const unclassified = ['package/new-a.bench.ts', 'package/new-b.bench.ts', 'package/new-c.bench.ts'];
+  const expanded = [...real, ...unclassified];
+  const withNew = plan([...real, ...unclassified.slice(0, 2)], expanded).shards;
+  assert.deepEqual(
+    withNew.find((shard) => shard.name === 'unclassified'),
+    {
+      name: 'unclassified',
+      suite: 'full',
+      files: 'package/new-a.bench.ts package/new-b.bench.ts',
+    },
+  );
+  const over = plan(expanded, expanded);
   assert.deepEqual(over.shards, [{ name: 'smoke', suite: 'smoke', files: '' }]);
-  assert.match(over.report, /^9 bench files are affected \(in 4 parts, longest about 30 min compared\), over/u);
-  assert.match(over.report, /\| package\/new-0\.bench\.ts \| deferred \| `packages\/glyph\/src\/x\.ts` \|/u);
+  assert.match(over.report, /longest about 30 min compared\), over/u);
+  assert.match(over.report, /\| package\/new-a\.bench\.ts \| deferred \| `packages\/glyph\/src\/x\.ts` \|/u);
 });
 
 async function labsBenchFiles(): Promise<string[]> {

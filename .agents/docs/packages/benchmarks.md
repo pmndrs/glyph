@@ -1073,10 +1073,11 @@ declared version changed. Lockfile, toolchain, build-script, comment and type-on
 they change what ships. A change to a bench's own files or fixtures selects it; a runner change that selects nothing
 runs `smoke`; when the packages cannot be compared, every bench is selected. Both arms install the same pinned peers.
 Every benchmark loads the core engine, so a core change affects all of them. A pull request whose affected files,
-`adapters` aside, compare within 20 minutes runs them in one `affected` job; a larger set is split like `full` into
-`affected-1` to `affected-4`. `adapters` is always its own job, so its minutes count against no other. Only when the
-longest job is over the 20-minute budget, which no selection of the current files is, does the pull request measure
-`smoke` and report its files as deferred to the release run. Every CI comparison, on a pull request or a release,
+`adapters` aside, compare within 20 minutes runs them in one `affected` job. Larger sets run one job for each affected
+topic: `label-edits`, `label-lifecycle`, `long-text`, and `text-operations`. Each job measures only selected files in its
+topic. A new file without a timing and topic goes into `unclassified` for a broad plan. The standalone `adapters` job
+runs beside the others. When the longest job exceeds the 20-minute budget, the pull request measures `smoke` and
+reports the remaining files as deferred to the release run. Every CI comparison, on a pull request or a release,
 measures 4 blocks per side. The minute table in `support/package-labs-suite.mts` holds each file's time at that count and
 names the run it came from; `adapters` was never measured on CI. A release and `benchmark:full` split `full` into four
 parts of about 13 minutes of comparison each, and no file exceeds the pull-request budget alone. The job limit in
