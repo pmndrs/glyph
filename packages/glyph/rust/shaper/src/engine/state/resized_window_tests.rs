@@ -8,6 +8,10 @@
 const KERNED_SFNT: &[u8] = include_bytes!("../adversarial-fonts/supported.sfnt");
 const PAIR1_VALUE2_SFNT: &[u8] = include_bytes!("../adversarial-fonts/value2-pair1-reject.sfnt");
 const PAIR2_VALUE2_SFNT: &[u8] = include_bytes!("../adversarial-fonts/value2-pair2-reject.sfnt");
+const JOINED: FeatureSelection<'_> = FeatureSelection {
+    ligatures: true,
+    named: &[],
+};
 const LONG_LIGATURE_SFNT: &[u8] = include_bytes!("../adversarial-fonts/long-ligature-reject.sfnt");
 
 /// The shaping font, glyph extents and extents availability of the baked Fredoka subset.
@@ -93,7 +97,7 @@ fn cold_shape(shaper: &mut ShaperRegistry, text: &[u16]) -> ShapeArena {
         text_end: end,
         script: u32::from_be_bytes(*b"Latn"),
         language: None,
-        features: &[],
+        features: JOINED,
         direction: 0,
         graphemes: &graphemes,
         flags: SHAPE_FLAGS,
@@ -248,7 +252,7 @@ fn assert_single_run(engine: &TextEngine, text: &[u16]) {
     );
     let styles = &state.styles.committed().arena;
     assert_eq!(styles.resolved_language(run.style), None);
-    assert!(styles.resolved_features(run.style).is_empty());
+    assert_eq!(styles.resolved_features(run.style), JOINED);
     let [span] = state.fallback_spans.as_slice() else {
         panic!("one fallback span");
     };

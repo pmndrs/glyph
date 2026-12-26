@@ -21,7 +21,7 @@ stage public value 13 93abb5ae6b78fb62
 stage public identity 1 57b4d47c4be26bce
 stage view identity 4 899f314f1b723395
 stage view value 40 3955d47a920c853b
-stage wire wire 1 45fecd6c7dad04c3
+stage wire wire 1 ad7ec7784c7d82a8
 stage gather identity 7 49eda5f2f0480861
 stage gather value 36 349b45ada3aa6f9f
 stage gpu identity 2 b36a751ceb3e2e78
@@ -32,19 +32,19 @@ step 01 nothing changes, full
 class value 233 bd07ca02c210fe8f
 class identity 27 76240a93e55e90c5
 class repr 43 06483026067f8b89
-class wire 1 e6719149d6032289
+class wire 1 eba041747ec95d72
 step 02 nothing changes, silent-then-measure
 class value 233 bd07ca02c210fe8f
 class identity 27 76240a93e55e90c5
 class repr 43 06483026067f8b89
-class wire 1 fbb592b5158a9110
+class wire 1 7b13d2fcbdd684a4
 step 03 nothing changes, silent
 class value 213 7d00f49b8e6853c2
 class identity 25 4a6cd79c1f29feba
 class repr 43 06483026067f8b89
-class wire 1 7488e30c6f964a24
+class wire 1 79f8d03de335b0a0
 step 04 nothing changes, measure-first
 class value 233 3a0e50fc68d50a7e
 class identity 27 97d2433eb212d17d
 class repr 43 06483026067f8b89
-class wire 1 9d29fb26a0718b09
+class wire 1 34eb2d90b75b8ce1

@@ -22,7 +22,7 @@ stage public value 13 f0653bf305b5f42e
 stage public identity 1 a3a7c2f753064c0a
 stage view identity 4 61b9658653f30019
 stage view value 40 25916bc873f1e994
-stage wire wire 1 b350951a795223ae
+stage wire wire 1 06d4c3b370f85b37
 stage gather identity 7 1eb04106a69a5b77
 stage gather value 36 1724bf7ad1630ccc
 stage gpu identity 2 1c519d92c7be1dc5
@@ -34,58 +34,58 @@ class value 253 712275714c5ac8c8
 class identity 29 0b73d3b7608c4bff
 class repr 40 a10019c64d495b07
 class cache 4 3c92d09aa887c52f
-class wire 1 9d8d4ac4552b1845
+class wire 1 5adbef7b797b8040
 step 02 delete in a later region
 class value 253 eaca4aaf5d4d614c
 class identity 29 bca59d40b8c6c83d
 class repr 40 79f81ed1a0d015b6
 class cache 4 92bbff81eede6418
-class wire 1 d0fd68e10987b61a
+class wire 1 f93f7ad9e5272c7d
 step 03 narrower measure
 class value 253 3affa2c38df84501
 class identity 29 ca0c5bfc8f453e9b
 class repr 40 760d9545c24160c0
 class cache 4 521f7e7a1772d012
-class wire 1 0f81b9f0e0e2487e
+class wire 1 86bfe5e5b90de29a
 step 04 shorter regions
 class value 253 43d412e04f1a5cfc
 class identity 29 4e097c29103b5ab0
 class repr 40 0cc6b892a8085d72
 class cache 4 521f7e7a1772d012
-class wire 1 e735916d382ea935
+class wire 1 ebecff31bbd51e28
 step 05 three columns, wider gap
 class value 253 62b5b4723761ab3d
 class identity 29 01580cabb730e5b8
 class repr 40 4634a997884efdad
 class cache 4 521f7e7a1772d012
-class wire 1 5c7d5621c4175176
+class wire 1 a1f75bc9cad8922c
 step 06 one region
 class value 253 52f70aac30c2dd4d
 class identity 29 2d47a8e4c864ff18
 class repr 40 e9f3bbdf08661dd5
 class cache 4 521f7e7a1772d012
-class wire 1 7bd96edd5433c6b3
+class wire 1 f2346d077ffbba2d
 step 07 the starting regions
 class value 253 eaca4aaf5d4d614c
 class identity 29 47c0a9ddb7a9dcaa
 class repr 40 79f81ed1a0d015b6
 class cache 4 521f7e7a1772d012
-class wire 1 f02a3c44f830141e
+class wire 1 87bd57b47e99a3cd
 step 08 insert SpacedWord (5 units) at 247
 class value 253 0362492affd2b0de
 class identity 29 2cc96da24b071615
 class repr 40 ff4f7b115b464f48
 class cache 4 4fca38eb31e3bcdf
-class wire 1 0c143f1b48407926
+class wire 1 bc3dfcef93c15e89
 step 09 delete 3 at 161 + regions Columns { count: 3, gap: 12.0 } height 200 + metrics size 16 spacing 0 line 1.2 word 0
 class value 253 86ab4f45b606019c
 class identity 29 8968e40412d86533
 class repr 40 883abbc76fb2ed24
 class cache 4 94ec6ab65e71ae2c
-class wire 1 1b4bb14ea1fb4f49
+class wire 1 7d3ff6d7b7c5f7b6
 step 10 width 567
 class value 288 ef226a533e0ddcda
 class identity 31 b629da70219bfa81
 class repr 60 b7bb8914685f8624
 class cache 4 7acfdf4fde292628
-class wire 1 9bc96bb95b168614
+class wire 1 ce1798dfcb41d31c

@@ -66,6 +66,7 @@ export interface PlannerStyleValue {
   readonly fontStackHandle?: FontStackHandle;
   readonly materialId?: number;
   readonly language?: string;
+  readonly ligatures?: boolean;
   readonly features?: readonly PlannerFeature[];
   readonly fontSize?: number;
   readonly lineHeight?: number;
@@ -672,6 +673,7 @@ function writeStyleMutations(
       present(value.fontStackHandle, fields.fontStack) |
       present(value.materialId, fields.material) |
       present(value.language, fields.language) |
+      present(value.ligatures, fields.ligatures) |
       present(value.features, fields.features) |
       present(value.fontSize, fields.fontSize) |
       present(value.lineHeight, fields.lineHeight) |
@@ -687,7 +689,11 @@ function writeStyleMutations(
       present(value.decoration, fields.decoration);
     view.setUint8(offset + layout.opcode, textShaperAbi.engine.styleMutationOpcodes.upsert);
     view.setUint8(offset + layout.direction, direction(value.direction));
-    view.setUint8(offset + layout.flags, mutation.root === true ? textShaperAbi.engine.styleFlags.root : 0);
+    const flags = textShaperAbi.engine.styleFlags;
+    view.setUint8(
+      offset + layout.flags,
+      (mutation.root === true ? flags.root : 0) | (value.ligatures === true ? flags.ligatures : 0),
+    );
     view.setUint32(offset + layout.cascadeOrder, mutation.cascadeOrder, true);
     view.setUint32(offset + layout.fieldMask, fieldMask, true);
     view.setUint32(offset + layout.textStart, mutation.start, true);

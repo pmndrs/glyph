@@ -125,7 +125,13 @@ test(`${String(runs)} interleavings of up to ${String(steps)} steps never leave 
             text.layout = { align: pick(['start', 'center', 'end']), wrap: pick(['word', 'none']) };
           }),
         several: () =>
-          write((text) => text.set({ text: pick(corpus), style: { fontSize: pick(sizes) }, layout: { wrap: 'word' } })),
+          write((text) =>
+            text.set({
+              text: pick(corpus),
+              style: { fontSize: pick(sizes), ligatures: pick(['normal', 'none']) },
+              layout: { wrap: 'word' },
+            }),
+          ),
         move: () => {
           pick(texts).position.set(next() * 100, next() * 100, 0);
         },

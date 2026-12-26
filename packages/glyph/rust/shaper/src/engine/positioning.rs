@@ -1941,7 +1941,7 @@ mod tests {
             JustifyControls::default(),
         );
         assert!(exact.is_zero());
-        assert_eq!((exact.spaces, exact.gaps, exact.gap_end), (2, 6, 7));
+        assert_eq!((exact.spaces, exact.gaps, exact.gap_end), (2, 0, 7));
 
         let mut gap_adjusted = PositionedGlyphArena::default();
         gap_adjusted

@@ -101,8 +101,13 @@ fn repository_roots() -> Vec<PathBuf> {
 struct Plan<'a> {
     script: u32,
     direction: u8,
-    features: &'a [FeatureRecord],
+    features: FeatureSelection<'a>,
 }
+
+const JOINED: FeatureSelection<'_> = FeatureSelection {
+    ligatures: true,
+    named: &[],
+};
 
 /// Shapes `units[item]` with the rest of `units` as context and says whether the simple path
 /// took it. The shaping itself asserts equality with HarfRust.
@@ -249,22 +254,33 @@ fn exercise_all(fixtures: &mut [Fixture]) {
             Plan {
                 script: LATN,
                 direction: 0,
-                features: &[],
+                features: JOINED,
             },
             Plan {
                 script: ZYYY,
                 direction: 0,
-                features: &[],
+                features: JOINED,
             },
             Plan {
                 script: LATN,
                 direction: 0,
-                features: &KERN_OFF,
+                features: FeatureSelection {
+                    named: &KERN_OFF,
+                    ..JOINED
+                },
             },
             Plan {
                 script: LATN,
                 direction: 0,
-                features: &OPTIONAL_ON,
+                features: FeatureSelection {
+                    named: &OPTIONAL_ON,
+                    ..JOINED
+                },
+            },
+            Plan {
+                script: LATN,
+                direction: 0,
+                features: FeatureSelection::default(),
             },
         ]
         .into_iter()
@@ -284,7 +300,7 @@ fn exercise_all(fixtures: &mut [Fixture]) {
             let plan = Plan {
                 script: u32::from_be_bytes(*script),
                 direction: 0,
-                features: &[],
+                features: JOINED,
             };
             exercise(fixture, plan, 0xA5A5_0000 + script_index as u64);
         }
@@ -292,7 +308,7 @@ fn exercise_all(fixtures: &mut [Fixture]) {
         let rtl = Plan {
             script: LATN,
             direction: 1,
-            features: &[],
+            features: JOINED,
         };
         let units = fixture.characters.clone();
         for &unit in &units {
@@ -306,7 +322,7 @@ fn exercise_all(fixtures: &mut [Fixture]) {
         let latin = Plan {
             script: LATN,
             direction: 0,
-            features: &[],
+            features: JOINED,
         };
         for unit in [
             0x00AD, 0x0301, 0x034F, 0x200B, 0x200C, 0x200D, 0x2044, 0xFE0F, 0xFF9E,
@@ -343,7 +359,10 @@ fn accepts(fixture: &mut Fixture, text: &str, features: &[FeatureRecord]) -> boo
     let plan = Plan {
         script: LATN,
         direction: 0,
-        features,
+        features: FeatureSelection {
+            named: features,
+            ..JOINED
+        },
     };
     shape(&mut fixture.registry, &units, 0..units.len(), plan, 0x40)
 }
@@ -360,7 +379,7 @@ fn simple_text_equals_harfrust_on_repository_fonts() {
     let latin = Plan {
         script: LATN,
         direction: 0,
-        features: &[],
+        features: JOINED,
     };
     assert!(exercise(plain, latin, 11));
     for text in [

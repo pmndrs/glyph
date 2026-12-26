@@ -21,7 +21,7 @@ stage public value 13 fb04889aa08c101a
 stage public identity 1 8371fb03dcbd02fe
 stage view identity 4 a39199d7bb8df529
 stage view value 40 b98cb939aa11369a
-stage wire wire 1 da5349c8a618459b
+stage wire wire 1 982d1ac0430fc97c
 stage gather identity 7 6fdd6ea332cde075
 stage gather value 36 a8b198ffe941ebeb
 stage gpu identity 2 7dc509de9aaae512
@@ -30,26 +30,26 @@ step 01 mark a plain space
 class value 230 2dde1caad013882c
 class identity 22 2a7a550ae25e7731
 class repr 40 7eabd4e6b462fb1f
-class wire 1 bdedef0f03c490fa
+class wire 1 0c519e9a3ce1b63a
 step 02 restore
 class value 230 3d39cecafde6ff47
 class identity 22 80023b6a236f3e90
 class repr 40 86ad4ab8787df7d5
-class wire 1 8c2fd5d8995514f2
+class wire 1 970ef53543e27a3c
 step 03 insert Word (6 units) at 15
 class value 265 c887a1cd64c18348
 class identity 24 f7ee02c605a60c66
 class repr 60 37a97fb185b579ce
 class cache 4 4bf508b59901ee41
-class wire 1 6be1c1c2a8851a87
+class wire 1 eca3b24949c64278
 step 04 flip case at 0
 class value 265 644cd04dcbaa202b
 class identity 24 4ba998166119daef
 class repr 60 7ee4241ca818d29f
 class cache 4 4bf508b59901ee41
-class wire 1 2af285b3d822e0d4
+class wire 1 b179418d8eb123dd
 step 05 delete 7 at 10
 class value 230 56db4eb31884286f
 class identity 22 fed2fc377c29221f
 class repr 40 87d429539dccce4d
-class wire 1 eedcc32f6edd75f2
+class wire 1 c4410e36ca9e281d

@@ -165,9 +165,9 @@ export interface TextStyle {
   readonly language?: string;
   readonly direction?: 'auto' | 'ltr' | 'rtl';
   /**
-   * `'none'` draws letters and signs apart that the font would join, such as `fi` or `!=`: it turns off the features
-   * `liga`, `clig` and `calt`. Joins a script needs, as in Arabic, stay. A tag named in `features` beside it wins.
-   * The two are inherited as one: a span that sets either replaces both. Defaults to `'normal'`.
+   * `'normal'` lets the font join letters and signs, such as `fi` or `->`, with its features `liga`, `clig` and `calt`.
+   * `'none'`, the default, draws them apart. Joins that Arabic, Syriac and Khmer need stay in both. A span inherits it
+   * apart from `features`, and a tag named there wins.
    */
   readonly ligatures?: 'normal' | 'none';
   readonly features?: readonly FontFeature[];

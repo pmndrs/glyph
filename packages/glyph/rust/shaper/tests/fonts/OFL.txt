@@ -1,5 +1,6 @@
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/bengali)
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/tamil)
+Copyright 2014 Google Inc. All Rights Reserved. (Noto Naskh Arabic 1.08)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

@@ -21,7 +21,7 @@ stage public value 13 8d745db684648007
 stage public identity 1 9f58ac2691d9d2e1
 stage view identity 4 b7b7f58c55341768
 stage view value 40 fd86c28b09143367
-stage wire wire 1 67efebef69042bba
+stage wire wire 1 7acbcfa3237bedc2
 stage gather identity 7 c2c572bffa9b1d93
 stage gather value 36 b291ba1f7ae0483c
 stage gpu identity 2 11f6365e1b348138
@@ -32,29 +32,29 @@ step 01 outline on
 class value 233 cbb356035423034e
 class identity 27 14e205e1a4e70aea
 class repr 43 f1b5698fb85758d3
-class wire 1 94644a64afc43f2a
+class wire 1 b837355074f69e77
 step 02 recolour
 class value 233 993e7d0b47ce38ef
 class identity 27 5e0840e748fb709d
 class repr 43 f1b5698fb85758d3
-class wire 1 6889dcc9c8c868ab
+class wire 1 70259d8a011d9bd6
 step 03 wider
 class value 233 46fb3bc7eb755b20
 class identity 27 6b762ef7f37e818a
 class repr 43 f1b5698fb85758d3
-class wire 1 d1584aacf6bcb96c
+class wire 1 a2ee82f98feaae9b
 step 04 wider and edit
 class value 233 c785b5ca2a4c8fef
 class identity 27 6291bd30be8768d1
 class repr 43 d9054d65a9a8484f
-class wire 1 ff86733fe7d5a341
+class wire 1 7bc3669ca1a6fc57
 step 05 outline off
 class value 233 f84bdaa442c15278
 class identity 27 24353974755da771
 class repr 43 d9054d65a9a8484f
-class wire 1 1485eb364e4cb1c5
+class wire 1 8c4242da436bc06f
 step 06 outline on with width
 class value 233 583a6ea8d51dd0a6
 class identity 27 251e1cdaef5b201b
 class repr 43 efa2461812cdeb40
-class wire 1 e91b9c258fc9b3cb
+class wire 1 4b5f85ff8765ffc8

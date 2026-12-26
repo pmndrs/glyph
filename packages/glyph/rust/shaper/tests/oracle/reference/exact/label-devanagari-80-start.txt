@@ -21,7 +21,7 @@ stage public value 13 11ae71e51eb14993
 stage public identity 1 c727016a977af510
 stage view identity 4 3a191bb08a6b3cbd
 stage view value 40 978fd204e12532d6
-stage wire wire 1 f9d8ec5492dfd413
+stage wire wire 1 e3603352ab6d1930
 stage gather identity 7 2b168aaeb9f6c559
 stage gather value 36 b246d5f6b4f45e36
 stage gpu identity 2 760a39ccc1bf6863
@@ -30,14 +30,14 @@ step 01 add span 28..43
 class value 242 0882c2098d6764ba
 class identity 22 279e7e4403867fc6
 class repr 40 a1d865b60c3837fb
-class wire 1 a1ae989f293684b7
+class wire 1 5d465e22ad09cba8
 step 02 insert Foreign (198 units) at 2
 class value 242 2f2d49fa14793594
 class identity 22 51262f45272efef2
 class repr 43 af0e82d611488fde
-class wire 1 7bc2360d88982ac8
+class wire 1 5a3ffb3620959b12
 step 03 insert HardBreak (1 units) at 205
 class value 242 27fdb00c600cf181
 class identity 22 7b2382c0449216c7
 class repr 43 f9d4bf8c22e42aa4
-class wire 1 ad3032fb86f1825f
+class wire 1 e03daf7b812d2734

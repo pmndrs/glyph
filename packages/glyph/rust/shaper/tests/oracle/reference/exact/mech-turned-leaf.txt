@@ -21,7 +21,7 @@ stage public value 13 777afb1974f19c9f
 stage public identity 1 99169b7d132d8907
 stage view identity 4 42976b7d995fd255
 stage view value 40 0f57e1f594227a3f
-stage wire wire 1 e1c42793c5fcd6fe
+stage wire wire 1 c40d5f839fead896
 stage gather identity 7 eefb19a526dd0140
 stage gather value 36 0f2057a210912999
 stage gpu identity 2 6bb3548d83f09d8a
@@ -30,24 +30,24 @@ step 01 delete the letter
 class value 230 acdd608495778287
 class identity 22 0c2f35bb1e97c781
 class repr 40 e45ea4b9de9dd8ad
-class wire 1 f5fa4177b1c819db
+class wire 1 953409f32fd79cbc
 step 02 restore
 class value 230 62de7d6fc608175e
 class identity 22 8715b6e26cde5969
 class repr 40 1e7f451e073a8725
-class wire 1 fefc9edb22f2fcfd
+class wire 1 404f8f2515583f51
 step 03 insert Word (181 units) at 0
 class value 230 84ac2ec70d883ac8
 class identity 22 11958565170d73f9
 class repr 43 fcb29bd544fbca6a
-class wire 1 28b580d7486a76e3
+class wire 1 7f738d0b9e1e7345
 step 04 direction 0
 class value 210 ef622fad42d44b62
 class identity 20 cce971ddd3515935
 class repr 43 fcb29bd544fbca6a
-class wire 1 9d29fb26a0718b09
+class wire 1 34eb2d90b75b8ce1
 step 05 width 310.75 + max lines 0
 class value 230 0111d20a1362b191
 class identity 22 bbfe37e33cef0d98
 class repr 43 229579fc96f1e9c0
-class wire 1 13c614d22ded3e07
+class wire 1 acda14e8c37cf518

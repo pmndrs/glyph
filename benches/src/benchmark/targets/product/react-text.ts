@@ -241,6 +241,7 @@ function CommittedText({
       style: {
         fontSize: canonicalParagraphLayout.style.fontSize,
         lineHeight: canonicalParagraphLayout.style.lineHeight,
+        ligatures: 'normal',
       },
       constraints: width === undefined ? NATURAL_CONSTRAINTS : exactConstraints(width),
     },

@@ -24,7 +24,7 @@ stage public value 13 7e06a0f3f449d540
 stage public identity 1 8d30a0eb48126d14
 stage view identity 4 8959839ef0638c09
 stage view value 40 ef39a55017ad5ec8
-stage wire wire 1 fdcb4392a8482cbc
+stage wire wire 1 7d98ff79288546f1
 stage gather identity 7 84f6c268a4c0c66d
 stage gather value 36 4864fe7248647cc7
 stage gpu identity 2 f2e29aa5ab43293a
@@ -34,34 +34,34 @@ class value 230 c70f533dc077f6d1
 class identity 22 a14abf6a78b4415f
 class repr 43 23f01978c91798b0
 class cache 2 30557e7154d18fd6
-class wire 1 9fd6d9aebaf6f305
+class wire 1 1ea02969375246d2
 step 02 two edits in one request, over the limit
 class value 266 4ae84bafd39e8fca
 class identity 24 747f5ea2aa5c62bc
 class repr 63 2d52066f131a7b61
 class cache 2 c6d5ad7d0fca83ef
-class wire 1 5ee4f89b69aa5e4f
+class wire 1 f5ad794a3030ab67
 step 03 raise the limit
 class value 230 f6339b670b28e647
 class identity 22 1ad8adefd92d9ed3
 class repr 43 bd17ad293ed25d45
 class cache 2 c6d5ad7d0fca83ef
-class wire 1 1f2984866bffc0a7
+class wire 1 4f58e21d8026448e
 step 04 insert HardBreak (1 units) at 11
 class value 265 200d76d39420328c
 class identity 24 77f819d06a9589cb
 class repr 63 c64e6e635a9b8030
 class cache 4 9ffcdbadd7b68ffd
-class wire 1 99df2d35d4e7e92b
+class wire 1 77e813917952965c
 step 05 metrics size 16 spacing 0 line 1.2 word 0
 class value 245 927279e84e27c045
 class identity 22 3f4ff95ff81107e9
 class repr 63 c64e6e635a9b8030
 class cache 4 9ffcdbadd7b68ffd
-class wire 1 7c302c2aabd1c4ac
+class wire 1 81ae3e6c86d9c978
 step 06 insert Word (2 units) at 248 + insert HardBreak (1 units) at 243 + replace 3 at 32 + max lines 3
 class value 230 0f40ba8099fc2ab4
 class identity 22 a6066cc0879a1c10
 class repr 43 ab4e1044f29c753d
 class cache 4 ce8a4373c94b1730
-class wire 1 e7dd9bb62fd7ee80
+class wire 1 dd567ed54f9fe911

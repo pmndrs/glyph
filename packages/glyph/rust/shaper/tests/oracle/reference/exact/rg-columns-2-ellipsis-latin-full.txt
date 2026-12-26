@@ -23,7 +23,7 @@ stage public value 13 3e62f9e344413252
 stage public identity 1 3beca43766132627
 stage view identity 4 af458e9eff58ab8c
 stage view value 40 442e9203801011d0
-stage wire wire 1 0b7234ff176af053
+stage wire wire 1 1ec87c7b2eb18adb
 stage gather identity 7 9b42d06262444b9b
 stage gather value 36 b76de2bb69ab48f1
 stage gpu identity 2 6b2a18c4624839dd
@@ -34,49 +34,49 @@ step 01 insert in the first region
 class value 289 4c1bb728224bbf17
 class identity 31 3e1f0cceca63f344
 class repr 63 b604a51167e12306
-class wire 1 197e989a5ed427c1
+class wire 1 4bb85fde356316b2
 step 02 delete in a later region
 class value 289 8415763a7c13f312
 class identity 31 08b1838589d99d6a
 class repr 63 17565fae2c64c84d
-class wire 1 7476a9a702fd6952
+class wire 1 170fb4bc26fe597f
 step 03 narrower measure
 class value 289 7fed0234b66805f5
 class identity 31 7f322cb5007a9fe7
 class repr 63 a6b83a3d0646b19a
-class wire 1 4179a567e5de1627
+class wire 1 157b57a6f595e454
 step 04 shorter regions
 class value 289 f77ea66eeef399e1
 class identity 31 74e6d1f360e5d81c
 class repr 63 fcd44caf010ab5a2
-class wire 1 e571e418cc34e640
+class wire 1 e48d118195130f36
 step 05 three columns, wider gap
 class value 289 b2438b6a296c1365
 class identity 31 e30931a277bf37a3
 class repr 63 799d573a291db3c9
-class wire 1 ee5631e971521c42
+class wire 1 2c26ca9a813b6845
 step 06 one region
 class value 289 7eb7c4b506c3e666
 class identity 31 26952054f1ba41b1
 class repr 63 e27d908b1832a0b6
-class wire 1 64fcf4514208d283
+class wire 1 016a4601f5a4d81c
 step 07 the starting regions
 class value 289 8415763a7c13f312
 class identity 31 9ad6be8ed7d799d0
 class repr 63 17565fae2c64c84d
-class wire 1 a1360b09f0f4dc07
+class wire 1 33b1f8bee3c02719
 step 08 insert Bidi (212 units) at 356
 class value 289 d60fc2157e83bac5
 class identity 31 ab2cddcfc6b389e5
 class repr 63 30f75cf272696b3e
-class wire 1 48e1799e53982651
+class wire 1 2005b900cbc068a8
 step 09 replace 6 at 675
 class value 289 66a834017b2661d4
 class identity 31 0c31fe441fafc147
 class repr 63 c658378684ce3084
-class wire 1 882193fbb7a4a45a
+class wire 1 e6f7835e8f6a0732
 step 10 width 567
 class value 289 59d04946ae031d4d
 class identity 31 81bb9a31d156ec9b
 class repr 63 12d85af6fa60d149
-class wire 1 02f50528fdf8096e
+class wire 1 43f1cd31e2457e48
