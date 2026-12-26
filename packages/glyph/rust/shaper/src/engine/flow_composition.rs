@@ -390,6 +390,22 @@ impl FlowLayoutArena {
             .range(start..end)
             .ok_or(EngineError::InvalidRequest)
     }
+
+    /// Whether the lines of a thread end before its text does, or before the empty line a final
+    /// hard break owes.
+    pub(crate) fn leaves_text_out(
+        &self,
+        flow_thread_id: u32,
+        cluster_count: usize,
+    ) -> Result<bool, EngineError> {
+        let mut lines = self.lines.iter();
+        let Some(last) = lines.rposition(|line| line.flow_thread_id == flow_thread_id) else {
+            return Ok(true);
+        };
+        let fragments = self.line_fragments(last)?;
+        let end = fragments.last().ok_or(EngineError::InvalidRequest)?.line;
+        Ok(end.hard_break || (end.cluster_end as usize) < cluster_count)
+    }
 }
 
 /// The level of the text's first paragraph: the side a drop cap's inline start is on.
