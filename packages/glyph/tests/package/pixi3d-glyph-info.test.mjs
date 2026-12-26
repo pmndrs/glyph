@@ -91,7 +91,12 @@ for (const format of Object.keys(SOURCES)) {
     const material = () => new Pixi3DTextMaterial({ extraBits: [infoBit] });
     try {
       // Blanks are glyphs of the layout no mesh draws; in Amiri "ffi" is one glyph over three characters.
-      const latin = handle.createText({ font: main, material: material(), text: 'To office' });
+      const latin = handle.createText({
+        font: main,
+        material: material(),
+        style: { ligatures: 'normal' },
+        text: 'To office',
+      });
       // A right-to-left run between two left-to-right ones, over three lines.
       const body = shapesArabic ? ARABIC : 'middle words';
       const mixed = handle.createText({ font: main, material: material(), text: `ab ${body} cd\nsecond\n${body}` });

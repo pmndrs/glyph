@@ -24,7 +24,7 @@ stage public value 13 c67d02748c564e5f
 stage public identity 1 2ad2ff017860f003
 stage view identity 4 2582fcb2bb4e9f98
 stage view value 40 39615839bcf2a036
-stage wire wire 1 20f8958b515d5daa
+stage wire wire 1 37b38931f12aee3e
 stage gather identity 7 993aca606064d3eb
 stage gather value 36 a2012f79019520ae
 stage gpu identity 2 86c34ed1e43d83b0
@@ -36,46 +36,46 @@ class value 288 fe3c072f970f355f
 class identity 31 fb46ada5a644d93c
 class repr 63 73714a579c9345a0
 class cache 4 fb8d2e9a39e6fb5d
-class wire 1 097ebb19dd7d5416
+class wire 1 b05757bce36dab13
 step 02 moved
 class value 288 5fc60c36341a1a33
 class identity 31 48c1e879529b4478
 class repr 63 73714a579c9345a0
 class cache 4 fb8d2e9a39e6fb5d
-class wire 1 f6e41235843d827e
+class wire 1 ca7f951ebf91b64d
 step 03 recolour and same-length edit
 class value 288 38b9675a8df4698f
 class identity 31 fba078b660ca9eb6
 class repr 63 c165798e926691e4
 class cache 4 fb8d2e9a39e6fb5d
-class wire 1 a667c451b7b47222
+class wire 1 a0e237f3d4ac786d
 step 04 shadow off and edit
 class value 288 7b067aca8ee212ee
 class identity 31 6148ae5332ec2a71
 class repr 63 1aadf1157a6281a5
 class cache 4 2448b3ac0aaed9d1
-class wire 1 82da0792cf143e8d
+class wire 1 dddb16676444089c
 step 05 shadow and outline on
 class value 288 5854ade7a6676980
 class identity 31 6aa90bd9ccd58fa8
 class repr 63 1aadf1157a6281a5
 class cache 4 2448b3ac0aaed9d1
-class wire 1 d57d0de822d6b2ed
+class wire 1 df6736ccf0329caf
 step 06 decoration of the root
 class value 268 17961a2e5b2e41fe
 class identity 29 12d173a36db2a0ad
 class repr 63 1aadf1157a6281a5
 class cache 4 2448b3ac0aaed9d1
-class wire 1 a3170255e002b93e
+class wire 1 c9f9658cd21df5df
 step 07 insert Space (1 units) at 204
 class value 288 327698f29021f915
 class identity 31 4ee739df2d12f396
 class repr 63 3bac18e886071fa4
 class cache 4 77d7ebaa456157f1
-class wire 1 f73b3100ba5c7ec2
+class wire 1 717f27101c4e272e
 step 08 width 487.75
 class value 288 222253dcd31673e7
 class identity 31 1c2f504027ae8043
 class repr 63 ebe22303d576ed4d
 class cache 4 3a151d00d1f47ddf
-class wire 1 447ef58aec7b47ba
+class wire 1 982631531d3331ec

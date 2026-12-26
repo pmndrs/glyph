@@ -82,7 +82,7 @@ stage p3:view identity 2 87230c60fb05ca8b
 stage p3:view value 20 e939a354d718bbd2
 stage p4:view identity 2 051d4c8b861ce30f
 stage p4:view value 20 146bce9b51fc84ed
-stage wire wire 1 f22edf5dbb2e1e04
+stage wire wire 1 85b4b3ca8141fc0e
 stage gather identity 7 fde25d9d35a725a4
 stage gather value 36 fd24591a43ec67d8
 stage gpu identity 2 3fc415d18620ea6d
@@ -95,48 +95,48 @@ class value 769 9bbb42a84cdd80b0
 class identity 62 c9a0d05f9ae3d486
 class repr 169 5059ab31e51f5fd8
 class cache 2 941fb650d857849a
-class wire 1 c038adfc41be33c0
+class wire 1 4d5414772736915f
 step 02 edit all four
 class value 804 dfb80e3bf22fbdc2
 class identity 64 6818f9c04ae17660
 class repr 189 5d54c422eea4851e
 class cache 4 70877805ec82ddab
-class wire 1 42c9986ca5374510
+class wire 1 738f1ebb650f153b
 step 03 narrow paragraph 3, edit paragraph 4
 class value 769 0d52945875bc44e2
 class identity 62 dc54180f854ad6af
 class repr 169 3a6b44f92c7d5ad5
 class cache 4 70877805ec82ddab
-class wire 1 3eca7bf405e1304c
+class wire 1 439c15aad093797c
 step 04 move paragraph 1 last
 class value 749 dc14201ced305be0
 class identity 60 a8fc00c6de1a551b
 class repr 169 3a6b44f92c7d5ad5
 class cache 4 70877805ec82ddab
-class wire 1 f563b2c3d74ac26c
+class wire 1 dfac3bb01df11471
 step 05 rank paragraphs 1 and 4 in a scope
 class value 749 dc14201ced305be0
 class identity 60 a8fc00c6de1a551b
 class repr 169 3a6b44f92c7d5ad5
 class cache 4 70877805ec82ddab
-class wire 1 7c302c2aabd1c4ac
+class wire 1 81ae3e6c86d9c978
 step 06 remove paragraph 3
 class value 578 3e74d90fb3e84dd0
 class identity 49 5972fc2da6a4d566
 class repr 129 daba30d5ff33c4a1
-class wire 1 bb4e029f81c65aa7
+class wire 1 01feaa8f205f6366
 step 07 add paragraph 5
 class value 769 cf8a32c3bcb5c5b5
 class identity 62 db365f7da1cb74a8
 class repr 172 a1c19a73256ebc9b
-class wire 1 ab1962091c3a72f7
+class wire 1 35c7a431f4bc1abf
 step 08 remove 2, add 6, edit 4
 class value 769 d8711bcf384108c4
 class identity 62 d652e26f6aa688d3
 class repr 169 88f18edfecd403ff
-class wire 1 a08b8592b908c521
+class wire 1 06c8ea59d58afca4
 step 09 nothing changes
 class value 749 6dd962badfe0ae2f
 class identity 60 ac141f449a196bb9
 class repr 169 88f18edfecd403ff
-class wire 1 956299db36e3c2be
+class wire 1 32d8b1dd1849139c

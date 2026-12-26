@@ -1281,7 +1281,7 @@ stage p63:view identity 2 807d07d82309f380
 stage p63:view value 20 58d907f80fe24dbf
 stage p64:view identity 2 d2eb2dde393b8e22
 stage p64:view value 20 abe703a7697d8c7a
-stage wire wire 1 55effbbdf1ec67c1
+stage wire wire 1 c54c2621270f1483
 stage gather identity 7 ac69b6534b6a7acc
 stage gather value 36 eb34c763c07d5004
 stage gpu identity 2 6bafb0ae0272f0e3
@@ -1293,9 +1293,9 @@ step 01 edit the last paragraph
 class value 11029 66aa550a101b6cdd
 class identity 722 aad147f4e4281176
 class repr 2560 7241621178d31611
-class wire 1 e2394e521aad4b9a
+class wire 1 2e30065390e3adb4
 step 02 nothing changes
 class value 11029 6714456c0d706667
 class identity 722 50f05c55c3e11d05
 class repr 2560 7241621178d31611
-class wire 1 886cb156de60d59b
+class wire 1 2b66809b8a6c75e1

@@ -30,7 +30,7 @@ async function crossSpace(t, name, layout, widths) {
     const paragraph = root.createText({
       font,
       text,
-      style: { fontSize: 24 },
+      style: { fontSize: 24, ligatures: 'normal' },
       layout,
       constraints: { width: { mode: 'exact', size: width } },
     });

@@ -23,7 +23,7 @@ stage public value 13 c60132ecebde8f13
 stage public identity 1 ee9c0d18fa86420a
 stage view identity 4 fc194e4c6e16b8b4
 stage view value 40 d710fc1731d512c6
-stage wire wire 1 e935b273d15561a3
+stage wire wire 1 4a81b171966a603a
 stage gather identity 7 38ad9a2b1c2fd221
 stage gather value 36 c3f9f810cbc46887
 stage gpu identity 2 e7862a7a5885f78d
@@ -32,24 +32,24 @@ step 01 quote to Hebrew letter
 class value 266 13af652e6a34e87f
 class identity 24 98c41d62dd1b4b6c
 class repr 60 1cf06e1f010bb1ef
-class wire 1 3af1ac6a419ac53f
+class wire 1 416ca3572686495f
 step 02 restore
 class value 266 5f883e50dcd27101
 class identity 24 2954a8226b9c9fd0
 class repr 60 7e7c047bc355bf3b
-class wire 1 2efd93a6b18fd830
+class wire 1 5728564c888c90d4
 step 03 insert Word (4 units) at 3 + width 0 + metrics size 16 spacing 0 line 1.2 word 3
 class value 230 1c5ef32b04682c2d
 class identity 22 58534f2f8c23f53c
 class repr 40 f33f48557df6f45b
-class wire 1 dcbf3d661bc937b6
+class wire 1 5f211e9e8b56cc2e
 step 04 delete 1 at 3
 class value 230 a1a2c00156bfab62
 class identity 22 de154aacce4352f8
 class repr 40 8df213ed408c8535
-class wire 1 d5bb67aa11ed4b03
+class wire 1 90999591bb1664e4
 step 05 
 class value 210 0cf667425d419e9b
 class identity 20 25fad19936b4a83a
 class repr 40 8df213ed408c8535
-class wire 1 7c302c2aabd1c4ac
+class wire 1 81ae3e6c86d9c978

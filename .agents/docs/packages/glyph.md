@@ -620,8 +620,11 @@ bake rebuilds the prepared bytes from the retained original source (`*` and `-ta
 from HarfBuzz 14.4.0's `hb-subset`; no HarfBuzz binary runs. The CLI calls the same `bakeFont` host as programmatic
 consumers rather than maintaining an example-only composition path.
 
-`TextStyle.ligatures: 'none'` is encoded as `liga`, `clig` and `calt` at 0 ahead of the style's own `features`
-(`engineStyleValue`), so a tag named there wins, and a span that sets either replaces both.
+`TextStyle.ligatures` is one inherited bit of the engine's style, off unless a style says `'normal'`. It reaches the
+shaper as `FeatureSelection`, the bit and the named `features` in one value: plans are keyed by it, and every place that
+asks whether two styles shape alike compares it. Off means the plan does not switch on `liga`, `clig` and `calt` for
+every script; what a script's own shaper asks for (Arabic and Syriac: all three, Khmer: `clig`) and a named tag stay.
+The recorded layout references are shaped with it on.
 
 Project discovery uses Oxc Parser 0.150.0 for JS/JSX/TS/TSX syntax, Oxc Walker 1.1.1 for lexical scopes, and Oxc Resolver 11.24.2 for
 module resolution, including tsconfig paths and TypeScript source extension aliases. It scans `src` by default or the
@@ -1373,6 +1376,9 @@ result. Font size, letter spacing, word spacing, line height, and baseline chang
 positioning without treating glyph identities as newly shaped content. A public optimized-Wasm regression doubles a
 paragraph's font size and proves its retained inline advance doubles; the live Paragraph Stress scene additionally keeps
 correct spacing through intermediate animated sizes for Bitmap, MSDF, and Slug.
+Letter and word spacing stand behind a cluster that has a glyph. The letters a ligature absorbs have none and are zero
+wide, so a ligature has one letter space behind it inside a line as at a reshaped line edge. Justification
+counts its letter gaps the same way: only clusters with a width.
 Line boxes resolve vertical metrics from the font stack's primary face rather than the fallback face selected for an
 individual cluster. Natural line height retains nonnegative font leading; an explicit `lineHeight` is authoritative and
 may produce negative half-leading, so values below one em remain effective and mixed-script fallback cannot introduce
@@ -1481,11 +1487,15 @@ claims hidden-surface or material-coverage exactness.
 (the only region, the last column, the last `flow` region) ([decision](../planning/decisions/overflow-visible-clip-swap.md)).
 A line's line box fits when `block_start + height <= foot`, straddles when `block_start < foot < block_start + height`,
 and is outside when `block_start >= foot`; no band starts at or below a region's foot, so no mode lays out an outside
-line. The default `'visible'` keeps the straddling line (`composition_block_end` in `flow_composition/threads.rs` lets
-it reach past the foot); `'clip'` and `'ellipsis'` drop it, and `'ellipsis'` ends the last fitting line in an
-ellipsis. Layout reads read the drawn layout in every mode. `measure().overflowed` reports the overflow and
-`contentHeight` the full intrinsic extent in every mode. No mode assigns a clip id; the clip-identity plumbing that
-integrators see (`ClipIdentity`, binding-input `clip`, codec `batch.clip`, region `clip`) stays and carries zero.
+line. An edge arrives as f32 and the line heights are summed in f64, so equal offsets differ by their rounding:
+`offset_slack` (2^-22 of the offset, in `layout_units.rs`) is what counts as equal, at a region's foot, at the edges of
+its exclusions and in `overflowed`. Rounding both to layout units would not do: 1/65,536 is finer than f32 from 256 on,
+and rounded line heights drift from the edge by up to half a unit per line. The default `'visible'` keeps the straddling
+line (`composition_block_end` in `flow_composition/threads.rs` lets it reach past the foot); `'clip'` and `'ellipsis'`
+drop it, and `'ellipsis'` ends the last fitting line in an ellipsis. Layout reads read the drawn layout in every mode.
+`measure().overflowed` reports the overflow and `contentHeight` the full intrinsic extent in every mode. No mode assigns
+a clip id; the clip-identity plumbing that integrators see (`ClipIdentity`, binding-input `clip`, codec `batch.clip`,
+region `clip`) stays and carries zero.
 
 The shared paragraph layout surface also admits a same-source `dropCap` (its type, `DropCapLayout`, is a root export) with a bounded line span, cap-height text-top or
 baseline alignment, logical side, inline/block margins, and an optional caller-authored simple contour normalized over
@@ -1618,6 +1628,13 @@ TypeGPU-based path reads level 0 only. `/three/typegpu` accepts the TSL `msdfSha
 mips, since it only binds Glyph's one-level atlas. Public `/shaders/typegpu` hosts use `msdfMinifiedFragment`; its
 `msdfSampleSlot` must read an explicit level because the four taps sit in a non-uniform branch. With the option off,
 every program is the one compiled before. The shadow keeps one sample.
+
+The field saturates half `pixelRange` texels outside the ink, so it cannot place an outline edge beyond that. Outline
+coverage is therefore the smaller of the plain edge and a ramp from zero at the saturated distance to one half a screen
+pixel inside it, `outlineOuterCoverage` in the same file and its TSL form. An outline whose edge stays half a pixel
+inside the range is unchanged; a wider one stops at the range instead of covering the whole glyph quad. A wider
+`pixel-range` bake allows a wider outline. Where a flat side of a glyph sits at the cell padding, the outermost atlas
+texel is half a texel inside saturation, so a full-width outline ends there without antialiasing.
 
 The filter is for small text that moves, as in a 3D scene or VR; it does not sharpen still text, which is why it is off
 by default. Measured once on still fill text (TypeGPU on WebGPU, Inter at 64 px/em, 16 subpixel offsets), the mean

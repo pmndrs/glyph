@@ -15,7 +15,7 @@ stage public value 13 0073e209450629ad
 stage public identity 1 a7565d089b77c68d
 stage view identity 4 1214032c5184c4a2
 stage view value 40 2c36ba31d1530b11
-stage wire wire 1 f37352e3c1b62cd2
+stage wire wire 1 2e433953fdaa4b64
 stage gather identity 7 850d47eb73e2c483
 stage gather value 36 2f8015f9c5ede1c6
 stage gpu identity 2 68fc66a75be58a57
@@ -26,44 +26,44 @@ step 01 outline on
 class value 243 7fe6dd690dbc2614
 class identity 27 71ee7a0edc667da4
 class repr 20 aee38574ebf5b79a
-class wire 1 e203a62551c39c48
+class wire 1 49d6644b1b07387d
 step 02 recolour
 class value 243 bb477d3ce3303dd7
 class identity 27 ebb6d8218d98047f
 class repr 20 aee38574ebf5b79a
-class wire 1 e8ac74045acd3482
+class wire 1 b2f3928b92b39c26
 step 03 wider
 class value 243 e3d8a0b94620299a
 class identity 27 72c95baa34b2b404
 class repr 20 aee38574ebf5b79a
-class wire 1 7b9336176f253d56
+class wire 1 f3881e63b6bcf038
 step 04 wider and edit
 class value 243 4a19f5d1670c0c13
 class identity 27 9ece43471aba70e9
 class repr 20 37f7ded10f6de3c0
-class wire 1 4c7db25d52c5a0e3
+class wire 1 a3aa48271947f0aa
 step 05 outline off
 class value 243 e8570d1c50c4b252
 class identity 27 4c4b2867558d4efd
 class repr 20 37f7ded10f6de3c0
-class wire 1 db2b78a98bcdc6e4
+class wire 1 af06d0100a63d0f6
 step 06 outline on with width
 class value 243 2e6deb568f76fdd6
 class identity 27 83b2aad7e23aa5cb
 class repr 20 37f7ded10f6de3c0
-class wire 1 11054049fc33cc53
+class wire 1 1df9386eb8f99477
 step 07 shadow of the root + width 277 + delete 8 at 1
 class value 243 e5e5ca7bdaa70c30
 class identity 27 25c1ccf8ce076024
 class repr 20 7a85b1ab214b4e5d
-class wire 1 9a205163b3383659
+class wire 1 f0537fee1d1dcb13
 step 08 insert Space (1 units) at 3 + insert Foreign (4 units) at 9 + width 0 + insert Mark (1 units) at 2
 class value 253 7b77b2d682642b4f
 class identity 29 75b0cfa7a4005d34
 class repr 40 a8df2687da466350
-class wire 1 ab01cfeca7a57fba
+class wire 1 848832b0953f5ebd
 step 09 
 class value 233 c6e218bc33d015e8
 class identity 27 5d0797f8273631f0
 class repr 40 a8df2687da466350
-class wire 1 956299db36e3c2be
+class wire 1 32d8b1dd1849139c

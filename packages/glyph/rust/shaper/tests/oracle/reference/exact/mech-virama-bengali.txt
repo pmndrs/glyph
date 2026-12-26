@@ -21,7 +21,7 @@ stage public value 13 c28c3486bbcd9c59
 stage public identity 1 8db892aa8a87db79
 stage view identity 4 f809f631f9577d9f
 stage view value 40 06725f641774f6b3
-stage wire wire 1 39fd7cfc8899a728
+stage wire wire 1 764d3b244ebd15be
 stage gather identity 7 18845cdcc65cd65e
 stage gather value 36 abca80f7136ee8df
 stage gpu identity 2 7b494db94c3f87d3
@@ -30,24 +30,24 @@ step 01 join a conjunct
 class value 230 c6ab08747c18e528
 class identity 22 6be5954c1345ccbb
 class repr 43 ff556c5a4461bc3c
-class wire 1 8991db11e85f115a
+class wire 1 e3b53fd605c5aded
 step 02 restore
 class value 230 9f75a7a295e276bc
 class identity 22 c28c4fdc7468f404
 class repr 43 cfe8c0efb716fac3
-class wire 1 27363d166df60518
+class wire 1 49504dc2b42eb852
 step 03 insert SpacedWord (4 units) at 194
 class value 230 939ce48a945ca0c5
 class identity 22 0de2e3f95bf3d56c
 class repr 43 75844de74ff19d26
-class wire 1 889b6c78a4c89231
+class wire 1 478ccdf7fbe01ec2
 step 04 width 300.01563
 class value 230 08abb48d79d6dd26
 class identity 22 0de2e3f95bf3d56c
 class repr 43 75844de74ff19d26
-class wire 1 de9ffeb742784502
+class wire 1 dd15d5508ab10096
 step 05 metrics size 16 spacing 0 line 1.2 word 0
 class value 210 b56ae1c36d721723
 class identity 20 54d9f9241afa453c
 class repr 43 75844de74ff19d26
-class wire 1 7c302c2aabd1c4ac
+class wire 1 81ae3e6c86d9c978

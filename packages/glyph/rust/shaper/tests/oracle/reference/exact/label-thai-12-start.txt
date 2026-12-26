@@ -15,7 +15,7 @@ stage public value 13 74dcdda83432aac0
 stage public identity 1 3a7ff0a69ae552f2
 stage view identity 4 951a1e88d424b5bf
 stage view value 40 80cea10a55ee8cdc
-stage wire wire 1 b7519c5ceef6a5c4
+stage wire wire 1 1b75620af2659218
 stage gather identity 7 68a307f835c7cab3
 stage gather value 36 d1871ae6f8eb781c
 stage gpu identity 2 8763516975bc126d
@@ -24,14 +24,14 @@ step 01 max lines 12 + insert Word (8 units) at 0 + insert Foreign (6 units) at 
 class value 230 57367fffb5f5a48e
 class identity 22 26a681953704c840
 class repr 40 8476b009b9c64219
-class wire 1 787a4c6f0d8fa5a4
+class wire 1 a15e10a127688706
 step 02 delete 3 at 0 + max lines 12
 class value 230 0417740aa07c8fd9
 class identity 22 6b3075db1e7db311
 class repr 40 93f59b03c1a5ac2d
-class wire 1 4e8e1f551fc5f21f
+class wire 1 99762f0d5f8676e9
 step 03 flip case at 8 + add span 20..23 + delete 2 at 21
 class value 230 3b08c5ad2fc042d4
 class identity 22 36bcc5ee4551be92
 class repr 40 8ca1428498355216
-class wire 1 d049baf87cbb61d0
+class wire 1 975978e910b5bdd1

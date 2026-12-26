@@ -34,6 +34,13 @@ pub(crate) fn scaled_from_layout_units(units: i64) -> f64 {
     units as f64 / LAYOUT_UNITS_PER_PIXEL
 }
 
+/// How far apart an edge the caller sent and the line heights that add up to it may land, between
+/// `start` and `end`: sizes, line heights, their product and the edges are each rounded to f32, at
+/// most four such errors (2^-24) in one offset. It is under half a layout unit below 32 px.
+pub(crate) fn offset_slack(start: f64, end: f64) -> f64 {
+    start.abs().max(end.abs()) / 4_194_304.0
+}
+
 /// Applies a declared non-negative ratio to a non-negative layout-unit
 /// quantity exactly: within the plan's 2^53-unit magnitude precondition the
 /// `i64 -> f64` conversion is exact, the single IEEE multiply carries relative

@@ -7,15 +7,15 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 
 use crate::{
-    FeatureRecord,
+    FeatureRecord, FeatureSelection,
     engine::{
         frame::{
             DECORATION_NONE, STYLE_FIELD_BASELINE_SHIFT, STYLE_FIELD_DECORATION,
             STYLE_FIELD_DIRECTION, STYLE_FIELD_FEATURES, STYLE_FIELD_FONT_SIZE,
             STYLE_FIELD_FONT_STACK, STYLE_FIELD_FOREGROUND, STYLE_FIELD_LANGUAGE,
-            STYLE_FIELD_LETTER_SPACING, STYLE_FIELD_LINE_HEIGHT, STYLE_FIELD_MATERIAL,
-            STYLE_FIELD_OPACITY, STYLE_FIELD_OUTLINE, STYLE_FIELD_RASTER_PIXEL_RATIO,
-            STYLE_FIELD_SHADOW, STYLE_FIELD_WORD_SPACING,
+            STYLE_FIELD_LETTER_SPACING, STYLE_FIELD_LIGATURES, STYLE_FIELD_LINE_HEIGHT,
+            STYLE_FIELD_MATERIAL, STYLE_FIELD_OPACITY, STYLE_FIELD_OUTLINE,
+            STYLE_FIELD_RASTER_PIXEL_RATIO, STYLE_FIELD_SHADOW, STYLE_FIELD_WORD_SPACING,
         },
         semantic_wire::{StyleMutation, StyleMutationBatch, StyleValue},
     },
@@ -69,6 +69,7 @@ pub(crate) struct RetainedStyle {
     pub decoration_style: u8,
     pub decoration_thickness: f32,
     pub decoration_offset: f32,
+    pub ligatures: bool,
     pub root: bool,
 }
 
@@ -135,6 +136,7 @@ pub(crate) struct ResolvedStyle {
     pub decoration_font_size: f32,
     language_source: u32,
     features_source: u32,
+    ligatures: bool,
     pub has_line_height: bool,
 }
 
@@ -219,6 +221,7 @@ impl Default for ResolvedStyle {
             decoration_font_size: 0.0,
             language_source: NO_STYLE_SOURCE,
             features_source: NO_STYLE_SOURCE,
+            ligatures: false,
             has_line_height: false,
         }
     }
@@ -256,6 +259,7 @@ impl ResolvedStyle {
         self.same_layout_scalars(other)
             && self.language_source == other.language_source
             && self.features_source == other.features_source
+            && self.ligatures == other.ligatures
     }
 }
 
@@ -833,13 +837,14 @@ impl StyleArena {
         self.records.get(index).map(|source| self.language(*source))
     }
 
-    pub(crate) fn resolved_features(&self, style: ResolvedStyle) -> &[FeatureRecord] {
-        let Ok(index) = usize::try_from(style.features_source) else {
-            return &[];
-        };
-        self.records
-            .get(index)
-            .map_or(&[], |source| self.features(*source))
+    pub(crate) fn resolved_features(&self, style: ResolvedStyle) -> FeatureSelection<'_> {
+        let source = usize::try_from(style.features_source)
+            .ok()
+            .and_then(|index| self.records.get(index));
+        FeatureSelection {
+            ligatures: style.ligatures,
+            named: source.map_or(&[], |source| self.features(*source)),
+        }
     }
 
     pub(crate) fn same_layout_style(&self, left: ResolvedStyle, right: ResolvedStyle) -> bool {
@@ -1068,6 +1073,9 @@ fn apply_style(mut resolved: ResolvedStyle, style: RetainedStyle, source: usize)
     }
     if fields & STYLE_FIELD_FEATURES != 0 {
         resolved.features_source = u32::try_from(source).unwrap_or(NO_STYLE_SOURCE);
+    }
+    if fields & STYLE_FIELD_LIGATURES != 0 {
+        resolved.ligatures = style.ligatures;
     }
     if fields & STYLE_FIELD_FONT_SIZE != 0 {
         resolved.font_size = style.font_size;
@@ -1403,6 +1411,7 @@ fn retained(value: StyleValue<'_>) -> RetainedStyle {
         decoration_style: value.decoration_style,
         decoration_thickness: value.decoration_thickness,
         decoration_offset: value.decoration_offset,
+        ligatures: value.ligatures,
         root: value.root,
     }
 }
@@ -1667,7 +1676,10 @@ mod tests {
         assert_eq!(deepest.material_id, 9);
         assert_eq!(deepest.foreground_rgba, 0xff00_00ff);
         assert_eq!(arena.resolved_language(deepest), Some(&b"en"[..]));
-        assert_eq!(arena.resolved_features(deepest), arena.features.as_slice());
+        assert_eq!(
+            arena.resolved_features(deepest).named,
+            arena.features.as_slice()
+        );
         assert!(!deepest.has_line_height);
         assert_eq!(resolved.segments()[3].style.material_id, 0);
     }
@@ -1965,6 +1977,7 @@ mod tests {
             decoration_style: DECORATION_NONE,
             decoration_thickness: 0.0,
             decoration_offset: 0.0,
+            ligatures: false,
             root,
         }
     }

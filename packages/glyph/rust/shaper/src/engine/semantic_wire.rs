@@ -19,9 +19,10 @@ use crate::{
         EXCLUSION_WRAP_INLINE_START, EXCLUSION_WRAP_LARGEST, LAST_LINE_AUTO, LAST_LINE_JUSTIFY,
         ORIENTATION_MIXED, ORIENTATION_SIDEWAYS, ORIENTATION_UPRIGHT, OVERFLOW_CLIP,
         OVERFLOW_ELLIPSIS, OVERFLOW_VISIBLE, PARAGRAPH_MUTATION_REMOVE, PARAGRAPH_MUTATION_UPSERT,
-        SHAPE_POLYGON, SHAPE_RECTANGLE, STYLE_FLAG_ROOT, STYLE_MUTATION_REMOVE,
-        TEXT_ENCODING_UTF16_LE, TEXT_MUTATION_REPLACE_UTF16, UpdateLimits, WRAP_CHARACTER,
-        WRAP_NONE, WRAP_WORD, WRITING_HORIZONTAL_TB, WRITING_VERTICAL_LR, WRITING_VERTICAL_RL,
+        SHAPE_POLYGON, SHAPE_RECTANGLE, STYLE_FLAG_LIGATURES, STYLE_FLAG_ROOT,
+        STYLE_MUTATION_REMOVE, TEXT_ENCODING_UTF16_LE, TEXT_MUTATION_REPLACE_UTF16, UpdateLimits,
+        WRAP_CHARACTER, WRAP_NONE, WRAP_WORD, WRITING_HORIZONTAL_TB, WRITING_VERTICAL_LR,
+        WRITING_VERTICAL_RL,
     },
     wire::{array, read_f32, read_f64, read_u16, read_u32},
 };
@@ -118,6 +119,7 @@ pub(crate) struct StyleValue<'a> {
     pub decoration_style: u8,
     pub decoration_thickness: f32,
     pub decoration_offset: f32,
+    pub ligatures: bool,
     pub root: bool,
 }
 
@@ -582,7 +584,8 @@ impl<'a> StyleMutationBatch<'a> {
                 .ok()?,
             decoration_offset: read_f32(record, abi::ENGINE_STYLE_MUTATION_DECORATION_OFFSET)
                 .ok()?,
-            root: record[abi::ENGINE_STYLE_MUTATION_FLAGS] == STYLE_FLAG_ROOT,
+            ligatures: record[abi::ENGINE_STYLE_MUTATION_FLAGS] & STYLE_FLAG_LIGATURES != 0,
+            root: record[abi::ENGINE_STYLE_MUTATION_FLAGS] & STYLE_FLAG_ROOT != 0,
         }))
     }
 
@@ -1491,16 +1494,15 @@ mod tests {
                 .unwrap(),
             [InlineSlot {
                 start: 0.0,
-                end: 50.0,
+                // The diagonal edge, just inside the foot of the band.
+                end: 50.0 + 50.0 / 4_194_304.0,
             }]
         );
         let mut rectangle = FlowGeometryArena::default();
         rectangle.build(geometry).unwrap();
         let mut slots = InlineSlotArena::default();
         assert_eq!(
-            slots
-                .resolve_rectangle_band(&rectangle, 0, 20.0, 30.0, 4)
-                .unwrap(),
+            slots.resolve_band(&rectangle, 0, 20.0, 30.0, 4).unwrap(),
             [
                 InlineSlot {
                     start: 0.0,

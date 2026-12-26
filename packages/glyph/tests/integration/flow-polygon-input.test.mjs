@@ -128,3 +128,39 @@ test('a text keeps its own frozen copy of a flow, and another text takes that co
   assert.deepEqual(kept.regions[0].shape.vertices, LARGE);
   assert.equal(create(kept).flow, kept);
 });
+
+test('uses the same exclusion wrap side it validated', async (t) => {
+  const create = await setup(t);
+  const input = flow(LARGE);
+  let reads = 0;
+  Object.defineProperty(input.regions[0].exclusions[0], 'wrapSide', {
+    get() {
+      return ++reads === 1 ? 'inline-end' : 'invalid';
+    },
+  });
+
+  const node = create(input);
+  assert.equal(node.flow.regions[0].exclusions[0].wrapSide, 'inline-end');
+  assert.equal(reads, 1);
+});
+
+test('validates the indexed flow data when an array supplies its own map', async (t) => {
+  const create = await setup(t);
+  const withMap = (entries, otherEntries) => Object.assign(entries, { map: () => otherEntries });
+  const input = flow(LARGE);
+
+  assert.throws(() => create({ regions: withMap([null], input.regions) }), /region 0 must be an object/);
+
+  input.regions[0].exclusions = withMap([null], []);
+  assert.throws(() => create(input), /exclusion 0 must be an object/);
+
+  const vertices = withMap(
+    [
+      [0, 0],
+      [40, 0],
+      [40, Number.NaN],
+    ],
+    SQUARE,
+  );
+  assert.throws(() => create(flow(vertices)), /vertex 2 must contain finite f32 coordinates/);
+});

@@ -135,7 +135,7 @@ export const ADVANCED_SHAPING_CASES: readonly AdvancedShapingCase[] = [
     fontFixture: 'amiri',
     language: 'ar',
     direction: 'rtl',
-    features: [],
+    features: [{ tag: 'liga', value: 1 }],
     revealUnits: ['PMNDRS', ' ', '2026', ' — ', 'النص', ' ', 'يتدفق', ' ', 'بوضوح', '.'],
     widthPermille: [840, 520, 710, 440, 780],
     showcaseRevealUnits: revealUnits(
