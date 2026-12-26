@@ -57,9 +57,9 @@ for (const [option, name] of Object.entries({
   if (override !== undefined) versions[name] = override;
 }
 
-async function run(command: string, args: string[], cwd: string, env = process.env): Promise<void> {
+async function run(command: string, args: string[], cwd: string): Promise<void> {
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(command, args, { cwd, stdio: 'inherit', env });
+    const child = spawn(command, args, { cwd, stdio: 'inherit' });
     child.once('error', reject);
     child.once('exit', (code) => (code === 0 ? resolve() : reject(new Error(`${command} exited with ${code}`))));
   });
@@ -145,10 +145,12 @@ try {
   );
   console.log('Checking peer versions:', versions, '\nConsumer:', consumer);
   await run('pnpm', ['install', '--ignore-scripts', '--no-frozen-lockfile', '--strict-peer-dependencies'], consumer);
+  const compiler = join(glyph, 'node_modules/typescript/bin/tsc');
+  const typecheck = (project: string, cwd: string) => run(process.execPath, [compiler, '-p', project, '--noEmit'], cwd);
   for (const project of ['tsconfig.slug-shaders.json', 'tsconfig.types.json', 'tsconfig.dist-peer-declarations.json']) {
-    await run('pnpm', ['exec', 'tsc', '-p', project, '--noEmit'], glyph);
+    await typecheck(project, glyph);
   }
-  await run('pnpm', ['exec', 'tsc', '-p', 'tsconfig.json', '--noEmit'], example);
+  await typecheck('tsconfig.json', example);
   // React exports `Activity` since 19.2.
   const activity = Number(versions.react?.split('.')[1]) >= 2 ? ['tests/integration/react-activity.test.mjs'] : [];
   await run(
@@ -169,27 +171,10 @@ try {
       'tests/integration/text-mutation-span-alignment.test.mjs',
     ],
     glyph,
-    { ...process.env, PMNDRS_GLYPH_R3F_ENTRY: 'root' },
   );
-  const fiberV10 = versions['@react-three/fiber']?.startsWith('10.') === true;
-  const entries = fiberV10 ? ['root', 'webgpu'] : ['root'];
-  if (entries.includes('webgpu')) {
-    await run(
-      process.execPath,
-      [
-        '--test',
-        'tests/integration/react-lease-lifecycle.test.mjs',
-        ...activity,
-        'tests/integration/react-init-retry.test.mjs',
-        'tests/integration/react-init-app-retry.test.mjs',
-        'tests/integration/text-mutation-span-alignment.test.mjs',
-      ],
-      glyph,
-      { ...process.env, PMNDRS_GLYPH_R3F_ENTRY: 'webgpu' },
-    );
-  }
   if (values.browser) {
-    await checkReactBrowser(glyph, entries, fiberV10 ? 'renderer' : 'gl', values['software-gpu']);
+    const rendererProp = versions['@react-three/fiber']?.startsWith('9.') ? 'gl' : 'renderer';
+    await checkReactBrowser(glyph, rendererProp, values['software-gpu']);
   }
 } finally {
   await rm(consumer, { recursive: true, force: true });

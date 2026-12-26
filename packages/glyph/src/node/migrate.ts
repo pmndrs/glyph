@@ -158,8 +158,8 @@ const RULES: Readonly<Record<MigrationRule, RuleText>> = {
   },
   'fiber-v10': {
     instruction:
-      'Install Fiber 10.0.0-alpha.6 with Glyph 0.2 (npm refuses an earlier v10 prerelease). On it, import from @react-three/fiber (the root entry renders with WebGPURenderer) and take useRenderPipeline from @react-three/tsl. A Fiber 9 application changes nothing.',
-    anchor: 'move-a-react-three-fiber-v10-application-to-1000-alpha6',
+      'Install Fiber 10.0.0-beta.1 with Glyph 0.2 when using Fiber v10. Use the @react-three/fiber root entry, which renders with WebGPURenderer, and import useRenderPipeline from @react-three/tsl. Fiber v9 applications keep the async gl factory.',
+    anchor: 'update-a-react-three-fiber-v10-application',
   },
   unparsed: {
     instruction:

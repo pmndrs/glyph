@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { createElement, Suspense, use } from 'react';
-import { create } from '@react-three/test-renderer/webgpu';
+import { create } from '@react-three/test-renderer';
 import { createFontStack, glyph, GlyphInputError } from '@pmndrs/glyph';
 import { ThreeConfig } from '@pmndrs/glyph/three';
 import { GlyphErrorBoundary, GlyphProvider, Text as ReactText, TextGroup } from '@pmndrs/glyph/react';

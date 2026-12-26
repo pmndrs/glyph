@@ -38,7 +38,7 @@ routes share. The global `shape()` call commits the dirty roots' planned Three `
 attaches them under the handle root's scene-level draw object (named `@pmndrs/glyph:…`); the `Text` stays the semantic and transform node and owns no draw. The renderer, its canvas, and the camera are therefore application-owned host state,
 not inputs to Glyph resource resolution.
 
-The R3F route renders through the root entry of `@react-three/fiber` 10.0.0-alpha.6, which uses `WebGPURenderer` by
+The R3F route renders through the root entry of `@react-three/fiber` 10.0.0-beta.1, which uses `WebGPURenderer` by
 default; the app's lint forbids the deprecated `/webgpu` entry and the WebGL-only `/legacy` entry. It imports
 components and format hooks from `@pmndrs/glyph/react`, and portable formats from `@pmndrs/glyph`. It uses the module-owned default Three handle unless a `GlyphProvider` selects another immutable handle.
 Module-scoped `useBitmap.preload()`, `useMsdf.preload()`, and `useSlug.preload()` calls start the three format loads;

@@ -260,7 +260,7 @@ function positionBench(): void {
   });
 }
 
-adapterBenches('React, Fiber 10.0.0-alpha.6', () => loadReactAdapter('pinned'), rerenderBench);
+adapterBenches('React, Fiber 10.0.0-beta.1', () => loadReactAdapter('pinned'), rerenderBench);
 adapterBenches('React, Fiber 9.7.0', () => loadReactAdapter('fiber-v9'), rerenderBench);
 adapterBenches('Vue, Tres 5.8.3', loadVueAdapter, rerenderBench);
 adapterBenches('TypeGPU, recording root', loadTypeGpuAdapter, positionBench);

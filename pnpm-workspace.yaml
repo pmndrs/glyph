@@ -9,8 +9,8 @@ catalogs:
     '@pixi/react': 9.0.0
     pixi.js: 8.24.0
   renderer:
-    '@react-three/fiber': 10.0.0-alpha.6
-    '@react-three/test-renderer': 10.0.0-alpha.6
+    '@react-three/fiber': 10.0.0-beta.1
+    '@react-three/test-renderer': 10.0.0-beta.1
     '@typegpu/gl': 0.12.11
     '@typegpu/three': 0.12.1
     react: 19.2.8

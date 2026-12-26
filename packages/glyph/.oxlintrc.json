@@ -87,6 +87,9 @@
         "src/react.ts",
         "src/react/context.ts",
         "src/react/shape.ts",
+        "tests/browser/r3f-compatibility.mjs",
+        "tests/integration/react-entries-together.test.mjs",
+        "tests/support/r3f-test-renderer.mjs",
         "tests/types/r3f-renderer-setup.test.tsx"
       ],
       "rules": {

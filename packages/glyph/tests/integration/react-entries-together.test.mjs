@@ -12,8 +12,8 @@ import { GlyphProvider as ThreeProvider, Text as ThreeText } from '@pmndrs/glyph
 
 globalThis.requestAnimationFrame ??= () => 0;
 globalThis.cancelAnimationFrame ??= () => undefined;
-const { create } = await import('@react-three/test-renderer/webgpu');
-const { flushSync } = await import('@react-three/fiber/webgpu');
+const { create } = await import('@react-three/test-renderer');
+const { flushSync } = await import('@react-three/fiber');
 const { GlyphErrorBoundary, GlyphProvider, Text } = await import('@pmndrs/glyph/pixi3d/react');
 
 const bytes = await readFile(

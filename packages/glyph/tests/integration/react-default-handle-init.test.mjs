@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createElement, Suspense } from 'react';
-import { create, act } from '@react-three/test-renderer/webgpu';
+import { create, act } from '@react-three/test-renderer';
 import { bitmap, glyph } from '@pmndrs/glyph';
 import { Text as ThreeText } from '@pmndrs/glyph/three';
 import { Text } from '@pmndrs/glyph/react';

@@ -493,25 +493,24 @@ them. Reading them right after `measure()` can cost a second engine call the fir
 them, its next `measure()` answers them in the same call, and a short single-line label always does. Read only the
 fields you use in hot paths such as a resize loop.
 
-## Move a React Three Fiber v10 application to 10.0.0-alpha.6
+## Update a React Three Fiber v10 application
 
-`@pmndrs/glyph/react` 0.2 is tested with Fiber 9.7.0 and 10.0.0-alpha.6; a v9 application needs no change here. The
-v10 peer range starts at 10.0.0-alpha.6 (0.1 accepted alpha.4). On an older v10 prerelease `npm install` fails with
-`ERESOLVE` (pnpm only warns), so move Fiber in the same install:
+Install Fiber 10.0.0-beta.1 with Glyph 0.2 if your application uses Fiber v10. The beta accepts React and React DOM
+19.0 through 19.3. Glyph's v10 peer range starts at 10.0.0-alpha.6. Fiber 9.7 and later stay supported.
 
 ```sh
-npm install @pmndrs/glyph@0.2 @react-three/fiber@10.0.0-alpha.6
+npm install @pmndrs/glyph@0.2 @react-three/fiber@10.0.0-beta.1
 ```
 
-Alpha.6 changed these parts of a v10 scene that uses Glyph (Fiber's
+Update these parts of a v10 scene that uses Glyph (Fiber's
 [v10 migration guide](https://r3f.docs.pmnd.rs/next/migration/v10) and
 [breaking changes](https://r3f.docs.pmnd.rs/next/migration/breaking-changes) cover the rest):
 
 - **Import from `@react-three/fiber`.** The root entry now renders with `WebGPURenderer`, which Glyph's node materials
-  need. `@react-three/fiber/webgpu` is deprecated, and `@react-three/fiber/legacy` renders with `WebGLRenderer`, which
-  cannot draw them.
-- **Pass a custom renderer as `renderer`, not `gl`.** The root entry's `Canvas` throws on `gl`; read the renderer from
-  `state.renderer`.
+  need. Beta.1 removes the `@react-three/fiber/webgpu` and `@react-three/test-renderer/webgpu` entries. Use their
+  package roots. The Fiber `/legacy` entry uses `WebGLRenderer`, which cannot draw Glyph's node materials.
+- **Pass a custom renderer through `renderer`.** Read the renderer from `state.renderer`. Fiber v9 applications
+  continue to pass an initialized `WebGPURenderer` through the async `gl` factory.
 - **Import `useRenderPipeline` from `@react-three/tsl`** to post-process a scene with Glyph text. Fiber no longer
   exports it.
 - **Animate text outside the `physics` phase.** `physics` now runs on a fixed 1/60 s step: a

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createElement, Suspense } from 'react';
-import { create, act } from '@react-three/test-renderer/webgpu';
+import { create, act } from '@react-three/test-renderer';
 import { glyph } from '@pmndrs/glyph';
 import { ThreeConfig } from '@pmndrs/glyph/three';
 import { GlyphProvider, Text, TextGroup } from '@pmndrs/glyph/react';

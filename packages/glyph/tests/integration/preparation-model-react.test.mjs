@@ -1,7 +1,7 @@
 import '../support/wasm-crossings.mjs';
 
 import { createElement, Suspense } from 'react';
-import { create } from '@react-three/test-renderer/webgpu';
+import { create } from '@react-three/test-renderer';
 import { glyph } from '@pmndrs/glyph';
 import { Text } from '@pmndrs/glyph/react';
 import { adapterFont } from '../support/adapter-behavior.mjs';
