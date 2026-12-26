@@ -21,7 +21,7 @@ stage public value 13 a094c87a0f3ef3cd
 stage public identity 1 cb311c1cba93314b
 stage view identity 4 9e1baef37d580513
 stage view value 40 9356e369eac1f605
-stage wire wire 1 bbe55c651d89ee2c
+stage wire wire 1 d5fac0091a851d13
 stage gather identity 7 fa9e40cf1a8acb81
 stage gather value 36 805279403901131d
 stage gpu identity 2 33d1d1966af37791
@@ -33,27 +33,27 @@ step 01 edit the last paragraph
 class value 256 c10b6a2d4df7c654
 class identity 29 4315b369e33aeac8
 class repr 43 f3b71a23b97da0aa
-class wire 1 7bac6fa0c07035c7
+class wire 1 be0235c52058a820
 step 02 nothing changes
 class value 236 a90e316fae0c9dc9
 class identity 27 2f789cd18acc795d
 class repr 43 f3b71a23b97da0aa
-class wire 1 fbb592b5158a9110
+class wire 1 7b13d2fcbdd684a4
 step 03 order paragraph 1 at 200 + add paragraph 2
 class value 427 219893eab3759a4f
 class identity 40 fafc3275dabc9b3a
 class repr 86 ca11c9e259cf353f
 class cache 2 216c9569ba336c8a
-class wire 1 cc3ebbc9f22d0505
+class wire 1 a97822871a70a31a
 step 04 paragraph 2: replace 3 at 91
 class value 427 5ca459c91afa3139
 class identity 40 61759512cf51b18c
 class repr 86 edd610cc1cd58e35
 class cache 2 216c9569ba336c8a
-class wire 1 9c3cd63d98a6cc11
+class wire 1 0ac2254901dbaf7d
 step 05 paragraph 1: insert Word (1 units) at 325 + paragraph 2: insert Word (3 units) at 98 + add span 107..132 + width 420.01563 + paragraph 1: direction 1 + delete 6 at 352 + add span 423..424 + paragraph 2: add span 157..159 + metrics size 16 spacing 0 line 1.2 word 0 + align 1 + restyle span 3
 class value 451 c53b869747f7fb13
 class identity 40 38da9a636ebeab0a
 class repr 86 88f6d231bcd92cc4
 class cache 2 9772962ffc4d445b
-class wire 1 ab333d811c1c65c9
+class wire 1 9b83ba1e11e9b4d1

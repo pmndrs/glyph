@@ -21,7 +21,7 @@ stage public value 13 3523c3618893ac84
 stage public identity 1 c2d5abf68c9421b1
 stage view identity 4 f0248e5a188cfee7
 stage view value 40 f90502295060d8cb
-stage wire wire 1 bc9a6a464a834540
+stage wire wire 1 b81001d9dab3a1a1
 stage gather identity 7 b1d9727b61771245
 stage gather value 36 1b3c07bde93bc1e3
 stage gpu identity 2 cdb408f60e30c935
@@ -30,14 +30,14 @@ step 01 insert Word (7 units) at 21 + add span 1..26 + max lines 12
 class value 242 1c594a583a47fee1
 class identity 22 02d1a2c0add1403b
 class repr 43 739fc95edb3e7631
-class wire 1 92608a8b6858e789
+class wire 1 65d1c236c5192e15
 step 02 width 227
 class value 242 b3bacc09f8e9e312
 class identity 22 c8332d43d5b7a281
 class repr 43 5e4578a3972c9dd8
-class wire 1 5bca4dbf1b2251e0
+class wire 1 7356ebe9350df451
 step 03 add span 43..55
 class value 242 d79d85fe69cfe877
 class identity 22 19e2a5f3ee3fd829
 class repr 43 8f0d17b2580bef5e
-class wire 1 ca1dbffe4b32f69f
+class wire 1 7c0e5a45ee2da962

@@ -15,7 +15,7 @@ stage public value 13 2fb13e7f338274bc
 stage public identity 1 dfd36a3d76d4bec3
 stage view identity 4 cc2bb089c5155899
 stage view value 40 45177e5746bf95ce
-stage wire wire 1 0cc7bdafc30a714b
+stage wire wire 1 0c0b1ca48407e975
 stage gather identity 7 aadad4d0236fb383
 stage gather value 36 8698e513bf0ffbff
 stage gpu identity 2 25fc3eb9889d27df
@@ -24,14 +24,14 @@ step 01 delete 6 at 0
 class value 220 52b7ec77e415ef3c
 class identity 20 0d097602811b3d84
 class repr 20 17e1c5b928ce80a3
-class wire 1 5727fbc845f4798d
+class wire 1 c6c296c8435a9d30
 step 02 
 class value 200 840e62a46aeae761
 class identity 18 d1c408695d7ee778
 class repr 20 17e1c5b928ce80a3
-class wire 1 fbb592b5158a9110
+class wire 1 7b13d2fcbdd684a4
 step 03 insert Space (1 units) at 1 + insert Bidi (1 units) at 0 + delete 3 at 0
 class value 115 ec05510e4b4429ae
 class repr 1 cc2006c36bdeb2ed
 class identity 5 d39ecb17c43be55d
-class wire 1 2db9144b9f946474
+class wire 1 c0fa7edc19078efc

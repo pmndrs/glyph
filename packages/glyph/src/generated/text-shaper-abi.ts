@@ -983,7 +983,7 @@ export const textShaperAbi = {
       "word": 1
     }
   },
-  "version": 2,
+  "version": 3,
   "versions": {
     "fontFormat": 0,
     "harfrust": "0.12.0",

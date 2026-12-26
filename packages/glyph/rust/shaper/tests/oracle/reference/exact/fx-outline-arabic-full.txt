@@ -21,7 +21,7 @@ stage public value 13 8d745db684648007
 stage public identity 1 9f58ac2691d9d2e1
 stage view identity 4 b7b7f58c55341768
 stage view value 40 fd86c28b09143367
-stage wire wire 1 67efebef69042bba
+stage wire wire 1 7acbcfa3237bedc2
 stage gather identity 7 c2c572bffa9b1d93
 stage gather value 36 b291ba1f7ae0483c
 stage gpu identity 2 11f6365e1b348138
@@ -32,44 +32,44 @@ step 01 outline on
 class value 253 31769b0fe7b2368d
 class identity 29 c7422fd082c998b2
 class repr 43 f1b5698fb85758d3
-class wire 1 bbe68d6fe80fdbda
+class wire 1 316ee582d256d105
 step 02 recolour
 class value 253 60938411b2119f50
 class identity 29 0ef27985e6aa344b
 class repr 43 f1b5698fb85758d3
-class wire 1 f5bfcac44811d009
+class wire 1 cce70ff2b664e0f0
 step 03 wider
 class value 253 184d57af7d5c1598
 class identity 29 fc3629034e908119
 class repr 43 f1b5698fb85758d3
-class wire 1 a844e9344083d236
+class wire 1 27b5ef17b1e8d298
 step 04 wider and edit
 class value 253 b6d9fe9067eb2594
 class identity 29 4b34bb3ed4a014ca
 class repr 43 d9054d65a9a8484f
-class wire 1 b6cd0c89c30c0cd0
+class wire 1 3caa207bba7bd803
 step 05 outline off
 class value 253 ca9a664b4110265f
 class identity 29 8688ec5a58185f22
 class repr 43 d9054d65a9a8484f
-class wire 1 1882221e2859f9a5
+class wire 1 44d0605c5001b5c0
 step 06 outline on with width
 class value 253 78de140df4c63605
 class identity 29 c71507444018313c
 class repr 43 efa2461812cdeb40
-class wire 1 ccde76a8de8deae5
+class wire 1 ea2254805809b131
 step 07 width 277
 class value 253 38308d9ad64a0f66
 class identity 29 2fcbc4e848f8c5d4
 class repr 43 6a1b6d54f8fb4afc
-class wire 1 bbcdb00e870d62fd
+class wire 1 2233c49857f6af25
 step 08 insert Word (7 units) at 4
 class value 253 87c8429223089b4e
 class identity 29 9fc5604e338c47d8
 class repr 43 f21dba590c0176ad
-class wire 1 36cdcaea33f004de
+class wire 1 3412b1440d4e8668
 step 09 decoration of the root
 class value 265 3fa9e498f3696708
 class identity 29 793c1ac3590a8f26
 class repr 43 f21dba590c0176ad
-class wire 1 60ad898c8556d277
+class wire 1 f2782275200e54ef

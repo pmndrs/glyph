@@ -21,7 +21,7 @@ stage public value 13 2d5f90b15e149474
 stage public identity 1 8db892aa8a87db79
 stage view identity 4 f809f631f9577d9f
 stage view value 40 3dd3803dca1f7a2e
-stage wire wire 1 0ed08739439e20ab
+stage wire wire 1 9aff1b435229256b
 stage gather identity 7 18845cdcc65cd65e
 stage gather value 36 e2ae62749235310e
 stage gpu identity 2 0cb69fa535edb0d9
@@ -30,9 +30,9 @@ step 01 join a conjunct
 class value 230 a7a3f17e8062ec0e
 class identity 22 c69c9d08c79f60e4
 class repr 43 3f50b31637d04a0f
-class wire 1 dde4253d82c6beb2
+class wire 1 95da91f71c2b820a
 step 02 restore
 class value 230 f3eb19c633892d0f
 class identity 22 e4def50c213fb48f
 class repr 43 09b28c59fe0cda72
-class wire 1 1447c3f0b26ddcbd
+class wire 1 2ab7254d8af656e1

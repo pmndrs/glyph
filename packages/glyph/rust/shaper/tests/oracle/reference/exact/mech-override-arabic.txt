@@ -21,7 +21,7 @@ stage public value 13 47e4fe3847f97ee6
 stage public identity 1 a03f492e3d0c1c6e
 stage view identity 4 6879abde5c588874
 stage view value 40 859fe3c20830f1d6
-stage wire wire 1 d42cd491d16b0526
+stage wire wire 1 9c92ada63ff9172d
 stage gather identity 7 f73b1f4561d34727
 stage gather value 36 d054f81fffb732d7
 stage gpu identity 2 f907199eb34b0eb1
@@ -30,24 +30,24 @@ step 01 insert a letter that joins
 class value 230 9a60663ff7c54a23
 class identity 22 25c4139df1331ce3
 class repr 40 e3b774a88a9d893f
-class wire 1 925bdc62f4539f71
+class wire 1 7c497b4a358ce7f4
 step 02 restore
 class value 230 9b1eb10e7d622917
 class identity 22 43fa6648a8d8c5e8
 class repr 40 fd61a8b5838c2485
-class wire 1 7edc373176f46eec
+class wire 1 50914d24198b1a5f
 step 03 insert Bidi (1 units) at 11
 class value 230 43423236149b4500
 class identity 22 b3d9de8f61860f6a
 class repr 40 a267a0e05bdd6f86
-class wire 1 2be38a9b04e63871
+class wire 1 654ab1311b490151
 step 04 
 class value 210 f98c9ba9eee5f7d3
 class identity 20 1165ef623abdaf28
 class repr 40 a267a0e05bdd6f86
-class wire 1 9d29fb26a0718b09
+class wire 1 34eb2d90b75b8ce1
 step 05 insert Mark (1 units) at 13 + insert HardBreak (1 units) at 6
 class value 230 f01e48bef2aa95d0
 class identity 22 dfa62e6d8a4e5465
 class repr 40 85b7f8253b802b3a
-class wire 1 3b1347c12de22586
+class wire 1 bdce46598becc091
