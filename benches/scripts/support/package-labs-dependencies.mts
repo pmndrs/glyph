@@ -1,8 +1,12 @@
-/** Core consumers pin suspend-react's required React peer to the version provisioned by the frozen workspace lock. */
+/**
+ * Core consumers install offline and without the workspace lock, so they pin what a newer release could move off the
+ * version the frozen lock provisions: suspend-react's React peer and ajv's `fast-deep-equal`.
+ */
 export function installedCoreDependencies(glyph: string) {
   return {
     '@pmndrs/glyph': glyph,
     react: '19.2.8',
+    'fast-deep-equal': '3.1.3',
   } as const;
 }
 
