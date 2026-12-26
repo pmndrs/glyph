@@ -3341,10 +3341,12 @@ function compileGeometry(
   if (flow === undefined) return { ...ordinary, exclusions: [] };
   const regions: PlannerRegion[] = [];
   const exclusions: PlannerExclusion[] = [];
+  let reach = 0;
   for (const [regionIndex, input] of flow.regions.entries()) {
     const transform = state.desired.flowTransforms[regionIndex]!;
     const firstExclusion = exclusionStart + exclusions.length;
     const { key: regionKey, ...region } = input.region;
+    reach = Math.max(reach, region.inlineEnd);
     const regionId = ids('region', keyedFlowIdentity(state.paragraphId, 'region', regionKey));
     const committedRegion = state.committedFlowRegions.get(regionKey);
     const regionRevision =
@@ -3383,8 +3385,16 @@ function compileGeometry(
       pendingExclusions.set(entityKey, { input: exclusion, revision: exclusionRevision });
     }
   }
+  // Regions keep the width they are given, so the text does not shrink to its widest line: it is as wide as they reach.
+  const { widthMode, width } = ordinary.constraint;
+  if (widthMode === 'at-most') reach = Math.min(reach, width);
   return {
-    constraint: { ...ordinary.constraint, regionStart, regionCount: regions.length },
+    constraint: {
+      ...ordinary.constraint,
+      widthMode: 'exact',
+      width: widthMode === 'exact' ? width : reach,
+      regionCount: regions.length,
+    },
     regions,
     exclusions,
   };

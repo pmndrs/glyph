@@ -13,7 +13,7 @@
     ],
     "api": ["#Constraints.width", "#Constraints.height", "#AxisConstraint", "three#Text.measure"],
     "related": ["paragraph/wrap", "paragraph/overflow", "anatomy/widths"],
-    "more": "- Without `constraints.width` a text never wraps by itself.\n- Each axis has a `mode`: `unconstrained` (default, takes no `size`), `at-most`, or `exact`. Troika’s `maxWidth` is `at-most`.\n- `size` is in the units of `fontSize`.\n- Columns, and any alignment inside a `flow`, need `exact`.\n- A height does not shrink the type. It decides where `overflow` acts.\n- A word wider than the box breaks inside the word rather than sticking out.\n- `measure().width` is the box. `contentWidth` is what the lines use."
+    "more": "- Without `constraints.width` a text never wraps by itself.\n- Each axis has a `mode`: `unconstrained` (default, takes no `size`), `at-most`, or `exact`. Troika’s `maxWidth` is `at-most`.\n- `size` is in the units of `fontSize`.\n- Columns need `exact`. In a `flow` lines are aligned inside their region, with any mode.\n- A height does not shrink the type. It decides where `overflow` acts.\n- A word wider than the box breaks inside the word rather than sticking out.\n- `measure().width` is the box. `contentWidth` is what the lines use."
   },
   "paragraph/wrap": {
     "asks": [

@@ -13,7 +13,7 @@
     ],
     "api": ["#TextFlow", "#TextFlowExclusion", "#TextFlowExclusion.marginInline", "#TextFlowShape", "three#Text.flow"],
     "related": ["flow/sides", "flow/project", "flow/shape"],
-    "more": "- Flow coordinates start at the paragraph’s top left with y pointing **down**. A scene point `(x, y)` in the text’s own space is `[x, -y]`; with an anchor, subtract `measure().anchorOffset` too.\n- A shape is a rectangle `[x0, y0, x1, y1]` or a simple polygon. There is no circle: use 16 to 32 points.\n- `marginInline` and `marginBlock` are lengths, default 0.\n- To move it, assign a new `flow` each frame with the same keys. Changing the old object in place does nothing.\n- Only the touched lines are laid out again, if the width is `exact` and `overflow` is not `ellipsis`.\n- Exclusions sit inside a region, so even a single box needs one region with a key."
+    "more": "- Flow coordinates start at the paragraph’s top left with y pointing **down**. A scene point `(x, y)` in the text’s own space is `[x, -y]`; with an anchor, subtract `measure().anchorOffset` too.\n- A shape is a rectangle `[x0, y0, x1, y1]` or a simple polygon. There is no circle: use 16 to 32 points.\n- `marginInline` and `marginBlock` are lengths, default 0.\n- To move it, assign a new `flow` each frame with the same keys. Changing the old object in place does nothing.\n- Only the touched lines are laid out again, if `overflow` is not `ellipsis`.\n- Exclusions sit inside a region, so even a single box needs one region with a key."
   },
   "flow/regions": {
     "asks": [
@@ -29,7 +29,7 @@
     ],
     "api": ["#TextFlow.regions", "#TextFlowRegion.key", "#TextFlowRegion.shape", "#ParagraphMeasurement.overflowed"],
     "related": ["paragraph/columns", "flow/shape", "paragraph/overflow"],
-    "more": "- Each region needs a key that is unique in the flow, and a shape with a positive area.\n- A region is filled to its foot before the next gets anything. They are not evened out.\n- `overflow` and `measure().overflowed` speak about the last region only.\n- `constraints` do not move or size regions. State the enclosing width and height as `exact` if you use an anchor or any `align` but `start`.\n- `layout.columns` is ignored under a flow.\n- All regions lie in one plane, that of the text. For panels at different angles use one text per panel and cut the string at the last line’s `textEnd`.\n- To see what fell where, compare the `baseline` and x of `glyphs()` with your boxes."
+    "more": "- Each region needs a key that is unique in the flow, and a shape with a positive area.\n- A region is filled to its foot before the next gets anything. They are not evened out.\n- `overflow` and `measure().overflowed` speak about the last region only.\n- `constraints` do not move or size regions. Without an `exact` width the text is as wide as its regions reach. State the enclosing height as `exact` if you anchor to it.\n- `layout.columns` is ignored under a flow.\n- All regions lie in one plane, that of the text. For panels at different angles use one text per panel and cut the string at the last line’s `textEnd`.\n- To see what fell where, compare the `baseline` and x of `glyphs()` with your boxes."
   },
   "flow/shape": {
     "asks": [
@@ -45,7 +45,7 @@
     ],
     "api": ["#TextFlowShape", "#TextFlowPoint", "#TextFlowRegion.shape", "#TextFlowRegion.clip"],
     "related": ["flow/regions", "flow/around", "shapes/path"],
-    "more": "- Three or more points, y down, in the units of `fontSize`. Either winding is fine.\n- Refused with `GlyphInputError`: a repeated point, edges that cross, no area. A star is allowed; a figure of eight is not.\n- No curves: sample them. A hole is an exclusion inside the region.\n- A line must fit the shape over its whole height, so the tip of a triangle stays empty until a line fits.\n- Text is not centred top to bottom. Measure, then move the shape or change the size.\n- Justified or centred text with small type fills a shape best. `align` other than `start` needs an `exact` width.\n- `clip` is a rectangle that limits what the region draws. It defaults to the shape’s bounds."
+    "more": "- Three or more points, y down, in the units of `fontSize`. Either winding is fine.\n- Refused with `GlyphInputError`: a repeated point, edges that cross, no area. A star is allowed; a figure of eight is not.\n- No curves: sample them. A hole is an exclusion inside the region.\n- A line must fit the shape over its whole height, so the tip of a triangle stays empty until a line fits.\n- Text is not centred top to bottom. Measure, then move the shape or change the size.\n- Justified or centred text with small type fills a shape best.\n- `clip` is a rectangle that limits what the region draws. It defaults to the shape’s bounds."
   },
   "flow/sides": {
     "asks": [
