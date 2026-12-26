@@ -27,6 +27,9 @@ test('ligatures: none parts the letters a font joins, and spans can join them ag
   assert.deepEqual(glyphs('fi', { ligatures: 'normal' }), joined);
   // A feature named beside it wins.
   assert.deepEqual(glyphs('fi', { ligatures: 'none', features: [{ tag: 'liga' }] }), joined);
+  // Within its range only.
+  const second = glyphs('fi fi', { ligatures: 'none', features: [{ tag: 'liga', start: 3, end: 5 }] });
+  assert.deepEqual(second, [...parted, ...glyphs(' '), ...joined]);
   // A span takes the setting of the text around it, or its own.
   const inner = (style) => glyphs(txt`fi${span(style)`fi`}`, { ligatures: 'none' });
   assert.deepEqual(inner({ fontSize: 15 }), [...parted, ...parted]);
