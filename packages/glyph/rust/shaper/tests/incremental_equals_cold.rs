@@ -948,13 +948,14 @@ fn an_edit_behind_the_break_inside_a_word_refits_the_line_before_it() {
 /// changed letter must not decide about breaks far from it.
 #[test]
 fn edits_in_columns_that_part_kerned_words_equal_a_cold_layout() {
-    for font in ["inter", "fredoka", "dancing-script"] {
+    for font in ["inter", "fredoka", "dancing-script", "source-serif"] {
         let library = library(&[font]);
         let mut rng = Rng::new(20);
         for run in 0..300 {
             let kerned = [
                 "A", "V", "T", "Y", "A", "V", "W", "a", "o", "x", "n", "-", ">", "(", ")", "[",
-                ":", "1", "7", "/", "\"", "\u{201c}", "\u{2019}", "\u{2014}",
+                ":", "1", "7", "/", "\"", "\u{201c}", "\u{2019}", "\u{2014}", "f", "i", "\u{ad}",
+                "\u{200b}",
             ];
             let mut text = String::new();
             for _ in 0..4 + rng.below(20) {

@@ -95,7 +95,7 @@ impl ClusterArena {
     }
 
     /// Flags the boundaries of `range` that one font shapes across and a line may stand at. What hangs stays with the
-    /// line before it, and a line parts neither a ligature nor joined letters.
+    /// line before it. A line parts no joined letters, and a ligature only behind a space or an invisible character.
     pub(super) fn mark_corrected_boundaries(
         &mut self,
         text: &[u16],
@@ -105,7 +105,8 @@ impl ClusterArena {
             if self.flags[index + 1] & (CLUSTER_SAFE_BEFORE | CLUSTER_HANGS) == 0
                 && self.flags[index] & CLUSTER_HARD_BREAK == 0
                 && self.same_owner(index, index + 1)
-                && self.glyph_counts[index + 1] != 0
+                && (self.glyph_counts[index + 1] != 0
+                    || self.flags[index] & (CLUSTER_HANGS | CLUSTER_NO_LETTER_SPACING) != 0)
                 && !self.joins_next(text, index)
             {
                 self.flags[index] |= CLUSTER_BREAK_CORRECTION;

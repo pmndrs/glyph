@@ -173,6 +173,35 @@ fn an_arabic_word_breaks_only_behind_a_letter_that_does_not_join() {
     assert!(broken > 40, "only {broken} breaks");
 }
 
+/// The place behind a soft hyphen or a zero width space is a break, also inside a ligature.
+#[test]
+fn a_word_breaks_at_an_invisible_character_inside_a_ligature() {
+    let library = library("source-serif").unwrap();
+    let units = |text: &str| -> Vec<u16> { text.encode_utf16().collect() };
+    let lines =
+        |text: &str, width, wrap| lines(&library, "source-serif", &units(text), width, wrap);
+    for (before, after) in [
+        ("aa ef\u{ad}", "fect"),
+        ("aa of\u{ad}", "fice"),
+        ("aa f\u{200b}", "ine"),
+    ] {
+        let word = format!("{before}{after}");
+        assert!(
+            lines(&word, 5000.0, WRAP_WORD)[0].glyphs.len() < units(&word).len(),
+            "{word}: no ligature"
+        );
+        // A text so short has its lines recorded only when a newline ends it.
+        let alone = |text: &str| lines(&format!("{text}\n"), 5000.0, WRAP_WORD).swap_remove(0);
+        let width = alone(before).advance + 0.5;
+        let [first, second] = &lines(&format!("{word}\n"), width, WRAP_WORD)[..2] else {
+            unreachable!()
+        };
+        assert_eq!(first.text, (0, units(before).len()), "{word}");
+        assert_drawn_alone(first, &[alone(before)], &word);
+        assert_drawn_alone(second, &[alone(after)], &word);
+    }
+}
+
 #[test]
 fn an_arrow_that_does_not_fit_parts_as_in_browsers() {
     let Some(library) = library("fira-code") else {
