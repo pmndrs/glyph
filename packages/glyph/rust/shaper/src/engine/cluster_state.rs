@@ -329,8 +329,9 @@ fn sum_advance_units(advances: &[i64]) -> i64 {
 #[derive(Default)]
 pub(super) struct IslandShapes {
     pub(super) shape: ShapeArena,
-    /// The island of a range that is no boundary's own, shaped for one use.
+    /// The last reshaped range that is no boundary's own. Its run records its exact text bounds.
     pub(super) once: ShapeArena,
+    pub(super) once_edges: Option<(bool, bool)>,
     pub(super) slots: Vec<[u32; 2]>,
 }
 
@@ -671,6 +672,7 @@ impl ClusterArena {
         let islands = self.islands.get_mut();
         islands.shape.clear();
         islands.once.clear();
+        islands.once_edges = None;
         islands.slots.clear();
         self.layout_runs.clear();
         self.run_local.clear();
