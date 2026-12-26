@@ -1,4 +1,5 @@
 import { d, std } from 'typegpu';
+import { MSDF_BASE_LEVEL_SPREAD, MSDF_GRID_FAR, MSDF_GRID_NEAR } from '../../shared/msdf-minification.js';
 import type { MsdfCoverageInput } from '../msdf-shader.js';
 
 /** Packed only for the Three node bridge: RGB-median distance, alpha distance, screen pixels per distance unit. */
@@ -56,12 +57,54 @@ export function msdfShadowCoverage(
   return distanceCoverage(shadowSample.a - 0.5, pixelRange) * insideRectangle(shadowCoordinate, uvBounds);
 }
 
+/**
+ * How much of the small-text filter applies, from none at one atlas texel per screen pixel to all of it at two.
+ * `dx` and `dy` are the screen derivatives of the atlas coordinate.
+ */
+export function msdfMinificationWeight(dx: d.v2f, dy: d.v2f, atlasSize: d.v2f): number {
+  'use gpu';
+  const footprint = std.max(std.length(dx.mul(atlasSize)), std.length(dy.mul(atlasSize)));
+  return std.clamp(footprint - 1, 0, 1);
+}
+
+/**
+ * The filter's four rotated-grid taps as atlas offsets: `±xy` and `±zw`, with `dy` running up the screen. They suit an
+ * atlas without mipmaps, read at its base level, which is the only atlas Glyph bakes.
+ */
+export function msdfMinificationOffsets(dx: d.v2f, dy: d.v2f): d.v4f {
+  'use gpu';
+  const near = MSDF_GRID_NEAR * MSDF_BASE_LEVEL_SPREAD;
+  const far = MSDF_GRID_FAR * MSDF_BASE_LEVEL_SPREAD;
+  return d.vec4f(dx.mul(near).add(dy.mul(far)), dx.mul(far).sub(dy.mul(near)));
+}
+
+/**
+ * Fill coverage and coverage out to the outline's edge at one filter tap. The fill fades from the RGB median to the
+ * true distance by `weight`.
+ */
+export function msdfSampleCoverage(sample: d.v4f, weight: number, pixelRange: number, outlineWidth: number): d.v2f {
+  'use gpu';
+  const rgb = sample.rgb;
+  const median = std.max(std.min(rgb.r, rgb.g), std.min(std.max(rgb.r, rgb.g), rgb.b));
+  return d.vec2f(
+    distanceCoverage(std.mix(median, sample.a, weight) - 0.5, pixelRange),
+    distanceCoverage(sample.a - 0.5 + outlineWidth, pixelRange),
+  );
+}
+
+/** Fill and outline-ring coverage from the center tap blended by `weight` into the mean of the grid's four. */
+export function msdfFilteredCoverage(center: d.v2f, grid: d.v2f, weight: number): d.v2f {
+  'use gpu';
+  const coverage = std.mix(center, grid, weight);
+  return d.vec2f(coverage.x, std.max(coverage.y - coverage.x, 0));
+}
+
 function distanceCoverage(distance: number, pixelsPerDistanceUnit: number): number {
   'use gpu';
   return std.clamp(distance * pixelsPerDistanceUnit + 0.5, 0, 1);
 }
 
-function insideRectangle(point: d.v2f, bounds: d.v4f): number {
+export function insideRectangle(point: d.v2f, bounds: d.v4f): number {
   'use gpu';
   const inside = std.step(bounds.xy, point).mul(std.step(point, bounds.zw));
   return inside.x * inside.y;

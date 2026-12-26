@@ -13,6 +13,10 @@ import {
 import {
   msdfDistances,
   msdfFillCoverage,
+  msdfFilteredCoverage,
+  msdfMinificationOffsets,
+  msdfMinificationWeight,
+  msdfSampleCoverage,
   msdfOutlineCoverage,
   msdfShadowCoverage,
 } from '../../../shaders/typegpu/msdf/distance.js';
@@ -21,6 +25,7 @@ import type {
   TslMsdfEffects,
   TslMsdfInstanceNodes,
   TslMsdfQuadTrim,
+  TslMsdfShaderOptions,
   TslMsdfShaderOutput,
   TslMsdfShaderResources,
 } from '../../../shaders/tsl/msdf-shader.js';
@@ -29,6 +34,7 @@ import { decorationPaint } from '../../../shaders/typegpu/decoration-shader.js';
 
 export type {
   TslMsdfInstanceNodes,
+  TslMsdfShaderOptions,
   TslMsdfShaderOutput,
   TslMsdfShaderResources,
 } from '../../../shaders/tsl/msdf-shader.js';
@@ -36,8 +42,15 @@ export type {
 /**
  * Adapt Three texture sampling and nodes to the canonical TypeGPU MTSDF algorithm. An effect the program does not
  * compose builds no node, so it is neither read nor interpolated and its output is zero, as in the TSL library.
+ *
+ * `minification` filters as the TSL shader does on an atlas without mipmaps: every sample reads the base level. Unlike
+ * that shader it does not look for mip levels, because this adapter only binds Glyph's own atlas, which has one.
  */
-export function msdfShader(source: TslMsdfInstanceNodes, resources: TslMsdfShaderResources): TslMsdfShaderOutput {
+export function msdfShader(
+  source: TslMsdfInstanceNodes,
+  resources: TslMsdfShaderResources,
+  options: TslMsdfShaderOptions = {},
+): TslMsdfShaderOutput {
   const effects = resources.effects ?? { outline: true, shadow: true };
   const atlasSize = TSL.vec2(scalar(resources.atlasWidth), scalar(resources.atlasHeight));
   const fieldRange = scalar(resources.pixelRange);
@@ -69,7 +82,11 @@ export function msdfShader(source: TslMsdfInstanceNodes, resources: TslMsdfShade
   // An integer varying would force flat interpolation; the layer travels as a float and is rounded back.
   const layer = TSL.int(perGlyph(TSL.float(TSL.int(source.pageIndex))).add(0.5));
   const singleChannel = resources.singleChannel === true;
-  const baseSample = distanceField(TSL.texture(resources.atlas, clamped.xy).depth(layer), singleChannel);
+  const sampleAtlas = (coordinate: Node<'vec2'>): Node<'vec4'> => {
+    const texel = TSL.texture(resources.atlas, coordinate).depth(layer);
+    return distanceField(options.minification ? texel.level(TSL.float(0)) : texel, singleChannel);
+  };
+  const baseSample = sampleAtlas(clamped.xy);
   const distances = (
     t3.toTSL(() => {
       'use gpu';
@@ -81,10 +98,22 @@ export function msdfShader(source: TslMsdfInstanceNodes, resources: TslMsdfShade
       );
     }) as Node<'vec3'>
   ).toVar();
-  const fillCoverage = t3.toTSL(() => {
-    'use gpu';
-    return msdfFillCoverage(t3.fromTSL(distances, d.vec3f).$);
-  }) as Node<'float'>;
+  // Fill and outline ring together: the filter's taps yield both.
+  const filtered = options.minification
+    ? filteredCoverage(sampleAtlas, baseSample, {
+        atlasUv,
+        uvBounds,
+        atlasSize,
+        pixelRange: distances.z,
+        outlineWidth: effects.outline ? perGlyph(source.outlineWidth) : TSL.float(0),
+      })
+    : undefined;
+  const fillCoverage =
+    filtered?.x ??
+    (t3.toTSL(() => {
+      'use gpu';
+      return msdfFillCoverage(t3.fromTSL(distances, d.vec3f).$);
+    }) as Node<'float'>);
   const fillColor = source.fillColor;
   const shared = {
     position,
@@ -105,7 +134,9 @@ export function msdfShader(source: TslMsdfInstanceNodes, resources: TslMsdfShade
   }
 
   const outlineColor = effects.outline ? perGlyph(packedColor(source.effectColor.x)) : TSL.vec4(0);
-  const outlineCoverage = effects.outline ? outlineRing(distances, perGlyph(source.outlineWidth)) : TSL.float(0);
+  const outlineCoverage = effects.outline
+    ? (filtered?.y ?? outlineRing(distances, perGlyph(source.outlineWidth)))
+    : TSL.float(0);
   const shadowColor = effects.shadow ? perGlyph(packedColor(source.effectColor.y)) : TSL.vec4(0);
   const shadowCoverage = effects.shadow
     ? shadowFill(
@@ -131,6 +162,82 @@ export function msdfShader(source: TslMsdfInstanceNodes, resources: TslMsdfShade
     );
   }) as Node<'vec4'>;
   return { ...shared, outlineCoverage, shadowCoverage, color: composite.rgb, opacity: composite.a };
+}
+
+/** Fill and outline-ring coverage of the small-text filter, its four further taps taken only where it applies. */
+function filteredCoverage(
+  sampleAtlas: (coordinate: Node<'vec2'>) => Node<'vec4'>,
+  centerSample: Node<'vec4'>,
+  nodes: {
+    readonly atlasUv: Node<'vec2'>;
+    readonly uvBounds: Node<'vec4'>;
+    readonly atlasSize: Node<'vec2'>;
+    readonly pixelRange: Node<'float'>;
+    readonly outlineWidth: Node<'float'>;
+  },
+): Node<'vec2'> {
+  const { atlasUv, uvBounds, atlasSize, pixelRange, outlineWidth } = nodes;
+  const covered: Node<'vec2'> = TSL.Fn(() => {
+    // Derivatives are variables of the uniform control flow above the branch.
+    const dx = TSL.dFdx(atlasUv).toVar();
+    const dy = TSL.dFdy(atlasUv).toVar();
+    const weight = (
+      t3.toTSL(() => {
+        'use gpu';
+        return msdfMinificationWeight(
+          t3.fromTSL(dx, d.vec2f).$,
+          t3.fromTSL(dy, d.vec2f).$,
+          t3.fromTSL(atlasSize, d.vec2f).$,
+        );
+      }) as Node<'float'>
+    ).toVar();
+    const coverage = (sample: Node<'vec4'>): Node<'vec2'> =>
+      t3.toTSL(() => {
+        'use gpu';
+        return msdfSampleCoverage(
+          t3.fromTSL(sample, d.vec4f).$,
+          t3.fromTSL(weight, d.f32).$,
+          t3.fromTSL(pixelRange, d.f32).$,
+          t3.fromTSL(outlineWidth, d.f32).$,
+        );
+      }) as Node<'vec2'>;
+    const center = coverage(centerSample).toVar();
+    const grid = center.toVar();
+    TSL.If(weight.greaterThan(0), () => {
+      const offsets = (
+        t3.toTSL(() => {
+          'use gpu';
+          return msdfMinificationOffsets(t3.fromTSL(dx, d.vec2f).$, t3.fromTSL(dy, d.vec2f).$);
+        }) as Node<'vec4'>
+      ).toVar();
+      const taps = (offset: Node<'vec2'>): Node<'vec2'> => {
+        const towards = TSL.add(atlasUv, offset);
+        const away = TSL.sub(atlasUv, offset);
+        const pair = (
+          t3.toTSL(() => {
+            'use gpu';
+            return msdfClampedCoordinates(
+              t3.fromTSL(towards, d.vec2f).$,
+              t3.fromTSL(away, d.vec2f).$,
+              t3.fromTSL(uvBounds, d.vec4f).$,
+              t3.fromTSL(atlasSize, d.vec2f).$,
+            );
+          }) as Node<'vec4'>
+        ).toVar();
+        return coverage(sampleAtlas(pair.xy).toVar()).add(coverage(sampleAtlas(pair.zw).toVar()));
+      };
+      grid.assign(taps(offsets.xy).add(taps(offsets.zw)).mul(0.25));
+    });
+    return t3.toTSL(() => {
+      'use gpu';
+      return msdfFilteredCoverage(
+        t3.fromTSL(center, d.vec2f).$,
+        t3.fromTSL(grid, d.vec2f).$,
+        t3.fromTSL(weight, d.f32).$,
+      );
+    }) as Node<'vec2'>;
+  })();
+  return covered;
 }
 
 function cellPosition(source: TslMsdfInstanceNodes, cell: Node<'vec2'>): Node<'vec3'> {

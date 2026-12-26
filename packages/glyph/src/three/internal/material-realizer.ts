@@ -309,23 +309,27 @@ export class ThreeMaterialRealizer {
       pageIndex: layer,
     };
     const graph = (effects: TslMsdfEffects) => {
-      const shader = this.#coordinator.shaders.msdfShader(instanceNodes, {
-        atlas: atlas.texture,
-        atlasWidth: metrics.x,
-        atlasHeight: metrics.y,
-        pixelRange: metrics.z,
-        // A caller's material may draw anywhere in the cell (a glow from the true distance, say), so only the
-        // default material, whose reach is known, gets trimmed quads.
-        ...(selection?.material === undefined
-          ? {
-              trim: {
-                project: (position: THREE.Node<'vec3'>) => modelViewProjection.mul(TSL.vec4(place(position), 1)),
-              },
-            }
-          : {}),
-        effects,
-        singleChannel: atlas.singleChannel,
-      });
+      const shader = this.#coordinator.shaders.msdfShader(
+        instanceNodes,
+        {
+          atlas: atlas.texture,
+          atlasWidth: metrics.x,
+          atlasHeight: metrics.y,
+          pixelRange: metrics.z,
+          // A caller's material may draw anywhere in the cell (a glow from the true distance, say), so only the
+          // default material, whose reach is known, gets trimmed quads.
+          ...(selection?.material === undefined
+            ? {
+                trim: {
+                  project: (position: THREE.Node<'vec3'>) => modelViewProjection.mul(TSL.vec4(place(position), 1)),
+                },
+              }
+            : {}),
+          effects,
+          singleChannel: atlas.singleChannel,
+        },
+        { minification: this.#coordinator.msdfMinification },
+      );
       const ink: InkLayer[] = [{ coverage: shader.fillCoverage, alpha: instanceNodes.fillColor.a }];
       if (effects.outline) {
         // The outline's alpha is the top byte of its packed color, as the technique's `effectColor` lane packs it.

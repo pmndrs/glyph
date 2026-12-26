@@ -124,16 +124,30 @@ async function start(): Promise<ParityProof> {
     'typegpu-parity:flat-nearest',
     defineTypeGpuConfig({ root, format, bitmapFilter: 'nearest' }),
   );
-  const projected = glyph.handle(
-    'typegpu-parity:projected',
-    defineTypeGpuConfig({
-      root,
-      format,
-      transformPosition: (position) => {
-        'use gpu';
-        return std.mul(matrix.$, d.vec4f(position.x, -position.y, position.z, 1));
-      },
-    }),
+  const flatMinified = glyph.handle(
+    'typegpu-parity:flat-minified',
+    defineTypeGpuConfig({ root, format, msdfMinification: true }),
+  );
+  const flatMinifiedSdf = glyph.handle(
+    'typegpu-parity:flat-minified-sdf',
+    defineTypeGpuConfig({ root, format, msdfAtlas: 'sdf', msdfMinification: true }),
+  );
+  const perspectiveConfig: Parameters<typeof defineTypeGpuConfig>[0] = {
+    root,
+    format,
+    transformPosition: (position) => {
+      'use gpu';
+      return std.mul(matrix.$, d.vec4f(position.x, -position.y, position.z, 1));
+    },
+  };
+  const flatMinifiedInfo = glyph.handle(
+    'typegpu-parity:flat-minified-info',
+    defineTypeGpuConfig({ root, format, glyphInfo: true, msdfMinification: true }),
+  );
+  const projected = glyph.handle('typegpu-parity:projected', defineTypeGpuConfig(perspectiveConfig));
+  const projectedMinified = glyph.handle(
+    'typegpu-parity:projected-minified',
+    defineTypeGpuConfig({ ...perspectiveConfig, msdfMinification: true }),
   );
   // A config that publishes glyph info: every glyph shrinks about its own origin and odd ones drop, and the
   // colour is the glyph's index and origin, so both stages' info can be read back out of the pixels.
@@ -222,11 +236,25 @@ async function start(): Promise<ParityProof> {
   const threeMsdf = glyph.handle('typegpu-parity:three', defineThreeConfig({}));
   const threeSdf = glyph.handle('typegpu-parity:three-sdf', defineThreeConfig({ msdfAtlas: 'sdf' }));
   const threeNearest = glyph.handle('typegpu-parity:three-nearest', defineThreeConfig({ bitmapFilter: 'nearest' }));
+  const threeMinified = glyph.handle('typegpu-parity:three-minified', defineThreeConfig({ msdfMinification: true }));
+  const threeMinifiedSdf = glyph.handle(
+    'typegpu-parity:three-minified-sdf',
+    defineThreeConfig({ msdfAtlas: 'sdf', msdfMinification: true }),
+  );
   // Indexed transform mode, the default: the case where a material reading both values binds the most storage.
   const threeInfo = glyph.handle('typegpu-parity:three-info', defineThreeConfig({ glyphInfo: true }));
 
   async function captureThree(scene: Scene): Promise<Uint8Array> {
-    const handle = scene.sdf === true ? threeSdf : scene.nearest === true ? threeNearest : threeMsdf;
+    const handle =
+      scene.minification === true
+        ? scene.sdf === true
+          ? threeMinifiedSdf
+          : threeMinified
+        : scene.sdf === true
+          ? threeSdf
+          : scene.nearest === true
+            ? threeNearest
+            : threeMsdf;
     const { pixels, clip } = await three.capture(scene, handle);
     if (scene.perspective === true) matrix.write(clip.elements);
     return pixels;
@@ -246,12 +274,20 @@ async function start(): Promise<ParityProof> {
   async function captureTypeGpu(scene: Scene): Promise<{ pixels: Uint8Array; gpuMs: number | undefined }> {
     const handle =
       scene.perspective === true
-        ? projected
-        : scene.sdf === true
-          ? flatSdf
-          : scene.nearest === true
-            ? flatNearest
-            : flat;
+        ? scene.minification === true
+          ? projectedMinified
+          : projected
+        : scene.glyphInfo === true
+          ? flatMinifiedInfo
+          : scene.minification === true
+            ? scene.sdf === true
+              ? flatMinifiedSdf
+              : flatMinified
+            : scene.sdf === true
+              ? flatSdf
+              : scene.nearest === true
+                ? flatNearest
+                : flat;
     const texts = mount(handle, {
       ...scene,
       items: scene.items.slice(0, scene.grownFrom).map((item) => {

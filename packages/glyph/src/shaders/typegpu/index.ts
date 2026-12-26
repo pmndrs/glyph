@@ -25,6 +25,7 @@ export {
   msdfComposite,
   msdfCoverage,
   msdfFragment,
+  msdfMinifiedFragment,
   msdfPixelRangeAccessor,
   msdfRenderDetailed,
   msdfSampleSlot,

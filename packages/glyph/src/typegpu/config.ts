@@ -89,6 +89,14 @@ export interface TypeGpuConfigOptions {
    */
   readonly msdfAtlas?: 'msdf' | 'sdf';
   /**
+   * Steadies small MSDF text that moves, as in a 3D scene or VR, with less shimmer. Still text gets softer, and a pixel
+   * takes up to four more samples. Off by default: still text is sharper without it, and an app that supersamples its
+   * scene does not need it. Between one and two atlas texels per screen pixel the fill fades from the RGB median to true
+   * distance, and the samples fade into fill and outline coverage. Text facing the viewer at or above the atlas size
+   * keeps the single center sample; larger text seen at a steep angle can still be filtered. A shadow keeps one sample.
+   */
+  readonly msdfMinification?: boolean;
+  /**
    * How every Bitmap text of the config samples its strike pages. `'linear'` (default) interpolates neighbouring
    * texels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,
    * with no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. The strike chosen
@@ -144,6 +152,9 @@ export function defineTypeGpuConfig(options: TypeGpuConfigOptions): TypeGpuGlyph
   }
   // Validated here; the Bitmap resource reads the option when it creates its page sampler.
   normalizeBitmapFilter(options.bitmapFilter, 'TypeGPU config');
+  if (options.msdfMinification !== undefined && typeof options.msdfMinification !== 'boolean') {
+    throw new TypeError('TypeGPU config msdfMinification must be a boolean');
+  }
   const glyphInfo = options.glyphInfo ?? false;
   if (typeof glyphInfo !== 'boolean') throw new TypeError('TypeGPU config glyphInfo must be a boolean');
   if (!glyphInfo) {
