@@ -84,6 +84,14 @@ test('a line that does not fit is tried again where the shape changes', async (t
     ['a contour that ends in a point', column, [polygon([-90, 0], [170, 0], [40, 9])], 9],
     // Room beside a slope grows from nothing: a line that starts at 5 would put one letter in it.
     ['a contour with a slope to its end', column, [polygon([0, 0], [80, 0], [80, 5], [40, 9], [0, 5])], 9],
+    // A top edge takes room away. A stop there would move every later step down.
+    ['a triangle that starts beside the line', column, [polygon([-60, 4], [140, 4], [40, 68])], 48],
+    [
+      'two such triangles',
+      column,
+      [polygon([-60, 12], [140, 12], [40, 40]), polygon([-60, 52], [140, 52], [40, 118])],
+      32,
+    ],
     [
       'a region with a bend',
       polygon([0, 0], [30, 0], [30, 10], [80, 10], [80, 300], [50, 300], [50, 13], [0, 13]),

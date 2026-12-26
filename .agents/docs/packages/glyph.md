@@ -1466,9 +1466,11 @@ drop-cap matrix belongs to
 [Milestone 12's fragment-relative reflow plan](../planning/fragment-relative-reflow.md); balanced columns remain deferred.
 
 A line is refused when the shapes leave its band no slot at all. `resolve_band_with_cut` then names the next offset to try:
-the first place where a shape that cuts the band can leave more room at once. That is the lower edge of a rectangle, and
-the first flat edge or the end of a polygon, so for shapes with upright sides no gap is missed. Beside a slope the room
-grows from nothing and there is no such place; the next try is at most the foot of the band, one line lower.
+the first place where a shape that cuts the band can leave more room at once. That is the lower edge of a rectangle, the
+first flat lower edge or the end of a polygon exclusion, and the first flat upper edge inside a polygon region, so for
+shapes with upright sides no gap is missed. The direction of an edge tells upper from lower, because contours are
+normalized to one winding; a stop where room shrinks would move the later tries. Beside a slope the room grows from
+nothing and there is no such place; the next try is at most the foot of the band, one line lower.
 
 The Three subpath exposes `projectTextFlowBounds` and `projectTextFlowSilhouette` for projected-object flow. The bounds
 helper computes the exact convex intersection of a conservative transformed `Box3` with the camera-side text-plane and

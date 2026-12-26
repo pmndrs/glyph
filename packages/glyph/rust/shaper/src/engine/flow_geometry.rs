@@ -308,8 +308,9 @@ impl InlineSlotArena {
     }
 
     /// The slots of a band, and where a line that does not fit them is tried next: the first lower
-    /// edge of the rectangles that cut the band, or the first flat edge or the end of the contours
-    /// that do; at most the foot of the band for these and `extra_cut`. Infinite when nothing cuts it.
+    /// edge of the rectangles that cut the band, or the first flat edge below which a contour that does
+    /// leaves more room, or its end; at most the foot of the band for contours and `extra_cut`.
+    /// Infinite when nothing cuts it.
     pub(crate) fn resolve_band_with_cut<'a>(
         &'a mut self,
         geometry: &FlowGeometryArena,
@@ -423,7 +424,7 @@ impl InlineSlotArena {
         Ok((&self.slots, next_block))
     }
 
-    /// Intersects the slots with the region, and returns its first flat edge inside the band.
+    /// Intersects the slots with the region, and returns its first flat top edge inside the band.
     fn resolve_polygon_region(
         &mut self,
         geometry: &FlowGeometryArena,
@@ -440,10 +441,11 @@ impl InlineSlotArena {
         self.critical_blocks.push(block_start);
         let mut flat_edge = f64::INFINITY;
         for (index, vertex) in vertices.iter().enumerate() {
+            let next = vertices[(index + 1) % vertices.len()];
             let block = f64::from(vertex.block);
             if block_start < block && block < block_end {
                 self.critical_blocks.push(block);
-                if vertex.block == vertices[(index + 1) % vertices.len()].block {
+                if vertex.block == next.block && vertex.inline < next.inline {
                     flat_edge = flat_edge.min(block);
                 }
             }
@@ -563,8 +565,9 @@ fn polygon_section(
     Ok(())
 }
 
-/// The inline range of a contour in a band, and its first flat edge inside the band (otherwise
-/// infinite). Only there can it leave more room at once: beside a slope the room grows from nothing.
+/// The inline range of a contour in a band, and its first flat bottom edge in the band (otherwise
+/// infinite), which contours run from right to left. Only there can they leave more room at once:
+/// a top edge takes room away, and beside a slope it grows from nothing.
 pub(crate) fn polygon_projection(
     vertices: &[FlowVertex],
     block_start: f64,
@@ -584,7 +587,7 @@ pub(crate) fn polygon_projection(
         if block_start <= first_block && first_block <= block_end {
             minimum = minimum.min(f64::from(first.inline));
             maximum = maximum.max(f64::from(first.inline));
-            if first_block == second_block && block_start < first_block {
+            if first_block == second_block && first.inline > second.inline {
                 flat_edge = flat_edge.min(first_block);
             }
         }
