@@ -173,6 +173,17 @@ fn an_arabic_word_breaks_only_behind_a_letter_that_does_not_join() {
     assert!(broken > 40, "only {broken} breaks");
 }
 
+/// The width of a ligature stands on its first letter, where no line ends. Where one ends it is priced: here the
+/// letters before the break draw another ligature, and that one fits.
+#[test]
+fn a_line_is_as_wide_as_the_place_it_ends_at() {
+    let library = library("source-serif").unwrap();
+    let units: Vec<u16> = "feffTst".encode_utf16().collect();
+    let lines = lines(&library, "source-serif", &units, 24.25, WRAP_CHARACTER);
+    assert_eq!(lines[0].text, (0, 4));
+    assert!(lines[0].advance <= 24.25);
+}
+
 /// The place behind a soft hyphen or a zero width space is a break, also inside a ligature.
 #[test]
 fn a_word_breaks_at_an_invisible_character_inside_a_ligature() {
@@ -193,12 +204,16 @@ fn a_word_breaks_at_an_invisible_character_inside_a_ligature() {
         // A text so short has its lines recorded only when a newline ends it.
         let alone = |text: &str| lines(&format!("{text}\n"), 5000.0, WRAP_WORD).swap_remove(0);
         let width = alone(before).advance + 0.5;
-        let [first, second] = &lines(&format!("{word}\n"), width, WRAP_WORD)[..2] else {
-            unreachable!()
-        };
-        assert_eq!(first.text, (0, units(before).len()), "{word}");
-        assert_drawn_alone(first, &[alone(before)], &word);
-        assert_drawn_alone(second, &[alone(after)], &word);
+        for wrap in [WRAP_WORD, WRAP_CHARACTER] {
+            let [first, second] = &lines(&format!("{word}\n"), width, wrap)[..2] else {
+                unreachable!()
+            };
+            assert_eq!(first.text, (0, units(before).len()), "{word} {wrap}");
+            assert_drawn_alone(first, &[alone(before)], &word);
+            if wrap == WRAP_WORD {
+                assert_drawn_alone(second, &[alone(after)], &word);
+            }
+        }
     }
 }
 

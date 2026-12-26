@@ -991,32 +991,21 @@ impl ScalarScan {
         } else {
             Base::default()
         };
-        let word_wrap = fit.wrap == WRAP_WORD;
-        // Word wrap fits completed shaped segments after hanging terminal spaces;
-        // character wrap retains its per-cluster overflow test.
-        let tests_overflow = match fit.wrap {
-            WRAP_WORD => flags & CLUSTER_ALLOWED_BREAK != 0 || hard_break || last,
-            WRAP_CHARACTER => !hangs,
-            WRAP_NONE => false,
-            _ => unreachable!(),
-        };
-        if tests_overflow
+        // Only a place where the line can end has a width to test: a ligature's stands on its first letter.
+        let allowed = clusters.break_allowed_after(index, fit.wrap);
+        if (allowed || (hard_break || last) && fit.wrap != WRAP_NONE)
             && index > fit.line_start
             && fit.overflows(index + 1, base.minus(hanging))?
         {
             // The fit before, by words, may have read further.
             fit.overflowed = fit.overflowed.max(index + 1);
-            let selected = self.overflow_break(fit, index, base)?;
-            // Without a break here, character wrap goes on, and word wrap has handed the line over.
-            if selected.is_some() || word_wrap {
-                return Ok(selected);
-            }
+            return self.overflow_break(fit, index, base);
         }
         (self.base, self.hanging) = (base, hanging);
         if hard_break {
             return Ok(Some((index + 1, base.advance, EndCharge::NONE)));
         }
-        if clusters.break_allowed_after(index, fit.wrap) {
+        if allowed {
             // This supersedes any deferred chunk candidate.
             self.last_allowed = Some((index + 1, base));
             self.pending_allowed = None;
@@ -1025,8 +1014,7 @@ impl ScalarScan {
     }
 
     /// Chooses the break for a line that overflows at `index`: the last allowed break that
-    /// settles, else the first one. Character wrap may have none yet: the line goes on to the next
-    /// boundary it can break at. Word wrap hands the line to character wrap.
+    /// settles, else the first one. Word wrap without one hands the line to character wrap.
     #[inline(always)]
     fn overflow_break<C: BreakCorrections>(
         &self,
@@ -1061,12 +1049,6 @@ impl ScalarScan {
         if wrap == WRAP_WORD {
             // A word that is wider than the line breaks inside, as under character wrap.
             fit.wrap = WRAP_CHARACTER;
-            return Ok(None);
-        }
-        if settled.is_none()
-            && clusters.flags[index] & CLUSTER_HARD_BREAK == 0
-            && index + 1 != clusters.starts.len()
-        {
             return Ok(None);
         }
         // With no legal fallback, keep the first complete cluster or ligature intact.
