@@ -392,8 +392,11 @@ export function assertConstraints(value: Constraints, label = 'text constraints'
   }
 }
 
-/** @internal Validate, normalize winding, and freeze one public flow description. */
+const normalizedFlows = new WeakSet<TextFlow>();
+
+/** @internal Validate, normalize winding, and freeze one public flow description, once: its own result returns as it is. */
 export function normalizeTextFlow(value: TextFlow, label = 'text flow'): TextFlow {
+  if (normalizedFlows.has(value)) return value;
   assertRecord(value, label);
   if (!Array.isArray(value.regions) || value.regions.length === 0) {
     throw new TypeError(`${label} regions must be a nonempty array`);
@@ -426,7 +429,9 @@ export function normalizeTextFlow(value: TextFlow, label = 'text flow'): TextFlo
       ...(exclusions.length === 0 ? {} : { exclusions: Object.freeze(exclusions) }),
     });
   });
-  return Object.freeze({ regions: Object.freeze(regions) });
+  const flow = Object.freeze({ regions: Object.freeze(regions) });
+  normalizedFlows.add(flow);
+  return flow;
 }
 
 /** @internal Validate, normalize winding, and freeze one public flow exclusion. */
@@ -470,7 +475,8 @@ function normalizeFlowShape(value: TextFlowShape, label: string): TextFlowShape 
   if (!Number.isFinite(area) || area === 0) throw new RangeError(`${label} must have nonzero finite area`);
   assertSimplePolygon(vertices, label);
   if (area < 0) vertices.reverse();
-  return Object.freeze({ kind: 'polygon', vertices: Object.freeze(vertices) });
+  // Frozen last: the checks above compare every pair of edges, and a frozen array is many times slower to read.
+  return Object.freeze({ kind: 'polygon', vertices: Object.freeze(vertices.map((point) => Object.freeze(point))) });
 }
 
 /** @internal Validate, f32-normalize, and freeze one public flow rectangle. */
@@ -494,7 +500,7 @@ function normalizeFlowPoint(value: TextFlowPoint, label: string): TextFlowPoint 
   if (!Array.isArray(value) || value.length !== 2) {
     throw new TypeError(`${label} must contain two finite coordinates`);
   }
-  return Object.freeze([finiteFlowCoordinate(value[0], label), finiteFlowCoordinate(value[1], label)]);
+  return [finiteFlowCoordinate(value[0], label), finiteFlowCoordinate(value[1], label)];
 }
 
 function normalizeOptionalFlowMargin(value: number | undefined, label: string): number | undefined {

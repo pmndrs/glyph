@@ -1442,8 +1442,11 @@ or polygon regions and exclusions, subtracts them into multiple slots, and compo
 The shared public `TextFlow` surface now admits ordered keyed rectangle or simple-polygon regions, keyed rectangle or
 simple-polygon exclusions, margins, and every existing wrap side in paragraph-local inline/block coordinates. Admission
 normalizes coordinates to their exact finite f32 wire values, rejects duplicate keys, degenerate or self-intersecting
-rings, and freezes normalized state before it reaches the retained planner. Stable keys mint entity IDs independently of
-array order, and unchanged entities retain their own geometry revisions when one sibling moves or the flow order changes.
+rings, and freezes normalized state before it reaches the retained planner. `normalizeTextFlow` does this once per flow:
+it knows its own results and returns them as they are, so the handle does not check again what a host has normalized.
+The rings are frozen after the pairwise edge check, because reading frozen points made that check many times slower.
+Stable keys mint entity IDs independently of array order, and unchanged entities retain their own geometry revisions
+when one sibling moves or the flow order changes.
 The Three integration binds this renderer-neutral description to the paragraph transform; React forwards the same model.
 Exclusion membership is explicitly authored per region. Projection helpers return normalized exclusion values but never
 attach them globally: an application may add one projected object to selected columns, omit it so another column renders
