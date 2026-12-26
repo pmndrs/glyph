@@ -115,10 +115,6 @@ impl FlowLayoutArena {
                 reuse.as_mut(),
                 None,
             )?;
-            let unfinished = !cursor.is_complete(clusters.starts.len());
-            if unfinished {
-                self.unfinished_threads.push(constraint.flow_thread_id);
-            }
             if constraint.overflow == OVERFLOW_ELLIPSIS {
                 let final_fragment_overflows = self.lines.iter().next_back().is_some_and(|line| {
                     line.flow_thread_id == constraint.flow_thread_id
@@ -129,7 +125,8 @@ impl FlowLayoutArena {
                             .and_then(|index| self.fragments.get(index))
                             .is_some_and(|fragment| fragment.line.advance > fragment.room())
                 });
-                if (unfinished || final_fragment_overflows) && self.lines.len() > thread_line_start
+                if (!cursor.is_complete(clusters.starts.len()) || final_fragment_overflows)
+                    && self.lines.len() > thread_line_start
                 {
                     self.ellipsis_threads.push(constraint.flow_thread_id);
                 }

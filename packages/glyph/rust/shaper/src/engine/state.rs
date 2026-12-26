@@ -1762,7 +1762,9 @@ mod tests {
             .unwrap()
             .first_paragraph_state()
             .unwrap();
-        assert_eq!(paragraph.flow_layout.committed().unfinished_threads, [1]);
+        let cluster_count = paragraph.clusters.committed().starts.len();
+        let flow = paragraph.flow_layout.committed();
+        assert!(flow.leaves_text_out(1, cluster_count).unwrap());
         assert!(*paragraph.intrinsic_inspection.active() == IntrinsicInspection::None);
         assert_eq!(engine.gather.view().plan_input().glyphs.len(), 1);
         let prior_high_water = engine.planners.get(&4).unwrap().next_content_revision;

@@ -296,9 +296,6 @@ impl FlowLayoutArena {
         let flow_thread_id = constraint.flow_thread_id;
         self.append_retained_range(previous, retained_line_cursor..previous.lines.len())?;
         self.append_reconciled_drop_caps(previous, geometry, flow_thread_id, drop_cap)?;
-        // The new lines end where the previous ones did.
-        self.unfinished_threads
-            .extend_from_slice(&previous.unfinished_threads);
         let previous_flexible_end = previous.flexible_inline_end(flow_thread_id);
         let next_flexible_end = self.resolve_flexible_inline_end(constraint)?;
         if previous_flexible_end.map(f64::to_bits) != next_flexible_end.map(f64::to_bits) {

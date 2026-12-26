@@ -108,9 +108,9 @@ test(
 test('an empty last line that is left out counts as text that did not fit', { timeout }, async () => {
   const font = await fonts.load('bitmap');
   const line = await pitch(font);
-  const read = (content, layout, height, edited) => {
+  const read = (content, layout, height, edited, size = width) => {
     const constraints = {
-      width: { mode: 'exact', size: width },
+      width: { mode: 'exact', size },
       ...(height && { height: { mode: 'exact', size: height } }),
     };
     const mounted = mount(font, [{ properties: { text: content, style: { fontSize: 16 }, layout, constraints } }]);
@@ -142,4 +142,15 @@ test('an empty last line that is left out counts as text that did not fit', { ti
       assert.deepEqual(read(first, layout, height), whole, overflow);
       assert.deepEqual(read(`${first}\n`, layout, height, first), whole, `${overflow}, break removed`);
     }
+  // The narrower first word lets the second move up, which makes room for the empty line; and back again.
+  for (const [layout, height] of [
+    [{ maxLines: 2 }, undefined],
+    [{}, line * 2],
+  ]) {
+    const [below, above] = ['WWWW WW\n', 'WiWW WW\n'];
+    assert.deepEqual(read(below, layout, height, undefined, 88), [2, true, line * 3]);
+    assert.deepEqual(read(below, layout, height, above, 88), [2, false, line * 2], 'word moved up');
+    assert.deepEqual(read(above, layout, height, below, 88), [2, true, line * 3], 'word moved down');
+  }
+  assert.deepEqual(read('', { overflow: 'clip' }, line / 2), [0, true, line], 'an empty text has a line too');
 });

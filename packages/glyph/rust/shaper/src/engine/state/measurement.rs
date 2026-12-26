@@ -250,9 +250,7 @@ pub(super) fn append_paragraph_measurement(
         });
     let active_flow = state.flow_layout.active();
     let needs_intrinsic = !active_flow.ellipsis_threads().is_empty()
-        || active_flow
-            .unfinished_threads
-            .contains(&constraint.flow_thread_id);
+        || active_flow.leaves_text_out(constraint.flow_thread_id, cluster_count)?;
     let reuse_intrinsic = !state.has_pending_preparation()
         && *state.intrinsic_inspection.active() != IntrinsicInspection::None;
     if needs_intrinsic && !reuse_intrinsic {

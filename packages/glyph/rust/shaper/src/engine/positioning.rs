@@ -1592,7 +1592,6 @@ mod tests {
             .into(),
             drop_caps: alloc::vec::Vec::new(),
             ellipsis_threads: alloc::vec::Vec::new(),
-            unfinished_threads: alloc::vec::Vec::new(),
             recomposed_lines: vec![],
             recomposed_lines_retained: false,
             fit_witnesses: vec![],

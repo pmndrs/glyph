@@ -181,8 +181,6 @@ pub(crate) struct FlowLayoutArena {
     pub fragments: RetainedRope<FlowFragment>,
     pub drop_caps: Vec<FlowDropCap>,
     pub(crate) ellipsis_threads: Vec<u32>,
-    /// Threads whose regions or line limit ended before their last line, which may be an empty one.
-    pub(crate) unfinished_threads: Vec<u32>,
     // Candidate-owned scratch; retained=false revokes authority without dropping capacity.
     pub(crate) recomposed_lines: Vec<Range<usize>>,
     pub(crate) recomposed_lines_retained: bool,
@@ -338,7 +336,6 @@ impl FlowLayoutArena {
         self.fragments.clear();
         self.drop_caps.clear();
         self.ellipsis_threads.clear();
-        self.unfinished_threads.clear();
         self.recomposed_lines.clear();
         self.recomposed_lines_retained = false;
         self.fit_witnesses.clear();
@@ -392,6 +389,22 @@ impl FlowLayoutArena {
         self.fragments
             .range(start..end)
             .ok_or(EngineError::InvalidRequest)
+    }
+
+    /// Whether the lines of a thread end before its text does, or before the empty line a final
+    /// hard break owes.
+    pub(crate) fn leaves_text_out(
+        &self,
+        flow_thread_id: u32,
+        cluster_count: usize,
+    ) -> Result<bool, EngineError> {
+        let mut lines = self.lines.iter();
+        let Some(last) = lines.rposition(|line| line.flow_thread_id == flow_thread_id) else {
+            return Ok(true);
+        };
+        let fragments = self.line_fragments(last)?;
+        let end = fragments.last().ok_or(EngineError::InvalidRequest)?.line;
+        Ok(end.hard_break || (end.cluster_end as usize) < cluster_count)
     }
 }
 

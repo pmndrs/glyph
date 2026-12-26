@@ -1231,6 +1231,19 @@ mod tests {
             4,
             "one line traversal, one fragment cursor, and two fragment extent scans",
         );
+
+        // A second thread ends in a hard break, which owes it an empty line. Each answers for itself.
+        let mut flow = flow;
+        let (mut line, mut fragment) = (flow.lines[0], flow.fragments[0]);
+        line.flow_thread_id = 12;
+        fragment.line.hard_break = true;
+        assert!(flow.lines.push(line).is_ok() && flow.fragments.push(fragment).is_ok());
+        for (flow_thread_id, cluster_count, left_out) in
+            [(11, 2, false), (11, 3, true), (12, 2, true), (13, 2, true)]
+        {
+            let answer = flow.leaves_text_out(flow_thread_id, cluster_count);
+            assert_eq!(answer.unwrap(), left_out, "thread {flow_thread_id}");
+        }
     }
 
     #[test]

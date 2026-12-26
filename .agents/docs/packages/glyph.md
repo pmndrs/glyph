@@ -1048,9 +1048,9 @@ edited since is restated at its desired value by its next preparation. Two excep
 paths: TypeScript reads also set `availableGlyphInfo`, so a paragraph positioned once preparation ends (an inline leaf,
 or a width whose lines positioning already describes) carries its info at no cost; and a text whose caller read the
 info of its last summary asks for it up front (`glyphInfo`) on its next read, observing again whether it is read.
-The oracle never sets `availableGlyphInfo`, so equal oracle requests still return equal records. The line
-breaker records in `unfinished_threads` which threads end before their last line, an empty one included; `overflowed`,
-`contentHeight` and the ellipsis read that.
+The oracle never sets `availableGlyphInfo`, so equal oracle requests still return equal records. A measurement
+asks `leaves_text_out` whether the last line of its thread ends before the text does, or in a hard break whose empty line
+was left out. Nothing is stored, so an edit cannot leave the answer stale.
 Prepared measurement totals, glyph spans and ink use the same positioned representation. The obsolete line-only
 preparation selector, repair branch and flow-level glyph-total fallback are retired; production query/update entry points
 always supply a shaper and complete positioning. No-shaper fixtures remain test-only. Equivalent geometry retains the
