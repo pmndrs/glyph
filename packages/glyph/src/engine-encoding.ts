@@ -1,4 +1,5 @@
 import type { RasterFormatMetadata } from './config/raster-format.js';
+import type { FontFeature } from './font-feature.js';
 import type { AxisConstraint, Constraints, ParagraphLayout, TextStyle } from './text-properties.js';
 import type { PlannerConstraint, PlannerDecoration, PlannerRegion, PlannerStyleValue } from './internal/frame-wire.js';
 import type { HandleIdFactory, ParagraphId, StyleId } from './internal/glyph-id.js';
@@ -128,6 +129,9 @@ function axis(value: AxisConstraint | undefined): {
   return { mode: value.mode, size: value.size };
 }
 
+/** What `font-variant-ligatures: none` turns off of the features shaping applies unasked. */
+const noLigatures: readonly FontFeature[] = ['liga', 'clig', 'calt'].map((tag) => ({ tag, value: 0 }));
+
 export function engineStyleValue(
   style: TextStyle,
   start: number,
@@ -142,10 +146,10 @@ export function engineStyleValue(
     ...(style.wordSpacing === undefined ? {} : { wordSpacing: style.wordSpacing }),
     ...(style.language === undefined ? {} : { language: style.language }),
     ...(style.direction === undefined ? {} : { direction: style.direction }),
-    ...(style.features === undefined
+    ...(style.features === undefined && style.ligatures === undefined
       ? {}
       : {
-          features: style.features.map((feature) => ({
+          features: [...(style.ligatures === 'none' ? noLigatures : []), ...(style.features ?? [])].map((feature) => ({
             tag: feature.tag,
             value: feature.value ?? 1,
             start: feature.start ?? start,
