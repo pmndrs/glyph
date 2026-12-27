@@ -21,6 +21,7 @@ import { definePixi3DConfig, Pixi3DText, Pixi3DTextMaterial } from '@pmndrs/glyp
 import { mountPixi } from '../support/pixi-react-host.mjs';
 
 const { GlyphErrorBoundary, GlyphProvider, Text } = await import('@pmndrs/glyph/pixi3d/react');
+const pixiSupportsActivity = (await import('@pixi/react')).supportsActivity === true;
 
 const bitmapFixture = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
 const msdfFixture = new URL('../../../../apps/typegpu-hello-world/assets/inter-latin.font.glb', import.meta.url);
@@ -160,6 +161,37 @@ test('a font that fails to load reaches the error boundary, and stays failed', a
       createElement(Boundary, { key: 'again', caught: again }, provided(createElement(Text, { font }, 'Ag'))),
     );
     assert.equal(again[0], caught[0]);
+  } finally {
+    await host.unmount();
+    font.dispose();
+  }
+});
+
+test('Text can mount after the caller retries a failed FontFace load', async (context) => {
+  context.mock.method(console, 'error', () => undefined);
+  const source = new Blob([await readFile(bitmapFixture)]);
+  let reads = 0;
+  source.arrayBuffer = () => {
+    reads += 1;
+    return reads === 1 ? Promise.reject(new Error('font read failed')) : Blob.prototype.arrayBuffer.call(source);
+  };
+  const font = glyph.fontFace(source, { format: bitmap({ strikes: [16] }) });
+  const texts = collector();
+  const caught = [];
+  const tree = (key) =>
+    createElement(Boundary, { key, caught }, provided(createElement(Text, { font, ref: texts.ref }, 'Ag')));
+  const host = await mountPixi(tree('first'));
+  try {
+    await host.settle();
+    assert.ok(caught[0] instanceof Error);
+    assert.equal(reads, 1);
+    assert.equal(texts.seen.length, 0);
+
+    await font.load();
+    assert.equal(font.isLoaded(), true);
+    await host.render(tree('recovered'));
+    assert.equal(texts.last()?.text, 'Ag');
+    assert.equal(reads, 2);
   } finally {
     await host.unmount();
     font.dispose();
@@ -422,7 +454,7 @@ test('a font stack or span naming faces suspends the text until every face has l
   }
 });
 
-test('StrictMode mounts the text twice and leaves one', async () => {
+test('StrictMode effect replay leaves one text and final removal disposes it', async () => {
   const font = await bitmapFace();
   await font.load();
   const texts = collector();
@@ -432,8 +464,12 @@ test('StrictMode mounts the text twice and leaves one', async () => {
     await host.render(createElement(StrictMode, null, provided(createElement(Text, { font, ref: texts.ref }, 'Ag'))));
     assert.equal(texts.seen.length, 2);
     const [first, second] = texts.seen;
-    assert.notEqual(first, second);
-    assert.equal(first.disposed, true);
+    if (pixiSupportsActivity) {
+      assert.equal(first, second, 'insertion-effect lifetime survives StrictMode replay');
+    } else {
+      assert.notEqual(first, second);
+      assert.equal(first.disposed, true);
+    }
     assert.equal(second.disposed, false);
     assert.equal(second.parent.children.length, 1);
     await host.unmount();

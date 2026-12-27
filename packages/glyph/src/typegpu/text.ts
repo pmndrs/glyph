@@ -33,7 +33,11 @@ import type { msdf } from '../raster/msdf.js';
 import type { slug } from '../raster/slug.js';
 import { pixelSnappedMaterial, type Bindings } from './internal/bindings.js';
 import type { TypeGpuTransform } from './internal/renderer.js';
-import { reuseOrCreateTextPropertySnapshot, reuseOrCreateTextStyleSnapshot } from '../config/text-property.js';
+import {
+  equalTextPropertySnapshots,
+  reuseOrCreateTextPropertySnapshot,
+  reuseOrCreateTextStyleSnapshot,
+} from '../config/text-property.js';
 import { normalizeTextFlow } from '../text-properties.js';
 import { GlyphInputError, glyphInputError, PostCommitError, validatingInput } from '../glyph-error.js';
 import { sameConstraintSizes } from '../text-anchor.js';
@@ -134,9 +138,8 @@ function ownedSemanticState<Selection extends TypeGpuFontSelection>(
 /** A flow that states the regions the text already has keeps the retained one, so it lays nothing out again. */
 function ownedFlow(previous: TextFlow | undefined, next: TextFlow): TextFlow {
   if (next === previous) return next;
-  return validatingInput(['flow'], () =>
-    reuseOrCreateTextPropertySnapshot(previous, normalizeTextFlow(next, 'TypeGPU text flow'), 'TypeGPU text flow'),
-  );
+  const flow = validatingInput(['flow'], () => normalizeTextFlow(next, 'TypeGPU text flow'));
+  return previous !== undefined && equalTextPropertySnapshots(previous, flow) ? previous : flow;
 }
 
 /** Retained text. Create with a configured TypeGPU handle's createText(). */

@@ -1763,14 +1763,9 @@ mod tests {
             .unwrap()
             .first_paragraph_state()
             .unwrap();
-        let visible_extents = super::super::layout_query::flow_extents(
-            1,
-            paragraph.flow_layout.committed(),
-            paragraph.clusters.committed(),
-            thread_justify(paragraph.geometry.committed(), 1),
-        )
-        .unwrap();
-        assert!(visible_extents.consumed_clusters < paragraph.clusters.committed().starts.len());
+        let cluster_count = paragraph.clusters.committed().starts.len();
+        let flow = paragraph.flow_layout.committed();
+        assert!(flow.leaves_text_out(1, cluster_count).unwrap());
         assert!(*paragraph.intrinsic_inspection.active() == IntrinsicInspection::None);
         assert_eq!(engine.gather.view().plan_input().glyphs.len(), 1);
         let prior_high_water = engine.planners.get(&4).unwrap().next_content_revision;
@@ -3621,10 +3616,9 @@ mod tests {
                             publication.publication_commit_visits,
                             paragraph_count as usize
                         );
-                        // Only the first mismatched placement-key retained attempt remains.
-                        // Exact full output dirt uses sequential physical admission; the former
-                        // per-glyph fetches were leaf-local, not whole-tree descents.
-                        assert_eq!(publication.rope_point_queries, 1);
+                        // The retained attempt and the structural fallback both visit their
+                        // placement ranges in order.
+                        assert_eq!(publication.rope_point_queries, 0);
                         std::eprintln!(
                             "bulk {paragraph_count}x10 step{step}: preparation={preparation:?}, publication={publication:?}"
                         );
@@ -4401,9 +4395,10 @@ mod tests {
         }));
         assert!(!pending.positioned.active().decorations().is_empty());
         let _publication = engine.prepared_plan(prepared).unwrap();
+        let lookups = crate::engine::retained_rope::index_lookups();
         assert!(
-            crate::engine::retained_rope::index_lookups() <= 18 + recomposed_count,
-            "an exclusion move indexes each line it composes again, and no retained one"
+            lookups <= 18 + recomposed_count,
+            "an exclusion move indexes each line it composes again, and no retained one (lookups: {lookups}, recomposed: {recomposed_count})"
         );
         engine.commit_update(prepared).unwrap();
 
