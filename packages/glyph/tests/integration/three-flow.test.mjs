@@ -109,6 +109,7 @@ test('moving multiple exclusions matches cold LTR, RTL, and mixed-direction flow
     loadFont({ baked: { bytes: await readFile(amiriFontUrl) } }, bitmap({ strikes: [16] })),
   ]);
   const mixed = createFontStack(inter, amiri);
+  const mixedWord = 'النصPMNDRS2026العربي';
   t.after(() => {
     inter.dispose();
     amiri.dispose();
@@ -164,7 +165,7 @@ test('moving multiple exclusions matches cold LTR, RTL, and mixed-direction flow
     {
       name: 'mixed',
       font: mixed,
-      text: 'النصPMNDRS2026العربي يتدفق حول object42 ثم يعود إلى العمود التالي مع Latintext واضح '.repeat(2),
+      text: `${mixedWord} يتدفق حول object42 ثم يعود إلى العمود التالي مع Latintext واضح `.repeat(2),
       style: { direction: 'rtl', language: 'ar' },
     },
   ];
@@ -213,10 +214,17 @@ test('moving multiple exclusions matches cold LTR, RTL, and mixed-direction flow
         incremental.lineBaselines.some((baseline) => baseline >= 20 && baseline < 80),
         `${fixture.name} must cross the upper exclusion band`,
       );
-      assert.ok(
-        incremental.lineBaselines.some((baseline) => baseline >= 80 && baseline < 144),
-        `${fixture.name} must cross the lower exclusion band`,
-      );
+      const occupiesLowerBand = incremental.lineBaselines.some((baseline) => baseline >= 80 && baseline < 144);
+      if (fixture.name === 'mixed') {
+        const wordOffset = fixture.text.lastIndexOf(mixedWord);
+        const line = incremental.lineTextStarts.indexOf(wordOffset);
+        assert.ok(line >= 0, 'the mixed word must start a new line');
+        assert.ok(incremental.lineTextEnds[line] >= wordOffset + mixedWord.length, 'the mixed word must stay whole');
+        assert.equal(retained.caret({ offset: wordOffset, affinity: 'downstream' }).rect.y, 144);
+        assert.equal(occupiesLowerBand, false, 'the mixed word and its line must clear the lower exclusion');
+      } else {
+        assert.ok(occupiesLowerBand, `${fixture.name} must cross the lower exclusion band`);
+      }
       assert.notDeepEqual(
         Array.from(incremental.x),
         Array.from(initial.x),

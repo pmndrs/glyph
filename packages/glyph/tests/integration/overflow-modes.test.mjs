@@ -104,3 +104,53 @@ test(
     assert.ok(clip.instances < visible.instances);
   },
 );
+
+test('an empty last line that is left out counts as text that did not fit', { timeout }, async () => {
+  const font = await fonts.load('bitmap');
+  const line = await pitch(font);
+  const read = (content, layout, height, edited, size = width) => {
+    const constraints = {
+      width: { mode: 'exact', size },
+      ...(height && { height: { mode: 'exact', size: height } }),
+    };
+    const mounted = mount(font, [{ properties: { text: content, style: { fontSize: 16 }, layout, constraints } }]);
+    try {
+      const [node] = mounted.nodes;
+      if (edited !== undefined) {
+        node.measure();
+        node.set({ text: edited });
+      }
+      const { lines, overflowed, contentHeight } = node.measure();
+      return [lines.length, overflowed, contentHeight];
+    } finally {
+      unmount(mounted);
+    }
+  };
+  const [first, second] = ['one two three four five six seven eight', 'One two three four five six seven eight'];
+  const lines = read(first, {})[0];
+  assert.ok(lines > 1);
+  for (const overflow of ['visible', 'clip', 'ellipsis'])
+    for (const [layout, height] of [
+      [{ overflow, maxLines: lines }, undefined],
+      [{ overflow }, line * lines],
+    ]) {
+      const leftOut = [lines, true, line * (lines + 1)];
+      assert.deepEqual(read(`${first}\n`, layout, height), leftOut, overflow);
+      assert.deepEqual(read(first, layout, height, `${first}\n`), leftOut, `${overflow}, break typed`);
+      assert.deepEqual(read(`${first}\n`, layout, height, `${second}\n`), leftOut, `${overflow}, letter typed above`);
+      const whole = [lines, false, line * lines];
+      assert.deepEqual(read(first, layout, height), whole, overflow);
+      assert.deepEqual(read(`${first}\n`, layout, height, first), whole, `${overflow}, break removed`);
+    }
+  // The narrower first word lets the second move up, which makes room for the empty line; and back again.
+  for (const [layout, height] of [
+    [{ maxLines: 2 }, undefined],
+    [{}, line * 2],
+  ]) {
+    const [below, above] = ['WWWW WW\n', 'WiWW WW\n'];
+    assert.deepEqual(read(below, layout, height, undefined, 88), [2, true, line * 3]);
+    assert.deepEqual(read(below, layout, height, above, 88), [2, false, line * 2], 'word moved up');
+    assert.deepEqual(read(above, layout, height, below, 88), [2, true, line * 3], 'word moved down');
+  }
+  assert.deepEqual(read('', { overflow: 'clip' }, line / 2), [0, true, line], 'an empty text has a line too');
+});

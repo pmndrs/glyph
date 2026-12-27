@@ -154,6 +154,10 @@ impl ParagraphState {
                 styles,
                 &mut self.flow_slot_scratch,
                 dirty_ranges,
+                matches!(
+                    localized_geometry_change,
+                    LocalizedGeometryChange::ExclusionBand(_)
+                ),
                 (bidi, self.bidi.committed()),
                 max_lines,
                 max_slots_per_band,

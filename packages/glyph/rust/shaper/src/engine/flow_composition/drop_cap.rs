@@ -29,7 +29,7 @@ impl FlowDropCap {
             return Ok(None);
         }
         let contour = geometry.retained_vertices(self.contour_start, self.contour_count)?;
-        let Some(projection) = polygon_projection(contour, normalized_start, normalized_end)?
+        let Some((projection, _)) = polygon_projection(contour, normalized_start, normalized_end)?
         else {
             return Ok(None);
         };
