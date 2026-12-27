@@ -588,10 +588,10 @@ bcc78ed1257108c5 rg-columns-2-ellipsis-latin-full
 5df247c981d29908 rg-columns-2-ellipsis-latin-measure-first
 30707fc2e5ead90c rg-columns-2-ellipsis-latin-silent
 fbaefe974c3864fc rg-columns-2-ellipsis-latin-silent-then-measure
-1ebdfb311bd794f3 rg-columns-2-exclusion-latin-full
-dce8eace3ebd0c00 rg-columns-2-exclusion-latin-measure-first
-b27ad38ed1d7f192 rg-columns-2-exclusion-latin-silent
-8c5720d2d768a728 rg-columns-2-exclusion-latin-silent-then-measure
+baf9001d095632bf rg-columns-2-exclusion-latin-full
+e811ace804b4b8ef rg-columns-2-exclusion-latin-measure-first
+ac72dd9e68473426 rg-columns-2-exclusion-latin-silent
+61e1b7f70afd5312 rg-columns-2-exclusion-latin-silent-then-measure
 de9d449d09de48e0 rg-columns-2-latin-full
 62cad578050ff03a rg-columns-2-latin-measure-first
 1cab2ccc45d08129 rg-columns-2-latin-silent
@@ -609,4 +609,4 @@ dc2a67fb7258a419 rg-columns-3-cjk-full
 d1e4efc739715e6e rg-columns-3-justify-latin-silent
 08b85828abb0609c rg-columns-3-justify-latin-silent-then-measure
 fbe8fad4acb40064 rg-columns-3-paragraph-latin-full
-fcde4b99c0795c59 set
+d60426d067d65b06 set

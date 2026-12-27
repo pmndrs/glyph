@@ -27,6 +27,13 @@ pub(crate) struct InlineCut {
     pub wrap_side: u8,
 }
 
+pub(crate) struct BandSlots<'a> {
+    pub slots: &'a [InlineSlot],
+    pub next_block: f64,
+    /// The next lower edge of an authored exclusion that removed room in this band.
+    pub exclusion_clearance: f64,
+}
+
 #[derive(Default)]
 pub(crate) struct InlineSlotArena {
     slots: Vec<InlineSlot>,
@@ -304,7 +311,7 @@ impl InlineSlotArena {
             max_slots,
             None,
         )
-        .map(|(slots, _)| slots)
+        .map(|band| band.slots)
     }
 
     /// The slots of a band, and where a line that does not fit them is tried next: the first lower
@@ -319,7 +326,7 @@ impl InlineSlotArena {
         block_end: f64,
         max_slots: usize,
         extra_cut: Option<InlineCut>,
-    ) -> Result<(&'a [InlineSlot], f64), EngineError> {
+    ) -> Result<BandSlots<'a>, EngineError> {
         if !block_start.is_finite() || !block_end.is_finite() || block_start >= block_end {
             return Err(EngineError::InvalidRequest);
         }
@@ -343,6 +350,7 @@ impl InlineSlotArena {
             end: f64::from(region.record.inline_end),
         };
         let mut next_block = f64::INFINITY;
+        let mut exclusion_clearance = f64::INFINITY;
         let region_slots: &[InlineSlot] = match region.record.shape {
             SHAPE_RECTANGLE => {
                 self.slots.push(bounds);
@@ -374,8 +382,9 @@ impl InlineSlotArena {
             let record = exclusion.record;
             let margin_block = f64::from(record.margin_block);
             let margin_inline = f64::from(record.margin_inline);
-            let mut lower_edge = f64::from(record.block_end) + margin_block;
-            if f64::from(record.block_start) - margin_block >= bottom || lower_edge <= top {
+            let clearance = f64::from(record.block_end) + margin_block;
+            let mut lower_edge = clearance;
+            if f64::from(record.block_start) - margin_block >= bottom || clearance <= top {
                 continue;
             }
             let cut = match record.shape {
@@ -408,8 +417,9 @@ impl InlineSlotArena {
             }
             next_block = next_block.min(lower_edge);
             self.scratch.clear();
+            let mut cut_slot = false;
             for slot in self.slots.iter().copied() {
-                subtract_slot(
+                cut_slot |= subtract_slot(
                     &mut self.scratch,
                     slot,
                     cut.start,
@@ -417,6 +427,9 @@ impl InlineSlotArena {
                     record.wrap_side,
                     max_slots,
                 )?;
+            }
+            if cut_slot {
+                exclusion_clearance = exclusion_clearance.min(clearance);
             }
             core::mem::swap(&mut self.slots, &mut self.scratch);
         }
@@ -435,7 +448,11 @@ impl InlineSlotArena {
             }
             core::mem::swap(&mut self.slots, &mut self.scratch);
         }
-        Ok((&self.slots, next_block))
+        Ok(BandSlots {
+            slots: &self.slots,
+            next_block,
+            exclusion_clearance,
+        })
     }
 
     /// Intersects the slots with the region, and returns its first flat top edge inside the band.
@@ -684,9 +701,10 @@ fn subtract_slot(
     cut_end: f64,
     wrap_side: u8,
     max_slots: usize,
-) -> Result<(), EngineError> {
+) -> Result<bool, EngineError> {
     if cut_end <= slot.start || cut_start >= slot.end {
-        return push_slot(destination, slot, max_slots);
+        push_slot(destination, slot, max_slots)?;
+        return Ok(false);
     }
     let before = InlineSlot {
         start: slot.start,
@@ -712,7 +730,8 @@ fn subtract_slot(
             push_nonempty(destination, selected, max_slots)
         }
         _ => Err(EngineError::InvalidRequest),
-    }
+    }?;
+    Ok(true)
 }
 
 fn push_nonempty(
