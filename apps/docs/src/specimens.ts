@@ -1,6 +1,7 @@
 import { path } from '@pmndrs/glyph/shape';
 
 import { BUILDINGS, type Elevation } from './drawings.js';
+import { LIVE } from './islands/index.js';
 import { letters, type FontName, type Letter } from './lib.js';
 
 type Pen = Parameters<Extract<Parameters<typeof path>[0], (pen: never) => unknown>>[0];
@@ -1027,43 +1028,47 @@ const DRAWN: Readonly<Record<string, () => Elevation>> = {
 
   shapes: () => spec('&', 'serif', { nodes: true }),
 
-  micro: () => caliper('g', 'serif'),
-  'micro/size': () => caliper('4831', 'black'),
-  'micro/text': () => spec('ça!', 'serif', { boxes: true }),
-  'micro/change': () => spec('09:41', 'mono', { select: [4, 5] }),
-  'micro/letters': () =>
-    posed(
-      'Nocturne',
-      'black',
-      5.6,
-      (i) => ({ x: 4.6 + i * 3.6, y: 5 + Math.sin(i * 0.9) * 3.2 }),
-      (pen) => curve(pen, (x) => 4.4 + Math.sin(((x - 4.6) / 3.6) * 0.9) * 3.2),
-      (pen) => {
-        for (let i = 0; i < 8; i += 1) ring(pen, 4.6 + i * 3.6, 4.4 + Math.sin(i * 0.9) * 3.2, 0.35);
-      },
-    ),
-  'micro/one-draw': () => repeat('m', 'black', 9, 4),
-  'micro/camera': () =>
-    posed(
-      'aaaa',
-      'serif',
-      13,
-      (i) => ({ x: 7 + i * 7.4, y: 1.6 + i * 1.7, wide: 1 - i * 0.2, high: 1 - i * 0.2 }),
-      (pen) => {
-        ln(pen, 2, 1.6, 33, 8.2);
-        ln(pen, 2, 10, 33, 11.4);
-      },
-      (pen) => ln(pen, 1, 9.4, 33, 9.4),
-    ),
-  'micro/zoom': () => ladder('a', 'serif'),
-  'micro/pen': () => spec('S', 'serif', { nodes: true }),
-  'micro/svg': () => spec('&', 'black', { nodes: true }),
-  'micro/stroke': () => spec('Z', 'black', { nodes: true, shadow: [0.9, 0.7] }),
-  'micro/text-mode': () => raster('@', 'mono', 0.9),
-  'micro/font': () => spec('Aé', 'serif', { missing: 1 }),
-  'micro/first-frame': () => raster('g', 'serif', 1.6),
-  'micro/rocks': () => caliper('13305', 'mono'),
-  'micro/or-glyph': () => spec('m/g', 'serif', { boxes: true }),
+  ...(LIVE
+    ? {
+        micro: () => caliper('g', 'serif'),
+        'micro/size': () => caliper('4831', 'black'),
+        'micro/text': () => spec('ça!', 'serif', { boxes: true }),
+        'micro/change': () => spec('09:41', 'mono', { select: [4, 5] }),
+        'micro/letters': () =>
+          posed(
+            'Nocturne',
+            'black',
+            5.6,
+            (i) => ({ x: 4.6 + i * 3.6, y: 5 + Math.sin(i * 0.9) * 3.2 }),
+            (pen) => curve(pen, (x) => 4.4 + Math.sin(((x - 4.6) / 3.6) * 0.9) * 3.2),
+            (pen) => {
+              for (let i = 0; i < 8; i += 1) ring(pen, 4.6 + i * 3.6, 4.4 + Math.sin(i * 0.9) * 3.2, 0.35);
+            },
+          ),
+        'micro/one-draw': () => repeat('m', 'black', 9, 4),
+        'micro/camera': () =>
+          posed(
+            'aaaa',
+            'serif',
+            13,
+            (i) => ({ x: 7 + i * 7.4, y: 1.6 + i * 1.7, wide: 1 - i * 0.2, high: 1 - i * 0.2 }),
+            (pen) => {
+              ln(pen, 2, 1.6, 33, 8.2);
+              ln(pen, 2, 10, 33, 11.4);
+            },
+            (pen) => ln(pen, 1, 9.4, 33, 9.4),
+          ),
+        'micro/zoom': () => ladder('a', 'serif'),
+        'micro/pen': () => spec('S', 'serif', { nodes: true }),
+        'micro/svg': () => spec('&', 'black', { nodes: true }),
+        'micro/stroke': () => spec('Z', 'black', { nodes: true, shadow: [0.9, 0.7] }),
+        'micro/text-mode': () => raster('@', 'mono', 0.9),
+        'micro/font': () => spec('Aé', 'serif', { missing: 1 }),
+        'micro/first-frame': () => raster('g', 'serif', 1.6),
+        'micro/rocks': () => caliper('13305', 'mono'),
+        'micro/or-glyph': () => spec('m/g', 'serif', { boxes: true }),
+      }
+    : {}),
 
   fonts: () => spec('R', 'serif', { mirror: true }),
   'fonts/load': () => spec('Aa', 'serif', { boxes: true }),

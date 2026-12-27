@@ -1,0 +1,18 @@
+{
+  "micro": "A micrometer, the tool for measuring small things, drawn in outline with a tiny letter g held in its jaws.",
+  "micro/size": "The number 4,831 in large gold figures above a field of gold dots, one for each byte of micro. The dots light up row by row.",
+  "micro/text": "“Grüße, ça va ? Voilà, señor.” in gold, wrapped and centred between two thin lines.",
+  "micro/change": "A large gold number that changes many times a second.",
+  "micro/letters": "The word “Nocturne” with its letters rising and falling one after another.",
+  "micro/one-draw": "Hundreds of small words in gold, white and silver, scattered and overlapping, some of them turned upright.",
+  "micro/camera": "The word DEPTH six times, one above the other like a stack. The top one is gold.",
+  "micro/zoom": "The words “sharp at every size”, one by one. Each grows out of the middle towards the reader without losing its edge.",
+  "micro/pen": "A beating pink heart. Small squares and thin lines show the points that shape its curves.",
+  "micro/svg": "A turning flower with twelve petals in pink and gold around a white middle.",
+  "micro/stroke": "A thick gold line that draws itself across a ruled chart, rising from left to right.",
+  "micro/text-mode": "A block of green signs such as dots, dashes and plus signs. They change all the time, so waves of light and dark move through it.",
+  "micro/font": "Two bars under two file names. The one for Inter is long and silver. The one for the cut-down font shrinks to a small gold piece: 29,544 bytes.",
+  "micro/first-frame": "A large gold letter g under a grid of eight by eight squares. A blue strip moves across the rows and then the columns.",
+  "micro/rocks": "A small gold ship that turns and shoots green dots among drifting grey rocks, with a score in the corner.",
+  "micro/or-glyph": "Two lists side by side. micro: WebGPU, Western text, shapes, your own pass. Glyph: WebGL 2 as well, every script, shadows, editing, Three, React, Vue."
+}

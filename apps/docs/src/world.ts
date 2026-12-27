@@ -4,9 +4,9 @@ import { fullOf } from './full.js';
 import { HOME } from './home.js';
 import { microFile } from './micro-file.js';
 import samples from './samples.json' with { type: 'json' };
-import { ISLANDS, STOPS, type Exhibit, type IslandData, type Param } from './islands/index.js';
+import { ISLANDS, LIVE, STOPS, type Exhibit, type IslandData, type Param } from './islands/index.js';
 
-export type { Param } from './islands/index.js';
+export { LIVE, type Param } from './islands/index.js';
 export type Values = Readonly<Record<string, number | string>>;
 
 /** The libraries a reader may be writing for. The first is what the page opens with. */
@@ -157,8 +157,6 @@ export function liveOf(id: string): string | undefined {
   const page = STOPS.get(id)?.exhibit.live ?? ISLANDS.find((one) => one.slug === slug)?.live;
   return page === undefined ? undefined : `${HOME}/live/${slug}/${page}`;
 }
-/** Whether this build carries the pages that run on their own (vite.config.ts). Without them the links lead nowhere yet. */
-export const LIVE = import.meta.env?.['VITE_LIVE'] === 'true';
 /** Whether what the board shows now can be typed in. */
 export const writable = (id: string): boolean => view.framework === 'three' && runs(id);
 
@@ -227,7 +225,7 @@ export function wholeOffset(id: string, offset: number): number {
 export function fileOf(id: string, framework: Framework = view.framework): string {
   const code = sourceOf(id, 'code', framework);
   if (versions[id]?.[framework]?.code !== undefined) return fullOf(code, framework);
-  return islandOf(id) === 'micro' && code.includes('micro.') && !code.startsWith('#') ? microFile(code) : code;
+  return LIVE && islandOf(id) === 'micro' && code.includes('micro.') && !code.startsWith('#') ? microFile(code) : code;
 }
 /** An exhibit's code with its values in it: what the board shows, or what is drawn. */
 export function sourceOf(id: string, of: 'code' | 'demo' = 'code', framework: Framework = view.framework): string {

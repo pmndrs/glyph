@@ -5,6 +5,9 @@ const PX = 20;
 const said = (words: string, y = -8.1): string =>
   `<Text font={mono} position={[0, ${y}, 0]} style={{ fontSize: 0.62, color: silver }}>${words}</Text>`;
 
+export const microGuide =
+  'Glyph micro, the tiny version: text and shapes on plain WebGPU in 4,831 bytes, for games, js13k, demos and embeds where download size matters most.';
+
 export const micro: IslandData = {
   slug: 'micro',
   title: 'micro',

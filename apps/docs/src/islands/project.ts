@@ -1,5 +1,7 @@
 import { n, type IslandData } from './kinds.js';
 
+const install = 'npm i @pmndrs/glyph@canary three';
+
 export const project: IslandData = {
   slug: 'project',
   title: 'Project',
@@ -10,12 +12,11 @@ export const project: IslandData = {
       slug: 'install',
       title: 'Install',
       summary: 'One package, one baked font, and words on the screen.',
-      use: 'A new project, or Glyph in one you have.',
+      use: 'Try the 0.2 canary before release. Once 0.2 is published, install @pmndrs/glyph@0.2.',
       note: 'It needs WebGPURenderer, which also runs on WebGL 2. The older WebGLRenderer will not do.',
       params: [],
-      code: `// npm install @pmndrs/glyph three
-// npx glyph bake --input Inter.ttf
-//   --output public/Inter.font.glb --msdf
+      code: `// ${install}
+// npx glyph bake --input Inter.ttf --output public/Inter.font.glb --msdf
 
 import { glyph, msdf } from '@pmndrs/glyph';
 import { ThreeConfig } from '@pmndrs/glyph/three';
@@ -27,12 +28,12 @@ await Inter.load();
 
 const three = glyph.handle('main', ThreeConfig);
 scene.add(three.createText({ font: Inter, text: 'Hello' }));`,
-      demo: `const line = 'npm i @pmndrs/glyph';
+      demo: `const line = '${install}';
 const at = time % 6;
-const typed = Math.min(line.length, Math.floor(at * 9));
+const typed = Math.min(line.length, Math.floor(at * 15));
 const up = Math.min(1, Math.max(0, at - 2.6) * 1.6);
 const ease = 1 - (1 - up) * (1 - up) * (1 - up);
-<Text ref={said} font={mono} position={[0, -0.4, 0]} style={{ fontSize: 1.05, color: silver }}>{line.slice(0, typed) || ' '}</Text>
+<Text ref={said} font={mono} position={[0, -0.4, 0]} style={{ fontSize: 0.78, color: silver }}>{line.slice(0, typed) || ' '}</Text>
 <Shape path={path((pen) => pen.rect(0, 0, 0.5, 1.1))} position={[typed === 0 ? 0 : said.measure().width + 0.15, -0.5, 0]} fill={lime} fillOpacity={Math.sin(time * 6) > -0.2 ? 1 : 0} />
 <Text font={black} position={[0, -3 - (1 - ease) * 1.2, 0]} style={{ fontSize: 4.8, color: gold, opacity: ease }}>Hello</Text>`,
       covers: '',
@@ -183,7 +184,9 @@ label.boundingBox;
       use: 'Moving a project from Glyph 0.1 to 0.2.',
       note: 'Bake your fonts again too. Small capitals, tabular figures and the like now have to be asked for.',
       params: [],
-      code: `// npx glyph migrate --write
+      code: `// npm i @pmndrs/glyph@canary
+// npx glyph migrate
+// npx glyph migrate --write
 // npx glyph migrate --json
 
 // 0.1

@@ -1,10 +1,11 @@
 import { Fragment, lazy, Suspense, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useSearch } from 'wouter';
 
+import microPictures from '../knowledge/micro-pictures.json' with { type: 'json' };
 import pictures from '../knowledge/pictures.json' with { type: 'json' };
 import { BAKER } from './baked.js';
 import { HOME } from './home.js';
-import { ISLANDS, STOPS } from './islands/index.js';
+import { ISLANDS, LIVE, STOPS } from './islands/index.js';
 import { addressOf, apply, go, idOf, record } from './router.js';
 import {
   actions,
@@ -30,7 +31,8 @@ const nameOf = (id: string | null): string =>
   id === null ? 'Glyph' : (STOPS.get(id)?.exhibit.title ?? ISLANDS.find(({ slug }) => slug === id)!.title);
 const INTRO =
   'A typography engine for web graphics: text and vector shapes for Three.js, React, Vue, TypeGPU and PixiJS. This page is a map of it. Each section shows one part, with code you can change.';
-const describePicture = (id: string | null): string => (pictures as Record<string, string>)[id ?? 'home']!;
+const pictureOf: Record<string, string> = LIVE ? { ...pictures, ...microPictures } : pictures;
+const describePicture = (id: string | null): string => pictureOf[id ?? 'home']!;
 
 /** A link within the page, which an ordinary click follows without loading it again. */
 function To({ id, children }: { id: string | null; children: ReactNode }) {

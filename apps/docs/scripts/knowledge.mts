@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ISLANDS, STOPS } from '../src/islands/index.js';
+import { ISLANDS, LIVE, STOPS } from '../src/islands/index.js';
 import type { Entry, Member } from './inventory.mjs';
 
 // tsx scripts/knowledge.mts [folder]   What is known beyond the page: a few facts for each exhibit, the names it uses
@@ -88,6 +88,7 @@ export function load(): Knowledge {
       if (entryOf(api, one) === undefined) problems.push(`${id} uses ${one}, which is not exported`);
   }
   const pictures = JSON.parse(readFileSync(join(root, 'knowledge/pictures.json'), 'utf8')) as Record<string, string>;
+  if (LIVE) Object.assign(pictures, JSON.parse(readFileSync(join(root, 'knowledge/micro-pictures.json'), 'utf8')));
   const drawn = ['home', ...ISLANDS.map((one) => one.slug), ...STOPS.keys()];
   for (const id of drawn) if ((pictures[id] ?? '') === '') problems.push(`${id} has no picture in words`);
   for (const [id, words] of Object.entries(pictures)) {

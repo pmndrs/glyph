@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 
+import { hasLivePages } from './live-pages.mjs';
+
 const root = fileURLToPath(new URL('..', import.meta.url));
 
 /**
@@ -23,6 +25,7 @@ export function agentFiles(): Plugin {
         'src/samples.json',
         'knowledge/pages.json',
         'knowledge/pictures.json',
+        'knowledge/micro-pictures.json',
         'src/agent/tools.ts',
         'src/agent/hand.ts',
         'scripts/agent.mts',
@@ -36,7 +39,7 @@ export function agentFiles(): Plugin {
       const made = JSON.parse(
         execFileSync(join(root, 'node_modules/.bin/tsx'), [join(root, 'scripts/agent.mts')], {
           cwd: root,
-          env: { ...process.env, SITE_HOME: base.replace(/\/$/u, '') },
+          env: { ...process.env, SITE_HOME: base.replace(/\/$/u, ''), VITE_LIVE: String(hasLivePages) },
           encoding: 'utf8',
           maxBuffer: 64 * 1024 * 1024,
         }),

@@ -6,11 +6,7 @@
       "What does GlyphProvider do, is it required?",
       "Does it work with Next.js or server rendering?"
     ],
-    "pages": [
-      "guides/renderers/react-three-fiber",
-      "reference/react#glyphprovider",
-      "getting-started/installation#webgpu-and-the-react-three-fiber-entry"
-    ],
+    "pages": ["guides/renderers/react-three-fiber", "reference/react#glyphprovider"],
     "api": ["react#GlyphProvider", "react#Text", "react#GlyphProviderProps", "react#R3fTextProps", "react#TextGroup"],
     "related": ["frameworks/hooks", "frameworks/boundary", "project/install"],
     "more": "- The canvas must run `WebGPURenderer`: `<Canvas gl={async (props) => { const r = new WebGPURenderer(props); await r.init(); return r; }}>`.\n- The provider is optional. It names fonts for `font=\"Inter\"`, or picks another handle or root.\n- Its `handle` and `fontFaces` cannot change once mounted; use a `key` to start over. `handle` on a `Text` throws.\n- The outer `<Text>` needs a `font`. A ref gives the Three `Text` with all its methods.\n- Object props such as `position` and `onClick` pass through. `onLayout` runs before the draw; a state set in it shows one frame later.\n- Engine start, `shape()` and dispose are done for you. `frameloop=\"demand\"` is respected.\n- It draws in the browser only: put it in a client component."

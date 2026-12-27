@@ -1,5 +1,6 @@
 import sentences from '../../knowledge/contents.json' with { type: 'json' };
-import { ISLANDS } from '../islands/index.js';
+import { ISLANDS, LIVE } from '../islands/index.js';
+import { microGuide } from '../islands/micro.js';
 
 /**
  * The first thing an agent is given, and the few things it asks for by topic. Each fact about guiding has its home
@@ -16,13 +17,13 @@ export const sections = (): Section[] =>
   ISLANDS.map(({ slug, title, about, exhibits }) => ({
     slug,
     title,
-    about: (sentences as Record<string, string | undefined>)[slug] ?? about,
+    about: LIVE && slug === 'micro' ? microGuide : ((sentences as Record<string, string | undefined>)[slug] ?? about),
     exhibits: exhibits.map((one) => ({ slug: one.slug, title: one.title, line: one.use || one.summary })),
   }));
 
 export const FRONT = `---
 name: glyph-site-guide
-description: Use this when the person wants to be shown how to draw, lay out, style, animate or edit text or vector shapes on the GPU in a web page — crisp text in Three.js, React Three Fiber, TresJS, PixiJS or TypeGPU, paragraphs and line breaking, text around shapes, fonts and fallback, other scripts, selection and typing, many labels at once, or text in a few kilobytes — and the Glyph documentation site is open on their screen or can be opened. Use it even when they do not say Glyph but ask how to do one of these and would rather see it than read about it. It drives their own page while they watch: goes to the exhibit that answers the question, changes its values, rewrites the code on its board, and gives links to the docs and source for depth.
+description: Use this when the person wants to be shown how to draw, lay out, style, animate or edit text or vector shapes on the GPU in a web page — crisp text in Three.js, React Three Fiber, TresJS, PixiJS or TypeGPU, paragraphs and line breaking, text around shapes, fonts and fallback, other scripts, selection and typing, many labels at once${LIVE ? ', or text in a few kilobytes' : ''} — and the Glyph documentation site is open on their screen or can be opened. Use it even when they do not say Glyph but ask how to do one of these and would rather see it than read about it. It drives their own page while they watch: goes to the exhibit that answers the question, changes its values, rewrites the code on its board, and gives links to the docs and source for depth.
 ---
 `;
 
@@ -37,8 +38,9 @@ const PROCEDURE = `You are showing a person around the Glyph documentation site,
 ## Gotchas
 
 - Their hands win. Every change is checked against the rev you last saw; stale_rev means they changed the exhibit first, so look again and do not undo it.
-- Only Three.js code runs on a board. The other libraries' code is shown, not run. Load topic "code" before you write any.
-- micro is a second, tiny library of its own. Its boards are drawn by Glyph as a stand-in; describe says where micro itself runs, once it is released.
+- Only Three.js code runs on a board. The other libraries' code is shown, not run. Load topic "code" before you write any.${
+  LIVE ? '\n- The micro boards are drawn by Glyph. Ask describe for the link to the corresponding micro demo.' : ''
+}
 - No page open is not an error: the answer is a link. Open it on their screen (\`open\`, \`xdg-open\` or \`start "" \` with the link if you have a shell there, else hand them the link), then wait as the answer says. There is nothing for them to type.
 - The page is the authority on a session. A name is a session only while a page is open under it; every page open on one shows the same thing.
 - A picture of the screen is costly. Take one only when asked or when words fail.`;
