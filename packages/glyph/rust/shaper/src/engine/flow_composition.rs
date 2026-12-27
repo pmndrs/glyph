@@ -15,10 +15,10 @@ use super::{
     frame::{
         ALIGN_JUSTIFY, ALIGN_START, AXIS_AT_MOST, AXIS_EXACT, DROP_CAP_ALIGN_BASELINE,
         DROP_CAP_ALIGN_TEXT_TOP, DROP_CAP_SIDE_INLINE_START, EXCLUSION_WRAP_INLINE_END,
-        EXCLUSION_WRAP_INLINE_START, OVERFLOW_ELLIPSIS, OVERFLOW_VISIBLE, WRAP_NONE,
+        EXCLUSION_WRAP_INLINE_START, OVERFLOW_ELLIPSIS, OVERFLOW_VISIBLE, WRAP_NONE, WRAP_WORD,
         WRITING_HORIZONTAL_TB,
     },
-    layout_units::{offset_slack, scaled_from_layout_units},
+    layout_units::{layout_units_from_scaled, offset_slack, scaled_from_layout_units},
     line_composition::{
         BreakCorrections, ClusterLineFacts, ComposedLine, Correction, FitWitness, LineCursor,
         layout_next_line_witnessed, repeat_line,
@@ -37,6 +37,7 @@ mod drop_cap;
 mod ellipsis;
 mod extents;
 mod threads;
+use band::WordFit;
 use drop_cap::*;
 pub(crate) use extents::inline_line_extents;
 use extents::*;
@@ -380,11 +381,19 @@ impl FlowLayoutArena {
             .lines
             .get(line_index)
             .ok_or(EngineError::InvalidRequest)?;
+        self.line_fragments_with_count(line_index, line.fragment_count)
+    }
+
+    fn line_fragments_with_count(
+        &self,
+        line_index: usize,
+        fragment_count: u16,
+    ) -> Result<RopeRange<'_, FlowFragment>, EngineError> {
         let start = self
             .line_fragment_start(line_index)
             .ok_or(EngineError::InvalidRequest)?;
         let end = start
-            .checked_add(usize::from(line.fragment_count))
+            .checked_add(usize::from(fragment_count))
             .ok_or(EngineError::InvalidRequest)?;
         self.fragments
             .range(start..end)
@@ -439,7 +448,7 @@ mod tests {
         frame::{
             ALIGN_START, AXIS_EXACT, AXIS_UNCONSTRAINED, BLOCK_ALIGN_START,
             DROP_CAP_ALIGN_TEXT_TOP, DROP_CAP_SIDE_INLINE_START, EXCLUSION_WRAP_BOTH,
-            LAST_LINE_AUTO, ORIENTATION_MIXED, OVERFLOW_ELLIPSIS, OVERFLOW_VISIBLE,
+            LAST_LINE_AUTO, ORIENTATION_MIXED, OVERFLOW_ELLIPSIS, OVERFLOW_VISIBLE, SHAPE_POLYGON,
             SHAPE_RECTANGLE, WRAP_CHARACTER, WRAP_NONE,
         },
         semantic_wire::{FlowConstraint, FlowExclusion, FlowRegion, FlowVertex},
@@ -913,6 +922,58 @@ mod tests {
         );
     }
 
+    #[test]
+    fn word_wrap_retries_at_the_lower_edge_of_a_tall_slope() {
+        let height = 10_000.0;
+        let mut geometry = FlowGeometryArena {
+            constraints: vec![FlowConstraint {
+                wrap: WRAP_WORD,
+                height,
+                viewport_block_end: height,
+                max_lines: 1,
+                ..constraint()
+            }],
+            regions: vec![RetainedRegion {
+                record: FlowRegion {
+                    block_end: height,
+                    clip_block_end: height,
+                    ..region()
+                },
+                vertex_start: 0,
+            }],
+            exclusions: vec![RetainedExclusion {
+                record: FlowExclusion {
+                    shape: SHAPE_POLYGON,
+                    inline_start: 0.0,
+                    inline_end: 8.0,
+                    block_end: height,
+                    vertex_count: 4,
+                    ..exclusion()
+                },
+                vertex_start: 0,
+            }],
+            vertices: [(0.0, 0.0), (4.0, 0.0), (8.0, height), (0.0, height)]
+                .map(|(inline, block)| FlowVertex { inline, block })
+                .into(),
+        };
+        let check = |geometry: &FlowGeometryArena, count, block_start, fits| {
+            let clusters = uniform_clusters(count, 2.0);
+            let before = super::super::line_composition::fits_run();
+            let layout = composed(geometry, &clusters, &[uniform_style(count as u32)]);
+            assert_eq!(layout.lines[0].block_start, block_start);
+            assert_eq!(super::super::line_composition::fits_run() - before, fits);
+        };
+        // Both words keep the original fallback when the exclusion reaches the foot.
+        check(&geometry, 16, 0.0, 2);
+        check(&geometry, 4, 0.0, 2);
+        // The same slope can be cleared when there is a full band past its authored edge.
+        geometry.regions[0].record.block_end += 100.0;
+        geometry.regions[0].record.clip_block_end += 100.0;
+        geometry.constraints[0].height += 100.0;
+        geometry.constraints[0].viewport_block_end += 100.0;
+        check(&geometry, 4, f64::from(height), 2);
+    }
+
     fn uniform_clusters(count: usize, advance: f64) -> ClusterArena {
         quantized(ClusterArena {
             starts: (0..count as u32).collect(),
@@ -1207,6 +1268,7 @@ mod tests {
                     &styles,
                     &mut InlineSlotArena::default(),
                     core::slice::from_ref(&(0..1)),
+                    false,
                     (&BidiAnalysis::default(), &BidiAnalysis::default()),
                     8,
                     4,
@@ -1326,6 +1388,7 @@ mod tests {
                     &styles,
                     &mut InlineSlotArena::default(),
                     core::slice::from_ref(&(3..7)),
+                    false,
                     (&BidiAnalysis::default(), &BidiAnalysis::default()),
                     8,
                     1,
@@ -1388,6 +1451,7 @@ mod tests {
                     &styles,
                     &mut InlineSlotArena::default(),
                     core::slice::from_ref(&(edited..edited + 1)),
+                    false,
                     (&BidiAnalysis::default(), &BidiAnalysis::default()),
                     99,
                     1,
@@ -1461,6 +1525,7 @@ mod tests {
                 &styles,
                 &mut InlineSlotArena::default(),
                 previous.text_in_band(band).as_slice(),
+                true,
                 (&BidiAnalysis::default(), &BidiAnalysis::default()),
                 99,
                 4,
@@ -1546,6 +1611,7 @@ mod tests {
                     &styles,
                     &mut InlineSlotArena::default(),
                     previous.text_in_band(dirty).as_slice(),
+                    true,
                     bidi,
                     16,
                     4,

@@ -3616,10 +3616,9 @@ mod tests {
                             publication.publication_commit_visits,
                             paragraph_count as usize
                         );
-                        // Only the first mismatched placement-key retained attempt remains.
-                        // Exact full output dirt uses sequential physical admission; the former
-                        // per-glyph fetches were leaf-local, not whole-tree descents.
-                        assert_eq!(publication.rope_point_queries, 1);
+                        // The retained attempt and the structural fallback both visit their
+                        // placement ranges in order.
+                        assert_eq!(publication.rope_point_queries, 0);
                         std::eprintln!(
                             "bulk {paragraph_count}x10 step{step}: preparation={preparation:?}, publication={publication:?}"
                         );
@@ -4396,9 +4395,10 @@ mod tests {
         }));
         assert!(!pending.positioned.active().decorations().is_empty());
         let _publication = engine.prepared_plan(prepared).unwrap();
+        let lookups = crate::engine::retained_rope::index_lookups();
         assert!(
-            crate::engine::retained_rope::index_lookups() <= 18 + recomposed_count,
-            "an exclusion move indexes each line it composes again, and no retained one"
+            lookups <= 18 + recomposed_count,
+            "an exclusion move indexes each line it composes again, and no retained one (lookups: {lookups}, recomposed: {recomposed_count})"
         );
         engine.commit_update(prepared).unwrap();
 

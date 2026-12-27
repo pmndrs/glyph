@@ -36,8 +36,8 @@ impl FlowLayoutArena {
 
     /// Composes `previous` again where `dirty_ranges`, in ascending order, change it: from the first
     /// line whose fit read a range until a line past it ends where its predecessor did, in the same
-    /// state. Every other line is kept. Returns `false`, with this flow half built, when the new
-    /// lines do not rejoin the previous ones.
+    /// state. Every other line is kept. A localized exclusion move can also keep its prefix
+    /// while rebuilding the entire suffix. Returns `false` when neither reuse is possible.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn rebuild_until_state_converges(
         &mut self,
@@ -49,6 +49,7 @@ impl FlowLayoutArena {
         styles: &[StyleSegment],
         slots: &mut InlineSlotArena,
         dirty_ranges: &[Range<u32>],
+        exclusion_move: bool,
         (bidi, previous_bidi): (&BidiAnalysis, &BidiAnalysis),
         max_lines: usize,
         max_slots_per_band: usize,
@@ -147,6 +148,11 @@ impl FlowLayoutArena {
             cursor.start_correction = corrections.right(cluster)?;
             let mut dirty_end = dirty.end;
             let mut converged = None;
+            // With only one thread, finishing its shifted suffix cannot change the line budget
+            // of any other thread. An exclusion move still leaves the lines above it valid.
+            let keep_prefix =
+                exclusion_move && geometry.constraints.len() == 1 && line_index > thread_line_start;
+            let mut seeking_rejoin = true;
             self.compose_regions(
                 geometry,
                 start,
@@ -165,6 +171,16 @@ impl FlowLayoutArena {
                 corrections,
                 None,
                 Some(&mut |flow, cursor, cap| {
+                    if !seeking_rejoin
+                        || keep_prefix
+                            && cursor
+                                .cluster()
+                                .checked_sub(1)
+                                .and_then(|last| clusters.ends.get(last))
+                                .is_some_and(|end| *end < dirty_end)
+                    {
+                        return Ok(false);
+                    }
                     let Some(rejoin) = flow.rejoin(
                         previous,
                         geometry,
@@ -174,7 +190,8 @@ impl FlowLayoutArena {
                         thread_line_start,
                     )?
                     else {
-                        return Ok(true);
+                        seeking_rejoin = false;
+                        return Ok(!keep_prefix);
                     };
                     while let Some(next) = dirty_ranges.next_if(|next| read(rejoin.read_end, next))
                     {
@@ -189,18 +206,27 @@ impl FlowLayoutArena {
                     if rejoin.complete && rejoin.text_end >= dirty_end {
                         converged = Some(rejoin.line_index);
                     }
-                    // Below the change, a line that moved mostly moves the others too: a full layout
-                    // costs less than looking for one that has not.
-                    Ok(converged.is_some() || !rejoin.in_place && rejoin.text_end >= dirty_end)
+                    // Below the change, a line that moved usually shifts the rest. Stop
+                    // comparing with the old suffix once it is cheaper to compose it.
+                    if !rejoin.in_place && rejoin.text_end >= dirty_end {
+                        seeking_rejoin = false;
+                        return Ok(!keep_prefix);
+                    }
+                    Ok(converged.is_some())
                 }),
             )?;
             let Some(converged) = converged else {
-                return Ok(false);
+                if !keep_prefix {
+                    return Ok(false);
+                }
+                self.mark_recomposed_lines(line_index..self.lines.len())?;
+                retained = previous.lines.len();
+                break;
             };
             retained = converged + 1;
             self.mark_recomposed_lines(line_index..retained)?;
         }
-        self.finish_converged_thread(previous, geometry, &constraint, drop_cap, retained)?;
+        self.finish_retained_thread(previous, geometry, &constraint, drop_cap, retained)?;
         Ok(true)
     }
 
@@ -231,14 +257,15 @@ impl FlowLayoutArena {
         let Some(old_line) = old_lines.next() else {
             return Ok(None);
         };
-        let old_fragments = previous.line_fragments(line_index)?;
-        let old_last = old_fragments.last().ok_or(EngineError::InvalidRequest)?;
-        let old_end =
-            usize::try_from(old_last.line.cluster_end).map_err(|_| EngineError::InvalidRequest)?;
         let in_place = new_line.region_id == old_line.region_id
             && new_line.block_start == old_line.block_start
             && new_line.height == old_line.height
             && new_line.baseline == old_line.baseline;
+        let old_fragments =
+            previous.line_fragments_with_count(line_index, old_line.fragment_count)?;
+        let old_last = old_fragments.last().ok_or(EngineError::InvalidRequest)?;
+        let old_end =
+            usize::try_from(old_last.line.cluster_end).map_err(|_| EngineError::InvalidRequest)?;
         let unmoved = cursor.start_correction
             == previous_clusters
                 .break_correction(old_end, 1)
@@ -283,9 +310,9 @@ impl FlowLayoutArena {
         }))
     }
 
-    /// Retains the lines after the last converged one, reconciles the thread's drop caps and
+    /// Retains any remaining old lines, reconciles the thread's drop caps and
     /// marks the whole thread recomposed when its flexible inline end moved.
-    fn finish_converged_thread(
+    fn finish_retained_thread(
         &mut self,
         previous: &Self,
         geometry: &FlowGeometryArena,

@@ -32,13 +32,13 @@ async function setup(t) {
   const url = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16-32.font.glb', import.meta.url);
   const font = await loadFont({ baked: { bytes: await readFile(url) } }, bitmap({ strikes: [16, 32] }));
   t.after(() => font.dispose());
-  return (text, fontSize, columns, height, layout) => {
+  return (text, fontSize, columns, height, layout, width = WIDTH) => {
     const node = three.createText({
       font,
       text,
       style: { fontSize, lineHeight: 1.25 },
-      constraints: { width: { mode: 'exact', size: WIDTH } },
-      flow: flow(columns, height),
+      constraints: { width: { mode: 'exact', size: width } },
+      flow: Array.isArray(columns) ? flow(columns, height) : { regions: [columns] },
       layout,
     });
     t.after(() => node.dispose());
@@ -170,4 +170,86 @@ test('a box that moves the first line moves its drop cap, and the lines beside i
     assert.deepEqual([...node.glyphs().lineTextStarts], [...fresh.glyphs().lineTextStarts], `${box}`);
     assert.deepEqual(starts(node), starts(fresh), `${box}`);
   }
+});
+
+function exclusionRegion(width, height, exclusion) {
+  return {
+    key: 'column',
+    shape: { kind: 'rectangle', bounds: [0, 0, width, height] },
+    exclusions: [{ key: 'shape', shape: exclusion, wrapSide: 'both' }],
+  };
+}
+
+function wordLine(view, offset) {
+  const glyph = view.clusters.indexOf(offset);
+  assert.notEqual(glyph, -1);
+  const line = view.lines.find(({ glyphStart, glyphCount }) => glyph >= glyphStart && glyph < glyphStart + glyphCount);
+  assert.ok(line);
+  return { end: line.textEnd, top: line.baseline - line.ascent, x: view.x[glyph] };
+}
+
+test('word wrap keeps a whole word for the first band where it fits beside or below a shape', async (t) => {
+  const lay = await setup(t);
+  const box = (left, right) => ({ kind: 'rectangle', bounds: [left, 0, right, 40] });
+  const slope = {
+    kind: 'polygon',
+    vertices: [
+      [0, 0],
+      [48, 0],
+      [54, 40],
+      [0, 40],
+    ],
+  };
+  for (const [text, offset, exclusion] of [
+    ['Wm', 0, box(20, 40)],
+    ['Wm', 0, box(0, 40)],
+    ['Wm', 0, box(20, 60)],
+    ['a Wm', 2, box(20, 40)],
+    ['a and', 2, box(20, 60)],
+    ['Wm', 0, slope],
+    ['W', 0, slope],
+  ]) {
+    const region = exclusionRegion(60, 400, exclusion);
+    const node = lay(text, 16, region, 400, { wrap: 'word' });
+    const view = node.glyphs();
+    const { end, top, x } = wordLine(view, offset);
+    assert.equal(end, text.length, `${text} must stay whole`);
+    assert.ok(Math.abs(top - 40) < 0.05, `${text} line starts at ${top} instead of the exclusion edge at 40`);
+    assert.ok(Math.abs(x) < 0.05, `${text} starts at ${x}`);
+    assert.equal(view.overflowed, false);
+    if (offset !== 0) assert.equal(wordLine(view, 0).top, 0);
+
+    node.text = 'i';
+    node.text = text;
+    assert.deepEqual(wordLine(node.glyphs(), offset), { end, top, x });
+    node.flow = { regions: [exclusionRegion(60, 400, box(0, 10))] };
+    assert.equal(wordLine(node.glyphs(), offset).top, 0);
+    node.flow = { regions: [region] };
+    assert.deepEqual(wordLine(node.glyphs(), offset), { end, top, x });
+  }
+});
+
+test('a shape keeps the existing wrap fallback when no band below can hold the word', async (t) => {
+  const lay = await setup(t);
+  const box = { kind: 'rectangle', bounds: [0, 0, 40, 40] };
+  const clipped = lay('Wm', 16, exclusionRegion(60, 20, box), 20, { wrap: 'word', overflow: 'clip' }).glyphs();
+  assert.equal(wordLine(clipped, 0).top, 0);
+  assert.equal(wordLine(clipped, 0).end, 1);
+  assert.equal(clipped.overflowed, true);
+
+  const narrow = exclusionRegion(24, 400, { kind: 'rectangle', bounds: [4, 0, 20, 40] });
+  const oversized = lay('W', 32, narrow, 400, { wrap: 'word' }, 24).glyphs();
+  assert.equal(wordLine(oversized, 0).top, 0);
+  assert.equal(wordLine(oversized, 0).end, 1);
+  assert.equal(oversized.overflowed, true);
+
+  const noFit = exclusionRegion(24, 400, { kind: 'rectangle', bounds: [0, 0, 5, 40] });
+  const split = lay('WWm', 16, noFit, 400, { wrap: 'word' }, 24).glyphs();
+  assert.equal(wordLine(split, 0).top, 0);
+  assert.equal(wordLine(split, 0).end, 1);
+  assert.equal(split.overflowed, false);
+
+  const character = lay('Wm', 16, exclusionRegion(60, 400, box), 400, { wrap: 'character' }).glyphs();
+  assert.equal(wordLine(character, 0).top, 0);
+  assert.equal(wordLine(character, 0).end, 1);
 });

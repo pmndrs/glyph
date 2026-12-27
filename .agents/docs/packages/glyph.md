@@ -3845,9 +3845,8 @@ renders a `pixiContainer3D` holder, which takes every prop that is not a text op
 `createText()` and parents the text under it. Later commits write changed `font`, `text`, `style`, `layout`,
 `constraints`, `flow`, `rasterPixelRatio`, `material` and `pixelSnapping` through `update()`. `font` takes every value
 `/react`'s does, as `Pixi3DText` does. A text belongs to one
-root, so a change of root mounts a new holder and text. The text ends with the component's
-passive effects: a Suspense boundary that hides the holder keeps the text, its edits and its listeners, and empties the
-caller's `ref` until it shows again. `Text` suspends on `font.load()` through `use` when `font` is a FontFace, after
+root, so a change of root mounts a new holder and text. Hiding the holder in Suspense or Activity keeps the text, its
+edits and its listeners, and empties the caller's `ref` until it shows again. Removing the holder disposes the text. `Text` suspends on `font.load()` through `use` when `font` is a FontFace, after
 its other hooks and in the same order on a replay; a failed
 load stays failed for that face until `reset`, `dismiss` or the application's own `font.load()`. A failed load, invalid children and input `createText()` or `update()` refuses reach an error boundary
 inside the Application, whose children render in a root of their own. `GlyphErrorBoundary` is one, the same component as
@@ -3863,10 +3862,11 @@ names resolved through the nearest provider's table and then the FontFace catalo
 `GlyphFontError` with `dismiss`. A nested provider replaces the outer handle and table, as in `/react`. Each
 entry's `useHold` keeps a provider's faces, a font hook's lease and `/react`'s default root and text leases until the
 component unmounts.
-A Suspense boundary ends the layout effects of the tree it hides and React `Activity` the passive ones too, so `/react`
-holds in an insertion effect, which neither ends. `@pixi/react` 9 cannot render an `Activity`, and its React renderer never
-ends an insertion effect in a tree removed while hidden, so `/pixi3d/react` holds in both a layout and a passive effect:
-the last other user can leave before the passive one runs. `/react` applies props to a text or group only when they or
+A Suspense boundary ends the layout effects of the tree it hides and React Activity ends the passive ones too.
+`/react` uses insertion effects for lifetime. When `@pixi/react` reports Activity support, `/pixi3d/react` uses an
+insertion effect to hold the text, provider faces and font leases through hiding. Older `@pixi/react` versions use
+passive cleanup for the text, and both layout and passive effects for font holds, since their reconciler can skip
+insertion cleanup when removing a tree hidden by Suspense. `/react` applies props to a text or group only when they or
 the object changed, so what the application wrote through a ref outlives hiding.
 A mounting provider or font hook calls `expectMount` in its render, because the last mounted user can leave before React
 commits that render; an abandoned one keeps the font until its next user

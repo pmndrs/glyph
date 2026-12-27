@@ -320,8 +320,12 @@ where
             let mut retained = true;
             for edit in 0..self.occurrence_edits.len() {
                 let (range, inputs) = self.occurrence_edits[edit].clone();
-                for (occurrence, input) in range.zip(inputs) {
-                    match self.committed_assignment(occurrence, desired[input])? {
+                let committed = self
+                    .committed_order
+                    .range(range)
+                    .ok_or(PlacementSlotError::ArithmeticOverflow)?;
+                for (slot, input) in committed.iter().zip(inputs) {
+                    match self.assignment_for_slot(Some(*slot), desired[input])? {
                         Some(handle) => self.assignments.push(handle),
                         None => {
                             retained = false;
@@ -350,9 +354,17 @@ where
         occurrence: usize,
         key: Key,
     ) -> Result<Option<PlacementHandle>, PlacementSlotError> {
+        self.assignment_for_slot(self.committed_order.get(occurrence).copied(), key)
+    }
+
+    fn assignment_for_slot(
+        &self,
+        slot: Option<PlacementSlot>,
+        key: Key,
+    ) -> Result<Option<PlacementHandle>, PlacementSlotError> {
         #[cfg(test)]
         super::work_attribution::record(|work| work.placement_slot_checks += 1);
-        let Some(slot) = self.committed_order.get(occurrence).copied() else {
+        let Some(slot) = slot else {
             return Ok(None);
         };
         let state = self.slot_state(slot)?;
