@@ -712,13 +712,12 @@ impl InlineLeaf {
         {
             return Ok(false);
         }
-        let (available, _) = slots.resolve_band_with_cut(
+        let available = slots.resolve_band(
             geometry,
             0,
             block,
             block + extents.height(),
             limits.max_slots_per_band as usize,
-            None,
         )?;
         if available.len() != 1 {
             return Ok(false);
