@@ -109,13 +109,8 @@ impl ClusterArena {
                 .try_borrow()
                 .map_err(|_| EngineError::InvalidRequest)?;
             let islands = self.islands.get_mut();
-            for (target, previous) in [
-                (&mut islands.shape, &source_islands.shape),
-                (&mut islands.once, &source_islands.once),
-            ] {
-                for index in 0..previous.runs.len() {
-                    target.append_from(previous, index)?;
-                }
+            for index in 0..source_islands.shape.runs.len() {
+                islands.shape.append_from(&source_islands.shape, index)?;
             }
             reserve(&mut islands.slots, source_islands.slots.len())?;
             islands.slots.extend_from_slice(&source_islands.slots);

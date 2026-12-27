@@ -119,6 +119,8 @@ impl ShapedBreakCorrections<'_, '_> {
     /// Hands `consume` the arena and run holding clusters `[start, end)` shaped alone with `edges`. A corrected
     /// boundary's own island, `slot` = (boundary, side), is shaped once per cluster build and kept, so the fitter
     /// that prices it and every line edge that draws it, on any relayout, share one shaping.
+    /// An overlapping line edge can also retry the last temporary range. Cache one exact range
+    /// with its line-edge flags, since the same text can shape differently with different context.
     pub(super) fn with_island(
         &mut self,
         (start, end): (usize, usize),
@@ -134,9 +136,20 @@ impl ShapedBreakCorrections<'_, '_> {
         if let Some(run) = kept {
             return consume(&islands.shape, run as usize);
         }
+        let (text_start, text_end) = (c.starts[start], c.ends[end - 1]);
         let arena = if slot.is_some() {
             &mut islands.shape
         } else {
+            if islands.once_edges == Some(edges)
+                && islands
+                    .once
+                    .runs
+                    .first()
+                    .is_some_and(|run| run.text_start == text_start && run.text_end == text_end)
+            {
+                return consume(&islands.once, 0);
+            }
+            islands.once_edges = None;
             islands.once.clear();
             &mut islands.once
         };
@@ -151,8 +164,8 @@ impl ShapedBreakCorrections<'_, '_> {
                 source_run as usize,
                 font,
                 binding,
-                c.starts[start],
-                c.ends[end - 1],
+                text_start,
+                text_end,
                 shaped,
             )
         })?;
@@ -160,6 +173,8 @@ impl ShapedBreakCorrections<'_, '_> {
             islands.slots.resize(c.starts.len(), [0; 2]);
             islands.slots[boundary - 1][side] =
                 u32::try_from(run + 1).map_err(|_| EngineError::ResultTooLarge)?;
+        } else {
+            islands.once_edges = Some(edges);
         }
         consume(arena, run)
     }
