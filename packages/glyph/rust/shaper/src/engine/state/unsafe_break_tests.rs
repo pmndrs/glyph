@@ -203,6 +203,57 @@ fn a_geometry_only_relayout_shapes_no_island() {
     assert_eq!(drawn(&again), drawn(&first));
 }
 
+#[test]
+fn consecutive_retries_of_overlapping_line_edges_reuse_shaping() {
+    let text: Vec<u16> = "office affine".encode_utf16().collect();
+    let mut clusters = text_arena(&text);
+    // One shaping island makes the two edges of the trial line overlap.
+    for flags in &mut clusters.flags[1..] {
+        *flags &= !CLUSTER_SAFE_BEFORE;
+    }
+    let mut registry = inter();
+    let shaper = RefCell::new(&mut registry);
+    let styles = StyleArena::default();
+    let runs = [ShapingRun {
+        text_start: 0,
+        text_end: text.len() as u32,
+        script: u32::from_be_bytes(*b"Latn"),
+        direction: 0,
+        bidi_level: 0,
+        style: Default::default(),
+    }];
+    let mut corrections = ShapedBreakCorrections {
+        shaper: &shaper,
+        text: &text,
+        runs: &runs,
+        styles: &styles,
+        clusters: &clusters,
+    };
+
+    let before = shapings();
+    let first = corrections.whole_line(2, 5).unwrap().unwrap();
+    assert_eq!(shapings() - before, 1);
+    assert_eq!(corrections.whole_line(2, 5).unwrap(), Some(first));
+    assert_eq!(
+        shapings() - before,
+        1,
+        "retrying the exact line must reuse its shaping"
+    );
+
+    corrections.delta((2, 5), (false, true), None).unwrap();
+    assert_eq!(
+        shapings() - before,
+        2,
+        "edge flags change the shaping context"
+    );
+    corrections.delta((3, 6), (false, true), None).unwrap();
+    assert_eq!(
+        shapings() - before,
+        3,
+        "a different range needs fresh shaping"
+    );
+}
+
 /// The clusters ask for a virama or a joining letter only from U+0300 on. U+00AD, which joining skips, is always a
 /// cluster of its own, and alone it joins nothing.
 #[test]
