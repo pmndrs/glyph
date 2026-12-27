@@ -1,5 +1,9 @@
 [settings]
 idiomatic_version_file_enable_tools = ["node", "pnpm", "rust"]
 
+# Run pnpm with the Node version pinned in .node-version.
+[tool_alias.pnpm]
+backend = "npm:pnpm"
+
 [tools]
 "cargo:kimun" = "0.46.1"
