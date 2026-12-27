@@ -10,6 +10,8 @@ import { definePixi3DConfig, Pixi3DText } from '@pmndrs/glyph/pixi3d';
 import { mountPixi } from '../support/pixi-react-host.mjs';
 
 const { GlyphProvider, Text } = await import('@pmndrs/glyph/pixi3d/react');
+const { Activity } = await import('react');
+const pixiSupportsActivity = (await import('@pixi/react')).supportsActivity === true;
 
 const bitmapFixture = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
 const bitmapBytes = await readFile(bitmapFixture);
@@ -111,6 +113,54 @@ test('a provider font table names faces for Text, owns the ones it declares, and
     global.dispose();
   }
 });
+
+test(
+  'Activity keeps text and its declared font until the hidden tree is removed',
+  { skip: !pixiSupportsActivity },
+  async () => {
+    const created = captureCreatedFontFaces();
+    const texts = collector();
+    const fontFaces = { Inter: { src: bitmapBlob(), format: bitmap(strikes) } };
+    const tree = (mode) =>
+      createElement(
+        Activity,
+        { mode },
+        createElement(
+          GlyphProvider,
+          { handle, fontFaces },
+          createElement(Text, { font: 'Inter', ref: texts.ref }, 'Ag'),
+        ),
+      );
+    let host;
+    try {
+      host = await mountPixi(tree('visible'));
+      const [face] = created.faces;
+      await host.settle(face.load());
+      await host.render(tree('visible'));
+      const text = texts.last();
+      assert.ok(text instanceof Pixi3DText);
+      text.replace(0, 2, 'Edited');
+
+      await host.render(tree('hidden'));
+      assert.equal(text.disposed, false);
+      assert.equal(face.disposed, false);
+
+      await host.render(tree('visible'));
+      assert.equal(texts.last(), text, 'the reveal reuses the same text');
+      assert.equal(text.text, 'Edited');
+      assert.equal(text.font, face);
+
+      await host.render(tree('hidden'));
+      await host.unmount();
+      host = undefined;
+      assert.equal(text.disposed, true);
+      assert.equal(face.disposed, true);
+    } finally {
+      await host?.unmount();
+      created.restore();
+    }
+  },
+);
 
 test('a provider shows its fallback while a named face loads, then the text', async () => {
   const read = Promise.withResolvers();
