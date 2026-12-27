@@ -16,7 +16,7 @@
           "three",
           {
             "name": "@react-three/fiber/webgpu",
-            "message": "Fiber 10.0.0-alpha.6 renders with WebGPURenderer from the root entry; /webgpu is deprecated."
+            "message": "Fiber v10 beta renders with WebGPURenderer from the root entry. Use @react-three/fiber."
           },
           {
             "name": "@react-three/fiber/legacy",

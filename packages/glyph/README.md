@@ -187,7 +187,7 @@ import { GlyphProvider, Text } from '@pmndrs/glyph/react';
 </GlyphProvider>;
 ```
 
-Glyph targets React Three Fiber v10 and is developed on 10.0.0-alpha.6, whose `Canvas` renders with `WebGPURenderer` by
+Glyph targets React Three Fiber v10 and is developed on 10.0.0-beta.1, whose `Canvas` renders with `WebGPURenderer` by
 default. Fiber 9.7 and later is also supported: pass an initialized `WebGPURenderer` through the async `gl` factory of
 `Canvas`.
 
