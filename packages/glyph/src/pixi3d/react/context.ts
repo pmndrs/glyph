@@ -1,5 +1,6 @@
 /** The provider context and the default handle of `@pmndrs/glyph/pixi3d/react`, shared by `Text` and the font hooks. */
-import { createContext, use, useEffect, useLayoutEffect, type Context } from 'react';
+import * as pixiReact from '@pixi/react';
+import { createContext, use, useEffect, useInsertionEffect, useLayoutEffect, type Context } from 'react';
 
 import type { FontFace } from '../../font-face.js';
 import { glyph } from '../../glyph.js';
@@ -26,12 +27,22 @@ export function useSelectedRoot(): Pixi3DRoot {
   return use(GlyphContext)?.root ?? use(defaultHandle.load());
 }
 
-/**
- * Holds what `retain` retains while the component is mounted. A Suspense boundary that hides the component ends its layout
- * effects, and the last other user can leave before its passive effects run, so both hold. An insertion effect would do
- * alone, but the React renderer inside `@pixi/react` 9 never ends one in a tree that is removed while hidden.
- */
-export function useHold(retain: () => () => void): void {
-  useLayoutEffect(() => retain(), [retain]);
-  useEffect(() => retain(), [retain]);
+// Older @pixi/react releases do not expose this capability, even with Activity available in React DOM.
+const supportsActivity = Reflect.get(pixiReact, 'supportsActivity') === true;
+
+/** Keeps a Pixi-owned resource alive while an Activity disconnects its layout and passive effects. */
+export const useHostLifetimeEffect: typeof useEffect = supportsActivity ? useInsertionEffect : useEffect;
+
+/** Holds provider faces and font leases for the lifetime of the component. */
+export const useHold: typeof useLegacyHold = supportsActivity ? useActivityHold : useLegacyHold;
+
+function useActivityHold(retain: () => () => void): void {
+  useInsertionEffect(retain, [retain]);
+}
+
+function useLegacyHold(retain: () => () => void): void {
+  // The older reconciler can skip insertion cleanup when it removes a Suspense-hidden tree.
+  // The layout hold keeps the resource available until the passive hold starts.
+  useLayoutEffect(retain, [retain]);
+  useEffect(retain, [retain]);
 }
