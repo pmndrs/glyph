@@ -51,7 +51,10 @@ test('says what a baked font holds, down to nearly all of its bytes', () => {
 
 test('writes the command for the same file, and a name cannot break out of it', () => {
   const wish = { slug: true, msdf: false, bitmap: false, sizes: '', ranges: '', features: '' };
-  assert.equal(commandOf('A.ttf', 'A.font.glb', wish), 'npx glyph bake --input A.ttf --output A.font.glb --slug');
+  assert.equal(
+    commandOf('A.ttf', 'A.font.glb', wish),
+    'npx glyph bake --input A.ttf --output A.font.glb --compression none --slug',
+  );
   const all = commandOf("It's $(x).ttf", 'b.glb', {
     slug: false,
     msdf: true,
