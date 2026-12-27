@@ -800,8 +800,10 @@ export class ThreeRootHost {
     if (this.#disposed) return;
     const scene = nearestScene(text);
     if (scene === this.#scene && (scene === undefined || this.#renderObject.parent === scene)) return;
-    this.#services.invalidate();
-    if (this.#bindScene()) this.#commitTraversal(false);
+    duringSceneTraversal(scene ?? text, () => {
+      this.#services.invalidate();
+      if (this.#bindScene()) this.#commitTraversal(false);
+    });
   }
 
   /** @internal Whether a traversed Text must re-observe its host tree before the next publication. */
@@ -1905,7 +1907,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
       this.#observedShadows = shadows;
       root.shadowsChanged(shadows);
     }
-    if (root.reconcileDirty) duringSceneTraversal(this, () => root.observeHostTree(this));
+    if (root.reconcileDirty) root.observeHostTree(this);
     const visible = this.visible;
     // The renderer keeps a Text's shadow flags beside its transform, so a change of either synchronizes that row.
     if (

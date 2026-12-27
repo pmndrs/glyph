@@ -160,6 +160,8 @@ impl LineCursor {
 pub(crate) struct FitWitness {
     seed: Correction,
     wrap: u8,
+    /// The first word did not fit at a legal word break, so the fitter used character wrapping.
+    emergency_word_split: bool,
     word_space_shrink: f64,
     /// The widest width a test admitted.
     admitted: i64,
@@ -170,6 +172,20 @@ pub(crate) struct FitWitness {
 }
 
 impl FitWitness {
+    /// The emergency split or forced first cluster that ordinary word wrap uses for progress.
+    pub(crate) fn first_word_needs_more_room(
+        &self,
+        line: &ComposedLine,
+        clusters: &ClusterArena,
+        width: i64,
+    ) -> bool {
+        self.emergency_word_split
+            || line.cluster_end - line.cluster_start == 1
+                && !line.hard_break
+                && clusters.flags[line.cluster_start as usize] & CLUSTER_SPACE == 0
+                && line.advance > scaled_from_layout_units(width)
+    }
+
     /// Whether a fit from `cursor` under these inputs repeats the fit this witness records.
     pub(crate) fn repeats(
         &self,
@@ -765,6 +781,7 @@ pub(crate) fn layout_next_line_witnessed(
             FitWitness {
                 seed: Correction::ZERO,
                 wrap,
+                emergency_word_split: false,
                 word_space_shrink,
                 admitted: i64::MAX,
                 refused: i64::MIN,
@@ -815,6 +832,7 @@ pub(crate) fn layout_next_line_witnessed(
             FitWitness {
                 seed: fit.seed,
                 wrap,
+                emergency_word_split: fit.wrap != wrap,
                 word_space_shrink,
                 admitted: fit.admitted.get(),
                 refused: fit.refused.get(),

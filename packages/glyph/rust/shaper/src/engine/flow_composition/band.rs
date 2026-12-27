@@ -2,6 +2,13 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) enum WordFit {
+    BesideShape,
+    BelowShape(f64),
+    AllowSplit,
+}
+
 impl FitReuse<'_> {
     /// The line the old flow fitted from `cursor`, when a fit at `max_width_units` repeats it.
     pub(super) fn repeated(
@@ -32,7 +39,7 @@ impl FitReuse<'_> {
 
 impl FlowLayoutArena {
     /// Composes a line at `block_start` and returns the offset the next one starts at. When the line
-    /// does not fit it adds none, and returns the next offset where it may fit.
+    /// does not fit it adds none, and reports the next offset and whether a word was deferred.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn compose_band(
         &mut self,
@@ -52,6 +59,7 @@ impl FlowLayoutArena {
         extra_cut: Option<InlineCut>,
         read_end: &mut u32,
         wrap: u8,
+        word_fit: WordFit,
         align: u8,
         flexible_width: bool,
         first_line_indent: f64,
@@ -61,19 +69,20 @@ impl FlowLayoutArena {
         first_font_for_stack: impl Fn(u32) -> Option<u32> + Copy,
         corrections: &mut impl BreakCorrections,
         mut reuse: Option<&mut FitReuse<'_>>,
-    ) -> Result<f64, EngineError> {
+    ) -> Result<(f64, bool), EngineError> {
         let saved_cursor = *cursor;
         let fragment_start = self.fragments.len();
         let witness_start = self.fit_witnesses.len();
         let mut extents = initial_extents;
         let mut next_block = f64::INFINITY;
+        let mut deferred = false;
         for attempt in 0..2 {
+            deferred = false;
             let height = extents.height();
             if block_start + height > region_block_end {
                 break;
             }
-            let available;
-            (available, next_block) = slot_arena.resolve_band_with_cut(
+            let band = slot_arena.resolve_band_with_cut(
                 geometry,
                 region_index,
                 block_start,
@@ -81,15 +90,18 @@ impl FlowLayoutArena {
                 max_slots,
                 extra_cut,
             )?;
-            let region_inline_end = f64::from(
-                geometry
-                    .regions
-                    .get(region_index)
-                    .ok_or(EngineError::InvalidRequest)?
-                    .record
-                    .inline_end,
-            );
+            next_block = band.next_block;
+            let available = band.slots;
+            let region = geometry
+                .regions
+                .get(region_index)
+                .ok_or(EngineError::InvalidRequest)?
+                .record;
+            let region_inline_end = f64::from(region.inline_end);
             if available.is_empty() {
+                if matches!(word_fit, WordFit::BelowShape(_)) {
+                    next_block = band.exclusion_clearance;
+                }
                 break;
             }
             // Seed from the estimate so valid negative half-leading is not clamped against zero.
@@ -98,6 +110,15 @@ impl FlowLayoutArena {
                 ..initial_extents
             };
             let mut composed = false;
+            // A drop cap reserves a number of body lines. Advancing without composing one
+            // cannot clear that reservation the way it can clear an authored shape.
+            let prefer_whole = wrap == WRAP_WORD
+                && extra_cut.is_none()
+                && match word_fit {
+                    WordFit::BesideShape => band.exclusion_clearance.is_finite(),
+                    WordFit::BelowShape(_) => true,
+                    WordFit::AllowSplit => false,
+                };
             // A line fills its slots in reading order: from the left in a left-to-right
             // paragraph, from the right in a right-to-left one. The paragraph is the one
             // the line begins in; the direction of the text inside it does not matter.
@@ -126,9 +147,9 @@ impl FlowLayoutArena {
                 // Slice 2b of the integer-layout-units plan: the available width
                 // quantizes to F16.16 once at this boundary and the integer fit is
                 // authoritative; the f64 twin remains only as the parity reference.
-                let measure = Some(crate::engine::layout_units::layout_units_from_scaled(
-                    (slot.end - slot.start - indent).max(0.0),
-                ));
+                let width = layout_units_from_scaled((slot.end - slot.start - indent).max(0.0));
+                let measure = Some(width);
+                let before_fit = *cursor;
                 let fitted = match reuse
                     .as_deref_mut()
                     .and_then(|reuse| reuse.repeated(*cursor, measure, wrap, word_space_shrink))
@@ -150,6 +171,11 @@ impl FlowLayoutArena {
                     break;
                 };
                 *read_end = (*read_end).max(witness.read_end);
+                if prefer_whole && witness.first_word_needs_more_room(&line, clusters, width) {
+                    *cursor = before_fit;
+                    deferred = true;
+                    continue;
+                }
                 reserve_amortized(&mut self.fit_witnesses)?;
                 self.fit_witnesses.push((line, witness));
                 include_range_extents(
@@ -178,6 +204,9 @@ impl FlowLayoutArena {
                 }
             }
             if !composed {
+                if deferred {
+                    next_block = band.exclusion_clearance;
+                }
                 break;
             }
             if attempt == 0 && measured.height() > height {
@@ -214,13 +243,13 @@ impl FlowLayoutArena {
                 .map_err(|()| EngineError::ResultTooLarge)?;
             #[cfg(test)]
             crate::engine::work_attribution::record(|work| work.recomposed_flow_lines += 1);
-            return Ok(block_start + extents.height());
+            return Ok((block_start + extents.height(), false));
         }
         self.fragments
             .truncate(fragment_start)
             .map_err(|()| EngineError::ResultTooLarge)?;
         self.fit_witnesses.truncate(witness_start);
         *cursor = saved_cursor;
-        Ok(next_block)
+        Ok((next_block, deferred))
     }
 }

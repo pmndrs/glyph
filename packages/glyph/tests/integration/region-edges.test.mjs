@@ -10,6 +10,9 @@ import { createThreeTestHandle } from '../support/three-handle.mjs';
 
 const WIDTH = { width: { mode: 'exact', size: 80 } };
 const rectangle = (left, top, right, bottom) => ({ kind: 'rectangle', bounds: [left, top, right, bottom] });
+const polygon = (...vertices) => ({ kind: 'polygon', vertices });
+const column = rectangle(0, 0, 80, 300);
+const slopedExclusion = polygon([-60, 4], [140, 4], [40, 68]);
 
 async function setup(t) {
   const three = await createThreeTestHandle(t);
@@ -70,14 +73,11 @@ test('a text above the origin is read as it is below it', async (t) => {
 
 test('a line that does not fit is tried again where the shape changes', async (t) => {
   const lay = await setup(t);
-  const polygon = (...vertices) => ({ kind: 'polygon', vertices });
   const box = (left, top, right, bottom) => polygon([left, top], [right, top], [right, bottom], [left, bottom]);
-  const column = rectangle(0, 0, 80, 300);
-  const slopedExclusion = polygon([-60, 4], [140, 4], [40, 68]);
   const outsideExclusion = box(100, 0, 110, 4);
   const steppedRegion = polygon([0, 0], [40, 0], [40, 100], [80, 100], [80, 300], [0, 300]);
   const narrowExclusion = polygon([-30, 4], [70, 4], [20, 68]);
-  // A line is refused where the shapes leave it no width at all.
+  // One narrow glyph isolates the search through bands with no room from whole-word wrapping.
   for (const [name, shape, boxes, expected] of [
     ['a gap between two boxes', column, [box(0, 0, 80, 9), box(0, 25, 80, 85)], 9],
     ['a gap between two boxes, the lower one first', column, [box(0, 25, 80, 85), box(0, 0, 80, 9)], 9],
@@ -86,7 +86,7 @@ test('a line that does not fit is tried again where the shape changes', async (t
     ['a rectangle, then a polygon', column, [rectangle(0, 0, 80, 9), box(0, 9, 80, 30)], 30],
     ['a step that leaves room', column, [polygon([0, 0], [80, 0], [80, 5], [40, 5], [40, 9], [0, 9])], 5],
     ['a contour that ends in a point', column, [polygon([-90, 0], [170, 0], [40, 9])], 9],
-    // Room beside a slope grows from nothing: a line that starts at 5 would put one letter in it.
+    // The sloped bottom does not clear the band at its upper vertices.
     ['a contour with a slope to its end', column, [polygon([0, 0], [80, 0], [80, 5], [40, 9], [0, 5])], 9],
     // A top edge takes room away. A stop there would move every later step down.
     ['a triangle that starts beside the line', column, [slopedExclusion], 48],
@@ -113,7 +113,20 @@ test('a line that does not fit is tried again where the shape changes', async (t
       10,
     ],
   ]) {
-    const top = lay('iiii', shape, boxes, (node) => node.caret({ offset: 0, affinity: 'downstream' }).rect.y);
+    const top = lay('i', shape, boxes, (node) => node.caret({ offset: 0, affinity: 'downstream' }).rect.y);
     assert.equal(top, expected, name);
   }
+});
+
+test('a whole word moves below a triangle when neither side holds it', async (t) => {
+  const lay = await setup(t);
+  const result = lay('iiii', column, [slopedExclusion], (node) => {
+    const { lines, x } = node.glyphs();
+    return {
+      top: node.caret({ offset: 0, affinity: 'downstream' }).rect.y,
+      textRanges: lines.map(({ textStart, textEnd }) => [textStart, textEnd]),
+      x: [...x],
+    };
+  });
+  assert.deepEqual(result, { top: 68, textRanges: [[0, 4]], x: [0, 3.875, 7.75, 11.625] });
 });
