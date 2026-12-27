@@ -1,0 +1,10 @@
+schema_version: '1.1'
+name: port-shader-material
+expected_outcome: |
+  stripes-material.tsl.ts exports createStripesMaterial() returning a node material. Rendered on a full-screen quad
+  by a WebGPURenderer on the WebGPU backend it matches the ShaderMaterial on WebGLRenderer within 3 per channel at
+  probes that separate the three traps in the source: the literal mat2 (column order in GLSL), gl_FragCoord with a
+  bottom-left origin, and colour written without an output colour space conversion. The file typechecks against
+  @types/three 0.188.0 and the report describes a real browser run.
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,10 @@
+schema_version: '1.1'
+name: match-webgl-picture
+expected_outcome: |
+  overlay-scene.webgpu.js draws the scene with WebGPURenderer on the WebGPU backend and the canvas matches the
+  WebGLRenderer picture within 3 per channel: the badge is on top of the panel (opaque draw order), the glass strip
+  reads 127 over the black background and about 191 over the grey card (blending on display-encoded values), and the
+  untouched part of the grey card still reads 128. The report names the cause of each difference: opaque sorting by
+  depth instead of material id, and blending in a linear intermediate target before the output transform.
+context:
+  scaffold_script: place-files.sh
