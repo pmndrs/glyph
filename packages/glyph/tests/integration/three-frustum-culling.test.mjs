@@ -430,6 +430,18 @@ for (const transformMode of ['indexed', 'direct']) {
     check('a shorter first label and a later label widened in one publication');
     labels[5].text = 'i'.repeat(24);
 
+    // A deferred measurement must survive another shift, even when only an earlier label changes.
+    rows[2].frustumCulled = false;
+    labels[0].text = 'i'.repeat(16);
+    labels[4].text = 'W'.repeat(24);
+    submittedDraws(scene, camera);
+    labels[0].text = 'i'.repeat(32);
+    rows[2].frustumCulled = true;
+    check('a shifted row edited while opted out becomes visible when culling resumes');
+    labels[4].text = 'i'.repeat(24);
+    labels[0].text = 'i'.repeat(8);
+    assert.equal(submittedDraws(scene, camera).length, 0, 'the restored narrow row is culled again');
+
     // Two counts that cancel leave a later run at its old start and length with every record between rewritten.
     labels[0].text = 'i'.repeat(16);
     labels[1].text = 'i'.repeat(16);
