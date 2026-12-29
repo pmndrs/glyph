@@ -27,7 +27,7 @@ import { clamp, fetchFonts, loadFonts, mix, RARE_FONTS } from './lib.js';
 import { bakeGrain, centre, DARK, spread, strip, upright } from './materials.js';
 import { motion } from './motion.js';
 import { Page, type Hit } from './page.js';
-import { EDGE, PLAN } from './place.js';
+import { EDGE, PLAN, SHADOW_STUDY } from './place.js';
 import './relay.js';
 import { again, apply, go, hint, idOf, record } from './router.js';
 import { OPEN, Spoken } from './spoken.js';
@@ -39,6 +39,7 @@ import { actions, Edited, focused, openCode, places, sourceOf, wholeOffset, writ
 const query = new URLSearchParams(location.search);
 const PAN = { axes: { x: 'panX', y: 'panY' } } as const;
 const FOV = 30;
+const flatSway = new Vector2();
 /** Holds the code while it is being typed; the page draws it. */
 const typing = document.querySelector<HTMLTextAreaElement>('#typing')!;
 
@@ -50,7 +51,11 @@ interface Shot {
 }
 /** What has to be in view at a place, and how much empty page to leave around it. */
 function shotOf(id: string | null, narrow: boolean): Shot {
-  if (id === null) return { at: narrow ? [0, -6, 6] : [5, -9, 5], across: narrow ? 96 : 138, pitch: 25, yaw: 27 };
+  if (id === null) return { at: [1, -7, 6], across: narrow ? 91 : 114, pitch: 33, yaw: 19 };
+  if (id === SHADOW_STUDY)
+    return narrow
+      ? { at: [15, -9, 4], across: 34, pitch: 48, yaw: 0 }
+      : { at: [31, 7, 3], across: 76, pitch: 46, yaw: 12 };
   if (!STOPS.has(id)) return { at: narrow ? [24, 14, 9] : [30, 26, 10], across: narrow ? 62 : 118, pitch: 24, yaw: 22 };
   return narrow
     ? { at: [14.5, -10, 2], across: 29, pitch: 62, yaw: 0 }
@@ -141,9 +146,11 @@ function PageView({ onReady }: { onReady: () => void }) {
       plane.setFromNormalAndCoplanarPoint(new Vector3(0, 0, 1).applyQuaternion(root.quaternion), root.position);
       return ray.ray.intersectPlane(plane, point) === null ? undefined : root.worldToLocal(point);
     };
+    let overStudyLink = false;
     const hit = (event: PointerEvent): Hit | undefined => {
       const at = locate(event);
       if (at !== undefined) lampAt.current.copy(at);
+      overStudyLink = page.current?.isStudyLink(at) === true;
       return page.current?.hit(ray.ray, at);
     };
     let press: { x: number; y: number; moved: boolean } | undefined;
@@ -219,9 +226,12 @@ function PageView({ onReady }: { onReady: () => void }) {
         record(id);
         return;
       }
+      const studyWasHovered = overStudyLink;
       const found = hit(event);
       for (const place of page.current?.built.values() ?? []) place.hover = place === found?.place;
-      if (found !== undefined && found.place.id !== focused()) hint.id = found.place.id;
+      if (overStudyLink) hint.id = SHADOW_STUDY;
+      else if (found !== undefined && found.place.id !== focused()) hint.id = found.place.id;
+      else if (studyWasHovered && hint.id === SHADOW_STUDY) hint.id = null;
       page.current?.built.get(focused() ?? '')?.point(ray.ray);
       canvas.style.cursor =
         found?.param !== undefined
@@ -230,7 +240,7 @@ function PageView({ onReady }: { onReady: () => void }) {
             : 'pointer'
           : found?.offset !== undefined && writable(found.place.id)
             ? 'text'
-            : found !== undefined && found.place.id !== focused()
+            : overStudyLink || (found !== undefined && found.place.id !== focused())
               ? 'pointer'
               : 'grab';
     };
@@ -250,6 +260,7 @@ function PageView({ onReady }: { onReady: () => void }) {
       }
       if (was === undefined || was.moved || event.target !== canvas) return;
       const found = hit(event);
+      if (overStudyLink) return go(SHADOW_STUDY);
       if (found?.offset !== undefined) return edit(found.place.id, found.offset);
       typing.blur();
       if (found === undefined || found.place.id !== focused()) go(found?.place.id ?? up1(focused()));
@@ -382,7 +393,8 @@ function PageView({ onReady }: { onReady: () => void }) {
     }
 
     // The page leans a little toward the pointer about that point, so what stands off it slides over what lies on it.
-    if (!motion.still) sway.current.lerp(pointer.current, 1 - Math.exp(-delta * 4));
+    const fixedPage = focused() === null || focused() === SHADOW_STUDY;
+    if (!motion.still) sway.current.lerp(fixedPage ? flatSway : pointer.current, 1 - Math.exp(-delta * 4));
     root.rotation.set(-Math.PI / 2 - sway.current.y * 0.02, 0, sway.current.x * 0.035);
     root.position.set(0, 0, 0);
     root.updateMatrix();

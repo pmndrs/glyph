@@ -6,6 +6,7 @@ import pictures from '../knowledge/pictures.json' with { type: 'json' };
 import { BAKER } from './baked.js';
 import { HOME } from './home.js';
 import { ISLANDS, LIVE, STOPS } from './islands/index.js';
+import { SHADOW_STUDY } from './place.js';
 import { addressOf, apply, go, idOf, record } from './router.js';
 import {
   actions,
@@ -241,6 +242,11 @@ export function Spoken({ plain }: { plain: boolean }) {
         </h1>
         <p>{set(stop?.exhibit.summary ?? island?.about ?? INTRO)}</p>
         <div role="img" aria-label={describePicture(id)} />
+        {id === null && (
+          <p>
+            <To id={SHADOW_STUDY}>Study light and shadow</To>
+          </p>
+        )}
         {id === null && (
           <section aria-label="Sections">
             <h2>Sections</h2>

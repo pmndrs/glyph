@@ -2,7 +2,7 @@ import { path } from '@pmndrs/glyph/shape';
 import { ShapeGroup, type Shape } from '@pmndrs/glyph/three/shape';
 import { DirectionalLight, Group, HemisphereLight, Object3D, PointLight, type Ray } from 'three/webgpu';
 
-import { ease, GOLD, handle, layer, shape, SILVER, Word } from './lib.js';
+import { ease, handle, layer, shape, SILVER, Word } from './lib.js';
 import { card, printed } from './materials.js';
 import { ISLANDS, STOPS } from './islands/index.js';
 import { Place, PLAN, type Roots } from './place.js';
@@ -69,22 +69,23 @@ export class Page {
       font: 'black',
       size: Sheet.SIZE,
       face: SILVER,
-      lift: 'turn',
-      depth: 3.4,
-      delay: 0.09,
+      lift: 'float',
+      height: 8.5,
+      delay: 0.07,
     });
     this.#title.position.set(-this.#title.width / 2, 0, 0);
     layer(ink, 3).add(this.#title);
     this.#title.traverse((object) => void (object.renderOrder = 3));
 
-    // The title is the middle of one circle of gold leaf; the sheet draws the rest of the plan round it.
+    // Registration line for the landmarks beyond the cover.
     this.#circle = shape(layer(ink, 0), {
       path: path((pen) => pen.ellipse(0, 0, RING)),
       fill: null,
-      stroke: GOLD,
-      strokeWidth: 0.2,
+      stroke: SILVER,
+      strokeWidth: 0.11,
+      strokeOpacity: 0.3,
     });
-    this.#sheet = new Sheet(ink, texts, raised, PLAN, narrow);
+    this.#sheet = new Sheet(ink, texts, PLAN, narrow);
 
     this.light.castShadow = true;
     this.light.shadow.mapSize.set(2048, 2048);
@@ -189,7 +190,6 @@ export class Page {
   #draw(time: number, x = 0, y = 0): void {
     this.#circle.set({
       strokeEnd: Math.max(ease((time - 0.4) * 0.3), 0.0001),
-      data: [0, (time * 60) % (RING * Math.PI * 2), 7, 0],
     });
     this.#sheet.update(time, x, y, this.heading);
   }
@@ -203,6 +203,10 @@ export class Page {
     this.#draw(this.#settled ? 60 + time : time, x, y);
     for (const place of this.built.values()) place.update(delta, time, x, y);
     stats.places = this.built.size;
+  }
+
+  isStudyLink(at: { readonly x: number; readonly y: number } | undefined): boolean {
+    return at !== undefined && focused() === null && this.#sheet.isStudyLink(at);
   }
 
   /** What a ray meets: the code of the place in view, else a place on the page. */

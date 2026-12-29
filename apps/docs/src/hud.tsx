@@ -27,7 +27,7 @@ export function Skip({ plain, onPlain }: { plain: boolean; onPlain: ((plain: boo
 export function Contents() {
   const [path] = useLocation();
   const here = idOf(path);
-  const [open, setOpen] = useState(() => innerWidth >= innerHeight);
+  const [open, setOpen] = useState(() => here !== null && innerWidth >= innerHeight);
   const [shown, show] = useState<string | null>(null);
   const current = here === null ? null : islandOf(here);
   const unfolded = shown ?? current;
