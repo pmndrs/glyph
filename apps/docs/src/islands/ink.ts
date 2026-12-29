@@ -68,7 +68,7 @@ const exact = glyph.fontFace(url, {
       summary: 'Letters cast the shape of their ink onto anything in the scene.',
       use: 'Type that belongs to a room rather than floating over it.',
       note: 'The light needs castShadow too, and the ground receiveShadow.',
-      params: [n('sun', -28, -90, 90, 1), n('height', 3, 0, 5)],
+      params: [n('sun', -28, -90, 90, 1), n('height', 1.6, 0, 5)],
       show: /castShadow/gu,
       code: `<directionalLight
   castShadow
@@ -78,7 +78,7 @@ const exact = glyph.fontFace(url, {
   font={black}
   castShadow
   position={[0, -2, $height]}
-  style={{ fontSize: 5, color: '#211f1d' }}
+  style={{ fontSize: 5, color: gold }}
 >
   Lift
 </Text>`,

@@ -9,7 +9,6 @@ import { ISLANDS, STOPS } from './islands/index.js';
 import { clamp, ease, faces, GOLD, handle, layer, shape, SILVER, Spring, takeDown, WHITE, Word } from './lib.js';
 import { FULL, motion } from './motion.js';
 import { drawingFor } from './specimens.js';
-import { specimenPaper } from './sheet.js';
 import { Stage } from './stage.js';
 import { boardOf, Edited, focused, places, sourceOf, view, type Param } from './world.js';
 
@@ -21,15 +20,6 @@ export interface Roots {
 }
 
 /** The order the parts of a place are painted in, far to near. */
-export const SHADOW_STUDY = 'ink/cast-shadow';
-const SPECIMEN_ACCENTS = new Map<string, string>([
-  [SHADOW_STUDY, '#ffc043'],
-  ['type/tracking', '#2bdcf6'],
-  ['type/ligatures', '#d855f9'],
-  ['paragraph/measure', '#00f7a3'],
-  ['ink/msdf', '#ff4980'],
-]);
-
 const ORDER = { print: 0, clear: 0.5, back: 1, elevation: 2, title: 3, front: 4, demo: 5, code: 6 } as const;
 const PITCH = 118;
 const FIRST = 205 * Math.max(1, ISLANDS.length / 14);
@@ -210,13 +200,13 @@ export class Place {
     const [ink, texts, raised] = this.#roots as [Group, Group, Group];
 
     const landmark = stop === undefined;
-    const tall = landmark ? 11 : id === SHADOW_STUDY ? 5.1 : 7.6;
+    const tall = landmark ? 11 : 7.6;
     this.title = new Word(stop?.exhibit.title ?? island.title, {
       font: 'black',
       size: tall,
-      face: SPECIMEN_ACCENTS.get(id) ?? (landmark ? GOLD : SILVER),
+      face: landmark ? GOLD : SILVER,
       lift: 'turn',
-      ...(id !== SHADOW_STUDY && { depth: landmark ? 1.6 : 1 }),
+      depth: landmark ? 1.6 : 1,
       delay: 0.045,
       // An exhibit is looked down on, so its name leans back to be read from there.
       ...(landmark ? {} : { angle: 0.9 }),
@@ -353,29 +343,6 @@ export class Place {
     }
     const { exhibit, number } = stop;
     const layout = this.#set;
-    if (id === SHADOW_STUDY) {
-      specimenPaper(
-        ink,
-        path((pen) => pen.rect(4, -32, 25.5, 27)),
-      );
-      shape(layer(ink, 0), {
-        path: path((pen) => pen.moveTo(4, -5).lineTo(29.5, -5)),
-        fill: null,
-        stroke: '#ffc043',
-        strokeUnits: 'pixel',
-        strokeWidth: 2,
-      });
-      card(layout.card, [
-        ['Cast shadow', narrow ? 1.75 : 1.95, '#ffc043'],
-        ['Drag the height in the code to move the shadow.', narrow ? 1.25 : 1.4, '#fef8f4'],
-      ]);
-      draw(
-        (pen) => ruled(pen, layout.card[0], layout.card[1], layout.card[0] + (narrow ? 23 : 24), layout.card[1]),
-        SILVER,
-        0.4,
-      );
-      return;
-    }
     card(layout.card, [
       [exhibit.summary, narrow ? 1.25 : 1.4, '#fef8f4'],
       [exhibit.use, narrow ? 0.95 : 1.05, '#bdb7af'],
@@ -641,10 +608,6 @@ export class Place {
     if (this.#age < 3 || delta === 0) for (const one of this.#plot) one.set({ strokeEnd: line });
     // Once the demo and the code are up, the drawing behind them steps back.
     const dim = Math.round((1 - 0.6 * clamp(open)) * 50) / 50;
-    if (this.id === SHADOW_STUDY) {
-      this.title.visible = this.#hinge.visible = open < 0.65;
-      for (const print of this.#prints) print.visible = this.#hinge.visible;
-    }
     if (dim !== this.#dim && STOPS.has(this.id)) {
       this.#dim = dim;
       this.#front.set({ strokeOpacity: dim, strokeWidth: 0.07 + 0.1 * dim });
@@ -706,7 +669,7 @@ export class Place {
     const warm = this.#warm;
     this.#warm = Math.max(0, warm - 1);
     for (const [index, hinge] of hinges.entries()) {
-      hinge.rotation.x = turned * (this.id === SHADOW_STUDY ? 0.53 : 1.3);
+      hinge.rotation.x = turned * 1.3;
       const warming = open <= 0.02 && warm > 0;
       hinge.visible = open > 0.02 || (warming && warm < (index === 0 ? WARM : WARM - 2));
       hinge.position.x = warming ? x - this.at[0] : this.#set.demo[0];

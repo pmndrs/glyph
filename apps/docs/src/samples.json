@@ -1704,18 +1704,18 @@
   },
   "ink/cast-shadow": {
     "three": {
-      "code": "const sun = new DirectionalLight();\nsun.castShadow = true;\nsun.position.set($sun, 40, 60);\nscene.add(sun);\n\nconst text = three.createText({\n  font: black,\n  text: 'Lift',\n  style: { fontSize: 5, color: '#211f1d' },\n});\ntext.position.set(0, -2, $height);\ntext.castShadow = true;\nscene.add(text);",
+      "code": "const sun = new DirectionalLight();\nsun.castShadow = true;\nsun.position.set($sun, 40, 60);\nscene.add(sun);\n\nconst text = three.createText({\n  font: black,\n  text: 'Lift',\n  style: { fontSize: 5, color: gold },\n});\ntext.position.set(0, -2, $height);\ntext.castShadow = true;\nscene.add(text);",
       "show": [
         [1, 2],
         [10, 11]
       ]
     },
     "react": {
-      "code": "export function Example() {\n  return (\n    <>\n      <directionalLight\n        castShadow\n        position={[$sun, 40, 60]}\n      />\n      <Text\n        font={black}\n        castShadow\n        position={[0, -2, $height]}\n        style={{ fontSize: 5, color: '#211f1d' }}\n      >\n        Lift\n      </Text>\n    </>\n  );\n}",
+      "code": "export function Example() {\n  return (\n    <>\n      <directionalLight\n        castShadow\n        position={[$sun, 40, 60]}\n      />\n      <Text\n        font={black}\n        castShadow\n        position={[0, -2, $height]}\n        style={{ fontSize: 5, color: gold }}\n      >\n        Lift\n      </Text>\n    </>\n  );\n}",
       "show": [[3, 14]]
     },
     "vue": {
-      "code": "<template>\n  <TresDirectionalLight\n    cast-shadow\n    :position=\"[$sun, 40, 60]\"\n  />\n  <Text\n    :font=\"black\"\n    cast-shadow\n    :position=\"[0, -2, $height]\"\n    :text-style=\"{ fontSize: 5, color: '#211f1d' }\"\n  >\n    Lift\n  </Text>\n</template>",
+      "code": "<template>\n  <TresDirectionalLight\n    cast-shadow\n    :position=\"[$sun, 40, 60]\"\n  />\n  <Text\n    :font=\"black\"\n    cast-shadow\n    :position=\"[0, -2, $height]\"\n    :text-style=\"{ fontSize: 5, color: gold }\"\n  >\n    Lift\n  </Text>\n</template>",
       "show": [[1, 12]]
     },
     "typegpu": {

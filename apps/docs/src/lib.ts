@@ -228,7 +228,6 @@ export interface WordStyle {
   readonly font: FontName;
   readonly size: number;
   readonly face: string;
-  readonly impression?: string;
   /** Turns letters up on their baseline, or floats them level above the page. */
   readonly lift: 'turn' | 'float';
   readonly height?: number;
@@ -265,10 +264,8 @@ export class Word extends Group {
     const laid = letters(font, text, size);
     const last = laid.at(-1)!;
     this.width = last.x + last.advance;
-    const hair = { fill: null, stroke: look.impression ?? SILVER, strokeUnits: 'pixel', strokeWidth: 1.2 } as const;
-    const prints = laid.map((letter) =>
-      shape(this, { ...hair, path: letter.path, strokeOpacity: look.impression === undefined ? 0.55 : 0.32 }, letter.x),
-    );
+    const hair = { fill: null, stroke: SILVER, strokeUnits: 'pixel', strokeWidth: 1.2 } as const;
+    const prints = laid.map((letter) => shape(this, { ...hair, path: letter.path, strokeOpacity: 0.55 }, letter.x));
     for (const [index, letter] of laid.entries()) {
       const pivot = new Group();
       pivot.position.x = letter.x;

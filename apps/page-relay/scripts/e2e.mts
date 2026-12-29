@@ -245,7 +245,6 @@ try {
     assert.ok(links[0]!.startsWith('https://claude.ai/new?q=') && links[1]!.startsWith('https://chatgpt.com/?prompt='));
     prompt = decodeURIComponent(links[0]!.split('?q=')[1]!);
     assert.ok(prompt.includes(`${relay}/s/${mine}/skill.md`) && !links[0]!.includes('+'));
-    await page.click('#relay summary');
     await page.click('#relay .ways button >> nth=1');
     assert.equal(await page.evaluate('navigator.clipboard.readText()'), prompt);
     await page.click('#relay .ways button >> nth=0');

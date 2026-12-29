@@ -27,7 +27,7 @@ export function Skip({ plain, onPlain }: { plain: boolean; onPlain: ((plain: boo
 export function Contents() {
   const [path] = useLocation();
   const here = idOf(path);
-  const [open, setOpen] = useState(() => here !== null && innerWidth >= innerHeight);
+  const [open, setOpen] = useState(() => innerWidth >= innerHeight);
   const [shown, show] = useState<string | null>(null);
   const current = here === null ? null : islandOf(here);
   const unfolded = shown ?? current;
@@ -109,11 +109,10 @@ export function Contents() {
 }
 
 /** What a frame costs, four times a second, and the way to hold everything still. */
-export function Meter({ showStats }: { showStats: boolean }) {
+export function Meter() {
   const box = useRef<HTMLDListElement>(null);
   const [still, hold] = useState(motion.still);
   useEffect(() => {
-    if (!showStats) return undefined;
     const cells = [...box.current!.querySelectorAll('dd')];
     const timer = setInterval(() => {
       const said = [
@@ -128,7 +127,7 @@ export function Meter({ showStats }: { showStats: boolean }) {
       box.current!.dataset['slow'] = String(stats.frame > 20);
     }, 250);
     return () => clearInterval(timer);
-  }, [showStats]);
+  }, []);
   return (
     <div className="corner">
       <button
@@ -142,16 +141,14 @@ export function Meter({ showStats }: { showStats: boolean }) {
           <path d={still ? 'M3 1.5 10 6 3 10.5Z' : 'M2.5 1.5h2.4v9H2.5ZM7.1 1.5h2.4v9H7.1Z'} />
         </svg>
       </button>
-      {showStats && (
-        <dl ref={box} className="meter" aria-label="Frame cost">
-          {['fps', 'frame ms', 'cpu ms', 'draws', 'pixels'].map((name) => (
-            <div key={name}>
-              <dt>{name}</dt>
-              <dd>–</dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      <dl ref={box} className="meter" aria-label="Frame cost">
+        {['fps', 'frame ms', 'cpu ms', 'draws', 'pixels'].map((name) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>–</dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 }
