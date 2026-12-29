@@ -109,7 +109,6 @@ const SVG = 'http://www.w3.org/2000/svg';
 const box = document.createElement('aside');
 box.id = 'relay';
 box.setAttribute('aria-label', 'Hand this page to your agent');
-let resting: ReturnType<typeof setTimeout> | undefined;
 
 function drawn(d: string, box16 = '0 0 16 16'): SVGSVGElement {
   const svg = document.createElementNS(SVG, 'svg');
@@ -122,7 +121,6 @@ function drawn(d: string, box16 = '0 0 16 16'): SVGSVGElement {
 }
 
 function draw(): void {
-  clearTimeout(resting);
   // Once an agent has called there is nothing to offer: it is taken away, from the keyboard and from readers too.
   if (session.used) return box.remove();
   const origin = `${location.origin}${HOME}`;
@@ -156,7 +154,7 @@ function draw(): void {
         : Object.assign(document.createElement('a'), { href: way.href, target: '_blank', rel: 'noopener noreferrer' });
     one.title = way.hint;
     one.setAttribute('aria-label', way.hint);
-    one.append(drawn(DRAWN[way.id]!));
+    one.append(drawn(DRAWN[way.id]!), way.label);
     if (way.copy !== undefined)
       one.addEventListener('click', () => {
         void navigator.clipboard.writeText(way.copy!).then(
@@ -169,10 +167,20 @@ function draw(): void {
       });
     row.append(one);
   }
-  box.classList.remove('rest');
-  box.replaceChildren(said, scan, row);
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = 'Connect an agent';
+  const panel = Object.assign(document.createElement('div'), { className: 'relay-panel' });
+  panel.append(row, scan, said);
+  details.append(summary, panel);
+  details.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !details.open) return;
+    event.stopPropagation();
+    details.open = false;
+    summary.focus();
+  });
+  box.replaceChildren(details);
   if (!box.isConnected) document.body.append(box);
-  resting = setTimeout(() => box.classList.add('rest'), 30_000);
 }
 
 onUsed(draw);

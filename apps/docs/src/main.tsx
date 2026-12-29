@@ -51,7 +51,7 @@ interface Shot {
 }
 /** What has to be in view at a place, and how much empty page to leave around it. */
 function shotOf(id: string | null, narrow: boolean): Shot {
-  if (id === null) return { at: [1, -7, 6], across: narrow ? 91 : 114, pitch: 33, yaw: 19 };
+  if (id === null) return { at: [0, -5, 5], across: narrow ? 100 : 129, pitch: 43, yaw: narrow ? 9 : 14 };
   if (id === SHADOW_STUDY)
     return narrow
       ? { at: [15, -9, 4], across: 34, pitch: 48, yaw: 0 }
@@ -384,10 +384,10 @@ function PageView({ onReady }: { onReady: () => void }) {
     // At an exhibit the light closes in on it, and its neighbours wait in the half dark.
     const close = STOPS.has(focused() ?? '') ? 0.56 : 0.75;
     spread.value = mix(spread.value, clamp(distance * close, 40, 900), settled.current ? 1 : 1 - Math.exp(-delta * 3));
-    built.heading = heading.current;
     // A mistake in one place must not stop the page: the frame loop ends for good at the first error it is handed.
     try {
-      built.update(delta, clock.current, look.current.x, -look.current.z, distance > 190);
+      const framed = distance * Math.min(width / height, 1.9) < 255;
+      built.update(delta, clock.current, look.current.x, -look.current.z, distance > 190, framed);
     } catch (problem) {
       console.error(problem);
     }
@@ -600,7 +600,7 @@ function App() {
       <Spoken plain={plain} />
       <Switcher />
       <Copy />
-      {!plain && <Meter />}
+      {!plain && <Meter showStats={query.has('stats')} />}
     </>
   );
 }

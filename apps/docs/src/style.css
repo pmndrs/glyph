@@ -589,3 +589,63 @@ html:not([data-plain]) .skip button:not(:focus-visible) {
     border: 1px solid;
   }
 }
+
+/* Utility colors from the pmndrs palette. The specimen palette lives in the scene. */
+:root {
+  --ui-surface: #211f1d;
+  --ui-panel: #2b2a27;
+  --ui-text: #e6e2dd;
+  --ui-border: #76786b;
+  --ui-primary: #caf543;
+}
+
+html:not([data-plain]) nav:not(:has(ol))::before {
+  content: none;
+}
+
+html:not([data-plain]) nav header {
+  width: max-content;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: var(--ui-surface);
+}
+
+html:not([data-plain]) nav header :is(button, .home) {
+  min-height: 44px;
+  margin: 0;
+  padding: 0 12px;
+  place-content: center;
+  color: var(--ui-text);
+}
+
+html:not([data-plain]) nav > ol {
+  padding: 8px 12px;
+  color: var(--ui-text);
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  mask-image: none;
+}
+
+html:not([data-plain]) nav a[aria-current],
+html:not([data-plain]) nav a[aria-current]::after {
+  color: var(--ui-primary);
+}
+
+html:not([data-plain]) :is(nav, .switcher, .corner) :focus-visible {
+  outline-color: var(--ui-primary);
+}
+
+html:not([data-plain]) .corner button {
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  color: var(--ui-text);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+}
+
+.switcher button[aria-pressed='true'] {
+  text-decoration-color: var(--ui-primary);
+}

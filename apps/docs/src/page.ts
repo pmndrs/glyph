@@ -2,16 +2,15 @@ import { path } from '@pmndrs/glyph/shape';
 import { ShapeGroup, type Shape } from '@pmndrs/glyph/three/shape';
 import { DirectionalLight, Group, HemisphereLight, Object3D, PointLight, type Ray } from 'three/webgpu';
 
-import { ease, handle, layer, shape, SILVER, Word } from './lib.js';
+import { handle, layer, shape, Word } from './lib.js';
 import { card, printed } from './materials.js';
 import { ISLANDS, STOPS } from './islands/index.js';
-import { Place, PLAN, type Roots } from './place.js';
+import { Place, PLAN, SHADOW_STUDY, type Roots } from './place.js';
 import { hint } from './router.js';
-import { Sheet } from './sheet.js';
+import { COVER_SIZE, COVER_WORD, Sheet } from './sheet.js';
 import { stats } from './stats.js';
 import { focused, type Param } from './world.js';
 
-const RING = Sheet.RING;
 /** How near the point looked at a place has to be to be built, and how far before it is taken down. */
 const NEAR = 165;
 const FAR = 250;
@@ -37,10 +36,7 @@ export class Page {
   readonly built = new Map<string, Place>();
   readonly #roots: Roots;
   readonly #title: Word;
-  readonly #circle: Shape;
   readonly #sheet: Sheet;
-  /** Where the light comes from, in degrees: the dial on the sheet shows it. */
-  heading = 65;
   #settled = false;
   /** Places with a demo and code, the one last wanted at the end. */
   readonly #kept: string[] = [];
@@ -55,7 +51,10 @@ export class Page {
     const ink = new ShapeGroup();
     const texts = handle.createTextGroup({ renderOrder: 5, material: printed }) as unknown as Group;
     const raised = handle.createTextGroup({ renderOrder: 7, material: printed }) as unknown as Group;
-    this.#roots = { ink, texts, raised };
+    this.#roots = { ink: new Group(), texts: new Group(), raised: new Group() };
+    ink.add(this.#roots.ink);
+    texts.add(this.#roots.texts);
+    raised.add(this.#roots.raised);
     this.root.add(ink, texts, raised);
 
     this.sheet = shape(layer(ink, -2), {
@@ -65,26 +64,19 @@ export class Page {
     });
     this.sheet.receiveShadow = true;
 
-    this.#title = new Word('GLYPH', {
-      font: 'black',
-      size: Sheet.SIZE,
-      face: SILVER,
+    this.#title = new Word(COVER_WORD, {
+      font: 'serif',
+      size: narrow ? COVER_SIZE * 0.86 : COVER_SIZE,
+      face: '#211f1d',
+      impression: '#76786b',
       lift: 'float',
-      height: 8.5,
+      height: 9,
       delay: 0.07,
     });
     this.#title.position.set(-this.#title.width / 2, 0, 0);
     layer(ink, 3).add(this.#title);
     this.#title.traverse((object) => void (object.renderOrder = 3));
 
-    // Registration line for the landmarks beyond the cover.
-    this.#circle = shape(layer(ink, 0), {
-      path: path((pen) => pen.ellipse(0, 0, RING)),
-      fill: null,
-      stroke: SILVER,
-      strokeWidth: 0.11,
-      strokeOpacity: 0.3,
-    });
     this.#sheet = new Sheet(ink, texts, PLAN, narrow);
 
     this.light.castShadow = true;
@@ -103,7 +95,6 @@ export class Page {
     for (const [other, at] of PLAN)
       if (other === id || !other.includes('/') || Math.hypot(at[0] - x, at[1] - y) < NEAR) this.#plan(other).settle();
     this.#title.settle();
-    this.#draw(60);
   }
 
   #plan(id: string): Place {
@@ -187,20 +178,18 @@ export class Page {
     return [ids[(at + 1) % ids.length]!, ids.at(at - 1)!, ids[(at + 2) % ids.length]!];
   }
 
-  #draw(time: number, x = 0, y = 0): void {
-    this.#circle.set({
-      strokeEnd: Math.max(ease((time - 0.4) * 0.3), 0.0001),
-    });
-    this.#sheet.update(time, x, y, this.heading);
-  }
-
-  update(delta: number, time: number, x: number, y: number, wide: boolean): void {
+  update(delta: number, time: number, x: number, y: number, wide: boolean, framed: boolean): void {
     this.#rest = this.#here === focused() ? this.#rest + delta : 0;
     this.#here = focused();
     this.#tend(x, y, wide);
     this.#title.lifted = this.#settled || time > 0.7;
     this.#title.update(delta);
-    this.#draw(this.#settled ? 60 + time : time, x, y);
+    const id = focused();
+    const onCover = id === null && framed && Math.hypot(x, y) < 83;
+    const study = id === SHADOW_STUDY ? PLAN.get(id) : undefined;
+    const onStudy = framed && study !== undefined && Math.hypot(x - study[0], y - study[1]) < 75;
+    this.#roots.ink.visible = this.#roots.texts.visible = this.#roots.raised.visible = !onCover;
+    this.#sheet.showMap(!onCover && !onStudy);
     for (const place of this.built.values()) place.update(delta, time, x, y);
     stats.places = this.built.size;
   }
@@ -214,7 +203,7 @@ export class Page {
     const near = this.built.get(focused() ?? '');
     const code = near?.pick(ray);
     if (near !== undefined && code !== undefined) return { place: near, ...code };
-    if (at === undefined) return undefined;
+    if (at === undefined || !this.#roots.ink.visible) return undefined;
     for (const place of this.built.values()) {
       if (!place.ready) continue;
       const [x, y] = place.at;

@@ -1,312 +1,116 @@
-import { path } from '@pmndrs/glyph/shape';
+import { path, type ShapePath } from '@pmndrs/glyph/shape';
 import type { Shape } from '@pmndrs/glyph/three/shape';
 import { Group, type Object3D } from 'three/webgpu';
 
 import { ISLANDS } from './islands/index.js';
-import { clamp, ease, faces, GOLD, handle, layer, letters, route, shape, WHITE } from './lib.js';
+import { faces, handle, layer, route, shape } from './lib.js';
+import { card, matte } from './materials.js';
 
 type Pen = Parameters<Extract<Parameters<typeof path>[0], (pen: never) => unknown>>[0];
-type Text = ReturnType<typeof handle.createText>;
 type Point = readonly [number, number];
 
-/** The pens a sheet is drawn with: all hairlines, so a line is as fine from the title as from a doorstep. */
-const HAIR = { fill: null, strokeUnits: 'pixel', strokeJoin: 'round', strokeCap: 'butt' } as const;
-const INK = '#bfc4c9';
-const STUDY = { left: -36, right: 10, bottom: -22, top: -13 } as const;
-const LABEL = '#a9a49d';
+export const COVER_WORD = 'Glyph';
+export const COVER_SIZE = 36;
+const PAPER = '#fff6de';
+const INK = '#1d1b19';
+const STUDY = { left: -42, right: 8, bottom: -30, top: -19 } as const;
 
-const line = (pen: Pen, x0: number, y0: number, x1: number, y1: number): void =>
-  void pen.moveTo(x0, -y0).lineTo(x1, -y1);
-const cross = (pen: Pen, x: number, y: number, arm: number): void => {
-  line(pen, x - arm, y, x + arm, y);
-  line(pen, x, y - arm, x, y + arm);
-};
-/** The gallery floor and the landmarks that lead from it into the reference. */
+export function specimenPaper(parent: Object3D, outline: ShapePath): Shape {
+  const paper = shape(layer(parent, -1.7), { path: outline, fill: PAPER, material: card });
+  paper.receiveShadow = true;
+  return paper;
+}
+
+/** The foundry cover and the paths that become visible when the reader looks out across the reference. */
 export class Sheet {
-  /** Where the title's letters stand, and how big. */
-  static readonly SIZE = 21;
-  static readonly RING = 78;
+  readonly #map = new Group();
+  readonly #names = new Group();
 
-  readonly #grid: Shape;
-  readonly #marks: Shape;
-  readonly #drawn: { readonly shape: Shape; readonly from: number; readonly pace: number }[] = [];
-  readonly #texts: Text[] = [];
-  readonly #needle: Group;
-  readonly #lit: Shape;
-
-  constructor(
-    ink: Object3D,
-    readonly texts: Object3D,
-    plan: ReadonlyMap<string, Point>,
-    narrow: boolean,
-  ) {
-    // The survey grid goes with the reader: a line every hundred units, a cross every twenty.
-    const field = layer(ink, -1);
-    this.#grid = shape(field, {
-      ...HAIR,
-      path: path((pen) => {
-        for (let at = -1500; at <= 1500; at += 100) {
-          line(pen, at, -1500, at, 1500);
-          line(pen, -1500, at, 1500, at);
-        }
-      }),
-      stroke: INK,
-      strokeWidth: 1,
-      strokeOpacity: 0.13,
-    });
-    this.#marks = shape(field, {
-      ...HAIR,
-      path: path((pen) => {
-        for (let x = -360; x <= 360; x += 20)
-          for (let y = -360; y <= 360; y += 20) if (x % 100 !== 0 || y % 100 !== 0) cross(pen, x, y, 0.55);
-      }),
-      stroke: INK,
-      strokeWidth: 1,
-      strokeOpacity: 0.34,
-    });
-
-    const flat = layer(ink, 0);
-    const pen = (
-      draw: (pen: Pen) => void,
-      stroke: string,
-      strokeWidth: number,
-      strokeOpacity: number,
-      from: number,
-      pace = 0.5,
-      more: Partial<Parameters<typeof shape>[1]> = {},
-    ): Shape => {
-      const made = shape(flat, { ...HAIR, path: path(draw), stroke, strokeWidth, strokeOpacity, ...more });
-      this.#drawn.push({ shape: made, from, pace });
-      return made;
-    };
-    const say = (
-      text: string,
-      x: number,
-      y: number,
-      size: number,
-      color = LABEL,
-      turn = 0,
-      font: 'mono' | 'inter' = 'mono',
-      parent: Object3D = texts,
-    ): Text => {
+  constructor(ink: Object3D, texts: Object3D, plan: ReadonlyMap<string, Point>, narrow: boolean) {
+    specimenPaper(
+      ink,
+      path((pen) => (narrow ? pen.rect(-52, -38, 108, 91) : pen.rect(-59, -37, 118, 78))),
+    );
+    const set = (text: string, x: number, y: number, size: number, color: string, parent = texts, turn = 0): void => {
       const made = handle.createText({
-        font: faces[font],
+        font: faces.inter,
         text,
         layout: { wrap: 'none' },
-        style: { color, fontSize: size, lineHeight: 1 },
+        style: { color, fontSize: size, lineHeight: 1, letterSpacing: 0.015 },
       });
       made.position.set(x, y, 0);
       made.rotation.z = turn;
       parent.add(made);
-      this.#texts.push(made);
-      return made;
     };
 
-    const { SIZE } = Sheet;
-    const last = letters('black', 'GLYPH', SIZE).at(-1)!;
-    const wide = last.x + last.advance;
-    const left = -wide / 2;
-    say('Typography for web graphics', left, -7, 2.9, '#fef8f4', 0, 'inter');
-    say('Study light and shadow →', STUDY.left, STUDY.bottom + 1.5, 2.7, '#ffc043', 0, 'inter');
-    pen((p) => line(p, STUDY.left, STUDY.bottom, STUDY.right, STUDY.bottom), '#ffc043', 1, 0.6, 0.2);
-    pen((p) => line(p, left - 3, -2, wide / 2 + 3, -2), INK, 1, 0.36, 0.1);
+    set('A typography engine for web graphics', STUDY.left, -13, narrow ? 3 : 2.6, INK);
+    set('Study light and shadow →', STUDY.left + 2, STUDY.bottom + 3, narrow ? 3.1 : 2.65, '#161e00');
+    set('Source Serif 4', narrow ? STUDY.left : 22, narrow ? -39 : -28, 2.4, INK);
+    shape(layer(ink, 0), {
+      path: path((pen) => pen.rect(STUDY.left, -(STUDY.bottom + 8), narrow ? 43 : 39, 8)),
+      fill: '#caf543',
+      material: matte,
+    });
+    shape(layer(ink, 0), {
+      path: path((pen) => pen.moveTo(STUDY.left, 16.2).lineTo(43, 16.2)),
+      fill: null,
+      stroke: '#76786b',
+      strokeUnits: 'pixel',
+      strokeWidth: 1,
+      strokeOpacity: 0.55,
+    });
 
-    // The ring marks directions to the reference sections.
-    const R = Sheet.RING;
-    pen(
-      (p) => {
-        for (let degree = 0; degree < 360; degree += 2) {
-          const [c, s] = [Math.cos((degree * Math.PI) / 180), Math.sin((degree * Math.PI) / 180)];
-          const long = degree % 30 === 0 ? 3.4 : degree % 10 === 0 ? 2.2 : 1;
-          line(p, c * (R + 1), s * (R + 1), c * (R + 1 + long), s * (R + 1 + long));
-        }
-      },
-      INK,
-      1,
-      0.55,
-      0.8,
-      1.2,
-    );
-    for (let degree = 0; degree < 360; degree += 30) {
-      const turn = (degree * Math.PI) / 180;
-      say(`${degree}°`, Math.cos(turn) * (R + 7.4), Math.sin(turn) * (R + 7.4), 1.3, LABEL, turn - Math.PI / 2);
-    }
-
-    // ── An axis to every island, a numbered bubble on it, and the island's ground: contours round its plots and the
-    // way through them in reading order.
-    const axes: ((p: Pen) => void)[] = [];
-    const bubbles: ((p: Pen) => void)[] = [];
-    const plots: ((p: Pen) => void)[] = [];
-    const ways: ((p: Pen) => void)[] = [];
-    const contours: ((p: Pen) => void)[] = [];
-    for (const [index, island] of ISLANDS.entries()) {
+    ink.add(this.#map);
+    texts.add(this.#names);
+    const map = layer(this.#map, 0);
+    const ways = path((pen) => {
+      for (const island of ISLANDS) {
+        const [x, y] = plan.get(island.slug)!;
+        const through: Point[] = [
+          [x + 22, y - 14],
+          ...island.exhibits.map(({ slug }) => {
+            const [px, py] = plan.get(`${island.slug}/${slug}`)!;
+            return [px + 38, py - 22] as const;
+          }),
+        ];
+        if (through.length > 2) appendRoute(pen, through);
+      }
+    });
+    shape(map, {
+      path: ways,
+      fill: null,
+      stroke: '#c6c8b8',
+      strokeUnits: 'pixel',
+      strokeWidth: 1,
+      strokeOpacity: 0.22,
+      strokeDash: [2.4, 1.8],
+    });
+    for (const island of ISLANDS) {
       const [x, y] = plan.get(island.slug)!;
-      const [toX, toY] = [x + 22, y + 18];
-      const r = Math.hypot(toX, toY);
-      const [c, s] = [toX / r, toY / r];
-      axes.push((p) => {
-        line(p, c * (R + 22), s * (R + 22), c * (r - 44), s * (r - 44));
-        for (let at = 110; at < r - 46; at += 10) {
-          const long = at % 50 === 0 ? 1.6 : 0.7;
-          line(p, c * at + s * long, s * at - c * long, c * at - s * long, s * at + c * long);
-        }
-      });
-      bubbles.push((p) => void p.ellipse(c * (R + 17), -s * (R + 17), 3.6));
-      const mark = String(index + 1);
-      say(mark, c * (R + 17) - mark.length * 0.75, s * (R + 17) + 1.25, 2.5, '#e9e4dd', 0, 'mono');
-      const flip = c < 0;
-      const turn = Math.atan2(s, c) + (flip ? Math.PI : 0);
-      const start = flip ? R + 26 + island.title.length * 1.5 : R + 26;
-      say(
-        island.title,
-        c * start - s * (flip ? -1.4 : 1.4) * 1,
-        s * start + c * (flip ? -1.4 : 1.4),
-        2.4,
-        '#d8d3cc',
-        turn,
-        'inter',
-      );
-
-      const stops = island.exhibits.map(({ slug }) => plan.get(`${island.slug}/${slug}`)!);
-      for (const [px, py] of stops)
-        plots.push((p) => {
-          for (const [cx, cy] of [
-            [px - 8, py - 18],
-            [px + 84, py - 18],
-            [px - 8, py + 52],
-            [px + 84, py + 52],
-          ] as const)
-            cross(p, cx, cy, 2.2);
-        });
-      const through: Point[] = [[x + 22, y - 14], ...stops.map(([px, py]): Point => [px + 38, py - 22])];
-      if (through.length > 2) ways.push((p) => appendRoute(p, through, 14));
-      const hull = hullOf([[x, y] as Point, ...stops].flatMap(([px, py]) => boxOf(px - 8, py - 18, 92, 70)));
-      for (const out of [16, 24, 30])
-        contours.push((p) => appendRoute(p, [...grow(hull, out), grow(hull, out)[0]!], 22));
+      const atX = x + 22;
+      const atY = y + 18;
+      const r = Math.hypot(atX, atY);
+      const turn = Math.atan2(atY, atX);
+      const c = atX / r;
+      const s = atY / r;
+      set(island.title, c * 102, s * 102, 2.3, '#c6c8b8', this.#names, c < 0 ? turn + Math.PI : turn);
     }
-    const all = (parts: readonly ((p: Pen) => void)[]) => (p: Pen) => parts.forEach((part) => part(p));
-    pen(all(axes), INK, 1, 0.5, 1, 0.7);
-    pen(all(bubbles), WHITE, 1.1, 0.5, 1.3, 1.4);
-    pen(all(plots), INK, 1, 0.3, 1.6, 0.7);
-    pen(all(ways), INK, 1, 0.38, 1.9, 0.35, { strokeDash: [2.4, 1.8] });
-    pen(all(contours), INK, 1, 0.26, 1.5, 0.4);
-
-    // ── Which way the light falls, on a dial: the shadows on this page are cast along its needle.
-    const dial = layer(ink, 0, narrow ? 26 : wide / 2 + 26, narrow ? -53 : -29);
-    this.#drawn.push({
-      shape: shape(dial, {
-        ...HAIR,
-        path: path((p) => {
-          p.ellipse(0, 0, 6);
-          p.ellipse(0, 0, 0.5);
-          for (let degree = 0; degree < 360; degree += 15) {
-            const [c, s] = [Math.cos((degree * Math.PI) / 180), Math.sin((degree * Math.PI) / 180)];
-            line(p, c * 6, s * 6, c * (degree % 90 === 0 ? 7.6 : 6.7), s * (degree % 90 === 0 ? 7.6 : 6.7));
-          }
-        }),
-        stroke: INK,
-        strokeWidth: 1,
-        strokeOpacity: 0.7,
-      }),
-      from: 1.2,
-      pace: 1,
-    });
-    this.#needle = new Group();
-    dial.add(this.#needle);
-    this.#lit = shape(this.#needle, {
-      ...HAIR,
-      path: path((p) => {
-        line(p, -5.2, 0, 5.2, 0);
-        p.moveTo(3.6, -0.9).lineTo(5.2, 0).lineTo(3.6, 0.9);
-      }),
-      stroke: GOLD,
-      strokeWidth: 1.4,
-    });
-    this.#lit.renderOrder = 0;
-    this.#light = say('light 65°', dial.position.x - 3.4, dial.position.y - 8.6, 1.15);
-
-    // A bar to judge distances by: the page's own units.
-    const bar = narrow ? ([-30, -57] as const) : ([left, -44] as const);
-    pen(
-      (p) => {
-        line(p, bar[0], bar[1], bar[0] + 20, bar[1]);
-        line(p, bar[0], bar[1] + 0.8, bar[0] + 20, bar[1] + 0.8);
-        for (const at of [0, 5, 10, 20]) line(p, bar[0] + at, bar[1] - 0.6, bar[0] + at, bar[1] + 1.6);
-        line(p, bar[0], bar[1] + 0.4, bar[0] + 5, bar[1] + 0.4);
-        line(p, bar[0] + 10, bar[1] + 0.4, bar[0] + 20, bar[1] + 0.4);
-      },
-      INK,
-      1,
-      0.8,
-      1.3,
-      1,
-    );
-    for (const at of [0, 5, 10, 20]) say(String(at), bar[0] + at - 0.3, bar[1] - 1.2, 1.15);
-    say('units', bar[0] + 22, bar[1] + 1, 1.15);
   }
+
   isStudyLink({ x, y }: { readonly x: number; readonly y: number }): boolean {
-    return x >= STUDY.left - 3 && x <= STUDY.right + 3 && y >= STUDY.bottom - 3 && y <= STUDY.top;
+    return x >= STUDY.left - 2 && x <= STUDY.right && y >= STUDY.bottom - 3 && y <= STUDY.top;
   }
 
-  readonly #light: Text;
-  #heading = -1;
-
-  /** Draws the sheet on as far as `time` has come, keeps the grid under the reader, turns the dial to the light. */
-  update(time: number, x: number, y: number, heading: number): void {
-    this.#grid.position.set(Math.round(x / 100) * 100, Math.round(y / 100) * 100, 0);
-    this.#marks.position.set(Math.round(x / 100) * 100, Math.round(y / 100) * 100, 0);
-    if (time < 12)
-      for (const { shape: one, from, pace } of this.#drawn)
-        one.set({ strokeEnd: clamp(ease((time - from) * pace), 0.0001) });
-    this.#needle.rotation.z = (heading * Math.PI) / 180;
-    const whole = Math.round(heading);
-    if (whole !== this.#heading) {
-      this.#heading = whole;
-      this.#light.text = `light ${whole}°`;
-    }
-  }
-
-  dispose(): void {
-    for (const text of this.#texts) text.dispose();
+  showMap(show: boolean): void {
+    this.#map.visible = this.#names.visible = show;
   }
 }
 
-/** A line through points with its corners rounded, added to a path being drawn. */
-function appendRoute(pen: Pen, points: readonly Point[], radius: number): void {
-  const { segments } = route(points, radius);
+/** A line through the places in reading order, with its corners rounded. */
+function appendRoute(pen: Pen, points: readonly Point[]): void {
+  const { segments } = route(points, 14);
   for (let at = 0; at < segments.length; at += 6) {
     if (at === 0) pen.moveTo(segments[0]!, segments[1]!);
     pen.quadTo(segments[at + 2]!, segments[at + 3]!, segments[at + 4]!, segments[at + 5]!);
   }
-}
-
-const boxOf = (x: number, y: number, w: number, h: number): Point[] => [
-  [x, y],
-  [x + w, y],
-  [x + w, y + h],
-  [x, y + h],
-];
-/** The convex outline of some points, counter-clockwise. */
-function hullOf(points: readonly Point[]): Point[] {
-  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const turn = (o: Point, a: Point, b: Point): number => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-  const half = (from: readonly Point[]): Point[] => {
-    const kept: Point[] = [];
-    for (const point of from) {
-      while (kept.length >= 2 && turn(kept.at(-2)!, kept.at(-1)!, point) <= 0) kept.pop();
-      kept.push(point);
-    }
-    kept.pop();
-    return kept;
-  };
-  return [...half(sorted), ...half(sorted.toReversed())];
-}
-/** A convex outline moved outward from its middle. */
-function grow(hull: readonly Point[], by: number): Point[] {
-  const cx = hull.reduce((sum, [x]) => sum + x, 0) / hull.length;
-  const cy = hull.reduce((sum, [, y]) => sum + y, 0) / hull.length;
-  return hull.map(([x, y]) => {
-    const away = Math.hypot(x - cx, y - cy) || 1;
-    return [x + ((x - cx) / away) * by, y + ((y - cy) / away) * by];
-  });
 }

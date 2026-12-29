@@ -78,7 +78,7 @@ const exact = glyph.fontFace(url, {
   font={black}
   castShadow
   position={[0, -2, $height]}
-  style={{ fontSize: 5, color: gold }}
+  style={{ fontSize: 5, color: '#211f1d' }}
 >
   Lift
 </Text>`,

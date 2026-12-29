@@ -9,6 +9,7 @@ import { ISLANDS, STOPS } from './islands/index.js';
 import { clamp, ease, faces, GOLD, handle, layer, shape, SILVER, Spring, takeDown, WHITE, Word } from './lib.js';
 import { FULL, motion } from './motion.js';
 import { drawingFor } from './specimens.js';
+import { specimenPaper } from './sheet.js';
 import { Stage } from './stage.js';
 import { boardOf, Edited, focused, places, sourceOf, view, type Param } from './world.js';
 
@@ -353,8 +354,20 @@ export class Place {
     const { exhibit, number } = stop;
     const layout = this.#set;
     if (id === SHADOW_STUDY) {
+      specimenPaper(
+        ink,
+        path((pen) => pen.rect(4, -32, 25.5, 27)),
+      );
+      shape(layer(ink, 0), {
+        path: path((pen) => pen.moveTo(4, -5).lineTo(29.5, -5)),
+        fill: null,
+        stroke: '#ffc043',
+        strokeUnits: 'pixel',
+        strokeWidth: 2,
+      });
       card(layout.card, [
-        ['Drag the height in the code. Watch the shadow move away from the letters.', narrow ? 1.25 : 1.4, '#fef8f4'],
+        ['Cast shadow', narrow ? 1.75 : 1.95, '#ffc043'],
+        ['Drag the height in the code to move the shadow.', narrow ? 1.25 : 1.4, '#fef8f4'],
       ]);
       draw(
         (pen) => ruled(pen, layout.card[0], layout.card[1], layout.card[0] + (narrow ? 23 : 24), layout.card[1]),
@@ -629,7 +642,7 @@ export class Place {
     // Once the demo and the code are up, the drawing behind them steps back.
     const dim = Math.round((1 - 0.6 * clamp(open)) * 50) / 50;
     if (this.id === SHADOW_STUDY) {
-      this.#hinge.visible = open < 0.65;
+      this.title.visible = this.#hinge.visible = open < 0.65;
       for (const print of this.#prints) print.visible = this.#hinge.visible;
     }
     if (dim !== this.#dim && STOPS.has(this.id)) {
