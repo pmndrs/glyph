@@ -504,14 +504,16 @@ jobs:
           path: packages/glyph/dist
 
       # Type checks and Node React lifecycles in an isolated install of the peers the workspace develops against: the
-      # newest Three and the pinned React Three Fiber prerelease. The --browser part stays manual. Older Three, Fiber
-      # and React releases inside the published ranges are not run.
+      # newest Three and the pinned React Three Fiber prerelease. The --browser part stays manual.
       - name: Check workspace peers
         run: pnpm scripts run glyph:peer-check -- --prebuilt --workspace-peers
 
       # The newest React the peer range admits, under the workspace's Fiber.
       - name: Check React 19.3.1 peers
         run: pnpm scripts run glyph:peer-check -- --prebuilt --workspace-peers --react 19.3.1
+
+      - name: Check Fiber 9 compatibility
+        run: pnpm scripts run glyph:peer-check -- --prebuilt --workspace-peers --fiber 9.7.0 --react 19.0.0
 
   browser:
     name: Browser checks

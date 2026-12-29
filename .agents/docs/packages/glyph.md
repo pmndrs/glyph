@@ -517,7 +517,7 @@ package-size measurements externalize those peer graphs while retaining the pack
 The supported peer floors are Three.js 0.185.0, React 19.0.0, R3F 9.7.0 or 10.0.0-alpha.6, TypeGPU 0.12.10,
 `@typegpu/gl` 0.12.9, `@typegpu/three` 0.12.1, `@pixi/3d` 0.2.0 (below 0.3), `pixi.js` 8.24.0, and `@pixi/react` 9.0.0. The workspace
 develops and tests on the newest published Three.js (0.187.0), which is what an unpinned install resolves. CI verifies
-only that release and the pinned Fiber prerelease; the 0.185.0 floor and 0.186.1 are not run. A manual
+only that Three release. A manual
 `glyph:peer-check` at the floors includes `three-v1.test.mjs` because Three r185/r186 free storage only through the
 renderer's attribute manager and r187 frees it on the attribute's `dispose` event. Development dependencies remain pinned independently;
 `@pixi/3d`, `@pixi/react` and `pixi.js` come from the `pixi3d` catalog.
@@ -526,22 +526,20 @@ explicit compatibility contracts. `@types/three` remains an independent exact pi
 do not move in lockstep with the Three.js runtime package.
 React's `use` establishes the React 19 floor; benchmark and example applications additionally use React 19.2
 `Activity` and effect events. The React range is `>=19.0.0 <20`: Glyph's adapter uses only public React 19 APIs, so the ceiling
-is left to the renderer (Fiber 9.8.2 and 10.0.0-alpha.6 accept React below 19.4; Fiber 9.7.0 below 19.3). The workspace
-develops on React 19.2.8 because the Fiber 9.7.0 floor and the published 0.1.0 Labs baseline both require React below
-19.3; CI checks React 19.3.1 under Fiber 10.0.0-alpha.6. The R3F range is `>=9.7.0 <10 || >=10.0.0-alpha.6 <11`: it allows any v9 from 9.7.0
-and any v10 prerelease from alpha.6 (0.1.0 allowed alpha.4; the floor moved to the version CI tests). 9.7.0 is the stable v9 floor, and the workspace
-develops and tests against 10.0.0-alpha.6 (Fiber and `@react-three/test-renderer` pinned together in the `renderer`
-catalog). v10 is still a prerelease; npm's stable line is v9. The adapter imports the common R3F entry.
-R3F v9 applications provide an initialized `WebGPURenderer` through the async `gl` factory. From alpha.6 the v10 root
-entry renders with `WebGPURenderer` by default, takes a renderer factory or options through `renderer`, and throws
-on `gl` (which belongs to `/legacy`); `/webgpu` still works but is deprecated and goes away in the first beta, so the
-example application and benches import the root entry.
+is left to the renderer. Fiber 9.8.2 and 10.0.0-beta.1 accept React below 19.4, while Fiber 9.7.0 needs React below 19.3.
+The v9 Labs lane and 0.1.0 baseline also need React below 19.3. The workspace keeps React 19.2.8 and CI additionally
+checks React 19.3.1 with Fiber 10.0.0-beta.1. The Fiber range is `>=9.7.0 <10 || >=10.0.0-alpha.6 <11`. The v10
+development pin is 10.0.0-beta.1 for both Fiber and its test renderer.
+
+The adapter imports the Fiber root entry. R3F v9 applications provide an initialized `WebGPURenderer` through the
+async `gl` factory. The v10 root entry uses `WebGPURenderer` by default and takes a factory or options through
+`renderer`. Beta.1 removes the `/webgpu` entries from Fiber and its test renderer.
 Glyph registers named host constructors because v10's root and `/webgpu` entries shared a catalogue but had
 separate factory-extension counters through alpha.4, so factory registration from both entries could replace Glyph's
 constructors. Alpha.6 builds every entry from one shared core module; the named registration stays, and is harmless
-there, now that the floor is alpha.6. Adapter-only package-size checks externalize peers; the production R3F hello-world measurement includes the
+there. Adapter-only package-size checks externalize peers; the production R3F hello-world measurement includes the
 complete consumer graph.
-Alpha.6 passes the package's Node lifecycle tests and requires Three >=0.185.0. The TypeGPU bridge's texture
+Fiber 10.0.0-beta.1 requires Three >=0.185.0. The TypeGPU bridge's texture
 overload first appears in `@typegpu/three` 0.12.1; the GLSL derivative operations require TypeGPU 0.12.5 and
 `@typegpu/gl` 0.12.4. The TypeGPU floor is 0.12.10, the first release whose `root.createCommandEncoder()` is stable, which
 the documented direct-TypeGPU frame calls; each `@typegpu/gl` release requires one exact `typegpu` version, and 0.12.9 is
@@ -554,14 +552,11 @@ resolve (#363). The peer-check consumer runs the prebuilt `dist` and installs no
 `mise exec -- pnpm scripts run glyph:peer-check` first rebuilds Glyph (`--prebuilt` reuses the checkout's `dist`), then
 copies that distribution, source, and focused tests into a temporary isolated consumer. It installs the declared minimum peers (including React 19.0 declarations),
 checks the example-raster package at the same Three and TypeGPU floors, and verifies the TSL regression, public
-source/declaration fixtures, shader generation, and React lifecycles, including the retryable-initialization tests. V10 checks exercise both the root and `/webgpu`
-entries; the browser page hands its renderer factory to v9 through `gl` and to v10 through `renderer`. CI's `Peers` job runs
-the Node part with `--prebuilt --workspace-peers`, which installs the peers the workspace develops against
-(Three 0.187.0, Fiber 10.0.0-alpha.6) instead of the floors, alone and with `--react 19.3.1`; `--browser` stays manual.
-CI does not run the floors, Three 0.186.1 or Fiber 9.8.2, so the lower ends of the published Three, React, Fiber 9 and
-TypeGPU ranges are proven only by manual runs. On 2026-12-01 the floor run passed with Fiber 9.7.0 (React 19.0.0), 9.8.2 and 10.0.0-alpha.6, with
-`--browser` on WebGPU and WebGL2. Add `--browser` to verify custom WebGPURenderer setup, visible text and retained updates on WebGPU and WebGL2
-using Playwright Chromium, and `--software-gpu` to render it with SwiftShader. The existing lifecycle suite includes the cross-entry host registration regression.
+source/declaration fixtures, shader generation and React lifecycles, including retryable initialization. The browser
+page hands its renderer factory to v9 through `gl` and to v10 through `renderer`. CI's `Peers` job runs the Node checks
+with workspace Three and TypeGPU, Fiber 10.0.0-beta.1 on React 19.2.8 and 19.3.1, and Fiber 9.7.0 on React 19.0.0.
+Manual runs cover earlier Three and TypeGPU versions. Add `--browser` to verify custom WebGPURenderer setup, visible
+text and retained updates on WebGPU and WebGL2 using Playwright Chromium, and `--software-gpu` for SwiftShader.
 The temporary consumer is removed on exit. Exact `--three`,
 `--fiber`, `--react` and `--typegpu` overrides allow checking a candidate without changing workspace installs.
 Compatibility coverage includes host registration, font leases, retained updates, and WebGPU/WebGL2 rendering

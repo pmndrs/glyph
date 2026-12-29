@@ -63,6 +63,7 @@ export function commandOf(input: string, output: string, wish: Wish): string {
     'npx glyph bake',
     `--input ${quoted(input)}`,
     `--output ${quoted(output)}`,
+    '--compression none',
     ...(wish.slug ? ['--slug'] : []),
     ...(wish.msdf ? ['--msdf'] : []),
     ...(wish.bitmap ? [`--bitmap ${sizesOf(wish.sizes).join(',')}`] : []),

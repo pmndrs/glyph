@@ -17,11 +17,11 @@ catalogs:
       version: 8.24.0
   renderer:
     '@react-three/fiber':
-      specifier: 10.0.0-alpha.6
-      version: 10.0.0-alpha.6
+      specifier: 10.0.0-beta.1
+      version: 10.0.0-beta.1
     '@react-three/test-renderer':
-      specifier: 10.0.0-alpha.6
-      version: 10.0.0-alpha.6
+      specifier: 10.0.0-beta.1
+      version: 10.0.0-beta.1
     '@typegpu/gl':
       specifier: 0.12.11
       version: 0.12.11
@@ -90,7 +90,7 @@ importers:
         specifier: 0.20.1
         version: 0.20.1(@react-three/fiber@10.0.0-beta.1(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.188.0))(@tresjs/core@5.12.0(three@0.188.0)(vue@3.5.46(typescript@7.0.2)))(react@19.2.8)(three@0.188.0)(vue@3.5.46(typescript@7.0.2))
       '@react-three/fiber':
-        specifier: 10.0.0-beta.1
+        specifier: catalog:renderer
         version: 10.0.0-beta.1(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.188.0)
       koota:
         specifier: 0.6.6
@@ -328,7 +328,7 @@ importers:
         version: link:../feature-tour-shared
       '@react-three/fiber':
         specifier: catalog:renderer
-        version: 10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)
+        version: 10.0.0-beta.1(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)
       react:
         specifier: catalog:renderer
         version: 19.2.8
@@ -386,7 +386,7 @@ importers:
         version: link:../../packages/glyph
       '@react-three/fiber':
         specifier: catalog:renderer
-        version: 10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)
+        version: 10.0.0-beta.1(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)
       react:
         specifier: catalog:renderer
         version: 19.2.8
@@ -613,7 +613,7 @@ importers:
         version: link:../packages/glyph-example-raster
       '@react-three/fiber':
         specifier: catalog:renderer
-        version: 10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)
+        version: 10.0.0-beta.1(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)
       '@typegpu/three':
         specifier: catalog:renderer
         version: 0.12.1(@typegpu/gl@0.12.11(typegpu@0.12.12))(three@0.187.0)(typegpu@0.12.12)
@@ -671,7 +671,7 @@ importers:
         version: 0.16.0
       '@react-three/test-renderer':
         specifier: catalog:renderer
-        version: 10.0.0-alpha.6(@react-three/fiber@10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0))(react@19.2.8)(three@0.187.0)
+        version: 10.0.0-beta.1(@react-three/fiber@10.0.0-beta.1(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0))(react@19.2.8)(three@0.187.0)
       '@rolldown/plugin-babel':
         specifier: 0.2.3
         version: 0.2.3(@babel/core@8.0.1)(@babel/runtime@7.29.7)(rolldown@1.5.1)(vite@8.4.5(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13))
@@ -768,10 +768,10 @@ importers:
         version: 9.0.0(@pixi/3d@0.2.1(pixi.js@8.24.0))(@types/react@19.2.14)(pixi.js@8.24.0)(react@19.2.8)
       '@react-three/fiber':
         specifier: catalog:renderer
-        version: 10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)
+        version: 10.0.0-beta.1(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)
       '@react-three/test-renderer':
         specifier: catalog:renderer
-        version: 10.0.0-alpha.6(@react-three/fiber@10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0))(react@19.2.8)(three@0.187.0)
+        version: 10.0.0-beta.1(@react-three/fiber@10.0.0-beta.1(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0))(react@19.2.8)(three@0.187.0)
       '@tresjs/core':
         specifier: 5.12.0
         version: 5.12.0(three@0.187.0)(vue@3.5.46(typescript@7.0.2))
@@ -2442,17 +2442,6 @@ packages:
   '@pmndrs/pointer-events@6.6.30':
     resolution: {integrity: sha512-YD2jWdgEqqAWJNOOZ1WZMunUby8jwuQyOMk8zbeqC39R4nkZnGvu1Pa5EMGbV1zd2vZTxXDxYcAVxtQuhVwf3g==}
 
-  '@pmndrs/scheduler@0.3.0':
-    resolution: {integrity: sha512-zz1//QQphScVT8Hk/s9IIJBII8l0SIdN8DOKHChgE7BZfnJZiaZgXtpnhmRBVKsZeJBvMNvbGA/ALeqlIK3TbA==}
-    peerDependencies:
-      react: '>=18'
-      react-dom: '>=18'
-    peerDependenciesMeta:
-      react:
-        optional: true
-      react-dom:
-        optional: true
-
   '@pmndrs/scheduler@0.3.1':
     resolution: {integrity: sha512-DjdsWF650hqpalvEoxAKM8OYwh1gsJhpeKunySIJb4a2AtN/hOaghliAo9XtlQPwZ7PT74ctA9m27qjlgLteJA==}
     peerDependencies:
@@ -2476,16 +2465,6 @@ packages:
   '@quansync/fs@1.0.0':
     resolution: {integrity: sha512-4TJ3DFtlf1L5LDMaM6CanJ/0lckGNtJcMjQ1NAV6zDmA0tEHKZtxNKin8EgPaVX1YzljbxckyT2tJrpQKAtngQ==}
 
-  '@react-three/fiber@10.0.0-alpha.6':
-    resolution: {integrity: sha512-27WRbBSSBPcAFNCWctZoWn+jWCtUqjnpoG0LBBkwZ6BrTIYSTunhFK5HedfvN3aNXJNFkkdp733d35eOVgpuOg==}
-    peerDependencies:
-      react: '>=19.0 <19.4'
-      react-dom: '>=19.0 <19.4'
-      three: '>=0.185.0'
-    peerDependenciesMeta:
-      react-dom:
-        optional: true
-
   '@react-three/fiber@10.0.0-beta.1':
     resolution: {integrity: sha512-Hoy2ISqVcD7ksnXY4Kxk0lfXYNLViCflxNj1FJUPf9OpgI6UIR3j2ogaA9nHnDhILlB0wGYpingD3L/qlmuRxw==}
     peerDependencies:
@@ -2496,8 +2475,8 @@ packages:
       react-dom:
         optional: true
 
-  '@react-three/test-renderer@10.0.0-alpha.6':
-    resolution: {integrity: sha512-bSk/Zm0ZCTiTDlX3F5OsR/rkr7L8uW9lUZ2xiM9o+lTGxUM6YrIsPCfENFR8k8e/QcE1Hcs1f5z8ly/jmqtsHQ==}
+  '@react-three/test-renderer@10.0.0-beta.1':
+    resolution: {integrity: sha512-NgIhSfNsaWf0bGGQMiLeDcTKNbpmdikSh4alf1cZ4xzMGOgLfSuuCizJFMfm3nqhNY/pHLe5gdn2pMg99DxQtg==}
     peerDependencies:
       '@react-three/fiber': '>=10.0.0-alpha.0'
       react: '>=19.0 <19.4'
@@ -6748,11 +6727,6 @@ snapshots:
 
   '@pmndrs/pointer-events@6.6.30': {}
 
-  '@pmndrs/scheduler@0.3.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8)':
-    optionalDependencies:
-      react: 19.2.8
-      react-dom: 19.2.8(react@19.2.8)
-
   '@pmndrs/scheduler@0.3.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8)':
     optionalDependencies:
       react: 19.2.8
@@ -6774,10 +6748,10 @@ snapshots:
     dependencies:
       quansync: 1.0.0
 
-  '@react-three/fiber@10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)':
+  '@react-three/fiber@10.0.0-beta.1(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)':
     dependencies:
       '@babel/runtime': 7.29.7
-      '@pmndrs/scheduler': 0.3.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+      '@pmndrs/scheduler': 0.3.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       dequal: 2.0.3
       its-fine: 2.1.1(@types/react@19.2.14)(react@19.2.8)
       react: 19.2.8
@@ -6812,9 +6786,9 @@ snapshots:
       - '@types/react'
       - immer
 
-  '@react-three/test-renderer@10.0.0-alpha.6(@react-three/fiber@10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0))(react@19.2.8)(three@0.187.0)':
+  '@react-three/test-renderer@10.0.0-beta.1(@react-three/fiber@10.0.0-beta.1(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0))(react@19.2.8)(three@0.187.0)':
     dependencies:
-      '@react-three/fiber': 10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)
+      '@react-three/fiber': 10.0.0-beta.1(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)
       react: 19.2.8
       three: 0.187.0
 

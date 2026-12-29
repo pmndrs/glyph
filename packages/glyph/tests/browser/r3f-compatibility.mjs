@@ -2,14 +2,14 @@ import { createElement } from 'react';
 import * as THREE from 'three/webgpu';
 import { glyph, bitmap } from '@pmndrs/glyph';
 import { Text, TextGroup } from '@pmndrs/glyph/react';
-import { createRoot, flushSync } from '@glyph-test/fiber';
+import { createRoot, flushSync } from '@react-three/fiber';
 import fontUrl from './inter-bitmap-16.font.glb?url';
 
 window.r3fCompatibility = run();
 
 async function run() {
   const query = new URLSearchParams(location.search);
-  // v9 takes a renderer factory through `gl`; v10 through `renderer` on every non-legacy entry.
+  // v9 takes a renderer factory through `gl`; v10 through `renderer` on the root entry.
   const rendererProp = query.get('prop') === 'renderer' ? 'renderer' : 'gl';
   await glyph.init();
   const face = glyph.fontFace(fontUrl, { format: bitmap({ strikes: [16] }) });

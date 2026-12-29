@@ -26,7 +26,7 @@ export function installedPackageDependencies(glyph: string) {
 export type AdapterFiberLine = 'pinned' | 'v9';
 
 const adapterFibers = {
-  pinned: { '@react-three/fiber': '10.0.0-alpha.6', '@react-three/test-renderer': '10.0.0-alpha.6' },
+  pinned: { '@react-three/fiber': '10.0.0-beta.1', '@react-three/test-renderer': '10.0.0-beta.1' },
   v9: { '@react-three/fiber': '9.7.0', '@react-three/test-renderer': '9.1.1' },
 } as const satisfies Record<AdapterFiberLine, Record<string, string>>;
 

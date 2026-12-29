@@ -434,14 +434,14 @@ establish release-wide parity or frame rate.
 The standalone `adapters` suite (`benchmark:adapters`, or `--suite adapters`) times the React, Vue and TypeGPU adapters
 through their public entries from the installed artifact. `full` names every bench file except those carrying the
 `@adapters` tag, so main-branch runs and the 220-identity full coverage check are unchanged. For this suite the runner
-adds React Three Fiber and `@react-three/test-renderer` 10.0.0-alpha.6, Vue 3.5.46, Tres 5.12.0 and happy-dom 21.0.4 to
+adds React Three Fiber and `@react-three/test-renderer` 10.0.0-beta.1, Vue 3.5.46, Tres 5.12.0 and happy-dom 21.0.4 to
 each consumer (the versions `benches` pins; a workflow test holds them equal), and installs the same artifact a second
 time beside Fiber 9.7.0 and test renderer 9.1.1, the declared Fiber 9 minimum, passed as
 `GLYPH_LABS_FIBER_V9_PACKAGE_ROOT`. Every consumer receives a one-line `labs-consumer-import.mjs`, so a bench imports
 `@pmndrs/glyph/react`, `vue` and the peers with Node's ESM conditions and the package `exports` map, as an application
 would; no adapter row reads `dist/` paths. Both lockfiles are preserved in the report.
 
-Four adapters run the same rows: React under Fiber 10.0.0-alpha.6 and under 9.7.0 (React 19.2.8 for both, through the
+Four adapters run the same rows: React under Fiber 10.0.0-beta.1 and under 9.7.0 (React 19.2.8 for both, through the
 test renderer with `frameloop: 'never'` and memoized label components, as Vue's are), Vue through a real `TresCanvas` in happy-dom with a stub renderer, and TypeGPU
 through `defineTypeGpuConfig` on the publication suite's recording root. Labs runs in Node, so no row touches a WebGPU
 device: TypeGPU rows measure CPU adapter and publication work, and React and Vue rows publish each commit with one

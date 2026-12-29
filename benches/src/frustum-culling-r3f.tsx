@@ -3,7 +3,7 @@
 import { type bitmap, type msdf, type slug } from '@pmndrs/glyph';
 import { GlyphProvider, Text, TextGroup, type R3fTextProps } from '@pmndrs/glyph/react';
 import type { ThreeRoot } from '@pmndrs/glyph/three';
-import { createRoot, flushSync, type RootStore } from '@react-three/fiber';
+import { createRoot, flushSync, type RootStore, unmountComponentAtNode } from '@react-three/fiber';
 import { StrictMode, Suspense, useLayoutEffect, type ReactElement } from 'react';
 import * as THREE from 'three/webgpu';
 
@@ -133,7 +133,7 @@ async function mountCanvas(backend: 'webgpu' | 'webgl2', previous?: CullingProof
   previous?.dispose();
   const proof = new CullingProof(renderer, scene, previous?.target ?? createRenderTarget(), camera, advance);
   if (previous !== undefined) proof.cases.push(...previous.cases);
-  let unmounted = false;
+  let unmounted: Promise<boolean> | undefined;
   return {
     proof,
     backend: actual,
@@ -146,12 +146,11 @@ async function mountCanvas(backend: 'webgpu' | 'webgl2', previous?: CullingProof
       const error = state().error;
       if (error !== null && error !== undefined) throw error;
     },
-    async unmount() {
-      if (!unmounted) {
-        unmounted = true;
-        flushSync(() => root.unmount());
-      }
-      return disposed;
+    unmount() {
+      unmounted ??= new Promise((resolve) => {
+        flushSync(() => unmountComponentAtNode(canvas, () => resolve(disposed)));
+      });
+      return unmounted;
     },
   };
 }
