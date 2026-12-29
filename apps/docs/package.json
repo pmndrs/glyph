@@ -24,7 +24,7 @@
   },
   "dependencies": {
     "@pmndrs/glyph": "workspace:*",
-    "@pmndrs/klipp": "0.20.1",
+    "@pmndrs/klipp": "0.21.0-canary-c8d663bc-20261223",
     "@react-three/fiber": "catalog:renderer",
     "koota": "0.6.6",
     "react": "catalog:renderer",
