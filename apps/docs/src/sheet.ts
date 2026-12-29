@@ -3,7 +3,8 @@ import type { Shape } from '@pmndrs/glyph/three/shape';
 import { Group, type Object3D } from 'three/webgpu';
 
 import { ISLANDS } from './islands/index.js';
-import { clamp, ease, faces, GOLD, handle, layer, letters, route, shape, WHITE, type Letter } from './lib.js';
+import { clamp, ease, faces, handle, layer, letters, route, shape, WHITE, type Letter } from './lib.js';
+import { ACCENTS, STAGE_WHITE } from './palette.js';
 
 type Pen = Parameters<Extract<Parameters<typeof path>[0], (pen: never) => unknown>>[0];
 type Text = ReturnType<typeof handle.createText>;
@@ -102,13 +103,7 @@ export class Sheet {
   readonly #needle: Group;
   readonly #lit: Shape;
 
-  constructor(
-    ink: Object3D,
-    readonly texts: Object3D,
-    raised: Object3D,
-    plan: ReadonlyMap<string, Point>,
-    narrow: boolean,
-  ) {
+  constructor(ink: Object3D, texts: Object3D, plan: ReadonlyMap<string, Point>, narrow: boolean) {
     // The survey grid goes with the reader: a line every hundred units, a cross every twenty.
     const field = layer(ink, -1);
     this.#grid = shape(field, {
@@ -131,7 +126,7 @@ export class Sheet {
       }),
       stroke: INK,
       strokeWidth: 1,
-      strokeOpacity: 0.34,
+      strokeOpacity: 0.15,
     });
 
     const flat = layer(ink, 0);
@@ -156,7 +151,6 @@ export class Sheet {
       color = LABEL,
       turn = 0,
       font: 'mono' | 'inter' = 'mono',
-      parent: Object3D = texts,
     ): Text => {
       const made = handle.createText({
         font: faces[font],
@@ -166,7 +160,7 @@ export class Sheet {
       });
       made.position.set(x, y, 0);
       made.rotation.z = turn;
-      parent.add(made);
+      texts.add(made);
       this.#texts.push(made);
       return made;
     };
@@ -180,9 +174,9 @@ export class Sheet {
     const base = -Sheet.FRONT;
     const metrics = metricsOf('black', size);
     const build = constructionOf(laid, left, base, 0.5);
-    pen((p) => outlineOf(p, laid, left, base), WHITE, 1.5, 0.95, 0.1, 0.45);
-    pen(build.handles, INK, 1, 0.5, 0.5, 0.6);
-    pen(build.nodes, WHITE, 1.2, 0.9, 0.7, 0.8);
+    pen((p) => outlineOf(p, laid, left, base), WHITE, 1.15, 0.65, 0.1, 0.45);
+    pen(build.handles, ACCENTS.cyan, 1, 0.46, 0.5, 0.6);
+    pen(build.nodes, WHITE, 1, 0.59, 0.7, 0.8);
     const [west, east] = [left - (narrow ? 4 : 17), wide / 2 + 9];
     const levels = [
       ['baseline', 0],
@@ -214,64 +208,28 @@ export class Sheet {
       0.5,
       { strokeDash: [0.7, 0.7] },
     );
-    // Round letters reach past flat ones so as to look the same height: the overshoot, in gold because it is the trick.
+    // Round letters reach past flat ones so as to look the same height: the overshoot, marked in orange.
     pen(
       (p) => line(p, left + laid[0]!.x, base + metrics.round, left + laid[1]!.x, base + metrics.round),
-      GOLD,
+      ACCENTS.orange,
       1.4,
       1,
       1,
       1,
     );
     for (const [name, up] of levels) say(`${name}  ${fixed(up)}`, west, base + up + 1.7, 1.25);
-    say(`overshoot  ${fixed(metrics.round - metrics.cap)}`, left + laid[0]!.x, base + metrics.round + 1.6, 1.05, GOLD);
-    for (const letter of laid) say(fixed(letter.advance), left + letter.x + letter.advance / 2 - 1.6, base - 4.1, 1.15);
-    say('Type, shaped and drawn on the GPU.', left, base - 8.5, 2.3, '#e9e4dd', 0, 'inter');
-    say(`Inter Black, set at ${size} units. Every point above is a point of the font.`, left, base - 12, 1.15);
-
-    // How tall the word stands, on a rule standing beside it.
-    const rule = layer(ink, 3, wide / 2 + 5, 0);
-    rule.rotation.x = Math.PI / 2;
-    this.#drawn.push({
-      shape: shape(rule, {
-        ...HAIR,
-        path: path((p) => {
-          dimension(p, 0, 0, 0, metrics.cap, 0.6);
-          line(p, -5, metrics.cap, 0.8, metrics.cap);
-        }),
-        stroke: INK,
-        strokeWidth: 1,
-        strokeOpacity: 0.8,
-      }),
-      from: 1.4,
-      pace: 0.8,
-    });
-    const tall = new Group();
-    tall.position.set(wide / 2 + 6, 0, metrics.cap / 2 + 0.5);
-    tall.rotation.x = Math.PI / 2;
-    raised.add(tall);
-    say(fixed(metrics.cap), 0, 0, 1.2, '#d8d3cc', 0, 'mono', tall);
-
-    // ── The ring, marked in degrees like a protractor. The gold circle itself is the page's.
-    const R = Sheet.RING;
-    pen(
-      (p) => {
-        for (let degree = 0; degree < 360; degree += 2) {
-          const [c, s] = [Math.cos((degree * Math.PI) / 180), Math.sin((degree * Math.PI) / 180)];
-          const long = degree % 30 === 0 ? 3.4 : degree % 10 === 0 ? 2.2 : 1;
-          line(p, c * (R + 1), s * (R + 1), c * (R + 1 + long), s * (R + 1 + long));
-        }
-      },
-      INK,
-      1,
-      0.55,
-      0.8,
-      1.2,
+    say(
+      `overshoot  ${fixed(metrics.round - metrics.cap)}`,
+      left + laid[0]!.x,
+      base + metrics.round + 1.6,
+      1.05,
+      ACCENTS.orange,
     );
-    for (let degree = 0; degree < 360; degree += 30) {
-      const turn = (degree * Math.PI) / 180;
-      say(`${degree}°`, Math.cos(turn) * (R + 7.4), Math.sin(turn) * (R + 7.4), 1.3, LABEL, turn - Math.PI / 2);
-    }
+    for (const letter of laid) say(fixed(letter.advance), left + letter.x + letter.advance / 2 - 1.6, base - 4.1, 1.15);
+    say('Type, shaped and drawn on the GPU.', left, base - 8.5, 2.3, STAGE_WHITE, 0, 'inter');
+    say(`Geist Black, set at ${size} units. Every point above is a point of the font.`, left, base - 12, 1.15);
+
+    const R = Sheet.RING;
 
     // ── An axis to every island, a numbered bubble on it, and the island's ground: contours round its plots and the
     // way through them in reading order.
@@ -326,11 +284,11 @@ export class Sheet {
         contours.push((p) => appendRoute(p, [...grow(hull, out), grow(hull, out)[0]!], 22));
     }
     const all = (parts: readonly ((p: Pen) => void)[]) => (p: Pen) => parts.forEach((part) => part(p));
-    pen(all(axes), INK, 1, 0.5, 1, 0.7);
-    pen(all(bubbles), WHITE, 1.3, 0.9, 1.3, 1.4);
-    pen(all(plots), INK, 1, 0.3, 1.6, 0.7);
+    pen(all(axes), INK, 1, 0.36, 1, 0.7);
+    pen(all(bubbles), WHITE, 1.1, 0.53, 1.3, 1.4);
+    pen(all(plots), INK, 1, 0.17, 1.6, 0.7);
     pen(all(ways), INK, 1, 0.38, 1.9, 0.35, { strokeDash: [2.4, 1.8] });
-    pen(all(contours), INK, 1, 0.26, 1.5, 0.4);
+    pen(all(contours), INK, 1, 0.15, 1.5, 0.4);
 
     // ── Which way the light falls, on a dial: the shadows on this page are cast along its needle.
     const dial = layer(ink, 0, narrow ? 26 : wide / 2 + 26, narrow ? base - 26 : base - 2);
@@ -360,30 +318,11 @@ export class Sheet {
         line(p, -5.2, 0, 5.2, 0);
         p.moveTo(3.6, -0.9).lineTo(5.2, 0).lineTo(3.6, 0.9);
       }),
-      stroke: GOLD,
+      stroke: ACCENTS.orange,
       strokeWidth: 1.4,
     });
     this.#lit.renderOrder = 0;
     this.#light = say('light 65°', dial.position.x - 3.4, dial.position.y - 8.6, 1.15);
-
-    // A bar to judge distances by: the page's own units.
-    const bar = narrow ? ([-30, base - 30] as const) : ([left, base - 17] as const);
-    pen(
-      (p) => {
-        line(p, bar[0], bar[1], bar[0] + 20, bar[1]);
-        line(p, bar[0], bar[1] + 0.8, bar[0] + 20, bar[1] + 0.8);
-        for (const at of [0, 5, 10, 20]) line(p, bar[0] + at, bar[1] - 0.6, bar[0] + at, bar[1] + 1.6);
-        line(p, bar[0], bar[1] + 0.4, bar[0] + 5, bar[1] + 0.4);
-        line(p, bar[0] + 10, bar[1] + 0.4, bar[0] + 20, bar[1] + 0.4);
-      },
-      INK,
-      1,
-      0.8,
-      1.3,
-      1,
-    );
-    for (const at of [0, 5, 10, 20]) say(String(at), bar[0] + at - 0.3, bar[1] - 1.2, 1.15);
-    say('units', bar[0] + 22, bar[1] + 1, 1.15);
   }
   readonly #light: Text;
   #heading = -1;

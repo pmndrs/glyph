@@ -20,6 +20,8 @@ import {
   type WebGPURenderer,
 } from 'three/webgpu';
 
+import { STAGE_BACKGROUND } from './palette.js';
+
 /** Units of the page one tile of its grain covers. */
 const TILE = 24;
 const grain = new RenderTarget(2048, 2048, {
@@ -71,7 +73,7 @@ export const spread = TSL.uniform(100);
 
 const far = (): Node<'float'> => TSL.positionWorld.xz.sub(centre.xz).length().div(spread) as Node<'float'>;
 /** What the page fades to, and the colour behind it. */
-export const DARK = new Color('#0d0d0d');
+export const DARK = new Color(STAGE_BACKGROUND);
 
 /**
  * Leaf and ink. A strip light overhead mirrors in it as a narrow bar, brighter than white so it blooms, and the grain

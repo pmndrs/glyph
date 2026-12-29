@@ -2,8 +2,9 @@ import { path } from '@pmndrs/glyph/shape';
 import { ShapeGroup, type Shape } from '@pmndrs/glyph/three/shape';
 import { DirectionalLight, Group, HemisphereLight, Object3D, PointLight, type Ray } from 'three/webgpu';
 
-import { ease, GOLD, handle, layer, shape, SILVER, Word } from './lib.js';
+import { ease, handle, layer, shape, Word } from './lib.js';
 import { card, printed } from './materials.js';
+import { ACCENTS, STAGE_CHARCOAL, STAGE_WHITE } from './palette.js';
 import { ISLANDS, STOPS } from './islands/index.js';
 import { Place, PLAN, type Roots } from './place.js';
 import { hint } from './router.js';
@@ -60,7 +61,7 @@ export class Page {
 
     this.sheet = shape(layer(ink, -2), {
       path: path((pen) => pen.rect(-1600, -1600, 3200, 3200)),
-      fill: '#454443',
+      fill: STAGE_CHARCOAL,
       material: card,
     });
     this.sheet.receiveShadow = true;
@@ -68,7 +69,7 @@ export class Page {
     this.#title = new Word('GLYPH', {
       font: 'black',
       size: Sheet.SIZE,
-      face: SILVER,
+      face: STAGE_WHITE,
       lift: 'turn',
       depth: 3.4,
       delay: 0.09,
@@ -77,14 +78,15 @@ export class Page {
     layer(ink, 3).add(this.#title);
     this.#title.traverse((object) => void (object.renderOrder = 3));
 
-    // The title is the middle of one circle of gold leaf; the sheet draws the rest of the plan round it.
+    // The ring connects the cover to the existing plan around it.
     this.#circle = shape(layer(ink, 0), {
       path: path((pen) => pen.ellipse(0, 0, RING)),
       fill: null,
-      stroke: GOLD,
-      strokeWidth: 0.2,
+      stroke: ACCENTS.cyan,
+      strokeWidth: 0.11,
+      strokeOpacity: 0.38,
     });
-    this.#sheet = new Sheet(ink, texts, raised, PLAN, narrow);
+    this.#sheet = new Sheet(ink, texts, PLAN, narrow);
 
     this.light.castShadow = true;
     this.light.shadow.mapSize.set(2048, 2048);
@@ -189,7 +191,6 @@ export class Page {
   #draw(time: number, x = 0, y = 0): void {
     this.#circle.set({
       strokeEnd: Math.max(ease((time - 0.4) * 0.3), 0.0001),
-      data: [0, (time * 60) % (RING * Math.PI * 2), 7, 0],
     });
     this.#sheet.update(time, x, y, this.heading);
   }

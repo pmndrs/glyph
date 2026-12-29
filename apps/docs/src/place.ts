@@ -6,8 +6,9 @@ import type { Elevation } from './drawings.js';
 import { Easel } from './easel.js';
 import { card } from './materials.js';
 import { ISLANDS, STOPS } from './islands/index.js';
-import { clamp, ease, faces, GOLD, handle, layer, shape, SILVER, Spring, takeDown, WHITE, Word } from './lib.js';
+import { clamp, ease, faces, handle, layer, shape, SILVER, Spring, takeDown, WHITE, Word } from './lib.js';
 import { FULL, motion } from './motion.js';
+import { accentOf, STAGE_CHARCOAL, STAGE_MUTED, STAGE_WHITE } from './palette.js';
 import { drawingFor } from './specimens.js';
 import { Stage } from './stage.js';
 import { boardOf, Edited, focused, places, sourceOf, view, type Param } from './world.js';
@@ -65,8 +66,6 @@ const SET = {
 const STAGE = { width: 14, height: 9, top: 10.2 } as const;
 /** The frames a new demo is got ready in. */
 const WARM = 6;
-/** How far a placard leans back from lying flat. */
-const LEAN = 0.72;
 const HAIR = { fill: null, strokeUnits: 'pixel', strokeJoin: 'round', strokeCap: 'butt' } as const;
 
 const drawn = new Map<string, Elevation>();
@@ -145,7 +144,7 @@ export class Place {
   #inner!: Shape;
   #back!: Shape;
   readonly #edges: Shape[] = [];
-  #gold!: Shape;
+  #accent!: Shape;
   readonly #prints: Shape[] = [];
   #deep = 0;
   readonly #texts: ReturnType<typeof handle.createText>[] = [];
@@ -156,8 +155,6 @@ export class Place {
   #held: number | undefined;
   /** Seconds since the reader set out for here: what stands up, in turn, is timed from it. */
   #since = 0;
-  readonly #cards: Group[] = [];
-  readonly #lean = new Spring(0, 60, 11);
   #clear0: Shape | undefined;
   readonly #tilt = new Spring(0, 40, 8.6);
   #easel: Easel | undefined;
@@ -166,7 +163,6 @@ export class Place {
   #seen = -1;
   /** 0 is a drawing on the page, 1 a volume standing on it. */
   #risen = 0;
-  #lit = false;
   #age = 0;
   hover = false;
 
@@ -197,14 +193,14 @@ export class Place {
     const { id, narrow } = this;
     const stop = STOPS.get(id);
     const island = ISLANDS.find(({ slug }) => slug === id.split('/')[0])!;
-    const [ink, texts, raised] = this.#roots as [Group, Group, Group];
+    const [ink, texts] = this.#roots as [Group, Group];
 
     const landmark = stop === undefined;
     const tall = landmark ? 11 : 7.6;
     this.title = new Word(stop?.exhibit.title ?? island.title, {
       font: 'black',
       size: tall,
-      face: landmark ? GOLD : SILVER,
+      face: STAGE_WHITE,
       lift: 'turn',
       depth: landmark ? 1.6 : 1,
       delay: 0.045,
@@ -272,34 +268,13 @@ export class Place {
       );
     }
     this.#front = cast(shape(on(ORDER.elevation), { ...line, path: drawing.bold, stroke: WHITE, strokeWidth: 0.17 }));
-    this.#gold = cast(shape(on(ORDER.front), { ...line, path: drawing.gold, stroke: GOLD, strokeWidth: 0.1 }));
+    this.#accent = cast(
+      shape(on(ORDER.front), { ...line, path: drawing.gold, stroke: accentOf(island.slug), strokeWidth: 0.14 }),
+    );
     yield;
 
-    const set = (
-      parent: Object3D,
-      text: string,
-      x: number,
-      y: number,
-      size: number,
-      color: string,
-      wide?: number,
-      font: 'inter' | 'mono' = 'inter',
-    ): ReturnType<typeof handle.createText> => {
-      const made = handle.createText({
-        font: faces[font],
-        text,
-        ...(wide === undefined
-          ? { layout: { wrap: 'none' as const } }
-          : { constraints: { width: { mode: 'exact' as const, size: wide } } }),
-        style: { color, fontSize: size, lineHeight: 1.36 },
-      });
-      made.position.set(x, y, 0);
-      parent.add(made);
-      this.#texts.push(made);
-      return made;
-    };
     const flat = layer(ink, ORDER.print);
-    const draw = (given: (pen: Pen) => void, stroke: string, opacity: number, more = {}): void =>
+    const draw = (given: (pen: Pen) => void, stroke: string, opacity: number): void =>
       void this.#plot.push(
         shape(flat, {
           ...HAIR,
@@ -308,88 +283,46 @@ export class Place {
           strokeWidth: 1,
           strokeOpacity: opacity,
           strokeEnd: 0.0001,
-          ...more,
         }),
       );
-    // A placard leans in front of each standing part, to be read from where the reader is.
-    const card = (
-      at: readonly [number, number],
+    // Supporting text sits on the page, with the same anchors and measures as the original placards.
+    const prose = (
+      [x, baseline]: readonly [number, number],
       lines: readonly (readonly [string, number, string])[],
       wide = narrow ? 23 : 24,
-    ): number => {
-      const leaning = new Group();
-      leaning.position.set(at[0], at[1], 0);
-      leaning.rotation.x = LEAN;
-      raised.add(leaning);
-      this.#cards.push(leaning);
-      let tall = 0;
+    ): void => {
       const made = lines.map(([text, size, color]) => {
-        const one = set(leaning, text, 0, 0, size, color, wide);
-        const high = one.measure().height;
-        tall += high + size * 0.5;
-        return [one, high + size * 0.5] as const;
+        const one = handle.createText({
+          font: faces.inter,
+          text,
+          constraints: { width: { mode: 'exact', size: wide } },
+          style: { color, fontSize: size, lineHeight: 1.36 },
+        });
+        one.position.x = x;
+        texts.add(one);
+        this.#texts.push(one);
+        return [one, one.measure().height + size * 0.5] as const;
       });
-      let y = tall;
-      for (const [one, high] of made) {
+      let y = baseline + made.reduce((height, [, row]) => height + row, 0);
+      for (const [one, row] of made) {
         one.position.y = y;
-        y -= high;
+        y -= row;
       }
-      return tall;
     };
     if (landmark) {
-      card([5, -9], [[island.about, narrow ? 1.4 : 1.55, '#e9e4dd']], narrow ? 30 : 40);
-      draw((pen) => ruled(pen, 5, -9, narrow ? 35 : 45, -9), SILVER, 0.62);
+      prose([5, -9], [[island.about, narrow ? 1.4 : 1.55, STAGE_WHITE]], narrow ? 30 : 40);
+      draw((pen) => ruled(pen, 5, -9, narrow ? 35 : 45, -9), SILVER, 0.44);
       return;
     }
-    const { exhibit, number } = stop;
+    const { exhibit } = stop;
     const layout = this.#set;
-    card(layout.card, [
-      [exhibit.summary, narrow ? 1.25 : 1.4, '#fef8f4'],
-      [exhibit.use, narrow ? 0.95 : 1.05, '#bdb7af'],
-      [exhibit.note, narrow ? 0.95 : 1, '#f0c96f'],
+    prose(layout.card, [
+      [exhibit.summary, narrow ? 1.25 : 1.4, STAGE_WHITE],
+      [exhibit.use, narrow ? 0.95 : 1.05, STAGE_MUTED],
+      [exhibit.note, narrow ? 0.95 : 1, STAGE_MUTED],
     ]);
-    yield;
-
-    // The plot as a plan: what stands here, where it meets the page and how much room it takes, each figure measured.
-    const [dx, dy] = layout.demo;
-    const demoWide = STAGE.width * layout.scale;
-    const long = this.title.width * fit;
-    const front = layout.card[1] - 5;
-    const spans: (readonly [number, number])[] = narrow
-      ? [[dx, dx + demoWide]]
-      : [
-          [0, dx],
-          [dx, dx + demoWide],
-        ];
-    draw(
-      (pen) => {
-        // Where each plane stands on the page.
-        ruled(pen, dx - 1.8, dy, dx + demoWide + 1.8, dy);
-        ruled(pen, layout.card[0], layout.card[1], layout.card[0] + (narrow ? 23 : 24), layout.card[1]);
-        for (const [x0, x1] of spans) measured(pen, x0, front, x1, front);
-        if (!narrow) measured(pen, -5, 0, -5, long);
-        // The name is a wall: cut through, a wall is drawn hatched.
-        const wall = layout.name;
-        pen.rect(wall - 1.1, -long, 1.1, long);
-        for (let at = 0; at < long - 1; at += 1.1) ruled(pen, wall - 1.1, at, wall, at + 1.1);
-      },
-      SILVER,
-      0.62,
-    );
-    draw(
-      (pen) => {
-        for (const x of new Set(spans.flat())) ruled(pen, x, front - 1.5, x, x === 0 ? 0 : dy);
-      },
-      SILVER,
-      0.3,
-      { strokeDash: [0.6, 0.6] },
-    );
-    yield;
-    const figure = (value: number, x: number, y: number, turn = 0): void =>
-      void (set(texts, value.toFixed(1), x, y, 0.9, '#a9a49d', undefined, 'mono').rotation.z = turn);
-    for (const [x0, x1] of spans) figure(x1 - x0, (x0 + x1) / 2 - 1.1, front - 0.6);
-    if (!narrow) figure(long, -6.2, long / 2 - 1.2, Math.PI / 2);
-    set(texts, `${number}  /${id}`, narrow ? dx : 0, front - 3, 1.15, '#d8d3cc', undefined, 'mono');
+    const [x, y] = layout.card;
+    draw((pen) => ruled(pen, x, y, x + (narrow ? 23 : 24), y), SILVER, 0.44);
   }
 
   /** Makes the next part that someone standing here needs. Says whether there was one. */
@@ -412,7 +345,7 @@ export class Place {
       // The page under the code is kept clear: a piece of the same card lies over every line that would run through it.
       this.#clear0 = shape(layer(ink, ORDER.clear), {
         path: path((pen) => pen.rect(0, 0, 1, 1)),
-        fill: '#454443',
+        fill: STAGE_CHARCOAL,
         material: card,
       });
       this.#clear0.receiveShadow = true;
@@ -449,9 +382,9 @@ export class Place {
           ruled(pen, x, y - sy * 0.9, x, y - sy * 0.2);
         }
       }),
-      stroke: WHITE,
-      strokeWidth: 1,
-      strokeOpacity: 0.6,
+      stroke: accentOf(this.id.split('/')[0]!),
+      strokeWidth: 1.25,
+      strokeOpacity: 0.85,
     });
     const stage = new Stage(within, tree(raised), {});
     this.#stage = { stage, hinges };
@@ -570,7 +503,6 @@ export class Place {
     this.#since = 60;
     const here = focused() === this.id;
     this.#held = motion.still && here ? (WHOLE[this.id] ?? FULL) : undefined;
-    this.#lean.settle(1);
     this.open.settle(here ? 1 : 0);
     this.#tilt.settle(here ? 1 : 0);
     this.title.settle();
@@ -594,10 +526,6 @@ export class Place {
     const since = this.#since;
     this.open.target = here && since > 0.8 && this.furnished ? 1 : 0;
     const open = this.open.step(delta);
-    // A placard lies on the page until somebody comes to read it.
-    this.#lean.target = !here || since > 0.8 ? 1 : 0;
-    const lean = LEAN * clamp(this.#lean.step(delta), 0, 1.15);
-    for (const card of this.#cards) if (card.rotation.x !== lean) card.rotation.x = lean;
     this.#age += delta;
     if (this.#furnished && STOPS.has(this.id)) this.#show(delta, time, clamp(open), x, y);
 
@@ -618,10 +546,6 @@ export class Place {
     const before = this.#risen;
     this.#risen = clamp(before + (up ? delta / RISE : -delta / FALL));
     if (before !== this.#risen || delta === 0) this.#stand();
-    // A spark goes round the gold while someone is here.
-    const spark = here ? 5 : 0;
-    if (spark > 0 || this.#lit) this.#gold.set({ data: [0.12, (time * 14) % 70, spark, 0] });
-    this.#lit = here;
     this.title.lifted = here ? since > 0.7 : up && this.#risen > 0.2;
     this.title.update(delta);
   }
@@ -640,8 +564,8 @@ export class Place {
     this.#back.visible = back > 0.01;
     this.#inner.position.z = -0.02;
     for (const edge of this.#edges) edge.set({ strokeEnd: Math.max(back / this.#deep, 0.0001) });
-    this.#gold.position.z = smooth(part(this.#risen, 0.6, 1)) * 2.4;
-    this.#gold.set({ strokeEnd: Math.max(smooth(part(this.#risen, 0.45, 1)), 0.0001) });
+    this.#accent.position.z = smooth(part(this.#risen, 0.6, 1)) * 2.4;
+    this.#accent.set({ strokeEnd: Math.max(smooth(part(this.#risen, 0.45, 1)), 0.0001) });
   }
 
   #show(delta: number, time: number, open: number, x: number, y: number): void {
@@ -692,19 +616,6 @@ export class Place {
 type Pen = Parameters<Extract<Parameters<typeof path>[0], (pen: never) => unknown>>[0];
 const ruled = (pen: Pen, x0: number, y0: number, x1: number, y1: number): void =>
   void pen.moveTo(x0, -y0).lineTo(x1, -y1);
-/** A dimension line with a tick struck through each end. */
-function measured(pen: Pen, x0: number, y0: number, x1: number, y1: number): void {
-  ruled(pen, x0, y0, x1, y1);
-  for (const [x, y] of [
-    [x0, y0],
-    [x1, y1],
-  ] as const) {
-    ruled(pen, x - 0.45, y - 0.45, x + 0.45, y + 0.45);
-    if (y0 === y1) ruled(pen, x, y - 0.7, x, y + 0.7);
-    else ruled(pen, x - 0.7, y, x + 0.7, y);
-  }
-}
-
 function meet(ray: Ray, plane: Object3D): Vector3 | undefined {
   const local = ray.clone().applyMatrix4(plane.matrixWorld.clone().invert());
   const distance = -local.origin.z / local.direction.z;
