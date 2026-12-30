@@ -78,6 +78,8 @@ const send = (env: Env, site: Site, name: string, ask: Ask): Promise<Answer | Pr
   screenOf(env, site, name).forward(ask, ask.path.endsWith('/wait'));
 
 async function http(request: Request, env: Env, site: Site, name: string, path: string): Promise<Response> {
+  // A browser checking a link must not move the scene, change a value, or consume a revision.
+  if (request.method === 'HEAD') return new Response(null, { headers: PLAIN });
   const { relay, pages } = origins(request, site);
   const body = request.method === 'POST' ? await request.text() : '';
   if (body.length > LARGEST) return say(413, 'Too large.');
@@ -113,19 +115,21 @@ interface Published {
   readonly tools: unknown;
 }
 const published = new Map<string, { readonly at: number; readonly is: Published }>();
-async function read(site: Site): Promise<Published> {
-  const known = published.get(site.name);
+async function read(site: Site, requestOrigin: string, assets: Fetcher | undefined): Promise<Published> {
+  const url = new URL(`${site.origins[0]}/agent/tools.json`);
+  const known = published.get(url.href);
   if (known !== undefined && known.at > Date.now() - 5000) return known.is;
   // Only a site's own first origin is ever read, and it may not send the relay elsewhere.
-  const response = await fetch(`${site.origins[0]}/agent/tools.json`, {
+  const tools = new Request(url, {
     headers: { accept: 'application/json' },
     redirect: 'manual',
   });
+  const response = await (assets !== undefined && url.origin === requestOrigin ? assets.fetch(tools) : fetch(tools));
   if (response.status !== 200) throw new Error(`The site's tool list could not be read (${response.status}).`);
   const text = await response.text();
   if (text.length > 256 * 1024) throw new Error("The site's tool list is too large.");
   const is = JSON.parse(text) as Published;
-  published.set(site.name, { at: Date.now(), is });
+  published.set(url.href, { at: Date.now(), is });
   return is;
 }
 
@@ -163,6 +167,7 @@ async function mcp(request: Request, env: Env, site: Site, fixed: string | undef
   // link and connects. A name the call itself gives comes first.
   const [connection, asks] = (request.headers.get('mcp-session-id') ?? '').split('.');
   const headers = new Headers(JSON_TYPE);
+  const readTools = () => read(site, new URL(request.url).origin, env.ASSETS);
 
   const one = async (call: Call): Promise<string | undefined> => {
     const { id, method, params } = call;
@@ -170,7 +175,7 @@ async function mcp(request: Request, env: Env, site: Site, fixed: string | undef
     try {
       if (method === 'ping') return JSON.stringify({ jsonrpc: '2.0', id, result: {} });
       if (method === 'initialize') {
-        const { serverInfo, instructions } = await read(site);
+        const { serverInfo, instructions } = await readTools();
         const wanted = params?.protocolVersion;
         headers.set(
           'mcp-session-id',
@@ -188,7 +193,7 @@ async function mcp(request: Request, env: Env, site: Site, fixed: string | undef
         });
       }
       if (method === 'tools/list')
-        return JSON.stringify({ jsonrpc: '2.0', id, result: { tools: (await read(site)).tools } });
+        return JSON.stringify({ jsonrpc: '2.0', id, result: { tools: (await readTools()).tools } });
       if (method !== 'tools/call') return failed(id, -32601, 'Method not found.');
       const tool = String(params?.name);
       const given = params?.arguments?.session;

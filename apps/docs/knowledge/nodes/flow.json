@@ -52,7 +52,8 @@
       "Text jumps across the picture in the middle of a line",
       "How do I keep text on one side of an obstacle?",
       "CSS wrap-flow or clear?",
-      "A word is broken in a narrow gap beside a shape"
+      "A word is broken in a narrow gap beside a shape",
+      "Can a word that will not fit beside an obstacle go below it?"
     ],
     "pages": [
       "guides/layout/wrap-around-shapes#choose-the-side-that-keeps-text",
@@ -66,6 +67,7 @@
     "asks": [
       "How do I wrap text around a 3D model?",
       "Text should avoid a rotating object in front of it",
+      "Can a paragraph wrap around a moving mesh when the camera changes?",
       "projectTextFlowBounds returns undefined",
       "How do I follow the real silhouette rather than a box?"
     ],

@@ -246,7 +246,9 @@ try {
       .evaluateAll((all) => all.map((one) => (one as HTMLAnchorElement).href));
     assert.ok(links[0]!.startsWith('https://claude.ai/new?q=') && links[1]!.startsWith('https://chatgpt.com/?prompt='));
     prompt = decodeURIComponent(links[0]!.split('?q=')[1]!);
-    assert.ok(prompt.includes(`${relay}/s/${mine}/skill.md`) && !links[0]!.includes('+'));
+    assert.ok(prompt.includes(`${relay}/s/${mine}/guide.html`) && prompt.includes(`${relay}/s/${mine}/skill.md`));
+    assert.match(prompt, /Ask what I want to see and wait for my question/u);
+    assert.ok(!links[0]!.includes('+'));
     await page.click('#relay .ways button >> nth=1');
     assert.equal(await page.evaluate('navigator.clipboard.readText()'), prompt);
     await page.click('#relay .ways button >> nth=0');
@@ -370,6 +372,45 @@ try {
     await asking.close();
   });
   await client.close();
+
+  await step('browser agents get HTML anchors that carry the live actions forward', async () => {
+    const tour = await open(`${base}/`);
+    try {
+      const id = /#s=([\w-]{22})$/u.exec((await tour.getAttribute('#relay .phone-link', 'href'))!)![1]!;
+      const openLinks = async (url: string): Promise<string[]> => {
+        const response = await fetch(url, { signal: AbortSignal.timeout(40_000) });
+        assert.equal(response.headers.get('content-type'), 'text/html; charset=utf-8');
+        return tour.evaluate(
+          (html) => Array.from(new DOMParser().parseFromString(html, 'text/html').querySelectorAll('a'), (a) => a.href),
+          await response.text(),
+        );
+      };
+      const action = (all: string[], op: string, dest: string) => {
+        const match = all.find((one) => {
+          const url = new URL(one);
+          return url.pathname.endsWith(`/${op}`) && url.searchParams.get('place') === dest;
+        });
+        assert.ok(match, `${op} link for ${dest}`);
+        assert.equal(new URL(match).searchParams.get('view'), 'html');
+        return match;
+      };
+      const guide = await openLinks(`${relay}/s/${id}/guide.html`);
+      const type = await openLinks(action(guide, 'focus', 'type'));
+      const tracking = await openLinks(action(type, 'focus', 'type/tracking'));
+      const set = action(tracking, 'set', 'type/tracking');
+      const value = Number(new URL(set).searchParams.get('tracking'));
+      const before = await told(tour, 'type/tracking');
+      assert.equal((await fetch(set, { method: 'HEAD' })).status, 200);
+      const after = await told(tour, 'type/tracking');
+      assert.equal(after.rev, before.rev);
+      assert.equal(after.params[0]!.value, before.params[0]!.value);
+      await openLinks(set);
+      assert.equal(await place(tour), 'type/tracking');
+      assert.equal((await told(tour, 'type/tracking')).params[0]!.value, value);
+    } finally {
+      await tour.context().close();
+    }
+  });
 
   await step('a typical tour is small: connect, find, go, guide, change a value, code', async () => {
     const tour = await open(`${base}/`);

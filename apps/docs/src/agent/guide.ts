@@ -57,7 +57,7 @@ export function first(
     door === 'mcp'
       ? `${TOPICS_MCP} A place name is also the page's address on the site: /type/tracking.`
       : door === 'http'
-        ? `Open a section's address to go there; its answer is its list of exhibits, each with its address. Use only addresses given to you: each carries a step number so that none comes from a cache. More, when you need it: writing code on a board ${topic('code')} · building addresses yourself or POSTing ${topic('http')}`
+        ? `Open a section's address to go there; its answer is its list of exhibits, each with its address. For a later question, reopen the session guide if a next link is unavailable. Use only addresses given to you: each carries a step number so that none comes from a cache. More, when you need it: writing code on a board ${topic('code')} · building addresses yourself or POSTing ${topic('http')}`
         : 'Each section is a path on this site; its exhibits are under it, as /type/tracking.';
   return `# Glyph site guide
 

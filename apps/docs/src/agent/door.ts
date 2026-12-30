@@ -30,6 +30,24 @@ export interface Answer {
 const TEXT = 'text/markdown; charset=utf-8';
 const said = (body: string, status = 200): Answer => ({ status, type: TEXT, body: `${body}\n` });
 
+const escape = (value: string): string =>
+  value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+
+/** Give browser agents real anchors for the same direct-relay actions. */
+function webpage(base: string, text: string, status = 200): Answer {
+  const content = text.split(/(https?:\/\/[^\s<>"`]+)/u).map((part, index) => {
+    if (index % 2 === 0 || !URL.canParse(part)) return escape(part);
+    const url = new URL(part);
+    if (part.startsWith(`${base}/do/`)) url.searchParams.set('view', 'html');
+    return `<a href="${escape(url.href)}">${escape(part)}</a>`;
+  });
+  return {
+    status,
+    type: 'text/html; charset=utf-8',
+    body: `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>Glyph live guide</title><main><pre>${content.join('')}</pre><p><a href="${escape(base)}/guide.html">Resume the live Glyph guide</a></p></main>`,
+  };
+}
+
 /** The names in an address or a tool call, and the operations they stand for. */
 const NAMES: Record<string, { readonly op: string; readonly changes: boolean }> = {
   look: { op: 'look', changes: false },
@@ -69,7 +87,7 @@ function given(query: URLSearchParams): Record<string, unknown> {
   for (const [name, value] of query) {
     if (name === 'rev') args['rev'] = Number(value);
     else if (name === 'reset') args['code'] = null;
-    else if (name === 'n') continue;
+    else if (name === 'n' || name === 'view') continue;
     else if (OWN.has(name)) args[name] = value;
     else {
       const numeric = params.find((param) => param.name === name)?.options === undefined;
@@ -169,7 +187,10 @@ export async function answer(ask: Ask): Promise<Answer> {
   const called = /^\/tool\/([\w-]{1,40})$/u.exec(path);
   if (called !== null) return tool(called[1]!, ask.body, ask.answer);
 
-  if (path === '' || path === '/skill.md') {
+  const query = new URLSearchParams(ask.query);
+  const html = path === '/guide.html' || query.get('view') === 'html';
+  const reply = html ? (text: string, status?: number) => webpage(ask.base, text, status) : said;
+  if (path === '' || path === '/skill.md' || path === '/guide.html') {
     // Reading this changes nothing and tells the agent nothing it is held to: previews and scanners read it too.
     const pages = `${location.origin}${HOME}`;
     if (path === '' && ask.accept.includes('text/html'))
@@ -178,8 +199,8 @@ export async function answer(ask: Ask): Promise<Answer> {
         type: 'text/html; charset=utf-8',
         body: `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Glyph</title><meta http-equiv="refresh" content="0;url=${pages}/agent/open.html#s=${session.id}"><a href="${pages}/agent/open.html#s=${session.id}">Hand this page to your agent</a>`,
       };
-    return said(
-      `${path === '' ? '' : FRONT}${guide(ask.base, undefined, 'http').text}${listed(ask.base, links(where().place))}`,
+    return reply(
+      `${path === '/skill.md' ? FRONT : ''}${guide(ask.base, undefined, 'http').text}${listed(ask.base, links(where().place))}`,
     );
   }
 
@@ -187,14 +208,13 @@ export async function answer(ask: Ask): Promise<Answer> {
   const name = parts?.[2] ?? '';
   const todo = name === 'wait' ? NAMES['look'] : parts?.[1] === undefined ? undefined : NAMES[name];
   if (name === 'guide' && parts?.[1] !== undefined) {
-    const out = guide(ask.base, new URLSearchParams(ask.query).get('topic'), 'http');
+    const out = guide(ask.base, query.get('topic'), 'http');
     if (ask.answer) used(false);
-    return said(out.text, out.ok ? 200 : 404);
+    return reply(out.text, out.ok ? 200 : 404);
   }
   if (todo === undefined)
-    return said(`error: not_found — there is nothing at this address.\nnext: read ${ask.base}/skill.md`, 404);
+    return reply(`error: not_found — there is nothing at this address.\nnext: read ${ask.base}/skill.md`, 404);
   if (!ask.answer && !todo.changes) return said('');
-  const query = new URLSearchParams(ask.query);
   let args = given(query);
   const before = name === 'wait' ? 'the page is open\n' : '';
   const op = todo.op;
@@ -211,5 +231,5 @@ export async function answer(ask: Ask): Promise<Answer> {
   used(todo.changes);
   if (out.ok && out.image !== undefined && name === 'screenshot')
     return { status: 200, type: 'image/jpeg', body: out.image, base64: true };
-  return said(`${before}${out.text}${listed(ask.base, out.next ?? links(out.about ?? null))}`);
+  return reply(`${before}${out.text}${listed(ask.base, out.next ?? links(out.about ?? null))}`);
 }

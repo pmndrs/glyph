@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ISLANDS, LIVE, STOPS } from '../src/islands/index.js';
+import { indexSearch, type SearchRow } from '../src/search.js';
 import type { Entry, Member } from './inventory.mjs';
 
 // tsx scripts/knowledge.mts [folder]   What is known beyond the page: a few facts for each exhibit, the names it uses
@@ -142,30 +143,36 @@ export function linksOf({ nodes, pages, api }: Knowledge, id: string): Link[] {
   return all.filter(({ url }, index) => all.findIndex((one) => one.url === url) === index);
 }
 
-/** One thing a question can lead to: `[kind, address, title, words]`. The page scores a question against these. */
-export type Findable = readonly ['place' | 'guide' | 'api', string, string, string];
 export function filesOf({ nodes, pages, api }: Knowledge): Map<string, string> {
   const flat = (words: string): string => words.replaceAll(/\s+/gu, ' ').trim();
-  const find: Findable[] = [
-    ...[...STOPS].map(([id, { exhibit }]): Findable => {
+  const find: (readonly [SearchRow, string])[] = [
+    ...[...STOPS].map(([id, { exhibit }]): readonly [SearchRow, string] => {
       const node = nodes[id];
       const uses = node?.api.map((one) => one.split('#')[1]!) ?? [];
       return [
-        'place',
-        id,
-        exhibit.title,
-        flat([exhibit.summary, exhibit.use, ...(node?.asks ?? []), ...uses].join(' ')),
+        ['place', id, exhibit.title, exhibit.summary],
+        flat([exhibit.use, ...(node?.asks ?? []), ...uses].join(' ')),
       ];
     }),
-    ...[...pages].map(([id, { title, about }]): Findable => ['guide', pageAt(id), title, about]),
-    ...[...api].map(([address, { name, doc }]): Findable => ['api', address, name, flat(doc).slice(0, 80)]),
+    ...[...pages].map(([id, { title, about }]): readonly [SearchRow, string] => [
+      ['guide', pageAt(id), title, about],
+      '',
+    ]),
+    ...[...api].map(([address, { name, doc }]): readonly [SearchRow, string] => [
+      ['api', address, name, flat(doc).slice(0, 80)],
+      '',
+    ]),
   ];
   const entries = [...api].map(([address, entry]) => {
     const { kind, signature, doc, members } = entry;
     return [address, { kind, signature, doc, members, source: sourceAt(entry) }];
   });
   return new Map([
-    ['agent/find.json', JSON.stringify(find)],
+    [
+      'agent/find.json',
+      JSON.stringify(find.map(([row, related]) => [...row.slice(0, 3), flat([row[3], related].join(' '))])),
+    ],
+    ['agent/search.json', JSON.stringify(indexSearch(find))],
     ['agent/api.json', JSON.stringify(Object.fromEntries(entries))],
   ]);
 }

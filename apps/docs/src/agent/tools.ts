@@ -13,10 +13,11 @@ export const INSTRUCTIONS =
 
 /** The words a person hands their agent. \`{skill}\` and \`{mcp}\` stand for the two addresses, \`{session}\` for the name. */
 export const PROMPT =
-  'Read {skill} and guide me through the Glyph documentation site that is open on my screen. That address is a live session with my page: each answer shows what is on screen and gives the addresses to open next. If the Glyph site MCP server ({mcp}) is already connected, use its tools instead, with session {session}.';
+  'Connect to the Glyph docs open on my screen. If Glyph MCP ({mcp}) is already available, call get_guide with session {session}. Otherwise, open {browser} with your web browsing tool and follow its links. For plain HTTP clients, use {skill}. Once the session answers, briefly confirm which connection worked and how you can move the scene, change a live example, and look up docs. Ask what I want to see and wait for my question.';
 /** `relay` is the relay's address with the site's name in it. */
 export const promptFor = (relay: string, session: string): string =>
-  PROMPT.replace('{skill}', `${relay}/s/${session}/skill.md`)
+  PROMPT.replace('{browser}', `${relay}/s/${session}/guide.html`)
+    .replace('{skill}', `${relay}/s/${session}/skill.md`)
     .replace('{mcp}', `${relay}/mcp`)
     .replace('{session}', session);
 

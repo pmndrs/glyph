@@ -1,3 +1,4 @@
+import { findDocs, loadSearch } from '../search.js';
 import { baked, BAKER } from '../baked.js';
 import { describe } from '../describe.js';
 import { HOME } from '../home.js';
@@ -285,12 +286,6 @@ export interface Entry {
   readonly members: readonly { readonly name: string; readonly signature: string; readonly doc: string }[];
   readonly source?: string;
 }
-/** Words too common to tell one place from another. */
-const DULL = new Set(
-  'the and for how can with what why does not this that from into are you your use using add get make text glyph'.split(
-    ' ',
-  ),
-);
 /** Where to see micro itself, once its own pages are published beside this site. */
 const itself = (live: string): string =>
   LIVE ? `See micro itself at ${location.origin}${live}` : 'micro is not released yet, so its own pages are not up.';
@@ -445,45 +440,17 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
 
   /** A question in the person's words, to the places, pages and names that answer it. */
   async find({ q }) {
-    const words = String(q ?? '')
-      .toLowerCase()
-      .split(/[^\p{L}\p{N}]+/u)
-      .filter((word) => word.length > 2 && !DULL.has(word))
-      .slice(0, 12);
-    if (words.length === 0)
+    const query = String(q ?? '').trim();
+    if (query === '')
       return fail('bad_value', 'q is a question or a few words.', 'call again with what the person asked.');
-    const rows = (await got('/agent/find.json', 'json')) as readonly (readonly [string, string, string, string])[];
-    const pairs = words.slice(1).map((word, at) => `${words[at]} ${word}`);
-    const scored = rows
-      .map((row) => {
-        const [kind, address, title, about] = row;
-        const [name, where, rest] = [title, address.replace(/^https?:\/\/\S+\//u, ''), about].map(
-          (part) =>
-            ` ${part
-              .toLowerCase()
-              .split(/[^\p{L}\p{N}]+/u)
-              .join(' ')} `,
-        );
-        let score = 0;
-        // Whole words, with a plural let through; words that stand together in the question count again together.
-        const has = (part: string, word: string): boolean => part.includes(` ${word} `) || part.includes(` ${word}s `);
-        for (const word of words)
-          score += (has(name!, word) ? 3 : 0) + (has(where!, word) ? 2 : 0) + (has(rest!, word) ? 1 : 0);
-        for (const pair of pairs) score += name!.includes(` ${pair}`) || rest!.includes(` ${pair}`) ? 4 : 0;
-        return { row, score: kind === 'place' ? score * 1.5 : score };
-      })
-      .filter(({ score }) => score > 0)
-      .sort((a, b) => b.score - a.score);
-    const best = (kind: string, most: number) =>
-      scored
-        .filter(({ row }) => row[0] === kind)
-        .slice(0, most)
-        .map(({ row }) => row);
-    const [found, pages, names] = [best('place', 3), best('guide', 2), best('api', 2)];
+    const index = await loadSearch();
+    const found = findDocs(index, query, 'place', 3);
+    const pages = findDocs(index, query, 'guide', 2);
+    const names = findDocs(index, query, 'api', 2);
     if (found.length + pages.length + names.length === 0)
       return fail(
         'nothing_found',
-        `nothing here matches "${cut(words.join(' '), 60)}".`,
+        `nothing here matches "${cut(query, 60)}".`,
         'try other words, or focus("") and look for the islands.',
       );
     return {

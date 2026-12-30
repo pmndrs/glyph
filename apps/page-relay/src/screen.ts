@@ -23,6 +23,7 @@ export type Problem = 'not_open' | 'timed_out' | 'too_many';
 export interface Env {
   readonly SCREEN: DurableObjectNamespace<Screen>;
   readonly LIMITER: DurableObjectNamespace<Limiter>;
+  readonly ASSETS?: Fetcher;
   /** JSON: each site's name, and the origins its pages may connect from. */
   readonly SITES: string;
 }

@@ -106,7 +106,12 @@
     "more": "- It is about whole lines, never about cutting pixels. For a scrolling window use a clipping plane or a material.\n- `visible` (default) keeps the one line that crosses the bottom edge. `clip` drops it. `ellipsis` drops it and ends the last line with `…`.\n- Lines further down are not laid out under any value, so they cost nothing and are not in `lines`.\n- It needs a height or `maxLines` to act on.\n- `measure().contentHeight` is the height the whole text would need: use it for a “show more”.\n- The font must hold `…` (U+2026). Include it when you subset.\n- A cut text is still whole in `text.text`; carets past the cut say `clipped`."
   },
   "paragraph/max-lines": {
-    "asks": ["line-clamp equivalent?", "Limit a title to two lines or rows", "How many lines did my text need?"],
+    "asks": [
+      "line-clamp equivalent?",
+      "Limit a title to two lines or rows",
+      "How many lines did my text need?",
+      "Truncate product names in a grid to two lines with an ellipsis"
+    ],
     "pages": ["guides/layout/truncate#limit-the-lines", "reference/paragraph-layout#maxlines"],
     "api": ["#ParagraphLayout.maxLines", "#ParagraphLayout.overflow", "three#Text.measure"],
     "related": ["paragraph/overflow", "paragraph/wrap", "anatomy/lines"],
