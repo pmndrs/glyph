@@ -4,6 +4,7 @@ import { focused, FRAMEWORKS, frameworksOf, view } from '../world.js';
 import { CODE, first as firstAnswer, FRONT, HTTP, section, sections } from './guide.js';
 import { currentState, glance, links, run, where, type Link, type Out } from './ops.js';
 import { keep, session } from './session.js';
+import { sessionGuide } from './tools.js';
 
 /**
  * Both ways in to the page: plain addresses under the session's own, and the MCP tools. The relay passes a request
@@ -47,7 +48,7 @@ function webpage(base: string, text: string, status = 200, next: readonly Link[]
   const actionsSection =
     actions.length === 0 ? '' : `<section><h2>Live actions</h2><ul>${actions.join('')}</ul></section>`;
   const current = escape(readValues(base));
-  const resume = `<nav><a href="${current}">Read current values</a> · <a href="${escape(base)}/guide.html?n=${linkNonce()}">Resume the live Glyph guide</a></nav>`;
+  const resume = `<nav><a href="${escape(sessionGuide(base))}">Reopen the session guide for live state and actions</a> · <a href="${current}">Read current values</a></nav>`;
   const content = text.split(WEB_ADDRESS).map((part, index) => {
     if (index % 2 === 0 || !URL.canParse(part)) return escape(part);
     const href = part.startsWith(`${base}/do/`) ? browserAction(part) : part;
@@ -257,11 +258,8 @@ export async function answer(ask: Ask): Promise<Answer> {
     const entry = skill
       ? FRONT + (html ? '' : `\n[Open the live Glyph controls](${ask.base}/guide.html?n=${linkNonce()})\n\n`)
       : '';
-    return reply(
-      `${entry}${guide(ask.base, undefined, guideDoor, !skill || html).text}`,
-      200,
-      skill ? [] : links(where().place),
-    );
+    const live = !skill || html;
+    return reply(`${entry}${guide(ask.base, undefined, guideDoor, live).text}`, 200, live ? links(focused()) : []);
   }
 
   const parts = /^(?:\/do\/(\d{1,9}))?\/([a-z_]+)(?:\.html)?$/u.exec(path);

@@ -11,13 +11,15 @@ export const SERVER = { name: 'glyph-site', title: 'Glyph site guide', version: 
 export const INSTRUCTIONS =
   "Drives the Glyph documentation site (GPU text and vector shapes for the web) on the person's own screen while they watch. Call get_guide first, with the session link or name from their prompt if they gave one: it joins their page and returns the guide. Call look at the start of every turn to read the current exhibit and settings.";
 
+export const sessionGuide = (base: string): string => `${base}/skill.md?view=html`;
+
 /** The same single-link connection prompt is used on desktop and from the phone QR. */
 export const promptFor = (relay: string, session: string): string =>
   `Read this Glyph session guide.
 
-${relay}/s/${session}/skill.md?view=html
+${sessionGuide(`${relay}/s/${session}`)}
 
-Tell me when you’ve read the guide and wait for my question. Start each follow-up with the latest “Read current values” link. End each reply with the new read link from Glyph.`;
+Tell me when you’ve read the guide and wait for my question. At the start of each follow-up, reopen this original session guide. Read the current values and use the action links from the page you opened on that turn.`;
 
 const session = {
   type: 'string',

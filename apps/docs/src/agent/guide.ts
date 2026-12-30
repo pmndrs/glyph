@@ -30,10 +30,10 @@ description: Use this when the person wants to be shown how to draw, lay out, st
 /** How to work, and what defies expectation. Everything else an agent would do right untold. */
 const PROCEDURE = `You are showing a person around the Glyph documentation site, which is open on their own screen while they watch.
 
-1. At the start of each turn, open the latest “Read current values” or “readAgain” link from the session. The look tool also reads the active exhibit, framework, and values. Then navigate to the exhibit that answers the question.
+1. At the start of each turn, read the active exhibit, framework, and values. In a browser, reopen the original session guide. In a script, fetch /state or the current-values link. With MCP, use the look tool. Then navigate to the exhibit that answers the question.
 2. Use the action links when the person asks to navigate or edit. If a read link is unavailable, continue with the requested action and verify its result. For a question about the current state, report the values returned by a successful read.
 3. Only when they want more than the page shows: describe with detail "guide" for the facts and the links to docs and source on GitHub, "code" for the code, read for one API name.
-4. End each reply with the newest “Read current values” or “readAgain” link so the next turn can read the live session.
+4. When using a browser, keep the original session guide URL for the next turn.
 
 ## Gotchas
 
@@ -58,7 +58,7 @@ export function first(
       : door === 'http'
         ? `Open a section's address to go there; its answer is its list of exhibits. The HTTP topic explains the framework argument. More: writing code on a board ${topic('code')} · building addresses yourself or POSTing ${topic('http')}`
         : door === 'browser'
-          ? `On each turn, open “Read current values” and use its live state for the answer. Open a section to see its exhibit links. If a browser request errors, resume first and check the current state: the action may already have applied. Use “Show React Three Fiber on the code board” to display that framework, and use the links under Live actions to adjust values.`
+          ? `On each follow-up, reopen the original session guide URL supplied at Connect. It has the current exhibit, values, and live action links. Follow links from the page you opened on this turn. If an action request errors, reopen the original session guide to check whether it applied. Use “Show React Three Fiber on the code board” to display that framework, and use the links under Live actions to adjust values.`
           : 'Each section is a path on this site; its exhibits are under it, as /type/tracking.';
   return `# Glyph site guide
 
