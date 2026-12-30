@@ -3,13 +3,13 @@ import { n, pick, type IslandData } from './kinds.js';
 export const ink: IslandData = {
   slug: 'ink',
   title: 'Ink',
-  about: 'How type meets the light: raster formats, outlines, shadows, and materials of your own.',
+  about: 'Choose a font raster format, add an outline or shadow, or supply a custom text material.',
   drawing: 'lighthouse',
   exhibits: [
     {
       slug: 'formats',
       title: 'Formats',
-      summary: 'Slug draws the curves, MSDF reads distances, Bitmap copies dots.',
+      summary: 'Slug evaluates curves, MSDF samples a distance texture, and Bitmap uses pre-rendered glyphs.',
       use: 'Slug for large, close or tilted type. MSDF for outlines, shadows and dense pages. Bitmap for fixed pixel sizes.',
       note: 'The type in this scene is all Slug, except in the examples of MSDF and Bitmap.',
       params: [n('size', 2.6, 0.5, 9, 0.1)],
@@ -28,7 +28,7 @@ const exact = glyph.fontFace(url, {
     {
       slug: 'outline',
       title: 'Outline',
-      summary: 'A line around the letters, as part of the text’s own style.',
+      summary: 'Set outline color and width on MSDF text. Width is measured in paragraph units.',
       use: 'Captions over busy pictures.',
       note: 'MSDF fonts draw it. For Slug, stroke the glyph as a Shape.',
       params: [n('width', 0.12, 0, 0.3, 0.01)],
@@ -47,7 +47,7 @@ const exact = glyph.fontFace(url, {
     {
       slug: 'drop-shadow',
       title: 'Drop shadow',
-      summary: 'A flat second copy behind the letters, with no light needed.',
+      summary: 'Set shadow color and offset to draw a drop shadow behind MSDF text. No scene light is required.',
       use: 'Lifting a label off its background in a heads-up display.',
       note: 'It is ink, not light. For a real shadow see Cast shadow.',
       params: [n('x', 0.16, -0.4, 0.4, 0.01), n('y', 0.16, -0.4, 0.4, 0.01)],
@@ -65,9 +65,9 @@ const exact = glyph.fontFace(url, {
     {
       slug: 'cast-shadow',
       title: 'Cast shadow',
-      summary: 'Glyph text can cast shadows onto scene geometry configured to receive them.',
+      summary: 'Enable castShadow on the text and a light, then enable receiveShadow on the target surface.',
       use: 'Type that belongs to a room rather than floating over it.',
-      note: 'The light needs castShadow too, and the ground receiveShadow.',
+      note: 'Enable renderer.shadowMap.enabled. The text and light need castShadow, and the target surface needs receiveShadow.',
       params: [n('sun', -28, -90, 90, 1), n('height', 1.6, 0, 5)],
       show: /castShadow/gu,
       code: `<directionalLight
@@ -87,7 +87,7 @@ const exact = glyph.fontFace(url, {
     {
       slug: 'material',
       title: 'Text material',
-      summary: 'A custom Three.js node material controls how Glyph text is shaded.',
+      summary: 'Use defineTextMaterial() to customise how a Three.js material shades glyphs.',
       use: 'Gradients, lit type, dissolves, anything TSL can write.',
       note: 'Start from createDefaultMaterial() and change only what you need.',
       params: [n('speed', 1, 0, 4, 0.1)],
@@ -111,7 +111,7 @@ const exact = glyph.fontFace(url, {
     {
       slug: 'pixel-snapping',
       title: 'Pixel snapping',
-      summary: 'Lines Bitmap letters up with the pixels of the screen.',
+      summary: 'Enable pixelSnapping to align flat Bitmap text to screen pixels.',
       use: 'Small interface text that must look the same every time.',
       note: 'For flat, unrotated Bitmap text only. It makes moving text step.',
       params: [n('size', 1.2, 0.6, 1.8)],
@@ -128,7 +128,7 @@ const exact = glyph.fontFace(url, {
     {
       slug: 'ladder',
       title: 'Every size',
-      summary: 'Glyph can render the same font across a range of text sizes.',
+      summary: 'Reuse a baked font at different font sizes. Bitmap scales from the strikes available in the font.',
       use: 'Picking a format: look at the smallest line and the largest.',
       note: 'Slug and MSDF hold at any size. Bitmap is only itself at the sizes it was baked at.',
       params: [pick('font', 'serif', 'serif', 'code', 'pixels')],
@@ -148,7 +148,7 @@ const exact = glyph.fontFace(url, {
     {
       slug: 'strikes',
       title: 'Strikes',
-      summary: 'A Bitmap font is a few sizes, each drawn dot by dot.',
+      summary: 'Bake Bitmap strikes at the pixel sizes you need. Each strike stores glyph coverage at that size.',
       use: 'Pixel fonts, consoles, small text that must be exact.',
       note: 'Set bitmapFilter to nearest in the handle’s config to keep the dots square when they grow.',
       params: [n('ratio', 8, 4, 16, 0.5)],
@@ -172,7 +172,7 @@ const exact = glyph.fontFace(url, {
     {
       slug: 'msdf',
       title: 'Inside MSDF',
-      summary: 'MSDF stores distances to each glyph edge in a texture for the shader to sample.',
+      summary: 'MSDF stores distances to glyph edges in a texture. The shader uses them to resolve edges and outlines.',
       use: 'Outlines, shadows, glows and soft edges, in the draw that fills the letter.',
       note: 'The distances stop 4 dots from the edge, and corners soften far above the baked size.',
       params: [
@@ -207,7 +207,7 @@ const exact = glyph.fontFace(url, {
     {
       slug: 'slug',
       title: 'Inside Slug',
-      summary: 'A letter is cut into bands, and a pixel tests only the curves in its own.',
+      summary: 'Slug groups outline curves into bands so the shader checks fewer curves per pixel.',
       use: 'Seeing why a letter with more curves costs more to draw.',
       note: 'There is no picture to run out of, so a letter can fill the screen and stay sharp.',
       params: [n('band', 0.45, 0, 1, 0.01), n('bands', 8, 2, 16, 1)],
@@ -244,7 +244,7 @@ const within = (c) =>
     {
       slug: 'positions',
       title: 'Positions',
-      summary: 'Fix a pattern to the words, or to the space they move through.',
+      summary: 'Use paragraphPosition to keep a shader pattern aligned with the text as it moves.',
       use: 'Gradients that travel with a title, or light that a title passes under.',
       note: 'paragraphPosition starts at the paragraph’s own corner. position has moved with the text.',
       params: [pick('from', 'position', 'position', 'paragraphPosition'), n('stripes', 0.5, 0.1, 2)],
@@ -273,7 +273,7 @@ const within = (c) =>
     {
       slug: 'relief',
       title: 'Relief',
-      summary: 'Light the edges of a letter so it seems to stand off the page.',
+      summary: 'Use the MSDF edge distance to shade a bevel inside each glyph.',
       use: 'Embossed titles, buttons, coins.',
       note: 'Only MSDF knows how far a pixel is from the edge. Give other formats their default.',
       params: [n('depth', 0.18, 0.02, 0.4, 0.01), n('turn', 1, 0, 6.28)],
@@ -306,7 +306,7 @@ const within = (c) =>
     {
       slug: 'marble',
       title: 'Marble',
-      summary: 'A procedural material can shade text without a texture asset.',
+      summary: 'Generate veins in a text material with procedural noise and paragraph coordinates.',
       use: 'Wood, stone, smoke: anything noise can draw.',
       note: 'Noise is worked out for every pixel. Keep it for a title, not a page.',
       params: [n('veins', 0.9, 0.2, 3), n('swirl', 5, 0, 12, 0.1)],
@@ -339,7 +339,7 @@ const within = (c) =>
     {
       slug: 'bloom',
       title: 'Bloom',
-      summary: 'Bright text can contribute to a renderer’s bloom effect.',
+      summary: 'Increase the text material’s brightness to feed bloom in the renderer’s post-processing pass.',
       use: 'Signs, screens, the one word that should glow.',
       note: 'Bloom belongs to the whole picture. Keep its threshold at 1 and only what you heat will glow.',
       params: [n('heat', 4, 0, 20, 0.5)],

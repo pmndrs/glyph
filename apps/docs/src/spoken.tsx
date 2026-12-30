@@ -29,7 +29,7 @@ import {
 const nameOf = (id: string | null): string =>
   id === null ? 'Glyph' : (STOPS.get(id)?.exhibit.title ?? ISLANDS.find(({ slug }) => slug === id)!.title);
 const INTRO =
-  'A typography engine for web graphics: text and vector shapes for Three.js, React, Vue, TypeGPU and PixiJS. This page is a map of it. Each section shows one part, with code you can change.';
+  'Glyph shapes and lays out text and renders it alongside vector artwork in Three.js, React Three Fiber, TresJS, TypeGPU, and PixiJS.';
 const pictureOf: Record<string, string> = LIVE ? { ...pictures, ...microPictures } : pictures;
 const describePicture = (id: string | null): string => pictureOf[id ?? 'home']!;
 

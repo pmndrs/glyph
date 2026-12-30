@@ -3,13 +3,14 @@ import { n, pick, type IslandData } from './kinds.js';
 export const flow: IslandData = {
   slug: 'flow',
   title: 'Flow',
-  about: 'Text that runs through shapes and around obstacles, laid out again as they move.',
+  about: 'Fit text inside regions and reserve space for illustrations or objects with exclusions.',
   drawing: 'bridge',
   exhibits: [
     {
       slug: 'around',
       title: 'Around',
-      summary: 'Text wraps around obstacles as their position changes.',
+      summary:
+        'Set exclusions on a flow region to wrap lines around obstacles. Update their bounds as the obstacles move.',
       use: 'Copy that makes room for a picture, a cursor or a model.',
       note: 'Each exclusion needs a key of its own. It tells one from another between frames.',
       params: [n('radius', 1.8, 0.6, 3, 0.1), n('margin', 0.3, 0, 1)],
@@ -46,7 +47,7 @@ const ring = Array.from({ length: 20 }, (_, i) => [
     {
       slug: 'regions',
       title: 'Regions',
-      summary: 'A paragraph flows through text regions in the order you supply them.',
+      summary: 'List flow.regions in reading order to continue a paragraph from one region into the next.',
       use: 'Magazine layouts, panels on a wall, pages of a book.',
       note: 'The order of the list is the reading order, wherever the boxes sit.',
       params: [n('drop', 2.5, 0, 5, 0.1), n('width', 6, 3, 7, 0.1)],
@@ -72,7 +73,7 @@ const ring = Array.from({ length: 20 }, (_, i) => [
     {
       slug: 'shape',
       title: 'Shaped',
-      summary: 'Set text inside any polygon.',
+      summary: 'Pass a polygon as a flow region to fit lines within its edges.',
       use: 'Badges, posters, copy that fills a silhouette.',
       note: 'Rings close themselves. Do not repeat the first point.',
       params: [n('waist', 4, 0.5, 7, 0.1)],
@@ -97,7 +98,7 @@ const ring = Array.from({ length: 20 }, (_, i) => [
     {
       slug: 'sides',
       title: 'Sides',
-      summary: 'Choose which side of an obstacle the lines may use.',
+      summary: 'Set wrapSide to use both sides of an exclusion, one side in reading order, or the wider side.',
       use: 'Stopping a line from being cut in two by something narrow.',
       note: 'largest picks the wider side, line by line.',
       params: [pick('side', 'both', 'both', 'inline-start', 'inline-end', 'largest'), n('at', 5, 1, 10, 0.1)],
@@ -132,7 +133,7 @@ const ring = Array.from({ length: 20 }, (_, i) => [
     {
       slug: 'project',
       title: 'Projected',
-      summary: 'Turn a 3D object into the outline that text must avoid.',
+      summary: 'Use projectTextFlowBounds() to project a 3D bounding box onto the text plane for an exclusion.',
       use: 'A page that wraps around a model standing in front of it.',
       note: 'The box is in the object’s own space. undefined means it does not cover the text.',
       params: [n('size', 1.7, 0.5, 3, 0.1)],

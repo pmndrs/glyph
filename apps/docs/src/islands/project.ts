@@ -6,12 +6,12 @@ export const project: IslandData = {
   slug: 'project',
   title: 'Project',
   drawing: 'scaffold',
-  about: 'From the first install to the next version.',
+  about: 'Install Glyph, test layout without a renderer, and diagnose integration or migration issues.',
   exhibits: [
     {
       slug: 'install',
       title: 'Install',
-      summary: 'Install Glyph and load a baked font to render text in your renderer.',
+      summary: 'Install @pmndrs/glyph, bake a font, and load the asset in your renderer integration.',
       use: 'Try the 0.2 canary before release. Once 0.2 is published, install @pmndrs/glyph@0.2.',
       note: 'It needs WebGPURenderer, which also runs on WebGL 2. The older WebGLRenderer will not do.',
       params: [],
@@ -41,7 +41,7 @@ const ease = 1 - (1 - up) * (1 - up) * (1 - up);
     {
       slug: 'typescript',
       title: 'TypeScript',
-      summary: 'A text’s type says which format its font is in.',
+      summary: 'Use the Text type parameter to describe the raster format of the text’s font.',
       use: 'Functions that take one kind of text and refuse the rest before you run them.',
       note: 'For any text at all, write Text<RasterFormatMetadata>.',
       params: [],
@@ -83,7 +83,7 @@ const g = slot.glyphs();
     {
       slug: 'testing',
       title: 'Testing',
-      summary: 'Lay text out in a test, with no browser and no graphics card.',
+      summary: 'Use measure() in a Node test to assert layout properties such as line count and width.',
       use: 'Labels that must fit, lines that must not wrap.',
       note: 'Check lines, counts and relations. Exact widths change when you bake the font again.',
       params: [n('width', 9, 4, 14, 0.1)],
@@ -116,7 +116,7 @@ const passed = lineCount === 2;
     {
       slug: 'speed',
       title: 'Speed',
-      summary: 'Moving text and changing its colour do not lay it out again.',
+      summary: 'Animate position or color to reuse layout. Changes to content, size, or width can require new layout.',
       use: 'Anything that changes in every frame.',
       note: 'A new size, width or string does lay it out. Keep those out of the loop where you can.',
       params: [n('lift', 0.4, 0, 1)],
@@ -144,7 +144,7 @@ const passed = lineCount === 2;
     {
       slug: 'trouble',
       title: 'Nothing there',
-      summary: 'Font loading, scene placement, and layout constraints affect whether text is visible.',
+      summary: 'When text is missing, check engine initialization, commitState(), and missingGlyphCount.',
       use: 'An empty screen and no error.',
       note: 'Text hangs below its position. At the top edge of the view it may be drawn just out of sight.',
       params: [],
@@ -180,7 +180,7 @@ label.boundingBox;
     {
       slug: 'migrate',
       title: 'From 0.1',
-      summary: 'The migration command renames supported APIs and reports remaining manual changes.',
+      summary: 'Run the migration command to rename supported APIs and find changes you need to make by hand.',
       use: 'Moving a project from Glyph 0.1 to 0.2.',
       note: 'Bake your fonts again too. Small capitals, tabular figures and the like now have to be asked for.',
       params: [],

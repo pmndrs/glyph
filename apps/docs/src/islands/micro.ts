@@ -11,15 +11,14 @@ export const microGuide =
 export const micro: IslandData = {
   slug: 'micro',
   title: 'micro',
-  about:
-    'Kerned text and vector shapes on WebGPU in 4,831 bytes, shaders included. The boards here are drawn by Glyph, which uses the same Slug method. Each one links to micro itself.',
+  about: 'Draw kerned text and vector paths in a WebGPU render pass with the small Glyph micro runtime.',
   drawing: 'gate',
   live: 'index.html',
   exhibits: [
     {
       slug: 'size',
       title: '4,831 bytes',
-      summary: 'All of micro is 4,831 bytes. Every dot here is one of them.',
+      summary: 'Glyph micro ships its runtime and shaders in 4,831 bytes minified and gzipped. Supply your own font.',
       use: 'Games, demos, embeds and tools where every byte is counted.',
       note: 'That is JavaScript and shaders together, minified and gzipped. Your font is extra.',
       params: [],
@@ -48,7 +47,7 @@ const on = Math.min(1, (time % 9) / 2.4);
     {
       slug: 'text',
       title: 'Text',
-      summary: 'Set kerned text with accents, wrapped to a width.',
+      summary: 'Use micro.text() to set kerned text. Set size and wrapping width in pixels.',
       use: 'Labels, scores, menus and captions in five western languages.',
       note: 'Sizes and places are in pixels, y down. Colour is linear, from 0 to 1.',
       params: [n('size', 40, 16, 80, 1), n('width', 280, 120, 280, 5)],
@@ -67,7 +66,7 @@ const on = Math.min(1, (time % 9) / 2.4);
     {
       slug: 'change',
       title: 'Change it live',
-      summary: 'Set new words and they are drawn in the same frame.',
+      summary: 'Call set() to change a text’s contents or position before the next draw().',
       use: 'Scores, timers, chat and anything typed.',
       note: 'set() keeps the options you leave out. New letters are made ready once, when they first appear.',
       params: [n('speed', 37, 1, 200, 1)],
@@ -87,7 +86,7 @@ ${said('laid out, made ready and drawn in one frame', -7)}`,
     {
       slug: 'letters',
       title: 'Letter by letter',
-      summary: 'Ask where each letter goes, then move it yourself.',
+      summary: 'Use measure() to read glyph positions, then create separate text objects to animate letters.',
       use: 'Bouncing titles, letters that arrive, words on a wave.',
       note: 'measure() draws nothing. It gives twelve numbers for each letter, and the first is x.',
       params: [n('lift', 24, 0, 60, 1), n('speed', 4, 0, 10, 0.1)],
@@ -126,7 +125,7 @@ function frame(time) {
     {
       slug: 'one-draw',
       title: 'One draw',
-      summary: 'Every text and shape goes to the graphics card in one draw call.',
+      summary: 'Draw the current text and shapes together with a single call to micro.draw().',
       use: 'Star fields, maps, score boards, thousands of small labels.',
       note: 'What you add is painted in the order you added it. There is no layer to set.',
       params: [n('count', 260, 20, 600, 10)],
@@ -153,7 +152,7 @@ micro.draw(pass, matrix);`,
     {
       slug: 'camera',
       title: 'Your camera',
-      summary: 'Draw through any matrix, flat or in perspective.',
+      summary: 'Pass a projection matrix to draw() to place text and shapes in 2D or 3D.',
       use: 'Signs in a 3D world, tilted panels, a second view.',
       note: 'Call draw once for each matrix. A frame can hold as many as you like.',
       params: [n('planes', 6, 2, 9, 1), n('gap', 0.9, 0.2, 1.6)],
@@ -172,7 +171,7 @@ function frame() {
     {
       slug: 'zoom',
       title: 'Endless zoom',
-      summary: 'Curves are drawn from the font itself, so nothing ever blurs.',
+      summary: 'Micro evaluates font curves directly as text scales, with no baked glyph texture.',
       use: 'Maps, zooming interfaces, titles that fly at the camera.',
       note: 'There is no texture and no bake size. Each pixel is worked out from the letter’s curves.',
       params: [n('speed', 0.35, 0, 1.2)],
@@ -203,7 +202,7 @@ function frame(time) {
     {
       slug: 'pen',
       title: 'Pen',
-      summary: 'Draw a shape with a pen: lines, curves, holes.',
+      summary: 'Build a path with move() and to() to draw line segments and curves.',
       use: 'Ships, hearts, badges, anything you would rather not ship as a file.',
       note: 'to() counts its numbers: two are a line, four a curve with one handle, six a curve with two. Here y points up.',
       params: [n('scale', 1.4, 0.4, 2, 0.05)],
@@ -233,7 +232,7 @@ const size = $scale * beat;
     {
       slug: 'svg',
       title: 'SVG paths',
-      summary: 'Hand it SVG path data and draw it as often as you like.',
+      summary: 'Use svg() to read SVG path data, then reuse the path for multiple shapes.',
       use: 'Icons and artwork from a drawing tool.',
       note: 'It reads path data and not whole files. A shape is made ready once, however many times it is shown.',
       params: [n('petals', 12, 3, 24, 1), n('speed', 0.2, -1, 1, 0.05)],
@@ -264,7 +263,7 @@ function frame(time) {
     {
       slug: 'stroke',
       title: 'Strokes',
-      summary: 'Turn a run of points into a line with a width.',
+      summary: 'Use stroke() to turn a polyline into a filled shape of a specified width.',
       use: 'Charts, trails, routes and lasers.',
       note: 'Straight pieces with bevelled corners and flat ends. For dashes or round caps, use Glyph’s own shapes.',
       params: [n('width', 7, 1, 24, 0.5)],
@@ -288,7 +287,7 @@ micro.shape(stroke(sales, $width), {
     {
       slug: 'text-mode',
       title: 'Text mode',
-      summary: 'Fill a grid with letters and change them all as you go.',
+      summary: 'Use one multiline text object with a monospaced font to update a character grid.',
       use: 'Terminals, roguelikes, ASCII art that moves.',
       note: 'Use a monospaced font. One text with line breaks is less work than one text for each row.',
       params: [n('speed', 1.5, 0, 5, 0.1)],
@@ -317,7 +316,7 @@ const t = Math.floor(time * 12) / 12 * $speed;
     {
       slug: 'font',
       title: 'A small font',
-      summary: 'Cut a font down to the letters you need: Inter goes from 411,640 bytes to 29,544.',
+      summary: 'Run glyph bake --micro to subset a font and write a TTF for Glyph micro.',
       use: 'Every project with micro. Any TTF works as it is, and this makes it smaller.',
       note: 'It takes TTF, OTF, WOFF and WOFF2, and writes a plain TTF that a style sheet can use too.',
       params: [],
@@ -340,7 +339,7 @@ npx glyph bake --input Inter.ttf \\
     {
       slug: 'first-frame',
       title: 'The first frame',
-      summary: 'A letter is made ready on the graphics card the first time you use it.',
+      summary: 'Micro prepares glyph curves the first time it draws them and reuses the prepared data on later draws.',
       use: 'Knowing what micro does for you, and when.',
       note: 'Many new letters at once make that one frame longer. Draw them early if it matters.',
       params: [],
@@ -364,7 +363,7 @@ const lines = path((pen) => {
     {
       slug: 'rocks',
       title: 'A whole game',
-      summary: 'Rocks is a game, its font and micro in a zip of 13,305 bytes.',
+      summary: 'Rocks uses Glyph micro for its score and vector shapes. The game and font fit in a 13,305-byte ZIP.',
       use: 'Seeing what is left over when the text engine is this small.',
       note: 'The js13k contest allows 13,312 bytes. Play it from the link.',
       params: [n('rocks', 9, 3, 16, 1)],
@@ -402,7 +401,8 @@ const turn = Math.sin(time * 0.7) * 1.2;
     {
       slug: 'or-glyph',
       title: 'micro or Glyph',
-      summary: 'micro draws in your own render pass. Glyph does everything else.',
+      summary:
+        'Use micro for small WebGPU projects. Use Glyph for complex scripts, text editing, or renderer integrations.',
       use: 'Choosing before you start.',
       note: 'micro needs WebGPU and has no WebGL fallback, no selection, no ligatures and no right-to-left text.',
       params: [],
