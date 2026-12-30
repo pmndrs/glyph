@@ -386,7 +386,10 @@ impl ParagraphState {
         constraint.drop_cap_side = 0;
         constraint.drop_cap_margin_inline = 0.0;
         constraint.drop_cap_margin_block = 0.0;
-        region.record.block_end = crate::engine::flow_composition::UNBOUNDED_BLOCK_END;
+        // A polygon has no room below its lowest vertex.
+        if region.record.shape == crate::engine::frame::SHAPE_RECTANGLE {
+            region.record.block_end = crate::engine::flow_composition::UNBOUNDED_BLOCK_END;
+        }
 
         let clusters = self.clusters.active();
         let styles = self.styles.active().resolved.segments();
