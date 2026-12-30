@@ -204,6 +204,14 @@ export class Page {
     stats.places = this.built.size;
   }
 
+  showPairing(show: boolean): void {
+    this.#sheet.showPairing(show);
+  }
+
+  pairingAt(at: { readonly x: number; readonly y: number } | undefined): boolean {
+    return this.#sheet.pairingAt(at);
+  }
+
   /** What a ray meets: the code of the place in view, else a place on the page. */
   hit(ray: Ray, at: { readonly x: number; readonly y: number } | undefined): Hit | undefined {
     const near = this.built.get(focused() ?? '');

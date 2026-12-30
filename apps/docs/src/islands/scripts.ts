@@ -25,7 +25,7 @@ export const scripts: IslandData = {
     {
       slug: 'direction',
       title: 'Direction',
-      summary: 'Set direction to auto, ltr, or rtl to control the base reading direction.',
+      summary: 'Set `direction` to `auto`, `ltr`, or `rtl` to control the base reading `direction`.',
       use: 'Fixing a line that opens with a number or a brand name.',
       note: 'auto is right for nearly everything. Set it when the opening misleads.',
       params: [pick('direction', 'auto', 'auto', 'ltr', 'rtl')],
@@ -43,7 +43,7 @@ export const scripts: IslandData = {
     {
       slug: 'language',
       title: 'Language',
-      summary: 'Set language to a tag such as tr to request localized glyph forms when the font provides them.',
+      summary: 'Set `language` to a tag such as `tr` to request localized glyph forms when the font provides them.',
       use: 'Letters whose shape depends on the language, as in Serbian or Turkish.',
       note: 'It changes a line only where the font holds forms for that language.',
       params: [pick('language', 'en', 'en', 'tr', 'nl', 'ar')],
@@ -58,7 +58,7 @@ export const scripts: IslandData = {
     {
       slug: 'fallback',
       title: 'Fallback',
-      summary: 'Use createFontStack() to try fonts in order and keep a grapheme cluster together.',
+      summary: 'Use `createFontStack()` to try fonts in order and keep a grapheme cluster together.',
       use: 'Icons in a sentence, or one string in several scripts.',
       note: 'A font may appear once. Naming it twice throws a TypeError.',
       params: [n('size', 1.8, 1, 2.4)],
@@ -76,7 +76,7 @@ export const scripts: IslandData = {
     {
       slug: 'missing',
       title: 'Missing letters',
-      summary: 'Check measure().missingGlyphCount for glyphs the configured fonts could not draw.',
+      summary: 'Check `measure().missingGlyphCount` for glyphs the configured fonts could not draw.',
       use: 'Checking names people typed against the fonts you ship.',
       note: 'A missing letter draws the font’s own blank box.',
       params: [],

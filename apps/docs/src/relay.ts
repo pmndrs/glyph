@@ -1,9 +1,7 @@
 import { answer, onUsed, type Ask } from './agent/door.js';
 import { DRAWN, ways } from './agent/hand.js';
 import { put, type Where } from './agent/ops.js';
-import { keep, RELAY, session } from './agent/session.js';
-import { HOME } from './home.js';
-import { qr } from './qr.js';
+import { keep, phoneLink, RELAY, session } from './agent/session.js';
 import './relay.css';
 
 /**
@@ -125,26 +123,13 @@ function draw(): void {
   clearTimeout(resting);
   // Once an agent has called there is nothing to offer: it is taken away, from the keyboard and from readers too.
   if (session.used) return box.remove();
-  const origin = `${location.origin}${HOME}`;
-  const open = `${origin}/agent/open.html#s=${session.id}`;
-  const { size, rows } = qr(open);
-  const code = document.createElementNS(SVG, 'svg');
-  code.setAttribute('viewBox', `-3 -3 ${size + 6} ${size + 6}`);
-  code.setAttribute('role', 'img');
-  code.setAttribute('aria-label', 'QR code: hand this page to the agent on your phone');
-  const modules = document.createElementNS(SVG, 'path');
-  modules.setAttribute('d', rows.flatMap((row, y) => row.map((on, x) => (on ? `M${x} ${y}h1v1h-1z` : ''))).join(''));
-  // Light on dark, like the sheet. Readers of QR codes take either way round.
-  modules.setAttribute('fill', '#fef8f4');
-  code.append(modules);
-  const scan = Object.assign(document.createElement('a'), {
-    className: 'qr',
-    href: open,
+  const pair = Object.assign(document.createElement('a'), {
+    className: 'phone-link',
+    href: phoneLink,
     target: '_blank',
     rel: 'noopener',
+    textContent: 'Connect from your phone',
   });
-  scan.title = 'Scan it, or open it, to hand this page to your agent';
-  scan.append(code);
 
   const said = Object.assign(document.createElement('p'), { className: 'said' });
   said.setAttribute('aria-live', 'polite');
@@ -170,7 +155,7 @@ function draw(): void {
     row.append(one);
   }
   box.classList.remove('rest');
-  box.replaceChildren(said, scan, row);
+  box.replaceChildren(said, pair, row);
   if (!box.isConnected) document.body.append(box);
   resting = setTimeout(() => box.classList.add('rest'), 30_000);
 }

@@ -27,7 +27,7 @@ export const type: IslandData = {
     {
       slug: 'size',
       title: 'Size',
-      summary: 'Set fontSize in scene units and lineHeight as a multiple of that size.',
+      summary: 'Set `fontSize` in scene units and `lineHeight` as a multiple of that size.',
       use: 'Setting a scale of headings and body copy.',
       note: 'lineHeight multiplies fontSize. 1.2 to 1.5 suits running text.',
       params: [n('size', 1.5, 0.5, 2.4), n('leading', 1.15, 0.8, 2)],
@@ -45,7 +45,7 @@ export const type: IslandData = {
     {
       slug: 'tracking',
       title: 'Tracking',
-      summary: 'Use letterSpacing to tighten or loosen a text run. Negative values bring letters closer.',
+      summary: 'Use `letterSpacing` to tighten or loosen a text run. Negative values bring letters closer.',
       use: 'Opening up capitals, tightening display type.',
       note: 'Tracking pulls joined scripts apart. Leave it at zero for Arabic.',
       params: [n('tracking', 0, -0.4, 1.2, 0.01)],
@@ -73,7 +73,7 @@ export const type: IslandData = {
     {
       slug: 'word-space',
       title: 'Word space',
-      summary: 'Set wordSpacing in scene units to widen or narrow the gaps between words.',
+      summary: 'Set `wordSpacing` in scene units to widen or narrow the gaps between words.',
       use: 'Loosening tightly set capitals or a tracked-out line.',
       note: 'It is an amount in scene units, on top of the font’s own space.',
       params: [n('space', 0.5, -0.3, 2.5)],
@@ -91,7 +91,7 @@ export const type: IslandData = {
     {
       slug: 'features',
       title: 'Features',
-      summary: 'Set OpenType tags in features to control substitutions and spacing such as ligatures and kerning.',
+      summary: 'Set OpenType tags in `features` to control substitutions and spacing such as ligatures and kerning.',
       use: 'Joining or splitting ligatures, fractions, small caps.',
       note: 'A bake keeps the common features only. Keep others with --layout-features.',
       params: [n('liga', 1, 0, 1, 1), n('kern', 1, 0, 1, 1)],
@@ -113,7 +113,7 @@ export const type: IslandData = {
       slug: 'ligatures',
       title: 'Ligatures',
       summary:
-        'Set ligatures to normal to enable optional font ligatures. Leave them off to keep those glyphs separate.',
+        'Set `ligatures` to `normal` to enable optional font `ligatures`. Leave them off to keep those glyphs separate.',
       use: 'Book faces, headings, anything with an f in it.',
       note: 'They are off until a style asks for them. Tracking does not part them: turn them off when you space letters out.',
       params: [pick('ligatures', 'normal', 'normal', 'none'), n('tracking', 0, 0, 0.6, 0.01)],
@@ -143,7 +143,7 @@ const g = word.glyphs();
     {
       slug: 'code-ligatures',
       title: 'Code ligatures',
-      summary: 'Enable ligatures in a programming font to combine operators such as => into a single form.',
+      summary: 'Enable ligatures in a programming font to combine operators such as `=>` into a single form.',
       use: 'Editors, terminals and code on a page, as beside this one.',
       note: 'Each sign keeps its own cell, so columns and carets stay where they were.',
       params: [pick('ligatures', 'normal', 'normal', 'none')],
@@ -164,7 +164,7 @@ const g = word.glyphs();
     {
       slug: 'color',
       title: 'Colour',
-      summary: 'Set color for the ink and opacity to fade it. Inline spans inherit these values independently.',
+      summary: 'Set `color` for the ink and `opacity` to fade it. Inline spans inherit these values independently.',
       use: 'Fading a label without knowing its colour.',
       note: 'Write six or eight hex digits. Three-digit colours are refused.',
       params: [pick('color', '#e8b64c', '#e8b64c', '#2bdcf6', '#caf543', '#ff4d82', '#00f7a3'), n('opacity', 1, 0, 1)],
@@ -183,7 +183,7 @@ const g = word.glyphs();
     {
       slug: 'spans',
       title: 'Spans',
-      summary: 'Use span() to change the font or style of part of a paragraph.',
+      summary: 'Use `span()` to change the font or style of part of a paragraph.',
       use: 'Emphasis, inline code, a second typeface in a sentence.',
       note: 'A span takes a font, a style, or both. It is still one paragraph.',
       params: [n('size', 1.9, 0.8, 2.6)],
@@ -198,7 +198,7 @@ const g = word.glyphs();
       slug: 'rules',
       title: 'Rules',
       summary:
-        'Use decoration to add an underline, an overline, or a strikethrough. Adjust thickness and offset as needed.',
+        'Use `decoration` to add an underline, an overline, or a strikethrough. Adjust `thickness` and `offset` as needed.',
       use: 'Links, prices, headings with a rule.',
       note: 'Only the solid style is drawn. The others are refused, not faked.',
       params: [n('thickness', 0.12, 0.02, 0.5, 0.01), n('offset', 0.25, -0.5, 0.8, 0.01)],
@@ -221,7 +221,7 @@ const g = word.glyphs();
     {
       slug: 'styles',
       title: 'Styles',
-      summary: 'Create named presets with TextStyle.create(). When you combine them, later values take precedence.',
+      summary: 'Create named presets with `TextStyle.create()`. When you combine them, later values take precedence.',
       use: 'A type system shared by a whole application.',
       note: 'The rules are checked when you create them, not when they are used.',
       params: [n('size', 1.6, 0.8, 2.4)],

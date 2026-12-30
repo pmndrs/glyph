@@ -1,3 +1,4 @@
+import { span, txt, type slug } from '@pmndrs/glyph';
 import { path, type ShapePath } from '@pmndrs/glyph/shape';
 import type { Shape } from '@pmndrs/glyph/three/shape';
 import { Group, Vector3, type Object3D, type Ray } from 'three/webgpu';
@@ -238,9 +239,15 @@ export class Place {
 
   /** A short description on the floor by the specimen or the category drawing. */
   #caption(text: string, [x, baseline]: readonly [number, number], width: number, size: number): void {
+    const code = span(faces.mono, { color: '#ebd6b8', fontSize: size * 0.96 });
+    const runs = text.split(/`([^`]+)`/u);
+    const content = runs.reduce(
+      (line, run, index) => txt`${line}${index % 2 === 0 ? run : code`${run}`}`,
+      txt<typeof slug>``,
+    );
     const one = handle.createText({
       font: faces.inter,
-      text,
+      text: runs.length === 1 ? text : content,
       constraints: { width: { mode: 'exact', size: width } },
       style: { color: STAGE_WHITE, fontSize: size, lineHeight: 1.36 },
     });

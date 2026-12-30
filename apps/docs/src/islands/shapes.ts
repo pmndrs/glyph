@@ -9,7 +9,7 @@ export const shapes: IslandData = {
     {
       slug: 'shape',
       title: 'Shape',
-      summary: 'Give Shape a path and set its fill, stroke, or both.',
+      summary: 'Give `Shape` a `path` and set its `fill`, `stroke`, or both.',
       use: 'Icons, diagrams, rules and panels beside your text.',
       note: 'Paths use SVG’s axes: y points down.',
       params: [n('width', 0.25, 0, 1), n('fill', 0.3, 0, 1)],
@@ -26,7 +26,7 @@ export const shapes: IslandData = {
     {
       slug: 'path',
       title: 'Path',
-      summary: 'Create a reusable path from SVG path data or build one with drawing commands in path().',
+      summary: 'Create a reusable path from SVG path data or build one with drawing commands in `path()`.',
       use: 'Any outline, from a file or worked out in code.',
       note: 'Make a path once and share it. Shapes with one path share its data.',
       params: [n('points', 9, 3, 24, 1), n('inner', 0.5, 0.1, 1)],
@@ -43,7 +43,7 @@ export const shapes: IslandData = {
     {
       slug: 'fill-rule',
       title: 'Fill rule',
-      summary: 'Set fillRule to evenodd or nonzero to control how overlapping contours are filled.',
+      summary: 'Set `fillRule` to `evenodd` or `nonzero` to control how overlapping contours are filled.',
       use: 'Artwork from tools that expect evenodd.',
       note: 'nonzero is the default, in SVG and here.',
       params: [pick('rule', 'evenodd', 'evenodd', 'nonzero')],
@@ -57,7 +57,7 @@ export const shapes: IslandData = {
     {
       slug: 'dash',
       title: 'Dashes',
-      summary: 'Set strokeDash to a dash and gap length. Animate strokeDashOffset to move the pattern.',
+      summary: 'Set `strokeDash` to a dash and gap length. Animate `strokeDashOffset` to move the pattern.',
       use: 'Routes, selections, marching borders.',
       note: 'A dash is one pair: how long, and how far apart.',
       params: [n('width', 0.5, 0.05, 1.4), n('dash', 0.9, 0.05, 5), n('gap', 0.9, 0, 5), n('speed', 1.5, -8, 8, 0.1)],
@@ -75,7 +75,7 @@ export const shapes: IslandData = {
     {
       slug: 'joins',
       title: 'Joins and caps',
-      summary: 'Use strokeJoin to shape corners and strokeCap to shape the ends of open strokes.',
+      summary: 'Use `strokeJoin` to shape corners and `strokeCap` to shape the ends of open strokes.',
       use: 'Matching a drawing to the weight of the type beside it.',
       note: 'A miter longer than strokeMiterLimit becomes a bevel, as in SVG.',
       params: [
@@ -102,7 +102,7 @@ export const shapes: IslandData = {
     {
       slug: 'trim',
       title: 'Trim',
-      summary: 'Set strokeStart and strokeEnd to fractions of the path length to show part of each contour.',
+      summary: 'Set `strokeStart` and `strokeEnd` to fractions of the path length to show part of each contour.',
       use: 'Signatures, diagrams that sketch themselves, progress rings.',
       note: 'Every contour is trimmed by the same share of its own length.',
       params: [n('start', 0, 0, 1, 0.01), n('end', 0.8, 0, 1, 0.01)],
@@ -120,7 +120,7 @@ export const shapes: IslandData = {
     {
       slug: 'hairline',
       title: 'Hairlines',
-      summary: 'Set strokeUnits to pixel to keep the stroke width in device pixels as the shape scales.',
+      summary: 'Set `strokeUnits` to `pixel` to keep the stroke width in device pixels as the shape scales.',
       use: 'Technical drawing, wireframes, selection outlines.',
       note: 'These are device pixels, so a sharp screen draws them finer.',
       params: [n('pixels', 1.5, 0.5, 8, 0.5)],
@@ -141,7 +141,7 @@ export const shapes: IslandData = {
     {
       slug: 'along',
       title: 'Along a path',
-      summary: 'Use path.length and pointAt() to place objects at distances along a path.',
+      summary: 'Use `path.length` and `pointAt()` to place objects at distances along a path.',
       use: 'Moving something along a line, or spacing marks evenly.',
       note: 'The answer has a direction too, for turning what you place.',
       params: [n('count', 14, 2, 40, 1)],
@@ -180,7 +180,7 @@ export const shapes: IslandData = {
     {
       slug: 'parse',
       title: 'Parse SVG',
-      summary: 'Use parseSvg() to read supported SVG paths, styles, and the view box without a renderer.',
+      summary: 'Use `parseSvg()` to read supported SVG paths, styles, and the view box without a renderer.',
       use: 'Checking or changing a drawing before it is shown.',
       note: 'Text, images, filters and masks are left out. A gradient is painted in the colour of its first stop.',
       params: [],
@@ -200,7 +200,7 @@ export const shapes: IslandData = {
     {
       slug: 'group',
       title: 'Shape group',
-      summary: 'Use ShapeGroup to batch compatible shapes while preserving their drawing order.',
+      summary: 'Use `ShapeGroup` to batch compatible shapes while preserving their drawing order.',
       use: 'Charts, maps, thousands of icons.',
       note: 'A change of material starts another draw. A change of colour does not.',
       params: [n('count', 180, 1, 400, 1)],
@@ -221,7 +221,7 @@ export const shapes: IslandData = {
     {
       slug: 'material',
       title: 'Shape material',
-      summary: 'Use defineShapeMaterial() for custom shading. Pass per-shape numbers through data.',
+      summary: 'Use `defineShapeMaterial()` for custom shading. Pass per-shape numbers through `data`.',
       use: 'Metal, glow, gradients, a light that runs along a line.',
       note: 'data gives each shape four numbers of its own for the material to read.',
       params: [n('glow', 0.6, 0, 3), n('spark', 5, 0, 10, 0.1)],

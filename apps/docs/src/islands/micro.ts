@@ -47,7 +47,7 @@ const on = Math.min(1, (time % 9) / 2.4);
     {
       slug: 'text',
       title: 'Text',
-      summary: 'Use micro.text() to set kerned text. Set size and wrapping width in pixels.',
+      summary: 'Use `micro.text()` to set kerned text. Set `size` and wrapping `width` in pixels.',
       use: 'Labels, scores, menus and captions in five western languages.',
       note: 'Sizes and places are in pixels, y down. Colour is linear, from 0 to 1.',
       params: [n('size', 40, 16, 80, 1), n('width', 280, 120, 280, 5)],
@@ -66,7 +66,7 @@ const on = Math.min(1, (time % 9) / 2.4);
     {
       slug: 'change',
       title: 'Change it live',
-      summary: 'Call set() to change a text’s contents or position before the next draw().',
+      summary: 'Call `set()` to change a text’s contents or `position` before the next `draw()`.',
       use: 'Scores, timers, chat and anything typed.',
       note: 'set() keeps the options you leave out. New letters are made ready once, when they first appear.',
       params: [n('speed', 37, 1, 200, 1)],
@@ -86,7 +86,7 @@ ${said('laid out, made ready and drawn in one frame', -7)}`,
     {
       slug: 'letters',
       title: 'Letter by letter',
-      summary: 'Use measure() to read glyph positions, then create separate text objects to animate letters.',
+      summary: 'Use `measure()` to read glyph positions, then create separate text objects to animate letters.',
       use: 'Bouncing titles, letters that arrive, words on a wave.',
       note: 'measure() draws nothing. It gives twelve numbers for each letter, and the first is x.',
       params: [n('lift', 24, 0, 60, 1), n('speed', 4, 0, 10, 0.1)],
@@ -125,7 +125,7 @@ function frame(time) {
     {
       slug: 'one-draw',
       title: 'One draw',
-      summary: 'Draw the current text and shapes together with a single call to micro.draw().',
+      summary: 'Draw the current text and shapes together with a single call to `micro.draw()`.',
       use: 'Star fields, maps, score boards, thousands of small labels.',
       note: 'What you add is painted in the order you added it. There is no layer to set.',
       params: [n('count', 260, 20, 600, 10)],
@@ -152,7 +152,7 @@ micro.draw(pass, matrix);`,
     {
       slug: 'camera',
       title: 'Your camera',
-      summary: 'Pass a projection matrix to draw() to place text and shapes in 2D or 3D.',
+      summary: 'Pass a projection matrix to `draw()` to place text and shapes in 2D or 3D.',
       use: 'Signs in a 3D world, tilted panels, a second view.',
       note: 'Call draw once for each matrix. A frame can hold as many as you like.',
       params: [n('planes', 6, 2, 9, 1), n('gap', 0.9, 0.2, 1.6)],
@@ -202,7 +202,7 @@ function frame(time) {
     {
       slug: 'pen',
       title: 'Pen',
-      summary: 'Build a path with move() and to() to draw line segments and curves.',
+      summary: 'Build a path with `move()` and `to()` to draw line segments and curves.',
       use: 'Ships, hearts, badges, anything you would rather not ship as a file.',
       note: 'to() counts its numbers: two are a line, four a curve with one handle, six a curve with two. Here y points up.',
       params: [n('scale', 1.4, 0.4, 2, 0.05)],
@@ -232,7 +232,7 @@ const size = $scale * beat;
     {
       slug: 'svg',
       title: 'SVG paths',
-      summary: 'Use svg() to read SVG path data, then reuse the path for multiple shapes.',
+      summary: 'Use `svg()` to read SVG path data, then reuse the path for multiple shapes.',
       use: 'Icons and artwork from a drawing tool.',
       note: 'It reads path data and not whole files. A shape is made ready once, however many times it is shown.',
       params: [n('petals', 12, 3, 24, 1), n('speed', 0.2, -1, 1, 0.05)],
@@ -263,7 +263,7 @@ function frame(time) {
     {
       slug: 'stroke',
       title: 'Strokes',
-      summary: 'Use stroke() to turn a polyline into a filled shape of a specified width.',
+      summary: 'Use `stroke()` to turn a polyline into a filled shape of a specified width.',
       use: 'Charts, trails, routes and lasers.',
       note: 'Straight pieces with bevelled corners and flat ends. For dashes or round caps, use Glyph’s own shapes.',
       params: [n('width', 7, 1, 24, 0.5)],
@@ -316,7 +316,7 @@ const t = Math.floor(time * 12) / 12 * $speed;
     {
       slug: 'font',
       title: 'A small font',
-      summary: 'Run glyph bake --micro to subset a font and write a TTF for Glyph micro.',
+      summary: 'Run `glyph bake --micro` to subset a font and write a TTF for Glyph micro.',
       use: 'Every project with micro. Any TTF works as it is, and this makes it smaller.',
       note: 'It takes TTF, OTF, WOFF and WOFF2, and writes a plain TTF that a style sheet can use too.',
       params: [],

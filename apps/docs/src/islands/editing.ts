@@ -9,7 +9,7 @@ export const editing: IslandData = {
     {
       slug: 'caret',
       title: 'Caret',
-      summary: 'Use caret() to find the rectangle for a text offset and affinity.',
+      summary: 'Use `caret()` to find the rectangle for a text offset and affinity.',
       use: 'Drawing a caret, or moving a camera to one.',
       note: 'At the seam of two directions there are two places. The other is secondary.',
       params: [n('at', 4, 0, 13, 1)],
@@ -30,7 +30,7 @@ const { rect } = line.caret({
     {
       slug: 'hit-test',
       title: 'Hit test',
-      summary: 'Use hitTest() to turn a paragraph-local point into a caret offset and affinity.',
+      summary: 'Use `hitTest()` to turn a paragraph-local point into a caret offset and affinity.',
       use: 'Clicks, taps and drags on text at any angle in the scene.',
       note: 'The point may fall between lines or outside. The nearest stop is still found.',
       params: [],
@@ -57,7 +57,7 @@ const { rect } = page.caret(spot);
     {
       slug: 'selection',
       title: 'Selection',
-      summary: 'Use rangeRects() to draw a selection across line breaks and changes in reading direction.',
+      summary: 'Use `rangeRects()` to draw a selection across line breaks and changes in reading direction.',
       use: 'Highlights, search results, comments.',
       note: 'One range gives several boxes where lines break or direction turns.',
       params: [n('from', 6, 0, 30, 1), n('to', 24, 0, 40, 1)],
@@ -86,7 +86,7 @@ const around = (box) =>
     {
       slug: 'units',
       title: 'Units',
-      summary: 'Use boundary() to find the source range of a grapheme, word, sentence, or line.',
+      summary: 'Use `boundary()` to find the source range of a grapheme, word, sentence, or line.',
       use: 'Double-click to select a word, triple-click for a sentence.',
       note: 'Rules come from Unicode, so an emoji family is one letter.',
       params: [pick('unit', 'word', 'grapheme', 'word', 'sentence', 'line'), n('at', 11, 0, 30, 1)],
@@ -116,7 +116,7 @@ const { start, end } = page.boundary(
       slug: 'move',
       title: 'Move',
       summary:
-        'Use move() to step a caret by grapheme, word, or line. Choose visual or logical movement for horizontal steps.',
+        'Use `move()` to step a caret by grapheme, word, or line. Choose visual or logical movement for horizontal steps.',
       use: 'Keyboard movement in an editor.',
       note: 'Pass goalX back when moving up or down, so the column survives a short line.',
       params: [n('steps', 3, 0, 5, 1), pick('unit', 'word', 'grapheme', 'word')],
@@ -142,7 +142,7 @@ const stops = Array.from({ length: $steps }).reduce(
     {
       slug: 'replace',
       title: 'Replace',
-      summary: 'Use replace() to edit a source range. The start offset is included and the end offset is excluded.',
+      summary: 'Use `replace()` to edit a source range. The start offset is included and the end offset is excluded.',
       use: 'Every keystroke in an editor.',
       note: 'Spans outside the range stay where they were.',
       params: [n('from', 0, 0, 5, 1), pick('insert', 'Live', 'Live', 'Fast', 'Any')],
@@ -155,7 +155,7 @@ const stops = Array.from({ length: $steps }).reduce(
     {
       slug: 'offsets',
       title: 'Bad offsets',
-      summary: 'Pass UTF-16 offsets at grapheme boundaries. An invalid offset throws TextOffsetError.',
+      summary: 'Pass UTF-16 offsets at grapheme boundaries. An invalid offset throws `TextOffsetError`.',
       use: 'Finding out why a caret jumped.',
       note: 'Nothing is moved for you. The error carries before and after.',
       params: [n('at', 40, 0, 60, 1)],
@@ -177,7 +177,7 @@ const said = attempt(() =>
     {
       slug: 'split-caret',
       title: 'Split caret',
-      summary: 'At a change in reading direction, caret() can return a second rectangle for the same offset.',
+      summary: 'At a change in reading direction, `caret()` can return a second rectangle for the same offset.',
       use: 'Editors that take Arabic or Hebrew beside English.',
       note: 'Draw the second one fainter. With downstream, rect stands beside the letter that follows.',
       params: [n('at', 6, 0, 17, 1)],
@@ -250,7 +250,7 @@ const picked = beat > 3.6 && beat < 4.6 ? Math.min(4, Math.floor((beat - 3.6) * 
     {
       slug: 'input-methods',
       title: 'Input methods',
-      summary: 'Update the active composition range with replace() to show IME text while the user is composing it.',
+      summary: 'Update the active composition range with `replace()` to show IME text while the user is composing it.',
       use: 'Japanese, Chinese and Korean, and accents typed with a dead key.',
       note: 'Keep the range being written. Each update replaces all of it, not the last letter.',
       params: [],

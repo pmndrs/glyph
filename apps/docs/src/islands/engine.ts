@@ -10,7 +10,7 @@ export const engine: IslandData = {
       slug: 'lifecycle',
       title: 'Start and shape',
       summary:
-        'Call glyph.init() before using the engine. In your own render loop, call glyph.shape() to process changes.',
+        'Call `glyph.init()` before using the engine. In your own render loop, call `glyph.shape()` to process changes.',
       use: 'Any loop you run yourself.',
       note: 'React, Vue and PixiJS call shape() for you.',
       params: [],
@@ -71,7 +71,7 @@ const pipeline = root
     {
       slug: 'config',
       title: 'Config',
-      summary: 'Use defineGlyphConfig() to connect Glyph’s layout data and updates to your renderer.',
+      summary: 'Use `defineGlyphConfig()` to connect Glyph’s layout data and updates to your renderer.',
       use: 'Bringing Glyph to an engine it does not know.',
       note: 'packages/glyph-example-renderer in the Glyph repository is a small one that works. Start from it.',
       params: [],
@@ -114,7 +114,7 @@ const buffers = defineCodecBuffers({
     {
       slug: 'format',
       title: 'A format of your own',
-      summary: 'Use defineRasterFormat() to declare a baked glyph representation and link it to its rendering codec.',
+      summary: 'Use `defineRasterFormat()` to declare a baked glyph representation and link it to its rendering codec.',
       use: 'Voxel, stitched or hatched letters that are data, not a filter.',
       note: 'packages/glyph-example-raster in the Glyph repository is a complete one that works.',
       params: [],
@@ -175,7 +175,7 @@ selectBitmapStrikePpem(strikes, $size, 1);`,
     {
       slug: 'placements',
       title: 'Placements',
-      summary: 'Use createGlyphPlacements() to read glyph, word, and line positions from one layout snapshot.',
+      summary: 'Use `createGlyphPlacements()` to read glyph, word, and line positions from one layout snapshot.',
       use: 'Effects that treat a word as a unit.',
       note: 'It is a snapshot. Make a new one after the text changes.',
       params: [n('lift', 0.8, 0, 2)],
@@ -192,7 +192,7 @@ for (const word of placed.words) lift(word);`,
     {
       slug: 'prepare',
       title: 'Prepare',
-      summary: 'Call prepare() after a batch of text changes to compute layouts before measuring them.',
+      summary: 'Call `prepare()` after a batch of text changes to compute layouts before measuring them.',
       use: 'Reading many texts at once: prepare them all, then measure.',
       note: 'measure() prepares its own text, so a hundred of them are a hundred trips. prepare() makes it one.',
       params: [n('size', 1.5, 0.6, 1.9)],
@@ -223,7 +223,7 @@ function frame(time) {
     {
       slug: 'plan',
       title: 'What is sent',
-      summary: 'Read buffer updates and the display list in decode() to apply a frame plan to your renderer.',
+      summary: 'Read buffer updates and the display list in `decode()` to apply a frame plan to your renderer.',
       use: 'Writing a renderer, or seeing why one changed letter is cheap.',
       note: 'The view is on loan. Copy what you need before decode() returns.',
       params: [],

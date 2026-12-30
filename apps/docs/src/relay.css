@@ -1,6 +1,6 @@
-/* The way in for an agent: a QR code and a row of links, bottom left, drawn like the rest of the sheet. */
+/* Agent shortcuts and the keyboard link to phone pairing. */
 :root {
-  --relay-qr-size: 116px;
+  --relay-ways-width: 116px;
   --relay-bottom: max(16px, env(safe-area-inset-bottom));
 }
 
@@ -21,24 +21,27 @@
 #relay.rest:not(:hover, :focus-within) {
   opacity: 0.78;
 }
-#relay .qr {
-  display: block;
-  box-sizing: border-box;
-  width: var(--relay-qr-size);
-  height: var(--relay-qr-size);
-  margin-bottom: 10px;
-  border: 1px solid #454443;
+#relay .phone-link {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  width: max-content;
+  padding: 8px;
+  color: #fef8f4;
+  background: #141416;
 }
-#relay .qr svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  background: #0d0d0d;
+html:not([data-plain]) #relay .phone-link:not(:focus) {
+  clip-path: inset(50%);
+}
+[data-plain] #relay .phone-link {
+  position: static;
+  display: inline-block;
+  margin-bottom: 8px;
 }
 #relay .ways {
   display: flex;
   justify-content: space-between;
-  width: var(--relay-qr-size);
+  width: var(--relay-ways-width);
 }
 #relay .ways a,
 #relay .ways button {
@@ -53,7 +56,7 @@
   background: none;
   border: 0;
 }
-/* The row is as wide as the code, ink to edge, while each link is still easy to hit. */
+/* Align the shortcut icons to the edge while keeping their hit areas wide. */
 #relay .ways > :first-child {
   margin-left: -2px;
 }
@@ -92,29 +95,11 @@
 #relay .said:empty {
   display: none;
 }
-/* Reserve the QR, its link row and a gap under Contents. */
-@media (width > 760px) {
-  html:not([data-plain]) body:has(#relay) nav {
-    max-height: calc(100% - max(28px, env(safe-area-inset-top)) - var(--relay-bottom) - var(--relay-qr-size) - 42px);
-  }
-}
-
-/* Keep the pairing code visible on shorter desktop windows. */
-@media (height <= 520px) {
-  :root {
-    --relay-qr-size: 104px;
-  }
-}
-
 /* A phone has the agent links in its control bar. */
 @media (width <= 760px), (height <= 520px) and (pointer: coarse) {
   #relay {
     bottom: var(--phone-controls-bottom);
     left: var(--phone-controls-left);
-  }
-
-  #relay .qr {
-    display: none;
   }
 
   #relay .ways {

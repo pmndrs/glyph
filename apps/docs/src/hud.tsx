@@ -62,7 +62,7 @@ export function Contents() {
         {title}
       </a>
       <span id={`about-${id}`} hidden>
-        {about}
+        {about.replaceAll('`', '')}
       </span>
     </>
   );

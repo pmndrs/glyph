@@ -72,7 +72,7 @@ function frame(time) {
     {
       slug: 'apart',
       title: 'Break apart',
-      summary: 'Interpolate each glyph from a scatter position back to its original drawnOrigin.',
+      summary: 'Interpolate each glyph from a scatter position back to its original `drawnOrigin`.',
       use: 'Entrances, exits, a word that reacts to a hit.',
       note: 'drawnOrigin is where a letter began, so home is always known.',
       params: [n('reach', 2.6, 0, 5, 0.1)],
@@ -222,7 +222,7 @@ function frame(time) {
     {
       slug: 'ripple',
       title: 'Ripple',
-      summary: 'Animate a material’s positionNode to ripple text without recomputing line layout.',
+      summary: 'Animate a material’s `positionNode` to ripple text without recomputing line layout.',
       use: 'Water, wind, an answer to a tap.',
       note: 'The graphics card does the moving. The text is laid out once and never again.',
       params: [n('depth', 0.6, 0, 2), n('speed', 3, 0, 8, 0.1)],
@@ -258,7 +258,7 @@ function frame(time) {
     {
       slug: 'letter-index',
       title: 'Letter by letter',
-      summary: 'Enable glyphInfo to use glyphIndex in a material for per-glyph effects.',
+      summary: 'Enable `glyphInfo` to use `glyphIndex` in a material for per-glyph effects.',
       use: 'Waves, reveals and rainbows on long text, in one draw.',
       note: 'Turn on glyphInfo in the handle’s config. It is off to save memory.',
       params: [n('lift', 0.7, 0, 1.5)],

@@ -9,7 +9,7 @@ export const paragraph: IslandData = {
     {
       slug: 'measure',
       title: 'Measure',
-      summary: 'Set constraints.width to an exact width or a maximum. Glyph wraps lines to fit the available space.',
+      summary: 'Set `constraints.width` to an exact width or a maximum. Glyph wraps lines to fit the available space.',
       use: 'Any text longer than a label.',
       note: 'exact always takes the width. at-most shrinks to the widest line.',
       params: [n('width', 11, 4, 14, 0.1), pick('mode', 'exact', 'exact', 'at-most')],
@@ -34,7 +34,7 @@ export const paragraph: IslandData = {
     {
       slug: 'wrap',
       title: 'Wrap',
-      summary: 'Choose word or grapheme wrapping. Set wrap to none to keep only explicit line breaks.',
+      summary: 'Choose word or grapheme wrapping. Set `wrap` to `none` to keep only explicit line breaks.',
       use: 'character for code and addresses, none for single-line labels.',
       note: 'none still honours the line breaks you wrote yourself.',
       params: [pick('wrap', 'word', 'word', 'character', 'none'), n('width', 9, 3, 14, 0.1)],
@@ -53,7 +53,7 @@ export const paragraph: IslandData = {
     {
       slug: 'align',
       title: 'Align',
-      summary: 'Set align to start, center, end, or justify. Start and end follow the reading direction.',
+      summary: 'Set `align` to `start`, `center`, `end`, or `justify`. Start and `end` follow the reading direction.',
       use: 'start suits every script. It is left in English and right in Arabic.',
       note: 'Alignment needs a width to align within.',
       params: [pick('align', 'center', 'start', 'center', 'end', 'justify')],
@@ -73,7 +73,7 @@ export const paragraph: IslandData = {
       slug: 'justify',
       title: 'Justify',
       summary:
-        'Use maxWordSpaceRatio to limit how far word spaces stretch. Enable letterSpaceExpansion to spread the rest.',
+        'Use `maxWordSpaceRatio` to limit how far word spaces stretch. Enable `letterSpaceExpansion` to spread the rest.',
       use: 'Even columns without rivers of white.',
       note: 'The last line stays ragged unless lastLine is justify.',
       params: [n('stretch', 1.6, 1, 4, 0.1), n('letters', 0.05, 0, 0.3, 0.01), pick('last', 'auto', 'auto', 'justify')],
@@ -99,7 +99,8 @@ export const paragraph: IslandData = {
     {
       slug: 'indent',
       title: 'Indent',
-      summary: 'Set firstLineIndent to inset the opening line and spaceBefore or spaceAfter to separate paragraphs.',
+      summary:
+        'Set `firstLineIndent` to inset the opening line and `spaceBefore` or `spaceAfter` to separate paragraphs.',
       use: 'Setting a run of paragraphs like a book.',
       note: 'spaceAfter is counted by measure(), so the next paragraph can sit under it.',
       params: [n('indent', 1.6, 0, 5, 0.1), n('before', 0.5, 0, 3, 0.1)],
@@ -122,7 +123,7 @@ export const paragraph: IslandData = {
     {
       slug: 'columns',
       title: 'Columns',
-      summary: 'Set columns.count and columns.gap to fill columns in order inside an exact width.',
+      summary: 'Set `columns.count` and `columns.gap` to fill columns in order inside an exact width.',
       use: 'Long copy on a wide surface.',
       note: 'Columns fill one after another. They are not evened out at the end.',
       params: [n('count', 2, 1, 3, 1), n('gap', 1, 0.2, 3, 0.1)],
@@ -169,7 +170,7 @@ export const paragraph: IslandData = {
     {
       slug: 'max-lines',
       title: 'Max lines',
-      summary: 'Set maxLines to cap a paragraph. Use ellipsis overflow to mark omitted text.',
+      summary: 'Set `maxLines` to cap a paragraph. Use `ellipsis` overflow to mark omitted text.',
       use: 'Two-line titles in a grid.',
       note: 'Pair it with overflow: ellipsis to show that there is more.',
       params: [n('lines', 2, 1, 6, 1)],
@@ -188,7 +189,7 @@ export const paragraph: IslandData = {
     {
       slug: 'drop-cap',
       title: 'Drop cap',
-      summary: 'Style the opening span at a larger size. Set dropCap to reserve room for it across several lines.',
+      summary: 'Style the opening span at a larger size. Set `dropCap` to reserve room for it across several lines.',
       use: 'The opening of a story.',
       note: 'It is still the same text, so selection and copying keep working.',
       params: [n('lines', 3, 2, 5, 1), n('gap', 0.3, 0, 1.5)],
@@ -209,7 +210,7 @@ export const paragraph: IslandData = {
     {
       slug: 'anchor',
       title: 'Anchor',
-      summary: 'Set constraints.anchor to align an edge, the center, or a baseline with the text object’s position.',
+      summary: 'Set `constraints.anchor` to align an edge, the center, or a baseline with the text object’s position.',
       use: 'Centring a label on a point, or sitting type on a baseline.',
       note: 'The vertical names match the numbers measure() returns.',
       params: [
@@ -237,7 +238,7 @@ export const paragraph: IslandData = {
       slug: 'layouts',
       title: 'Layouts',
       summary:
-        'Use ParagraphLayout.create() for named presets. Apply them in order to override individual layout fields.',
+        'Use `ParagraphLayout.create()` for named presets. Apply them in order to override individual layout fields.',
       use: 'House rules for body copy, captions and quotes.',
       note: 'A later entry replaces a whole field, such as all of justify.',
       params: [n('width', 13, 6, 14, 0.1)],

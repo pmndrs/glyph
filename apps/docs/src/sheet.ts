@@ -2,10 +2,12 @@ import { path } from '@pmndrs/glyph/shape';
 import type { Shape } from '@pmndrs/glyph/three/shape';
 import type { Object3D } from 'three/webgpu';
 
+import { phoneLink } from './agent/session.js';
 import { SITE_SUMMARY } from './home.js';
 
 import { ISLANDS } from './islands/index.js';
 import { clamp, ease, faces, handle, layer, route, shape, WHITE } from './lib.js';
+import { qr } from './qr.js';
 import { STAGE_WHITE } from './palette.js';
 
 type Pen = Parameters<Extract<Parameters<typeof path>[0], (pen: never) => unknown>>[0];
@@ -16,6 +18,8 @@ type Point = readonly [number, number];
 const HAIR = { fill: null, strokeUnits: 'pixel', strokeJoin: 'round', strokeCap: 'butt' } as const;
 const INK = '#bfc4c9';
 const LABEL = '#a9a49d';
+const PAIRING = { x: 20, y: -12, size: 25 };
+const QUIET_ZONE = 4;
 
 const line = (pen: Pen, x0: number, y0: number, x1: number, y1: number): void =>
   void pen.moveTo(x0, -y0).lineTo(x1, -y1);
@@ -33,10 +37,16 @@ export class Sheet {
   readonly #marks: Shape;
   readonly #drawn: { readonly shape: Shape; readonly from: number; readonly pace: number }[] = [];
   readonly #texts: Text[] = [];
+  #pairing: { readonly mark: Object3D; readonly label: Text } | undefined;
 
-  constructor(ink: Object3D, texts: Object3D, plan: ReadonlyMap<string, Point>, coverLeft: number) {
+  constructor(
+    private readonly ink: Object3D,
+    private readonly texts: Object3D,
+    plan: ReadonlyMap<string, Point>,
+    coverLeft: number,
+  ) {
     // The survey grid goes with the reader: a line every hundred units, a cross every twenty.
-    const field = layer(ink, -1);
+    const field = layer(this.ink, -1);
     this.#grid = shape(field, {
       ...HAIR,
       path: path((pen) => {
@@ -60,7 +70,7 @@ export class Sheet {
       strokeOpacity: 0.15,
     });
 
-    const flat = layer(ink, 0);
+    const flat = layer(this.ink, 0);
     const pen = (
       draw: (pen: Pen) => void,
       stroke: string,
@@ -91,7 +101,7 @@ export class Sheet {
       });
       made.position.set(x, y, 0);
       made.rotation.z = turn;
-      texts.add(made);
+      this.texts.add(made);
       this.#texts.push(made);
       return made;
     };
@@ -158,6 +168,55 @@ export class Sheet {
     pen(all(plots), INK, 1, 0.17, 1.6, 0.7);
     pen(all(ways), INK, 1, 0.38, 1.9, 0.35, { strokeDash: [2.4, 1.8] });
     pen(all(contours), INK, 1, 0.15, 1.5, 0.4);
+  }
+
+  showPairing(show: boolean): void {
+    if (this.#pairing === undefined && show) {
+      const { x, y, size } = PAIRING;
+      const code = qr(phoneLink);
+      const unit = size / (code.size + 2 * QUIET_ZONE);
+      const mark = layer(this.ink, 1, x, y);
+      mark.name = 'Phone pairing QR';
+      shape(mark, {
+        path: path((pen) => pen.rect(0, 0, size, size)),
+        fill: '#b3ada4',
+        material: undefined,
+      });
+      shape(mark, {
+        path: path((pen) => {
+          for (const [y, row] of code.rows.entries()) {
+            for (const [x, dark] of row.entries()) {
+              if (dark) pen.rect((x + QUIET_ZONE) * unit, (y + QUIET_ZONE) * unit, unit, unit);
+            }
+          }
+        }),
+        fill: '#151515',
+        material: undefined,
+      });
+      const label = handle.createText({
+        font: faces.inter,
+        text: 'Connect from your phone',
+        constraints: { anchor: { x: 'center' } },
+        style: { color: STAGE_WHITE, fontSize: 1.75 },
+      });
+      label.position.set(x + size / 2, y - size - 1.5, 0);
+      this.texts.add(label);
+      this.#texts.push(label);
+      this.#pairing = { mark, label };
+    }
+    if (this.#pairing !== undefined) this.#pairing.mark.visible = this.#pairing.label.visible = show;
+  }
+
+  pairingAt(at: { readonly x: number; readonly y: number } | undefined): boolean {
+    const { x, y, size } = PAIRING;
+    return (
+      this.#pairing?.mark.visible === true &&
+      at !== undefined &&
+      at.x >= x &&
+      at.x <= x + size &&
+      at.y <= y &&
+      at.y >= y - size
+    );
   }
 
   /** Draws the routes on as far as time has come and keeps the grid under the reader. */

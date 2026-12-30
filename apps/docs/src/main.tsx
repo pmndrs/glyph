@@ -20,6 +20,7 @@ import {
 } from 'three/webgpu';
 import { useLocation } from 'wouter';
 
+import { phoneLink, session } from './agent/session.js';
 import { describe } from './describe.js';
 import { Contents, Meter, Skip } from './hud.js';
 import { ISLANDS, STOPS } from './islands/index.js';
@@ -57,6 +58,13 @@ function shotOf(id: string | null, narrow: boolean): Shot {
     : { at: [20.5, 8, 2], across: 88, pitch: 58, yaw: 8 };
 }
 
+function cursorFor(hit: Hit | undefined, overPairing: boolean): string {
+  if (overPairing) return 'pointer';
+  if (hit?.param !== undefined) return hit.param.options === undefined ? 'ew-resize' : 'pointer';
+  if (hit?.offset !== undefined && writable(hit.place.id)) return 'text';
+  return hit !== undefined && hit.place.id !== focused() ? 'pointer' : 'grab';
+}
+
 function PageView({ onReady }: { onReady: () => void }) {
   const scene = useThree((state) => state.scene) as Scene;
   const camera = useThree((state) => state.camera);
@@ -67,6 +75,8 @@ function PageView({ onReady }: { onReady: () => void }) {
   const height = useThree((state) => state.size.height);
   const controls = useRef<KlippControlsThree>(null);
   const [narrow] = useState(() => innerWidth < innerHeight);
+  const [coarse] = useState(() => matchMedia('(pointer: coarse)').matches);
+  const desktop = width > 760 && (height > 520 || !coarse);
   const page = useRef<Page>(null);
   const settled = useRef(true);
   const pointer = useRef(new Vector2());
@@ -143,12 +153,10 @@ function PageView({ onReady }: { onReady: () => void }) {
       );
       ray.setFromCamera(pointer.current, camera);
       plane.setFromNormalAndCoplanarPoint(new Vector3(0, 0, 1).applyQuaternion(root.quaternion), root.position);
-      return ray.ray.intersectPlane(plane, point) === null ? undefined : root.worldToLocal(point);
-    };
-    const hit = (event: PointerEvent): Hit | undefined => {
-      const at = locate(event);
-      if (at !== undefined) lampAt.current.copy(at);
-      return page.current?.hit(ray.ray, at);
+      if (ray.ray.intersectPlane(plane, point) === null) return undefined;
+      const at = root.worldToLocal(point);
+      lampAt.current.copy(at);
+      return at;
     };
     let press: { x: number; y: number; moved: boolean } | undefined;
     let drag: { id: string; param: Param; x: number; from: number } | undefined;
@@ -187,7 +195,8 @@ function PageView({ onReady }: { onReady: () => void }) {
     };
     const down = (event: PointerEvent): void => {
       if (event.target !== canvas) return;
-      const found = hit(event);
+      const at = locate(event);
+      const found = page.current?.hit(ray.ray, at);
       press = { x: event.clientX, y: event.clientY, moved: false };
       // A press on code that has more to show takes hold of it: dragging then moves the code, not the page.
       const held = page.current?.built.get(focused() ?? '');
@@ -223,20 +232,12 @@ function PageView({ onReady }: { onReady: () => void }) {
         record(id);
         return;
       }
-      const found = hit(event);
+      const at = locate(event);
+      const found = page.current?.hit(ray.ray, at);
       for (const place of page.current?.built.values() ?? []) place.hover = place === found?.place;
       if (found !== undefined && found.place.id !== focused()) hint.id = found.place.id;
       page.current?.built.get(focused() ?? '')?.point(ray.ray);
-      canvas.style.cursor =
-        found?.param !== undefined
-          ? found.param.options === undefined
-            ? 'ew-resize'
-            : 'pointer'
-          : found?.offset !== undefined && writable(found.place.id)
-            ? 'text'
-            : found !== undefined && found.place.id !== focused()
-              ? 'pointer'
-              : 'grab';
+      canvas.style.cursor = cursorFor(found, page.current?.pairingAt(at) === true);
     };
     const up = (event: PointerEvent): void => {
       const was = press;
@@ -253,7 +254,12 @@ function PageView({ onReady }: { onReady: () => void }) {
         return;
       }
       if (was === undefined || was.moved || event.target !== canvas) return;
-      const found = hit(event);
+      const at = locate(event);
+      if (page.current?.pairingAt(at) === true) {
+        window.open(phoneLink, '_blank', 'noopener');
+        return;
+      }
+      const found = page.current?.hit(ray.ray, at);
       if (found?.offset !== undefined) return edit(found.place.id, found.offset);
       typing.blur();
       if (found === undefined || found.place.id !== focused()) go(found?.place.id ?? up1(focused()));
@@ -379,6 +385,7 @@ function PageView({ onReady }: { onReady: () => void }) {
     spread.value = mix(spread.value, clamp(distance * close, 40, 900), settled.current ? 1 : 1 - Math.exp(-delta * 3));
     // A mistake in one place must not stop the page: the frame loop ends for good at the first error it is handed.
     try {
+      built.showPairing(desktop && focused() === null && !session.used);
       built.update(delta, clock.current, look.current.x, -look.current.z, distance > 190);
     } catch (problem) {
       console.error(problem);

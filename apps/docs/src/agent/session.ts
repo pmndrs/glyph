@@ -1,3 +1,4 @@
+import { HOME } from '../home.js';
 import type { Where } from './ops.js';
 
 /**
@@ -41,6 +42,7 @@ function begin(): Session {
 }
 
 export const session: Session = begin();
+export const phoneLink = `${location.origin}${HOME}/agent/open.html#s=${session.id}`;
 export function keep(): void {
   try {
     sessionStorage.setItem(KEPT, JSON.stringify(session));

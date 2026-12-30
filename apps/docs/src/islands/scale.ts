@@ -9,7 +9,7 @@ export const scale: IslandData = {
     {
       slug: 'groups',
       title: 'Groups',
-      summary: 'Put compatible texts in a TextGroup to batch their draws while keeping their transforms independent.',
+      summary: 'Put compatible texts in a `TextGroup` to batch their draws while keeping their transforms independent.',
       use: 'Map labels, name tags, charts.',
       note: 'Fonts, formats and materials that differ start another draw.',
       params: [n('count', 60, 1, 160, 1)],
@@ -35,7 +35,7 @@ const faint = (i) => 0.3 + (i % 7) / 10;
     {
       slug: 'order',
       title: 'Order',
-      summary: 'Set renderOrder on a TextGroup to control when its text batches draw.',
+      summary: 'Set `renderOrder` on a `TextGroup` to control when its text batches draw.',
       use: 'Keeping labels above a panel at the same depth.',
       note: 'Set renderOrder on the TextGroup. A plain group’s is not read.',
       params: [n('front', 9, 6, 9, 1)],
@@ -62,7 +62,7 @@ const over = { fontSize: 4, color: gold };
     {
       slug: 'batching',
       title: 'Batching',
-      summary: 'Set batching on a TextGroup to control whether instances use shared or group-local batches.',
+      summary: 'Set `batching` on a `TextGroup` to control whether instances use `shared` or group-local batches.',
       use: 'Groups that move as one against groups whose texts all move.',
       note: 'auto is right until you have measured otherwise.',
       params: [pick('batching', 'auto', 'auto', 'shared', 'group')],
@@ -84,7 +84,7 @@ const over = { fontSize: 4, color: gold };
     {
       slug: 'split',
       title: 'Split',
-      summary: 'Use split() to copy a text’s laid-out glyphs, then setMatrixAt() to transform them individually.',
+      summary: 'Use `split()` to copy a text’s laid-out glyphs, then `setMatrixAt()` to transform them individually.',
       use: 'Entrances, explosions, letters on a curve.',
       note: 'The split is a copy, and it is yours to dispose. The text it came from is free to change.',
       params: [n('lift', 0.7, 0, 2), n('speed', 3, 0, 8, 0.1)],
@@ -140,7 +140,7 @@ glyph.shape();`,
     {
       slug: 'on-demand',
       title: 'On demand',
-      summary: 'Use onInvalidate to request a frame when Glyph has a change to draw.',
+      summary: 'Use `onInvalidate` to request a frame when Glyph has a change to draw.',
       use: 'Pages that sit still between clicks, and laptops on battery.',
       note: 'It is set for each root. In React Three Fiber, frameloop="demand" does it for you.',
       params: [n('every', 1.6, 0.4, 3)],

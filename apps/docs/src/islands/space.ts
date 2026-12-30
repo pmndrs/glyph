@@ -9,7 +9,7 @@ export const space: IslandData = {
     {
       slug: 'place',
       title: 'Placement',
-      summary: 'Set position, rotation, and scale on a text object as you would on other scene objects.',
+      summary: 'Set `position`, `rotation`, and `scale` on a text object as you would on other scene objects.',
       use: 'Signs, titles and names that belong to a world and not to the screen.',
       note: 'The first line’s top left corner sits on the position. Set an anchor to turn about the middle.',
       params: [n('turn', 0.7, -1.5, 1.5), n('gap', 2.4, 0, 4, 0.1)],
@@ -50,7 +50,7 @@ export const space: IslandData = {
     {
       slug: 'labels',
       title: 'Labels',
-      summary: 'Use a TextGroup to batch compatible labels while positioning each label independently.',
+      summary: 'Use a `TextGroup` to batch compatible labels while positioning each label independently.',
       use: 'Maps, charts, star fields, names over a crowd.',
       note: 'Labels that share a font and a material share a draw, however many there are.',
       params: [n('count', 14, 1, 24, 1), n('size', 0.62, 0.3, 1, 0.02)],
@@ -115,7 +115,7 @@ function frame(time) {
     {
       slug: 'depth',
       title: 'Depth',
-      summary: 'Enable depthTest on the text material to let closer geometry hide the text.',
+      summary: 'Enable `depthTest` on the text material to let closer geometry hide the text.',
       use: 'Signs in a world, words that weave through an object.',
       note: 'Text ignores depth until a material turns depthTest on.',
       params: [pick('test', 'true', 'true', 'false'), n('turn', 0.9, -1.4, 1.4)],
@@ -153,7 +153,7 @@ const hidden = defineTextMaterial((context) => {
     {
       slug: 'culling',
       title: 'Culling',
-      summary: 'Add boundsPadding when a material moves glyphs beyond their layout bounds.',
+      summary: 'Add `boundsPadding` when a material moves glyphs beyond their layout bounds.',
       use: 'Any material that moves letters outside the box they were laid out in.',
       note: 'Without boundsPadding, moved letters vanish when their old box leaves the view.',
       params: [n('reach', 1.4, 0, 2.4), n('padding', 1.4, 0, 2.4)],

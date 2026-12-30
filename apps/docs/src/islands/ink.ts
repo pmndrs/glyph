@@ -28,7 +28,7 @@ const exact = glyph.fontFace(url, {
     {
       slug: 'outline',
       title: 'Outline',
-      summary: 'Set outline color and width on MSDF text. Width is measured in paragraph units.',
+      summary: 'Set `outline` color and width on MSDF text. Width is measured in paragraph units.',
       use: 'Captions over busy pictures.',
       note: 'MSDF fonts draw it. For Slug, stroke the glyph as a Shape.',
       params: [n('width', 0.12, 0, 0.3, 0.01)],
@@ -47,7 +47,7 @@ const exact = glyph.fontFace(url, {
     {
       slug: 'drop-shadow',
       title: 'Drop shadow',
-      summary: 'Set shadow color and offset to draw a drop shadow behind MSDF text. No scene light is required.',
+      summary: 'Set `shadow` color and offset to draw a drop `shadow` behind MSDF text. No scene light is required.',
       use: 'Lifting a label off its background in a heads-up display.',
       note: 'It is ink, not light. For a real shadow see Cast shadow.',
       params: [n('x', 0.16, -0.4, 0.4, 0.01), n('y', 0.16, -0.4, 0.4, 0.01)],
@@ -65,7 +65,7 @@ const exact = glyph.fontFace(url, {
     {
       slug: 'cast-shadow',
       title: 'Cast shadow',
-      summary: 'Enable castShadow on the text and a light, then enable receiveShadow on the target surface.',
+      summary: 'Enable `castShadow` on the text and a light, then enable `receiveShadow` on the target surface.',
       use: 'Type that belongs to a room rather than floating over it.',
       note: 'Enable renderer.shadowMap.enabled. The text and light need castShadow, and the target surface needs receiveShadow.',
       params: [n('sun', -28, -90, 90, 1), n('height', 1.6, 0, 5)],
@@ -87,7 +87,7 @@ const exact = glyph.fontFace(url, {
     {
       slug: 'material',
       title: 'Text material',
-      summary: 'Use defineTextMaterial() to customise how a Three.js material shades glyphs.',
+      summary: 'Use `defineTextMaterial()` to customise how a Three.js material shades glyphs.',
       use: 'Gradients, lit type, dissolves, anything TSL can write.',
       note: 'Start from createDefaultMaterial() and change only what you need.',
       params: [n('speed', 1, 0, 4, 0.1)],
@@ -111,7 +111,7 @@ const exact = glyph.fontFace(url, {
     {
       slug: 'pixel-snapping',
       title: 'Pixel snapping',
-      summary: 'Enable pixelSnapping to align flat Bitmap text to screen pixels.',
+      summary: 'Enable `pixelSnapping` to align flat Bitmap text to screen pixels.',
       use: 'Small interface text that must look the same every time.',
       note: 'For flat, unrotated Bitmap text only. It makes moving text step.',
       params: [n('size', 1.2, 0.6, 1.8)],
@@ -244,7 +244,7 @@ const within = (c) =>
     {
       slug: 'positions',
       title: 'Positions',
-      summary: 'Use paragraphPosition to keep a shader pattern aligned with the text as it moves.',
+      summary: 'Use `paragraphPosition` to keep a shader pattern aligned with the text as it moves.',
       use: 'Gradients that travel with a title, or light that a title passes under.',
       note: 'paragraphPosition starts at the paragraph’s own corner. position has moved with the text.',
       params: [pick('from', 'position', 'position', 'paragraphPosition'), n('stripes', 0.5, 0.1, 2)],

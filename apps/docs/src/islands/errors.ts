@@ -28,7 +28,7 @@ export const errors: IslandData = {
       slug: 'input',
       title: 'Bad input',
       summary:
-        'An invalid text update throws GlyphInputError and keeps the previous value. Read path to locate the input.',
+        'An invalid text update throws `GlyphInputError` and keeps the previous value. Read `path` to locate the input.',
       use: 'Text and sizes that come from people or files.',
       note: 'The text keeps its last good value, so nothing disappears.',
       params: [n('size', -1, -2, 3, 0.1)],
@@ -44,7 +44,7 @@ export const errors: IslandData = {
     {
       slug: 'colours',
       title: 'Refused colours',
-      summary: 'Use six or eight hexadecimal digits, or four linear-light RGBA values, for color.',
+      summary: 'Use six or eight hexadecimal digits, or four linear-light RGBA values, for `color`.',
       use: 'Finding out why a theme value was turned down.',
       note: 'Six or eight hex digits, or four numbers of linear light.',
       params: [pick('color', '#fff', '#fff', '#ffffff', 'gold', '#ffffff80')],
@@ -55,7 +55,7 @@ export const errors: IslandData = {
     {
       slug: 'codes',
       title: 'Error codes',
-      summary: 'Check for a GlyphError and branch on its code when deciding whether to retry or report it.',
+      summary: 'Check for a `GlyphError` and branch on its `code` when deciding whether to retry or report it.',
       use: 'Deciding in code whether to retry, replace or report.',
       note: 'Match on code. Messages may be reworded between versions.',
       params: [],
@@ -71,7 +71,7 @@ if (error instanceof GlyphError) {
     {
       slug: 'phase',
       title: 'Wrong moment',
-      summary: 'Defer changes to layout inputs until after onLayout returns.',
+      summary: 'Defer changes to layout inputs until after `onLayout` returns.',
       use: 'Fixing an onLayout callback that sets the text it listens to.',
       note: 'Do it after the callback, for example in the next frame.',
       params: [],
@@ -91,7 +91,7 @@ if (error instanceof GlyphError) {
       slug: 'engine',
       title: 'Engine faults',
       summary:
-        'Pass a GlyphEngineStatusError to glyphEngineStatusErrorDetails() to collect diagnostics for a bug report.',
+        'Pass a `GlyphEngineStatusError` to `glyphEngineStatusErrorDetails()` to collect diagnostics for a bug report.',
       use: 'Reporting a problem in Glyph itself.',
       note: 'You should never see one. If you do, please send the details.',
       params: [],
