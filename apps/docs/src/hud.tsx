@@ -23,11 +23,14 @@ export function Skip({ plain, onPlain }: { plain: boolean; onPlain: ((plain: boo
   );
 }
 
+const compactContents = (): boolean =>
+  innerWidth < innerHeight || matchMedia('(height <= 520px) and (pointer: coarse)').matches;
+
 /** A plain table of contents over the page. The agent does most of the travelling; this is for hands. */
 export function Contents() {
   const [path] = useLocation();
   const here = idOf(path);
-  const [open, setOpen] = useState(() => innerWidth >= innerHeight);
+  const [open, setOpen] = useState(() => !compactContents());
   const [shown, show] = useState<string | null>(null);
   const current = here === null ? null : islandOf(here);
   const unfolded = shown ?? current;
@@ -53,7 +56,7 @@ export function Contents() {
           event.preventDefault();
           go(id);
           if (!id.includes('/')) show(unfolded === id && here === id ? '' : id);
-          else if (innerWidth < innerHeight) setOpen(false);
+          else if (compactContents()) setOpen(false);
         }}
       >
         {title}

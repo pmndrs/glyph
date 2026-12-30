@@ -9,7 +9,7 @@ export const anatomy: IslandData = {
     {
       slug: 'outline',
       title: 'Outline',
-      summary: 'Every glyph is a path. Trace it, take it apart, build with it.',
+      summary: 'Read the curves and line segments that form a glyph outline.',
       use: 'Extrusion, colliders, lettering that draws itself.',
       note: 'Bake the font with --outlines, or outlineAt() has nothing to read.',
       params: [
@@ -51,7 +51,7 @@ const letter = path((pen) => curves.forEach(([x0, y0, cx, cy, x, y]) =>
     {
       slug: 'measure',
       title: 'Measure',
-      summary: 'The size of a paragraph, known as soon as you ask.',
+      summary: 'Measure the width and height of a laid-out paragraph.',
       use: 'Fitting a panel to its label, stacking paragraphs.',
       note: 'It never waits for a frame, and asking again costs nothing until something changes.',
       params: [n('size', 2.6, 0.8, 3.4)],
@@ -128,7 +128,7 @@ const g = text.glyphs();
     {
       slug: 'widths',
       title: 'Natural widths',
-      summary: 'The narrowest and widest a paragraph can usefully be.',
+      summary: 'Read the intrinsic minimum and maximum widths of a paragraph.',
       use: 'Flex and grid layouts that must know before they place.',
       note: 'The narrowest is the longest word. The widest is the longest unbroken line.',
       params: [n('size', 1.3, 0.6, 1.8)],
@@ -229,7 +229,7 @@ function frame(time) {
     {
       slug: 'spaces',
       title: 'Where numbers start',
-      summary: 'glyphs() counts from the paragraph’s corner, not from your position.',
+      summary: 'Glyph positions are measured from the paragraph’s local origin.',
       use: 'Marks that sit in the wrong place as soon as you set an anchor.',
       note: 'caret() and hitTest() include the anchor already. All count down; Three.js counts up.',
       params: [pick('x', 'center', 'left', 'center', 'right'), pick('y', 'middle', 'top', 'middle', 'bottom')],

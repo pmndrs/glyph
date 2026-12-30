@@ -9,7 +9,7 @@ export const type: IslandData = {
     {
       slug: 'text',
       title: 'Text',
-      summary: 'One element, one font, one string. It is shaped, laid out and drawn.',
+      summary: 'A Glyph text object shapes, lays out, and renders a string.',
       use: 'Any text in a 3D scene: labels, headings, whole pages.',
       note: 'Load the font first. A text whose font has not loaded has nothing to draw.',
       params: [n('size', 2.3, 0.6, 3.2)],
@@ -44,7 +44,6 @@ export const type: IslandData = {
       slug: 'tracking',
       title: 'Tracking',
       summary: 'Letter spacing adjusts the space between letters across a text run.',
-      presentation: 'specimen',
       use: 'Opening up capitals, tightening display type.',
       note: 'Tracking pulls joined scripts apart. Leave it at zero for Arabic.',
       params: [n('tracking', 0, -0.4, 1.2, 0.01)],
@@ -181,7 +180,7 @@ const g = word.glyphs();
     {
       slug: 'spans',
       title: 'Spans',
-      summary: 'Style part of a line where you write it. No offsets to count.',
+      summary: 'Inline spans apply different fonts or styles within one text object.',
       use: 'Emphasis, inline code, a second typeface in a sentence.',
       note: 'A span takes a font, a style, or both. It is still one paragraph.',
       params: [n('size', 1.9, 0.8, 2.6)],
@@ -218,7 +217,7 @@ const g = word.glyphs();
     {
       slug: 'styles',
       title: 'Styles',
-      summary: 'Name your styles once, then stack them. Later ones win.',
+      summary: 'Text styles can be combined, with later values taking precedence.',
       use: 'A type system shared by a whole application.',
       note: 'The rules are checked when you create them, not when they are used.',
       params: [n('size', 1.6, 0.8, 2.4)],

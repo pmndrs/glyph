@@ -58,7 +58,7 @@ export const scripts: IslandData = {
     {
       slug: 'fallback',
       title: 'Fallback',
-      summary: 'List fonts in order. Each letter takes the first that has it.',
+      summary: 'Fallback fonts are searched in order for a glyph that covers the text.',
       use: 'Icons in a sentence, or one string in several scripts.',
       note: 'A font may appear once. Naming it twice throws a TypeError.',
       params: [n('size', 1.8, 1, 2.4)],
@@ -76,7 +76,7 @@ export const scripts: IslandData = {
     {
       slug: 'missing',
       title: 'Missing letters',
-      summary: 'Count what no font could draw before a reader meets it.',
+      summary: 'Measure how many glyphs are missing from the configured fonts.',
       use: 'Checking names people typed against the fonts you ship.',
       note: 'A missing letter draws the font’s own blank box.',
       params: [],
@@ -154,7 +154,7 @@ export const scripts: IslandData = {
     {
       slug: 'mixed',
       title: 'Both ways',
-      summary: 'Hebrew runs left. A name and a number inside it run right.',
+      summary: 'Bidirectional layout orders mixed right-to-left and left-to-right runs on the same line.',
       use: 'Addresses, prices and product names inside Hebrew or Arabic.',
       note: 'The numbers are the typed order. Store text that way and never turn it round.',
       params: [pick('direction', 'auto', 'auto', 'ltr', 'rtl')],
@@ -261,7 +261,7 @@ const g = line.glyphs();
     {
       slug: 'every-script',
       title: 'All at once',
-      summary: 'One string in eight scripts, from one list of fonts.',
+      summary: 'A font stack can render several writing systems in one text object.',
       use: 'Names, chat and place names from anywhere.',
       note: 'Fonts are asked in order, so put the look you want first and the large ones last.',
       params: [n('size', 1.65, 0.8, 1.8)],

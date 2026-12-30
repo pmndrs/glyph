@@ -1,8 +1,13 @@
 /* The way in for an agent: a QR code and a row of links, bottom left, drawn like the rest of the sheet. */
+:root {
+  --relay-qr-size: 116px;
+  --relay-bottom: max(16px, env(safe-area-inset-bottom));
+}
+
 #relay {
   position: fixed;
   z-index: 3;
-  bottom: max(16px, env(safe-area-inset-bottom));
+  bottom: var(--relay-bottom);
   left: max(32px, env(safe-area-inset-left));
   font:
     400 11px/1.3 Inter,
@@ -14,15 +19,15 @@
 }
 /* After half a minute it steps back, and comes forward again under a pointer or the keyboard. */
 #relay.rest:not(:hover, :focus-within) {
-  opacity: 0.4;
+  opacity: 0.78;
 }
 #relay .qr {
   display: block;
   box-sizing: border-box;
-  width: 136px;
-  height: 136px;
+  width: var(--relay-qr-size);
+  height: var(--relay-qr-size);
   margin-bottom: 10px;
-  border: 1px solid #6b6862;
+  border: 1px solid #454443;
 }
 #relay .qr svg {
   display: block;
@@ -33,7 +38,7 @@
 #relay .ways {
   display: flex;
   justify-content: space-between;
-  width: 136px;
+  width: var(--relay-qr-size);
 }
 #relay .ways a,
 #relay .ways button {
@@ -87,37 +92,48 @@
 #relay .said:empty {
   display: none;
 }
-/* The list of contents ends above it, and scrolls. */
-@media (orientation: landscape) and (width > 760px) {
-  body:has(#relay) nav {
-    max-height: calc(100% - 206px);
+/* Reserve the QR, its link row and a gap under Contents. */
+@media (width > 760px) {
+  html:not([data-plain]) body:has(#relay) nav {
+    max-height: calc(100% - max(28px, env(safe-area-inset-top)) - var(--relay-bottom) - var(--relay-qr-size) - 42px);
   }
 }
-/* A window too short for both keeps the links and gives the list the room. */
+
+/* Keep the pairing code visible on shorter desktop windows. */
 @media (height <= 520px) {
-  #relay .qr {
-    display: none;
-  }
-  body:has(#relay) nav {
-    max-height: calc(100% - 132px);
+  :root {
+    --relay-qr-size: 104px;
   }
 }
-/* A phone has the links alone, in its bar along the bottom: it is the thing a QR code would be scanned with. */
-@media (width <= 760px) {
+
+/* A phone has the agent links in its control bar. */
+@media (width <= 760px), (height <= 520px) and (pointer: coarse) {
   #relay {
-    bottom: max(8px, env(safe-area-inset-bottom));
-    left: 20px;
+    bottom: var(--phone-controls-bottom);
+    left: var(--phone-controls-left);
   }
+
   #relay .qr {
     display: none;
   }
+
   #relay .ways {
-    gap: 24px;
+    gap: 0;
     width: auto;
-    padding: 10px 0;
   }
-  body:has(#relay) nav {
-    max-height: calc(100% - 80px);
+
+  #relay .ways :is(a, button) {
+    width: 44px;
+    height: 44px;
+    margin: 0;
+  }
+
+  #relay .ways > *::before {
+    content: none;
+  }
+
+  html:not([data-plain]) body:has(#relay) nav {
+    max-height: calc(100dvh - max(24px, env(safe-area-inset-top)) - 114px);
   }
 }
 @media (prefers-reduced-motion: reduce) {

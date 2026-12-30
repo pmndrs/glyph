@@ -21,7 +21,7 @@ export const motion: IslandData = {
     {
       slug: 'circle',
       title: 'On a circle',
-      summary: 'Bend a line of text into a ring and keep it turning.',
+      summary: 'Glyph transforms can position and rotate text along a circular path.',
       use: 'Badges, dials, seals, a loader with something to say.',
       note: 'Letters spread at the rim and crowd inside it. Add letterSpacing on a small ring.',
       params: [n('radius', 3.2, 1.8, 4.2), n('speed', 0.3, -2, 2, 0.05)],
@@ -46,7 +46,7 @@ function frame(time) {
     {
       slug: 'ribbon',
       title: 'On a ribbon',
-      summary: 'Let a line of words ride a wave through space.',
+      summary: 'Glyph transforms can animate text along a wave in 3D space.',
       use: 'Flags, banners, titles that float, text on a road.',
       note: 'Turn each letter to the slope under it, or the line looks broken.',
       params: [n('swing', 1.3, 0, 2.4), n('speed', 2, 0, 6, 0.1)],
@@ -73,7 +73,7 @@ function frame(time) {
     {
       slug: 'apart',
       title: 'Break apart',
-      summary: 'Throw a word’s letters out and bring every one home.',
+      summary: 'Individual glyphs can animate between scattered positions and their original layout.',
       use: 'Entrances, exits, a word that reacts to a hit.',
       note: 'drawnOrigin is where a letter began, so home is always known.',
       params: [n('reach', 2.6, 0, 5, 0.1)],
@@ -105,7 +105,7 @@ function frame(time) {
     {
       slug: 'orbit',
       title: 'Orbit',
-      summary: 'Send the letters round in a carousel, front to back.',
+      summary: 'Individual glyphs can follow a rotating path through depth.',
       use: 'Logos, a crown over a character, a name around a planet.',
       note: 'Text is seen from both sides, so the far letters read backwards.',
       params: [n('radius', 3.8, 2, 5), n('speed', 0.5, -2, 2, 0.05)],
@@ -132,7 +132,7 @@ function frame(time) {
     {
       slug: 'flap',
       title: 'Split flap',
-      summary: 'Turn letters over one by one, like a departures board.',
+      summary: 'Staggered glyph rotations can animate a line of text one letter at a time.',
       use: 'Scores, clocks, boards, any word that becomes another.',
       note: 'All the words are one text. Each line is a face of the board, and glyphAt() says which.',
       params: [n('speed', 0.45, 0.1, 1.5), n('delay', 0.08, 0, 0.25, 0.01)],
@@ -163,7 +163,7 @@ function frame(time) {
     {
       slug: 'words',
       title: 'Word by word',
-      summary: 'Drop a line in one word at a time and let each one land.',
+      summary: 'Word indices let you stagger glyph animation one word at a time.',
       use: 'Titles, lyrics, captions that keep time with a voice.',
       note: 'Spaces are not letters, so count words with glyphAt() and not by hand.',
       params: [n('height', 7, 1, 12, 0.5), n('gap', 0.32, 0.05, 0.8, 0.01)],
@@ -191,7 +191,7 @@ function frame(time) {
     {
       slug: 'drum',
       title: 'Drum',
-      summary: 'Wrap the lines of a text round a drum and turn it.',
+      summary: 'Glyph positions and rotations can place text on a turning cylinder.',
       use: 'Pickers, credits, a wheel of choices.',
       note: 'One text holds every line, so the whole drum is drawn at once.',
       params: [n('radius', 3, 1.8, 4), n('speed', 0.5, -2, 2, 0.05)],
@@ -223,7 +223,7 @@ function frame(time) {
     {
       slug: 'ripple',
       title: 'Ripple',
-      summary: 'Send rings through a page of text without touching its layout.',
+      summary: 'A text material can animate a ripple without recomputing text layout.',
       use: 'Water, wind, an answer to a tap.',
       note: 'The graphics card does the moving. The text is laid out once and never again.',
       params: [n('depth', 0.6, 0, 2), n('speed', 3, 0, 8, 0.1)],
@@ -259,7 +259,7 @@ function frame(time) {
     {
       slug: 'letter-index',
       title: 'Letter by letter',
-      summary: 'A material can ask which letter it is drawing.',
+      summary: 'A custom material can read the current glyph’s index.',
       use: 'Waves, reveals and rainbows on long text, in one draw.',
       note: 'Turn on glyphInfo in the handle’s config. It is off to save memory.',
       params: [n('lift', 0.7, 0, 1.5)],

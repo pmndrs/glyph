@@ -43,7 +43,7 @@ export const errors: IslandData = {
     {
       slug: 'colours',
       title: 'Refused colours',
-      summary: 'Colours must be written in full.',
+      summary: 'A color must use a supported color format.',
       use: 'Finding out why a theme value was turned down.',
       note: 'Six or eight hex digits, or four numbers of linear light.',
       params: [pick('color', '#fff', '#fff', '#ffffff', 'gold', '#ffffff80')],
@@ -89,7 +89,7 @@ if (error instanceof GlyphError) {
     {
       slug: 'engine',
       title: 'Engine faults',
-      summary: 'When the fault is ours, the error carries what a bug report needs.',
+      summary: 'Internal Glyph errors include diagnostic context for a bug report.',
       use: 'Reporting a problem in Glyph itself.',
       note: 'You should never see one. If you do, please send the details.',
       params: [],

@@ -9,7 +9,7 @@ export const space: IslandData = {
     {
       slug: 'place',
       title: 'Placement',
-      summary: 'A text is an object in your scene. Place it, turn it, scale it.',
+      summary: 'Glyph text supports the position, rotation, and scale of other scene objects.',
       use: 'Signs, titles and names that belong to a world and not to the screen.',
       note: 'The first line’s top left corner sits on the position. Set an anchor to turn about the middle.',
       params: [n('turn', 0.7, -1.5, 1.5), n('gap', 2.4, 0, 4, 0.1)],
@@ -50,7 +50,7 @@ export const space: IslandData = {
     {
       slug: 'labels',
       title: 'Labels',
-      summary: 'Pin a name to every point and draw them all at once.',
+      summary: 'A text group batches labels positioned at separate points in the scene.',
       use: 'Maps, charts, star fields, names over a crowd.',
       note: 'Labels that share a font and a material share a draw, however many there are.',
       params: [n('count', 14, 1, 24, 1), n('size', 0.62, 0.3, 1, 0.02)],
@@ -85,7 +85,7 @@ const y = (i) => -4.8 + Math.sin(i * 2.4) * Math.sqrt(i) * 0.85;
     {
       slug: 'billboard',
       title: 'Face the camera',
-      summary: 'Turn a label to whoever is looking, every frame.',
+      summary: 'A billboard turns a label toward the camera.',
       use: 'Names over heads, prices on parts, notes on a model.',
       note: 'Copying the camera’s quaternion is right when nothing above the label is turned.',
       params: [pick('facing', 'true', 'true', 'false')],
@@ -115,7 +115,7 @@ function frame(time) {
     {
       slug: 'depth',
       title: 'Depth',
-      summary: 'Let things in front hide the text behind them.',
+      summary: 'Depth testing lets nearer scene geometry occlude text.',
       use: 'Signs in a world, words that weave through an object.',
       note: 'Text ignores depth until a material turns depthTest on.',
       params: [pick('test', 'true', 'true', 'false'), n('turn', 0.9, -1.4, 1.4)],
@@ -153,7 +153,7 @@ const hidden = defineTextMaterial((context) => {
     {
       slug: 'culling',
       title: 'Culling',
-      summary: 'Text off the screen is not drawn. Say how far yours may stray.',
+      summary: 'Frustum culling skips text outside its configured bounds.',
       use: 'Any material that moves letters outside the box they were laid out in.',
       note: 'Without boundsPadding, moved letters vanish when their old box leaves the view.',
       params: [n('reach', 1.4, 0, 2.4), n('padding', 1.4, 0, 2.4)],

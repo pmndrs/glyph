@@ -30,7 +30,7 @@ const { rect } = line.caret({
     {
       slug: 'hit-test',
       title: 'Hit test',
-      summary: 'Move the pointer. The nearest caret stop follows it.',
+      summary: 'Hit testing maps a point in the text to its nearest caret stop.',
       use: 'Clicks, taps and drags on text at any angle in the scene.',
       note: 'The point may fall between lines or outside. The nearest stop is still found.',
       params: [],
@@ -86,7 +86,7 @@ const around = (box) =>
     {
       slug: 'units',
       title: 'Units',
-      summary: 'Find the letter, word, sentence or line around a place.',
+      summary: 'Find the letter, word, sentence, or line around a text offset.',
       use: 'Double-click to select a word, triple-click for a sentence.',
       note: 'Rules come from Unicode, so an emoji family is one letter.',
       params: [pick('unit', 'word', 'grapheme', 'word', 'sentence', 'line'), n('at', 11, 0, 30, 1)],
@@ -154,7 +154,7 @@ const stops = Array.from({ length: $steps }).reduce(
     {
       slug: 'offsets',
       title: 'Bad offsets',
-      summary: 'An offset inside a letter is refused, with the nearest good ones.',
+      summary: 'Text offsets must fall on valid caret stops.',
       use: 'Finding out why a caret jumped.',
       note: 'Nothing is moved for you. The error carries before and after.',
       params: [n('at', 40, 0, 60, 1)],
@@ -176,7 +176,7 @@ const said = attempt(() =>
     {
       slug: 'split-caret',
       title: 'Split caret',
-      summary: 'Where two directions meet, one place in the text is two places on the line.',
+      summary: 'A caret at a change in reading direction can have two visual positions.',
       use: 'Editors that take Arabic or Hebrew beside English.',
       note: 'Draw the second one fainter. With downstream, rect stands beside the letter that follows.',
       params: [n('at', 6, 0, 17, 1)],
@@ -249,7 +249,7 @@ const picked = beat > 3.6 && beat < 4.6 ? Math.min(4, Math.floor((beat - 3.6) * 
     {
       slug: 'input-methods',
       title: 'Input methods',
-      summary: 'Show the letters while someone is still choosing what they mean.',
+      summary: 'Text input can display an unfinished IME composition before it is committed.',
       use: 'Japanese, Chinese and Korean, and accents typed with a dead key.',
       note: 'Keep the range being written. Each update replaces all of it, not the last letter.',
       params: [],

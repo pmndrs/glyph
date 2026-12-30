@@ -66,7 +66,6 @@ const exact = glyph.fontFace(url, {
       slug: 'cast-shadow',
       title: 'Cast shadow',
       summary: 'Glyph text can cast shadows onto scene geometry configured to receive them.',
-      presentation: 'specimen',
       use: 'Type that belongs to a room rather than floating over it.',
       note: 'The light needs castShadow too, and the ground receiveShadow.',
       params: [n('sun', -28, -90, 90, 1), n('height', 1.6, 0, 5)],
@@ -88,7 +87,7 @@ const exact = glyph.fontFace(url, {
     {
       slug: 'material',
       title: 'Text material',
-      summary: 'Give text a Three.js node material. Glyph hands you the ink.',
+      summary: 'A custom Three.js node material controls how Glyph text is shaded.',
       use: 'Gradients, lit type, dissolves, anything TSL can write.',
       note: 'Start from createDefaultMaterial() and change only what you need.',
       params: [n('speed', 1, 0, 4, 0.1)],
@@ -129,7 +128,7 @@ const exact = glyph.fontFace(url, {
     {
       slug: 'ladder',
       title: 'Every size',
-      summary: 'One font file, from a footnote to a wall.',
+      summary: 'Glyph can render the same font across a range of text sizes.',
       use: 'Picking a format: look at the smallest line and the largest.',
       note: 'Slug and MSDF hold at any size. Bitmap is only itself at the sizes it was baked at.',
       params: [pick('font', 'serif', 'serif', 'code', 'pixels')],
@@ -173,7 +172,7 @@ const exact = glyph.fontFace(url, {
     {
       slug: 'msdf',
       title: 'Inside MSDF',
-      summary: 'Every dot stores how far the edge is. The shader finds the edge again.',
+      summary: 'MSDF stores distances to each glyph edge in a texture for the shader to sample.',
       use: 'Outlines, shadows, glows and soft edges, in the draw that fills the letter.',
       note: 'The distances stop 4 dots from the edge, and corners soften far above the baked size.',
       params: [
@@ -307,7 +306,7 @@ const within = (c) =>
     {
       slug: 'marble',
       title: 'Marble',
-      summary: 'Cut letters out of stone that has no picture behind it.',
+      summary: 'A procedural material can shade text without a texture asset.',
       use: 'Wood, stone, smoke: anything noise can draw.',
       note: 'Noise is worked out for every pixel. Keep it for a title, not a page.',
       params: [n('veins', 0.9, 0.2, 3), n('swirl', 5, 0, 12, 0.1)],
@@ -340,7 +339,7 @@ const within = (c) =>
     {
       slug: 'bloom',
       title: 'Bloom',
-      summary: 'Make letters brighter than white and let the light spill.',
+      summary: 'Bright text can contribute to a renderer’s bloom effect.',
       use: 'Signs, screens, the one word that should glow.',
       note: 'Bloom belongs to the whole picture. Keep its threshold at 1 and only what you heat will glow.',
       params: [n('heat', 4, 0, 20, 0.5)],

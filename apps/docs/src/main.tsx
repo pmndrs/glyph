@@ -53,7 +53,7 @@ function shotOf(id: string | null, narrow: boolean): Shot {
   if (id === null) return { at: narrow ? [0, -6, 6] : [5, -9, 5], across: narrow ? 96 : 138, pitch: 25, yaw: 27 };
   if (!STOPS.has(id)) return { at: narrow ? [24, 14, 9] : [30, 26, 10], across: narrow ? 62 : 118, pitch: 24, yaw: 22 };
   return narrow
-    ? { at: [14.5, -10, 2], across: 29, pitch: 62, yaw: 0 }
+    ? { at: [14.5, -10, 2], across: 34, pitch: 62, yaw: 0 }
     : { at: [20.5, 8, 2], across: 88, pitch: 58, yaw: 8 };
 }
 
@@ -86,7 +86,11 @@ function PageView({ onReady }: { onReady: () => void }) {
       const shot = shotOf(id, narrow);
       const pitch = (shot.pitch * Math.PI) / 180;
       const yaw = (shot.yaw * Math.PI) / 180;
-      const distance = shot.across / (Math.tan((FOV * Math.PI) / 360) * 2 * Math.min(width / height, 1.9));
+      // Fit the stacked specimen and easel between the navigation and the controls on a short phone viewport.
+      const availableHeight = Math.max(height - (width > height ? 90 : 132), height * 0.7);
+      const across =
+        narrow && id !== null && STOPS.has(id) ? Math.max(shot.across, (width * 46) / availableHeight) : shot.across;
+      const distance = across / (Math.tan((FOV * Math.PI) / 360) * 2 * Math.min(width / height, 1.9));
       const target = new Vector3(x + shot.at[0], shot.at[2], -(y + shot.at[1]));
       const position = new Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
         .multiplyScalar(distance)
@@ -478,8 +482,8 @@ function PageView({ onReady }: { onReady: () => void }) {
         button.style.visibility = seen ? 'visible' : 'hidden';
         if (seen) {
           look.current.project(camera);
-          const x = clamp(((look.current.x + 1) / 2) * innerWidth, 24, innerWidth - 24);
-          button.style.transform = `translate(${x}px, ${((1 - look.current.y) / 2) * innerHeight}px) translate(-50%, -50%)`;
+          const x = clamp(((look.current.x + 1) / 2) * width, 24, width - 24);
+          button.style.transform = `translate(${x}px, ${((1 - look.current.y) / 2) * height}px) translate(-50%, -50%)`;
         }
       }
       stats.draws = renderer.info.render.drawCalls;

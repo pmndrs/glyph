@@ -35,7 +35,7 @@ const faint = (i) => 0.3 + (i % 7) / 10;
     {
       slug: 'order',
       title: 'Order',
-      summary: 'A group says when it is painted. Its texts follow.',
+      summary: 'The group’s render order applies to the texts it contains.',
       use: 'Keeping labels above a panel at the same depth.',
       note: 'Set renderOrder on the TextGroup. A plain group’s is not read.',
       params: [n('front', 9, 6, 9, 1)],
@@ -62,7 +62,7 @@ const over = { fontSize: 4, color: gold };
     {
       slug: 'batching',
       title: 'Batching',
-      summary: 'Let Glyph decide what to draw together, or say so yourself.',
+      summary: 'Glyph can batch text automatically or through explicit text groups.',
       use: 'Groups that move as one against groups whose texts all move.',
       note: 'auto is right until you have measured otherwise.',
       params: [pick('batching', 'auto', 'auto', 'shared', 'group')],
@@ -84,7 +84,7 @@ const over = { fontSize: 4, color: gold };
     {
       slug: 'split',
       title: 'Split',
-      summary: 'Take a line apart and move every letter yourself.',
+      summary: 'Glyph transforms let you move the letters of a line independently.',
       use: 'Entrances, explosions, letters on a curve.',
       note: 'The split is a copy, and it is yours to dispose. The text it came from is free to change.',
       params: [n('lift', 0.7, 0, 2), n('speed', 3, 0, 8, 0.1)],

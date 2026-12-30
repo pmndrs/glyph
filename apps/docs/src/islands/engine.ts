@@ -70,7 +70,7 @@ const pipeline = root
     {
       slug: 'config',
       title: 'Config',
-      summary: 'One object tells Glyph how your renderer keeps and draws things.',
+      summary: 'A renderer configuration defines how Glyph stores and draws text.',
       use: 'Bringing Glyph to an engine it does not know.',
       note: 'packages/glyph-example-renderer in the Glyph repository is a small one that works. Start from it.',
       params: [],
@@ -92,7 +92,7 @@ export const MyConfig = defineGlyphConfig({
     {
       slug: 'codec',
       title: 'Codecs',
-      summary: 'Describe how each glyph becomes numbers in your buffers.',
+      summary: 'A glyph codec defines how glyph data is written into renderer buffers.',
       use: 'Packing instance data the way your shaders want it.',
       note: 'The program runs inside the engine, so nothing is copied glyph by glyph in JavaScript.',
       params: [],
@@ -113,7 +113,7 @@ const buffers = defineCodecBuffers({
     {
       slug: 'format',
       title: 'A format of your own',
-      summary: 'Add a way to draw glyphs, from bake to pixel.',
+      summary: 'A font format defines how glyphs are baked and drawn.',
       use: 'Voxel, stitched or hatched letters that are data, not a filter.',
       note: 'packages/glyph-example-raster in the Glyph repository is a complete one that works.',
       params: [],
@@ -137,7 +137,7 @@ const letter = outline(v, 0, 7);
     {
       slug: 'resources',
       title: 'Resources',
-      summary: 'The textures and buffers a format hands over, checked at the door.',
+      summary: 'A font format declares the textures and buffers its renderer needs.',
       use: 'Renderers that upload Glyph’s data themselves.',
       note: 'The list is closed: buffer, texture, texture-array, geometry and group.',
       params: [],
@@ -191,7 +191,7 @@ for (const word of placed.words) lift(word);`,
     {
       slug: 'prepare',
       title: 'Prepare',
-      summary: 'Setting a text only writes it down. Layout waits until someone asks.',
+      summary: 'Glyph computes text layout on demand after you change the text.',
       use: 'Reading many texts at once: prepare them all, then measure.',
       note: 'measure() prepares its own text, so a hundred of them are a hundred trips. prepare() makes it one.',
       params: [n('size', 1.5, 0.6, 1.9)],

@@ -9,7 +9,7 @@ export const paragraph: IslandData = {
     {
       slug: 'measure',
       title: 'Measure',
-      summary: 'Give the column a width and the lines break to fit it.',
+      summary: 'A width constraint sets the space available for each line of text.',
       use: 'Any text longer than a label.',
       note: 'exact always takes the width. at-most shrinks to the widest line.',
       params: [n('width', 11, 4, 14, 0.1), pick('mode', 'exact', 'exact', 'at-most')],
@@ -98,7 +98,7 @@ export const paragraph: IslandData = {
     {
       slug: 'indent',
       title: 'Indent',
-      summary: 'Push in the first line, and keep space before and after.',
+      summary: 'Paragraph layout can set a first-line indent and spacing around the paragraph.',
       use: 'Setting a run of paragraphs like a book.',
       note: 'spaceAfter is counted by measure(), so the next paragraph can sit under it.',
       params: [n('indent', 1.6, 0, 5, 0.1), n('before', 0.5, 0, 3, 0.1)],
@@ -167,7 +167,7 @@ export const paragraph: IslandData = {
     {
       slug: 'max-lines',
       title: 'Max lines',
-      summary: 'Stop after so many lines, whatever the height.',
+      summary: 'A line limit caps the number of lines a paragraph can display.',
       use: 'Two-line titles in a grid.',
       note: 'Pair it with overflow: ellipsis to show that there is more.',
       params: [n('lines', 2, 1, 6, 1)],
@@ -186,7 +186,7 @@ export const paragraph: IslandData = {
     {
       slug: 'drop-cap',
       title: 'Drop cap',
-      summary: 'The first letter grows, and the lines step around it.',
+      summary: 'A drop cap enlarges the first letter and wraps adjacent lines around it.',
       use: 'The opening of a story.',
       note: 'It is still the same text, so selection and copying keep working.',
       params: [n('lines', 3, 2, 5, 1), n('gap', 0.3, 0, 1.5)],
@@ -234,7 +234,7 @@ export const paragraph: IslandData = {
     {
       slug: 'layouts',
       title: 'Layouts',
-      summary: 'Name paragraph settings once and stack them, as with styles.',
+      summary: 'Reusable layout presets can be combined to configure a paragraph.',
       use: 'House rules for body copy, captions and quotes.',
       note: 'A later entry replaces a whole field, such as all of justify.',
       params: [n('width', 13, 6, 14, 0.1)],

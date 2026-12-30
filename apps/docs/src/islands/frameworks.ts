@@ -51,7 +51,7 @@ function Label() {
     {
       slug: 'boundary',
       title: 'Error boundary',
-      summary: 'Keep one bad label from taking the scene down.',
+      summary: 'An error boundary isolates text errors from the rest of the scene.',
       use: 'Text built from what people type.',
       note: 'Put it inside the canvas, around the text.',
       params: [],
@@ -69,7 +69,7 @@ function Label() {
     {
       slug: 'vue',
       title: 'Vue',
-      summary: 'The same components for TresJS.',
+      summary: 'Glyph text and shapes can be used as components in TresJS.',
       use: 'Any TresJS scene on WebGPURenderer.',
       note: 'Give TresCanvas a WebGPURenderer. The classic WebGL one is not supported.',
       params: [],
@@ -141,7 +141,7 @@ view.root.addChild(label);`,
     {
       slug: 'pixi-react',
       title: 'PixiJS with React',
-      summary: 'The React components again, drawn by PixiJS 3D.',
+      summary: 'Glyph text can be mounted as a React component in a PixiJS 3D scene.',
       use: 'Scenes built with @pixi/react 9.',
       note: 'Put error boundaries inside <Application>.',
       params: [],

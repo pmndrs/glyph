@@ -11,7 +11,7 @@ export const project: IslandData = {
     {
       slug: 'install',
       title: 'Install',
-      summary: 'One package, one baked font, and words on the screen.',
+      summary: 'Install Glyph and load a baked font to render text in your renderer.',
       use: 'Try the 0.2 canary before release. Once 0.2 is published, install @pmndrs/glyph@0.2.',
       note: 'It needs WebGPURenderer, which also runs on WebGL 2. The older WebGLRenderer will not do.',
       params: [],
@@ -144,7 +144,7 @@ const passed = lineCount === 2;
     {
       slug: 'trouble',
       title: 'Nothing there',
-      summary: 'Four things to ask when a text does not appear.',
+      summary: 'Font loading, scene placement, and layout constraints affect whether text is visible.',
       use: 'An empty screen and no error.',
       note: 'Text hangs below its position. At the top edge of the view it may be drawn just out of sight.',
       params: [],
@@ -180,7 +180,7 @@ label.boundingBox;
     {
       slug: 'migrate',
       title: 'From 0.1',
-      summary: 'One command does the renames and lists what is left to you.',
+      summary: 'The migration command renames supported APIs and reports remaining manual changes.',
       use: 'Moving a project from Glyph 0.1 to 0.2.',
       note: 'Bake your fonts again too. Small capitals, tabular figures and the like now have to be asked for.',
       params: [],

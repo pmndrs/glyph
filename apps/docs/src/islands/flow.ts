@@ -9,7 +9,7 @@ export const flow: IslandData = {
     {
       slug: 'around',
       title: 'Around',
-      summary: 'Lines part around an obstacle while it moves.',
+      summary: 'Text wraps around obstacles as their position changes.',
       use: 'Copy that makes room for a picture, a cursor or a model.',
       note: 'Each exclusion needs a key of its own. It tells one from another between frames.',
       params: [n('radius', 1.8, 0.6, 3, 0.1), n('margin', 0.3, 0, 1)],
@@ -46,7 +46,7 @@ const ring = Array.from({ length: 20 }, (_, i) => [
     {
       slug: 'regions',
       title: 'Regions',
-      summary: 'Send one text through several boxes in the order you list them.',
+      summary: 'A paragraph flows through text regions in the order you supply them.',
       use: 'Magazine layouts, panels on a wall, pages of a book.',
       note: 'The order of the list is the reading order, wherever the boxes sit.',
       params: [n('drop', 2.5, 0, 5, 0.1), n('width', 6, 3, 7, 0.1)],

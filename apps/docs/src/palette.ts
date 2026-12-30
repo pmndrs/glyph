@@ -1,7 +1,6 @@
 export const STAGE_CHARCOAL = '#414448';
 export const STAGE_BACKGROUND = '#111214';
 export const STAGE_WHITE = '#fef8f4';
-export const STAGE_MUTED = '#c4c7cd';
 
 // The pmndrs design-system accent seeds. Keep the type neutral and use these in the scene's art.
 export const ACCENTS = {

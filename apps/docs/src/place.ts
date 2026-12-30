@@ -8,7 +8,7 @@ import { card } from './materials.js';
 import { ISLANDS, STOPS } from './islands/index.js';
 import { clamp, ease, faces, handle, layer, shape, SILVER, Spring, takeDown, WHITE, Word } from './lib.js';
 import { FULL, motion } from './motion.js';
-import { accentOf, STAGE_CHARCOAL, STAGE_MUTED, STAGE_WHITE } from './palette.js';
+import { accentOf, STAGE_CHARCOAL, STAGE_WHITE } from './palette.js';
 import { drawingFor } from './specimens.js';
 import { Stage } from './stage.js';
 import { boardOf, Edited, focused, places, sourceOf, view, type Param } from './world.js';
@@ -60,7 +60,7 @@ export const EDGE = Math.max(...[...PLAN.values()].map(([x, y]) => Math.hypot(x,
  */
 const SET = {
   wide: { demo: [5, 7], scale: 1.6, code: [33, 26], room: [60, 25], building: 2, card: [5, -7], name: 0 },
-  narrow: { demo: [5, 6], scale: 1.45, code: [1.5, -22], room: [51, 9], building: 5, card: [5, -10], name: 3 },
+  narrow: { demo: [5, 6], scale: 1.45, code: [1.5, -18], room: [51, 9], building: 5, card: [5, -10], name: 3 },
 } as const;
 /** The demo's own page: what its code calls 14 by 9, with room over it. */
 const STAGE = { width: 14, height: 9, top: 10.2 } as const;
@@ -146,11 +146,10 @@ export class Place {
   readonly #edges: Shape[] = [];
   #accent!: Shape;
   readonly #prints: Shape[] = [];
-  #deep = 0;
+  readonly #deep = 11;
   readonly #texts: ReturnType<typeof handle.createText>[] = [];
   readonly #plot: Shape[] = [];
   readonly #set: (typeof SET)[keyof typeof SET];
-  #dim = -1;
   /** The moment its demo is held at, while the page holds still. */
   #held: number | undefined;
   /** Seconds since the reader set out for here: what stands up, in turn, is timed from it. */
@@ -193,10 +192,9 @@ export class Place {
     const { id, narrow } = this;
     const stop = STOPS.get(id);
     const island = ISLANDS.find(({ slug }) => slug === id.split('/')[0])!;
-    const [ink, texts] = this.#roots as [Group, Group];
+    const ink = this.#roots[0]!;
 
     const landmark = stop === undefined;
-    const specimen = stop?.exhibit.presentation === 'specimen';
     const tall = landmark ? 11 : 7.6;
     this.title = new Word(stop?.exhibit.title ?? island.title, {
       font: 'black',
@@ -217,91 +215,46 @@ export class Place {
     this.depth = narrow && !landmark ? 66 : Math.max(this.title.width * fit, 28) + 9;
     yield;
 
-    const drawing = buildingFor(id);
-    const scale = landmark ? 1.5 : narrow ? 1.02 : 0.78;
-    const from = landmark ? 5 : this.#set.building;
-    this.width = landmark || narrow ? from + drawing.width * scale : 80;
-    if (!specimen)
-      yield* this.#drawElevation(drawing, {
-        at: [from, landmark || narrow ? this.depth : 24],
-        scale,
-        depth: landmark ? 11 : 8,
-        color: accentOf(island.slug),
-      });
-
-    const flat = layer(ink, ORDER.print);
-    const draw = (given: (pen: Pen) => void, stroke: string, opacity: number): void =>
-      void this.#plot.push(
-        shape(flat, {
-          ...HAIR,
-          path: path(given),
-          stroke,
-          strokeWidth: 1,
-          strokeOpacity: opacity,
-          strokeEnd: 0.0001,
-        }),
-      );
-    // Supporting text sits on the page, with the same anchors and measures as the original placards.
-    const prose = (
-      [x, baseline]: readonly [number, number],
-      lines: readonly (readonly [string, number, string])[],
-      wide = narrow ? 23 : 24,
-    ): void => {
-      const made = lines.map(([text, size, color]) => {
-        const one = handle.createText({
-          font: faces.inter,
-          text,
-          constraints: { width: { mode: 'exact', size: wide } },
-          style: { color, fontSize: size, lineHeight: 1.36 },
-        });
-        one.position.x = x;
-        texts.add(one);
-        this.#texts.push(one);
-        return [one, one.measure().height + size * 0.5] as const;
-      });
-      let y = baseline + made.reduce((height, [, row]) => height + row, 0);
-      for (const [one, row] of made) {
-        one.position.y = y;
-        y -= row;
-      }
-    };
-    if (landmark) {
-      prose([5, -9], [[island.about, narrow ? 1.4 : 1.55, STAGE_WHITE]], narrow ? 30 : 40);
-      draw((pen) => ruled(pen, 5, -9, narrow ? 35 : 45, -9), SILVER, 0.44);
+    if (!landmark) {
+      this.width = narrow ? this.#set.building + buildingFor(id).width * 1.02 : 80;
+      this.#caption(stop.exhibit.summary, this.#set.card, narrow ? 23 : 24, narrow ? 1.35 : 1.4);
       return;
     }
-    const { exhibit } = stop;
-    const layout = this.#set;
-    const summary = [exhibit.summary, narrow ? 1.25 : 1.4, STAGE_WHITE] as const;
-    prose(
-      layout.card,
-      specimen
-        ? [summary]
-        : [summary, [exhibit.use, narrow ? 0.95 : 1.05, STAGE_MUTED], [exhibit.note, narrow ? 0.95 : 1, STAGE_MUTED]],
-    );
-    if (specimen) return;
-    const [x, y] = layout.card;
-    draw((pen) => ruled(pen, x, y, x + (narrow ? 23 : 24), y), SILVER, 0.44);
+
+    const drawing = buildingFor(id);
+    this.width = 5 + drawing.width * 1.5;
+    yield* this.#drawElevation(drawing, accentOf(island.slug));
+    this.#caption(island.about, [5, -9], narrow ? 30 : 40, narrow ? 1.4 : 1.55);
+    const rule = shape(layer(ink, ORDER.print), {
+      ...HAIR,
+      path: path((pen) => ruled(pen, 5, -9, narrow ? 35 : 45, -9)),
+      stroke: SILVER,
+      strokeWidth: 1,
+      strokeOpacity: 0.44,
+      strokeEnd: 0.0001,
+    });
+    this.#plot.push(rule);
   }
 
-  *#drawElevation(
-    drawing: Elevation,
-    {
-      at: [from, back],
-      scale,
-      depth,
-      color,
-    }: {
-      readonly at: readonly [number, number];
-      readonly scale: number;
-      readonly depth: number;
-      readonly color: string;
-    },
-  ): Generator<void> {
+  /** A short description on the floor by the specimen or the category drawing. */
+  #caption(text: string, [x, baseline]: readonly [number, number], width: number, size: number): void {
+    const one = handle.createText({
+      font: faces.inter,
+      text,
+      constraints: { width: { mode: 'exact', size: width } },
+      style: { color: STAGE_WHITE, fontSize: size, lineHeight: 1.36 },
+    });
+    one.position.set(x, baseline + one.measure().height + size * 0.5, 0);
+    this.#roots[1]!.add(one);
+    this.#texts.push(one);
+  }
+
+  *#drawElevation(drawing: Elevation, color: string): Generator<void> {
     const ink = this.#roots[0]!;
+    const back = this.depth;
     const hinged = (order: number, y: number): Group => {
-      const group = layer(ink, order, from, y);
-      group.scale.setScalar(scale);
+      const group = layer(ink, order, 5, y);
+      group.scale.setScalar(1.5);
       return group;
     };
     const print = hinged(ORDER.print, back);
@@ -320,7 +273,6 @@ export class Place {
       );
     yield;
     // The leaf is one plane while it folds. Then its far side travels back, drawing the edges behind it as it goes.
-    this.#deep = depth;
     const hinge = (this.#hinge = hinged(ORDER.elevation, back));
     const on = (order: number): Group => layer(hinge, order);
     const cast = (made: Shape): Shape => {
@@ -559,15 +511,6 @@ export class Place {
     const line = Math.max(ease(this.#age * 0.8), 0.0001);
     for (const print of this.#prints) print.set({ strokeEnd: line });
     if (this.#age < 3 || delta === 0) for (const one of this.#plot) one.set({ strokeEnd: line });
-    // Once the demo and the code are up, the drawing behind them steps back.
-    const dim = Math.round((1 - 0.6 * clamp(open)) * 50) / 50;
-    if (this.#hinge !== undefined && dim !== this.#dim && STOPS.has(this.id)) {
-      this.#dim = dim;
-      this.#front.set({ strokeOpacity: dim, strokeWidth: 0.07 + 0.1 * dim });
-      this.#back.set({ strokeOpacity: dim * 0.9 });
-      this.#inner.set({ strokeOpacity: dim * 0.9 });
-      for (const edge of this.#edges) edge.set({ strokeOpacity: dim * 0.9 });
-    }
     const before = this.#risen;
     this.#risen = clamp(before + (up ? delta / RISE : -delta / FALL));
     if (before !== this.#risen || delta === 0) this.#stand();

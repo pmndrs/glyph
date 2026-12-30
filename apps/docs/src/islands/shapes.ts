@@ -221,7 +221,7 @@ export const shapes: IslandData = {
     {
       slug: 'material',
       title: 'Shape material',
-      summary: 'Write the surface in TSL. This page’s gold leaf is one.',
+      summary: 'A custom TSL material controls the shading of a Glyph shape.',
       use: 'Metal, glow, gradients, a light that runs along a line.',
       note: 'data gives each shape four numbers of its own for the material to read.',
       params: [n('glow', 0.6, 0, 3), n('spark', 5, 0, 10, 0.1)],
