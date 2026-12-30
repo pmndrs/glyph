@@ -223,22 +223,24 @@ try {
   let prompt = '';
   await step('a page offers the way in: a QR code that reads back, links that carry the prompt', async () => {
     page = await open(`${base}/`);
-    const href = (await page.getAttribute('#relay .qr', 'href'))!;
+    const href = (await page.getAttribute('#relay .phone-link', 'href'))!;
     mine = /#s=([\w-]{22})$/u.exec(href)![1]!;
-    const d = (await page.getAttribute('#relay .qr path', 'd'))!;
-    const [, , size] = (await page.getAttribute('#relay .qr svg', 'viewBox'))!.split(' ').map(Number) as number[];
-    // Drawn as the page draws it: light squares on dark, eight pixels to a square.
-    const pixels = new Uint8ClampedArray(size! * 8 * size! * 8 * 4).fill(13);
-    for (let at = 3; at < pixels.length; at += 4) pixels[at] = 255;
-    for (const [, x, y] of d.matchAll(/M(\d+) (\d+)h1v1h-1z/gu))
-      for (let py = 0; py < 8; py += 1)
-        for (let px = 0; px < 8; px += 1)
-          pixels.fill(
-            250,
-            ((Number(y) + 3) * 8 + py) * size! * 8 * 4 + ((Number(x) + 3) * 8 + px) * 4,
-            ((Number(y) + 3) * 8 + py) * size! * 8 * 4 + ((Number(x) + 3) * 8 + px) * 4 + 3,
-          );
-    assert.equal(jsQR(pixels, size! * 8, size! * 8)?.data, href);
+    const frame = await page.evaluate(async () => {
+      const image = new Image();
+      image.src = await (window as Window & { glyphSite: { still(): Promise<string> } }).glyphSite.still();
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      return {
+        width: canvas.width,
+        height: canvas.height,
+        pixels: Array.from(context.getImageData(0, 0, canvas.width, canvas.height).data),
+      };
+    });
+    assert.equal(jsQR(Uint8ClampedArray.from(frame.pixels), frame.width, frame.height)?.data, href);
     const links = await page
       .locator('#relay .ways a')
       .evaluateAll((all) => all.map((one) => (one as HTMLAnchorElement).href));
@@ -250,7 +252,7 @@ try {
     await page.click('#relay .ways button >> nth=0');
     assert.equal(await page.evaluate('navigator.clipboard.readText()'), `opencode run '${prompt}'`);
     assert.equal(await page.evaluate(`getComputedStyle(document.querySelector('#relay')).opacity`), '1');
-    return `${prompt.length} characters of prompt, QR ${size! - 6} squares`;
+    return `${prompt.length} characters of prompt, QR decoded from the scene`;
   });
   await step('reading the session address changes nothing and leaves the way in up', async () => {
     const skill = await get(`${relay}/s/${mine}/skill.md`);
@@ -260,7 +262,7 @@ try {
     );
     const person = await fetch(`${relay}/s/${mine}`, { headers: { accept: 'text/html' } });
     assert.match(await person.text(), /agent\/open\.html#s=/u);
-    assert.equal(await page!.locator('#relay .qr').count(), 1);
+    assert.equal(await page!.locator('#relay .phone-link').count(), 1);
     assert.equal(await place(page!), null);
     const type = /- (http\S+\/focus\?place=type) — Type: /u.exec(skill)![1]!;
     assert.ok(type.length <= 250);
@@ -371,7 +373,7 @@ try {
 
   await step('a typical tour is small: connect, find, go, guide, change a value, code', async () => {
     const tour = await open(`${base}/`);
-    const id = /#s=([\w-]{22})$/u.exec((await tour.getAttribute('#relay .qr', 'href'))!)![1]!;
+    const id = /#s=([\w-]{22})$/u.exec((await tour.getAttribute('#relay .phone-link', 'href'))!)![1]!;
     const at = `${relay}/s/${id}`;
     weigh('static skill.md', await (await fetch(`${base}/skill.md`)).text());
     weigh('static llms.txt', await (await fetch(`${base}/llms.txt`)).text());
