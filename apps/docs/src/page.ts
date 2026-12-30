@@ -53,9 +53,10 @@ export class Page {
     this.root.rotation.x = -Math.PI / 2;
     const ink = new ShapeGroup();
     const texts = handle.createTextGroup({ renderOrder: 5, material: printed }) as unknown as Group;
+    const code = handle.createTextGroup({ renderOrder: 6, material: printed }) as unknown as Group;
     const raised = handle.createTextGroup({ renderOrder: 7, material: printed }) as unknown as Group;
-    this.#roots = { ink, texts, raised };
-    this.root.add(ink, texts, raised);
+    this.#roots = { ink, texts, code, raised };
+    this.root.add(ink, texts, code, raised);
 
     this.sheet = shape(layer(ink, -2), {
       path: path((pen) => pen.rect(-1600, -1600, 3200, 3200)),

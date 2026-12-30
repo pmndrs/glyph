@@ -55,7 +55,7 @@ function shotOf(id: string | null, narrow: boolean): Shot {
   if (!STOPS.has(id)) return { at: narrow ? [24, 14, 9] : [30, 26, 10], across: narrow ? 62 : 118, pitch: 24, yaw: 22 };
   return narrow
     ? { at: [14.5, -10, 2], across: 34, pitch: 62, yaw: 0 }
-    : { at: [20.5, 8, 2], across: 88, pitch: 58, yaw: 8 };
+    : { at: [21, 8, 2], across: 94, pitch: 58, yaw: 8 };
 }
 
 function cursorFor(hit: Hit | undefined, overPairing: boolean): string {

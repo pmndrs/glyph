@@ -14,15 +14,16 @@ import { drawingFor } from './specimens.js';
 import { Stage } from './stage.js';
 import { boardOf, Edited, focused, places, sourceOf, view, type Param } from './world.js';
 
-/** The three trees everything hangs from: shapes, type on the page, type standing off it. */
+/** Separate the flat prose, easel code, and raised specimens so their text batches keep their paint order. */
 export interface Roots {
   readonly ink: Object3D;
   readonly texts: Object3D;
+  readonly code: Object3D;
   readonly raised: Object3D;
 }
 
 /** The order the parts of a place are painted in, far to near. */
-const ORDER = { print: 0, clear: 0.5, back: 1, elevation: 2, title: 3, front: 4, demo: 5, code: 6 } as const;
+const ORDER = { print: 0, clear: 0.5, back: 1, elevation: 2, title: 3, front: 4, code: 4.5, demo: 5 } as const;
 const PITCH = 118;
 const FIRST = 205 * Math.max(1, ISLANDS.length / 14);
 
@@ -60,8 +61,8 @@ export const EDGE = Math.max(...[...PLAN.values()].map(([x, y]) => Math.hypot(x,
  * to its right, the drawing behind the demo, a placard in front of each. A phone stacks them instead.
  */
 const SET = {
-  wide: { demo: [5, 7], scale: 1.6, code: [33, 26], room: [60, 25], building: 2, card: [5, -7], name: 0 },
-  narrow: { demo: [5, 6], scale: 1.45, code: [1.5, -18], room: [51, 9], building: 5, card: [5, -10], name: 3 },
+  wide: { demo: [5, 7], scale: 1.6, code: [38, 26], room: [60, 25], building: 2, card: [5, -7], name: -2.8 },
+  narrow: { demo: [5, 6], scale: 1.45, code: [1.5, -18], room: [51, 9], building: 5, card: [5, -10], name: 2.4 },
 } as const;
 /** The demo's own page: what its code calls 14 by 9, with room over it. */
 const STAGE = { width: 14, height: 9, top: 10.2 } as const;
@@ -123,7 +124,7 @@ export class Place {
   depth = 0;
   readonly open = new Spring(0, 22, 9.4);
   readonly at: readonly [number, number];
-  readonly #roots: Group[];
+  readonly #roots: Readonly<Record<keyof Roots, Group>>;
   /** What is still to be made of it: a step at a time, so no frame waits for a whole place. */
   readonly #making: Generator<void>;
   /** Whether all that is seen from afar has been made. */
@@ -173,12 +174,13 @@ export class Place {
   ) {
     this.at = PLAN.get(id)!;
     this.#set = SET[narrow ? 'narrow' : 'wide'];
-    this.#roots = [roots.ink, roots.texts, roots.raised].map((parent) => {
+    const at = (parent: Object3D): Group => {
       const group = new Group();
       group.position.set(this.at[0], this.at[1], 0);
       parent.add(group);
       return group;
-    });
+    };
+    this.#roots = { ink: at(roots.ink), texts: at(roots.texts), code: at(roots.code), raised: at(roots.raised) };
     this.#making = this.#make();
   }
 
@@ -193,7 +195,7 @@ export class Place {
     const { id, narrow } = this;
     const stop = STOPS.get(id);
     const island = ISLANDS.find(({ slug }) => slug === id.split('/')[0])!;
-    const ink = this.#roots[0]!;
+    const ink = this.#roots.ink;
 
     const landmark = stop === undefined;
     const tall = landmark ? 11 : 7.6;
@@ -252,12 +254,12 @@ export class Place {
       style: { color: STAGE_WHITE, fontSize: size, lineHeight: 1.36 },
     });
     one.position.set(x, baseline + one.measure().height + size * 0.5, 0);
-    this.#roots[1]!.add(one);
+    this.#roots.texts.add(one);
     this.#texts.push(one);
   }
 
   *#drawElevation(drawing: Elevation, color: string): Generator<void> {
-    const ink = this.#roots[0]!;
+    const ink = this.#roots.ink;
     const back = this.depth;
     const hinged = (order: number, y: number): Group => {
       const group = layer(ink, order, 5, y);
@@ -323,7 +325,7 @@ export class Place {
   }
 
   *#furnish(): Generator<void> {
-    const [ink, , raised] = this.#roots as [Group, Group, Group];
+    const { ink, code, raised } = this.#roots;
     {
       const easel = (this.#easel = new Easel(this.#set.room[0], this.#set.room[1]));
       // The page under the code is kept clear: a piece of the same card lies over every line that would run through it.
@@ -334,7 +336,7 @@ export class Place {
       });
       this.#clear0.receiveShadow = true;
       layer(ink, ORDER.code).add(easel.board);
-      raised.add(easel.text);
+      code.add(easel.text);
       yield;
       this.#print();
       yield;
@@ -582,7 +584,7 @@ export class Place {
     this.clear();
     this.title?.dispose();
     for (const text of this.#texts) text.dispose();
-    for (const root of this.#roots) {
+    for (const root of Object.values(this.#roots)) {
       takeDown(root);
       root.removeFromParent();
     }
