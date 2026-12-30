@@ -24,7 +24,6 @@ interface Told {
   readonly use: string;
   readonly note: string;
   readonly address: string;
-  readonly rev: number;
   readonly edited: boolean;
   readonly writable: boolean;
   /** The library every board shows code for now, and the ones this exhibit has code for. */
@@ -81,8 +80,6 @@ interface Seen {
   readonly exhibits: Map<string, { rev: number; values: Readonly<Record<string, number | string>>; edited: boolean }>;
 }
 let seen: Seen | undefined;
-/** What the agent was last told, which is what its next change is checked against. */
-let known: Seen | undefined;
 const now = (): Seen => ({
   focus: focused(),
   exhibits: new Map(
@@ -105,27 +102,11 @@ function visitor(): string[] {
     const changed = Object.keys(one.values)
       .filter((name) => was.values[name] !== one.values[name])
       .map((name) => `${name} ${was.values[name]} → ${one.values[name]}`);
-    if (changed.length > 0) lines.push(`changed ${id}: ${changed.join(', ')} (rev ${one.rev})`);
-    else lines.push(`${one.edited ? 'edited the code of' : 'put back the code of'} ${id} (rev ${one.rev})`);
+    if (changed.length > 0) lines.push(`changed ${id}: ${changed.join(', ')}`);
+    else lines.push(`${one.edited ? 'edited the code of' : 'put back the code of'} ${id}`);
   }
   return lines.length === 0 ? [] : [`visitor: ${cut(lines.join('; '), 600)}`];
 }
-
-// Hands win: while the visitor is pressing or typing, an agent's changes wait.
-let held = false;
-let typed = -Infinity;
-addEventListener('pointerdown', (event) => void (held = event.isTrusted), true);
-addEventListener('pointerup', () => void (held = false), true);
-addEventListener('pointercancel', () => void (held = false), true);
-addEventListener('keydown', (event) => void (typed = event.isTrusted ? performance.now() : typed), true);
-const busy = (): Out | undefined =>
-  held || performance.now() - typed < 1200
-    ? fail(
-        'visitor_busy',
-        'the person is dragging or typing on the page right now, and their hands come first.',
-        'say what you were about to do, give them a moment, then call look and go on from what you find.',
-      )
-    : undefined;
 
 // ---------------------------------------------------------------------------------------------------------------
 // What is said about a place.
@@ -154,7 +135,7 @@ function head(id: string | null): string {
     const index = ISLANDS.findIndex(({ slug }) => slug === id);
     return `at ${id} — island ${index + 1}, ${ISLANDS[index]!.title}`;
   }
-  return `at ${id} — ${stop.island.title} › ${stop.exhibit.title} (${stop.number}) · rev ${told(id).rev}`;
+  return `at ${id} — ${stop.island.title} › ${stop.exhibit.title} (${stop.number})`;
 }
 
 function body(id: string | null): string[] {
@@ -259,27 +240,21 @@ const touch = <T>(result: T): T => {
   touched = performance.now();
   return result;
 };
-async function goTo(id: string | null): Promise<void> {
+async function goTo(id: string | null, waitForPresentation = true): Promise<void> {
   if (focused() === id) return;
   const since = performance.now() - touched;
   if (since < 300) await sleep(300 - since);
   site()!.focus(id);
-  await rest();
+  if (waitForPresentation) {
+    await rest();
+    return;
+  }
+  // The live state commits before the camera and exhibit finish animating.
+  for (const began = performance.now(); focused() !== id; await sleep(25))
+    if (performance.now() - began > 1500) throw new Error('The scene did not reach the requested exhibit.');
 }
 
-/** Refuses a change to an exhibit the visitor altered after the agent last saw it. */
-function stale(id: string, rev: unknown): Out | undefined {
-  const one = told(id);
-  const expected = typeof rev === 'number' ? rev : (known?.exhibits.get(id)?.rev ?? one.rev);
-  if (one.rev === expected) return undefined;
-  return fail(
-    'stale_rev',
-    `${id} is at rev ${one.rev}, not ${expected}: it was changed after you last saw it. Now: ${params(one)}; code ${one.edited ? 'edited' : 'the exhibit’s own'}.`,
-    `tell the person what you see, and if the change is still wanted call again with rev ${one.rev}.`,
-  );
-}
-
-export interface Entry {
+interface Entry {
   readonly kind: string;
   readonly signature: string;
   readonly doc: string;
@@ -306,10 +281,10 @@ function got(path: string, as: 'text' | 'json'): Promise<unknown> {
   return made;
 }
 
-const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>> = {
+const OPS: Record<string, (given: Record<string, unknown>, waitForPresentation: boolean) => Out | Promise<Out>> = {
   look: () => ({ ok: true, text: [here(), ...body(focused())].join('\n') }),
 
-  async focus({ place, framework }) {
+  async focus({ place, framework }, waitForPresentation) {
     if (typeof place !== 'string')
       return fail(
         'bad_argument',
@@ -318,12 +293,10 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
       );
     const found = find(place ?? '', false);
     if ('ok' in found) return found;
-    const blocked = focused() === found.id && framework === undefined ? undefined : busy();
-    if (blocked !== undefined) return blocked;
     const problem = framework === undefined ? undefined : touch(site()!.use(String(framework)));
     if (problem !== undefined)
       return fail('bad_value', `${problem}.`, 'call again with one of those, or without framework.');
-    await goTo(found.id);
+    await goTo(found.id, waitForPresentation);
     return { ok: true, text: [here(), ...body(found.id)].join('\n') };
   },
 
@@ -345,7 +318,7 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
       );
     const one = told(id, framework === undefined ? undefined : String(framework));
     const shows = framework === undefined ? one.framework : String(framework);
-    const top = `${id} — ${stop.island.title} › ${one.title} (${stop.number}) · rev ${one.rev}`;
+    const top = `${id} — ${stop.island.title} › ${one.title} (${stop.number})`;
     if (detail === 'params')
       return {
         ok: true,
@@ -524,19 +497,17 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
     };
   },
 
-  async set_params({ place, values, rev }) {
+  async set_params({ place, values }, waitForPresentation) {
     const found = find(place, true);
     if ('ok' in found) return found;
     const id = found.id!;
-    const blocked = busy() ?? stale(id, rev);
-    if (blocked !== undefined) return blocked;
     if (typeof values !== 'object' || values === null)
       return fail(
         'bad_value',
         'values is an object of names and new values.',
         `describe("${id}", detail="params") lists them.`,
       );
-    await goTo(id);
+    await goTo(id, waitForPresentation);
     const before = told(id);
     const problem = touch(site()!.set(id, values as Record<string, unknown>));
     if (problem !== undefined)
@@ -553,12 +524,12 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
         const was = before.params.find((one) => one.name === param.name)!.value;
         return `${param.name} ${was} → ${param.value}${typeof asked === 'number' && asked !== param.value ? ` (asked ${asked}, held to its range and step)` : ''}`;
       });
-    await frames(2);
+    if (waitForPresentation) await frames(2);
     const fault = site()!.error();
     return {
       ok: true,
       text: [
-        `ok · ${id} rev ${after.rev}`,
+        `ok · ${id}`,
         changed.length > 0 ? `changed: ${changed.join(', ')}` : 'nothing changed: the values were already so',
         params(after),
         ...(fault === undefined ? [] : [`the board is not running: ${fault.message}`]),
@@ -566,7 +537,7 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
     };
   },
 
-  async write_code({ place, code, rev }) {
+  async write_code({ place, code }) {
     const found = find(place, true);
     if ('ok' in found) return found;
     const id = found.id!;
@@ -579,8 +550,6 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
       );
     if (code !== null && typeof code !== 'string')
       return fail('bad_value', 'code is the whole new code as a string, or null.', 'call again with code.');
-    const blocked = busy() ?? stale(id, rev);
-    if (blocked !== undefined) return blocked;
     await goTo(id);
     const previous = places.get(id)!.get(Edited)!.code;
     const problem = touch(site()!.write(id, code ?? undefined));
@@ -589,7 +558,7 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
     if (document.hidden)
       return {
         ok: true,
-        text: `ok · ${id} rev ${told(id).rev}\nwritten, but the tab is in the background, so it has not run yet: ask the person to bring it forward, then call look.`,
+        text: `ok · ${id}\nwritten, but the tab is in the background, so it has not run yet: ask the person to bring it forward, then call look.`,
       };
     await frames(3);
     const fault = focused() === id ? site()!.error() : undefined;
@@ -602,7 +571,7 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
         text: [
           `error: code_error — line ${line}, column ${column}: ${fault.message}`,
           `  ${line} | ${cut(text, 160)}`,
-          `The board was put back as it was (rev ${told(id).rev}).`,
+          `The board was put back as it was.`,
           `next: fix that line and call write_code again; describe("${id}", detail="code") shows code that runs.`,
         ].join('\n'),
       };
@@ -611,7 +580,7 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
     return {
       ok: true,
       text: [
-        `ok · ${id} rev ${after.rev}`,
+        `ok · ${id}`,
         code === null
           ? 'the exhibit’s own code is back on the board and runs'
           : `the board runs your ${told(id, 'three').code.split('\n').length} lines of Three.js`,
@@ -642,11 +611,11 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
           `"${cut(tool, 30)}" is not a step.`,
           'steps are focus, set_params, write_code, describe, look and wait.',
         );
-      else last = await OPS[tool](step);
+      else last = await OPS[tool](step, true);
       lines.push(
         `${at + 1}. ${tool}${step['place'] === undefined ? '' : ` ${String(step['place']) || '""'}`}: ${cut(last.text.split('\n')[0]!, 110)}`,
       );
-      known = seen = now();
+      seen = now();
       if (!last.ok) {
         lines.push(`stopped at step ${at + 1} of ${steps.length}; the steps before it were done.`);
         break;
@@ -687,7 +656,11 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
 /** Counts what agents have asked, so that putting the page somewhere can tell it has been overtaken. */
 let asked = 0;
 /** Does one thing an agent asked, and says in words how it went. */
-export async function run(op: string, given: unknown): Promise<Out> {
+export async function run(
+  op: string,
+  given: unknown,
+  { waitForPresentation = true }: { waitForPresentation?: boolean } = {},
+): Promise<Out> {
   for (
     const began = performance.now();
     site() === undefined || !document.documentElement.hasAttribute('data-ready');
@@ -699,12 +672,11 @@ export async function run(op: string, given: unknown): Promise<Out> {
   const todo = OPS[op];
   if (todo === undefined)
     return fail('unknown_command', `this page does not know "${cut(op, 30)}".`, 'ask the person to reload the page.');
-  known = seen;
   const did = visitor();
   const args = typeof given === 'object' && given !== null ? (given as Record<string, unknown>) : {};
   let out: Out;
   try {
-    out = await todo(args);
+    out = await todo(args, waitForPresentation);
   } catch (error) {
     out = fail(
       'page_error',
@@ -718,6 +690,18 @@ export async function run(op: string, given: unknown): Promise<Out> {
     out.about = op === 'describe' && named !== undefined && places.has(named) ? named : focused();
   }
   return did.length === 0 ? out : { ...out, text: `${did.join('\n')}\n${out.text}` };
+}
+
+/** Live state for direct agents, read from the page handling the request. */
+export function currentState() {
+  const place = focused();
+  const controls = place === null || !STOPS.has(place) ? [] : told(place).params;
+  return {
+    connected: true,
+    place,
+    framework: view.framework,
+    values: Object.fromEntries(controls.map(({ name, value }) => [name, value])),
+  };
 }
 
 /** What is on screen, said without telling the agent anything it is then held to: for an address anyone may read. */
@@ -776,11 +760,11 @@ export function links(id: string | null): Link[] {
           {
             say: `set ${param!.name} to ${other}`,
             op: 'set_params',
-            args: { place: id, values: { [param!.name]: other }, rev: one.rev },
+            args: { place: id, values: { [param!.name]: other } },
           },
         ]),
     one.edited
-      ? { say: "put the exhibit's own code back", op: 'write_code', args: { place: id, code: null, rev: one.rev } }
+      ? { say: "put the exhibit's own code back", op: 'write_code', args: { place: id, code: null } }
       : { say: 'read the whole code on the board', op: 'describe', args: { place: id, detail: 'code' } },
     go(order[(at + 1) % order.length]!, `go on to ${order[(at + 1) % order.length]}`),
     go(stop.island.slug, `list the island ${stop.island.title}`),
@@ -803,47 +787,42 @@ const changed = (): Where['changes'] =>
       return moved || code !== undefined ? [[id, { values, ...(code === undefined ? {} : { code }) }]] : [];
     }),
   );
-export const where = (): Where => ({ place: focused(), framework: view.framework, changes: changed() });
+export const where = (): Where => ({
+  place: focused(),
+  framework: view.framework,
+  changes: changed(),
+});
+
+/** Applies the saved part of an exhibit that still exists in this build. */
+function restoreEdit(page: Site, id: string, want: Where['changes'][string] | undefined): void {
+  const stop = STOPS.get(id);
+  if (stop === undefined) return;
+  const now = places.get(id)!.get(Edited)!;
+  for (const { name, value } of stop.exhibit.params) {
+    const saved = want?.values?.[name] ?? value;
+    if (now.values[name] !== saved && page.set(id, { [name]: saved }) !== undefined) page.set(id, { [name]: value });
+  }
+  const code = typeof want?.code === 'string' ? want.code : undefined;
+  if (now.code !== code) touch(page.write(id, code));
+}
 
 /** Puts the page as it is described. What is already so is left alone. */
-export async function put(to: Where): Promise<void> {
+export async function put(to: Where): Promise<boolean> {
   for (
     const began = performance.now();
     site() === undefined || !document.documentElement.hasAttribute('data-ready');
     await sleep(100)
   )
-    if (performance.now() - began > 20_000) return;
+    if (performance.now() - began > 20_000) return false;
   const page = site()!;
-  const same = (): boolean => {
-    const now = where();
-    return (
-      now.place === to.place &&
-      now.framework === to.framework &&
-      JSON.stringify(now.changes) === JSON.stringify(to.changes)
-    );
-  };
-  // The page puts itself by its address, a moment after the address changes, and that can undo what is set here
-  // too soon. So it is set, left to come to rest, and set again if it did not hold.
+  // Let the router commit the destination before restoring values and code. A newer site can retire exhibits.
   const began = asked;
-  // Anything an agent asks meanwhile comes first: this stops rather than pull the page back.
-  for (let tries = 0; tries < 4 && began === asked && !same(); tries += 1) {
-    if (to.place !== focused() && (to.place === null || places.has(to.place))) {
-      page.focus(to.place);
-      await sleep(400);
-    }
-    const before = changed();
-    for (const id of new Set([...Object.keys(before), ...Object.keys(to.changes)])) {
-      const stop = STOPS.get(id);
-      if (stop === undefined) continue;
-      const want = to.changes[id];
-      const values = want?.values ?? Object.fromEntries(stop.exhibit.params.map((param) => [param.name, param.value]));
-      const now = places.get(id)!.get(Edited)!;
-      if (Object.keys(values).some((name) => now.values[name] !== values[name])) touch(page.set(id, values));
-      if (now.code !== want?.code) touch(page.write(id, want?.code));
-    }
-    // Last, since writing code turns the boards to Three.js.
-    if (to.framework !== view.framework) touch(page.use(to.framework));
-    await sleep(500);
-  }
-  seen = known = undefined;
+  await goTo(to.place !== null && places.has(to.place) ? to.place : null, false);
+  if (began !== asked) return false;
+  for (const id of new Set([...Object.keys(changed()), ...Object.keys(to.changes)]))
+    restoreEdit(page, id, to.changes[id]);
+  // Writing turns the board to Three.js, so restore the framework after the code.
+  if (to.framework !== view.framework && page.use(to.framework) !== undefined) page.use('three');
+  seen = undefined;
+  return true;
 }

@@ -48,6 +48,7 @@ export function apply(path: string, search: string, hash: string): string | null
   const framework = asked.get('in') ?? 'three';
   if (stop === undefined) {
     actions.use(framework);
+    again.dispatchEvent(new Event('change'));
     return id;
   }
   const values = Object.fromEntries(
@@ -62,6 +63,7 @@ export function apply(path: string, search: string, hash: string): string | null
   actions.write(stop.id, code === undefined ? undefined : unpack(code));
   // After the code, since writing it turns the board to Three.js.
   actions.use(framework);
+  again.dispatchEvent(new Event('change'));
   return id;
 }
 
@@ -85,6 +87,7 @@ export function go(id: string | null): void {
 export function turn(framework: Framework): void {
   actions.use(framework);
   navigate(addressOf(focused()), { replace: true });
+  again.dispatchEvent(new Event('change'));
 }
 /** Keeps the address in step with what is changed, without a step back for every nudge. */
 export function record(id: string | null): void {
@@ -92,5 +95,6 @@ export function record(id: string | null): void {
   later = setTimeout(() => {
     later = undefined;
     navigate(addressOf(id), { replace: true });
+    again.dispatchEvent(new Event('change'));
   }, 250);
 }

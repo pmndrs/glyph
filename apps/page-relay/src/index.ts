@@ -78,9 +78,12 @@ const send = (env: Env, site: Site, name: string, ask: Ask): Promise<Answer | Pr
   screenOf(env, site, name).forward(ask, ask.path.endsWith('/wait'));
 
 async function http(request: Request, env: Env, site: Site, name: string, path: string): Promise<Response> {
-  // A browser checking a link must not move the scene, change a value, or consume a revision.
+  // A browser checking a link must not move the scene or change a value.
   if (request.method === 'HEAD') return new Response(null, { headers: PLAIN });
   const { relay, pages } = origins(request, site);
+  const query = new URL(request.url).searchParams;
+  const browser =
+    path.endsWith('.html') || query.get('view') === 'html' || request.headers.get('accept')?.includes('text/html');
   const body = request.method === 'POST' ? await request.text() : '';
   if (body.length > LARGEST) return say(413, 'Too large.');
   const answer = await send(env, site, name, {
@@ -92,6 +95,21 @@ async function http(request: Request, env: Env, site: Site, name: string, path: 
     type: request.headers.get('content-type') ?? '',
     body,
   });
+  if (answer === 'not_open' && path === '/state' && !browser)
+    return Response.json(
+      { connected: false, reopen: `${pages}/#s=${name}` },
+      { headers: { 'cache-control': 'no-store' } },
+    );
+  if (answer === 'not_open' && browser) {
+    const escape = (address: string): string =>
+      address.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
+    const reopen = escape(`${pages}/#s=${name}`);
+    const resume = escape(`${relay}/s/${name}/guide.html?n=${Date.now().toString(36)}`);
+    return new Response(
+      `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Reopen Glyph</title><main><h1>No page is open for this Glyph session</h1><p><a href="${reopen}">Reopen this session on the Glyph screen</a>, then <a href="${resume}">resume the live guide</a>.</p></main>`,
+      { headers: { ...PLAIN, 'content-type': 'text/html; charset=utf-8', 'referrer-policy': 'no-referrer' } },
+    );
+  }
   if (answer === 'not_open')
     return say(
       200,

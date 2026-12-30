@@ -51,7 +51,7 @@ interface Shot {
 }
 /** What has to be in view at a place, and how much empty page to leave around it. */
 function shotOf(id: string | null, narrow: boolean): Shot {
-  if (id === null) return { at: narrow ? [0, -6, 6] : [5, -9, 5], across: narrow ? 96 : 138, pitch: 25, yaw: 27 };
+  if (id === null) return { at: narrow ? [0, -6, 6] : [8, -15, 5], across: narrow ? 96 : 147, pitch: 25, yaw: 27 };
   if (!STOPS.has(id)) return { at: narrow ? [24, 14, 9] : [30, 26, 10], across: narrow ? 62 : 118, pitch: 24, yaw: 22 };
   return narrow
     ? { at: [14.5, -10, 2], across: 34, pitch: 62, yaw: 0 }
@@ -94,13 +94,19 @@ function PageView({ onReady }: { onReady: () => void }) {
       const id = focused();
       const [x, y] = id === null ? [0, 0] : PLAN.get(id)!;
       const shot = shotOf(id, narrow);
-      const pitch = (shot.pitch * Math.PI) / 180;
+      const aspect = width / height;
+      // At compact desktop widths, leave the floor QR enough pixels along its foreshortened side.
+      const coverTilt =
+        id === null && !narrow ? 10 * clamp((1150 - width) / 350, 0, 1) * clamp((1.85 - aspect) / 0.25, 0, 1) : 0;
+      const pitch = ((shot.pitch + coverTilt) * Math.PI) / 180;
       const yaw = (shot.yaw * Math.PI) / 180;
       // Fit the stacked specimen and easel between the navigation and the controls on a short phone viewport.
       const availableHeight = Math.max(height - (width > height ? 90 : 132), height * 0.7);
       const across =
         narrow && id !== null && STOPS.has(id) ? Math.max(shot.across, (width * 46) / availableHeight) : shot.across;
-      const distance = across / (Math.tan((FOV * Math.PI) / 360) * 2 * Math.min(width / height, 1.9));
+      // Give the floor QR and its caption clearance in a shallow desktop window.
+      const coverPadding = id === null && !narrow ? Math.max(1, Math.min(1.2, aspect / 1.8)) : 1;
+      const distance = (across * coverPadding) / (Math.tan((FOV * Math.PI) / 360) * 2 * Math.min(aspect, 1.9));
       const target = new Vector3(x + shot.at[0], shot.at[2], -(y + shot.at[1]));
       const position = new Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
         .multiplyScalar(distance)

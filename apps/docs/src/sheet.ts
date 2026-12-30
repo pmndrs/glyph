@@ -18,7 +18,7 @@ type Point = readonly [number, number];
 const HAIR = { fill: null, strokeUnits: 'pixel', strokeJoin: 'round', strokeCap: 'butt' } as const;
 const INK = '#bfc4c9';
 const LABEL = '#a9a49d';
-const PAIRING = { x: 20, y: -17, size: 25 };
+const PAIRING = { x: 27, y: -25, size: 26 };
 const QUIET_ZONE = 4;
 
 const line = (pen: Pen, x0: number, y0: number, x1: number, y1: number): void =>
@@ -106,7 +106,7 @@ export class Sheet {
       return made;
     };
 
-    say(SITE_SUMMARY, coverLeft + 9, -12.5, 2.3, STAGE_WHITE, 0, 'inter');
+    say(SITE_SUMMARY, coverLeft + 9, -15.5, 2.3, STAGE_WHITE, 0, 'inter');
 
     const R = Sheet.RING;
 

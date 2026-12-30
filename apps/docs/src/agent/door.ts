@@ -1,7 +1,8 @@
 import { HOME } from '../home.js';
 import { STOPS } from '../islands/index.js';
+import { focused, FRAMEWORKS, frameworksOf, view } from '../world.js';
 import { CODE, first as firstAnswer, FRONT, HTTP, section, sections } from './guide.js';
-import { glance, links, run, where, type Link, type Out } from './ops.js';
+import { currentState, glance, links, run, where, type Link, type Out } from './ops.js';
 import { keep, session } from './session.js';
 
 /**
@@ -20,7 +21,7 @@ export interface Ask {
   /** Whether this page is the one that answers; the others on the session only do what changes them. */
   readonly answer: boolean;
 }
-export interface Answer {
+interface Answer {
   readonly status: number;
   readonly type: string;
   readonly body: string;
@@ -28,24 +29,54 @@ export interface Answer {
 }
 
 const TEXT = 'text/markdown; charset=utf-8';
+const WEB_ADDRESS = /(https?:\/\/[^\s<>"`]+)/gu;
+// A restored page can start its link counter over without repeating links a browser already fetched.
+const linkSalt = crypto.randomUUID().slice(0, 8);
+let step = Number.parseInt(linkSalt, 16) % 900_000_000;
+const linkNonce = (): string => `${linkSalt}-${step}`;
 const said = (body: string, status = 200): Answer => ({ status, type: TEXT, body: `${body}\n` });
 
 const escape = (value: string): string =>
   value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
 /** Give browser agents real anchors for the same direct-relay actions. */
-function webpage(base: string, text: string, status = 200): Answer {
-  const content = text.split(/(https?:\/\/[^\s<>"`]+)/u).map((part, index) => {
+function webpage(base: string, text: string, status = 200, next: readonly Link[] = []): Answer {
+  const actions = next
+    .slice(0, 16)
+    .map((link) => `<li><a href="${escape(browserAction(address(base, link)))}">${escape(link.say)}</a></li>`);
+  const actionsSection =
+    actions.length === 0 ? '' : `<section><h2>Live actions</h2><ul>${actions.join('')}</ul></section>`;
+  const current = escape(readValues(base));
+  const resume = `<nav><a href="${current}">Read current values</a> · <a href="${escape(base)}/guide.html?n=${linkNonce()}">Resume the live Glyph guide</a></nav>`;
+  const content = text.split(WEB_ADDRESS).map((part, index) => {
     if (index % 2 === 0 || !URL.canParse(part)) return escape(part);
-    const url = new URL(part);
-    if (part.startsWith(`${base}/do/`)) url.searchParams.set('view', 'html');
-    return `<a href="${escape(url.href)}">${escape(part)}</a>`;
+    const href = part.startsWith(`${base}/do/`) ? browserAction(part) : part;
+    return `<a href="${escape(href)}">${escape(part)}</a>`;
   });
   return {
     status,
     type: 'text/html; charset=utf-8',
-    body: `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>Glyph live guide</title><main><pre>${content.join('')}</pre><p><a href="${escape(base)}/guide.html">Resume the live Glyph guide</a></p></main>`,
+    body: `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>Glyph live guide</title><main>${resume}<pre>${content.join('')}</pre>${frameworkChoices(base)}${actionsSection}</main>`,
   };
+}
+
+function browserAction(href: string): string {
+  const url = new URL(href);
+  url.searchParams.set('view', 'html');
+  return url.href;
+}
+
+function frameworkChoices(base: string): string {
+  const place = focused();
+  if (place === null || !STOPS.has(place)) return '';
+  const available = frameworksOf(place);
+  const title = ({ id, title }: (typeof FRAMEWORKS)[number]): string => (id === 'react' ? 'React Three Fiber' : title);
+  const current = FRAMEWORKS.find(({ id }) => id === view.framework)!;
+  const choices = FRAMEWORKS.filter(({ id }) => id !== current.id && available.includes(id)).map((framework) => {
+    const href = address(base, { op: 'focus', say: '', args: { place, framework: framework.id } });
+    return `<li><a href="${escape(browserAction(href))}">Show ${escape(title(framework))} on the code board</a></li>`;
+  });
+  return `<section><h2>Code board framework</h2><p>Showing ${escape(title(current))}.</p><ul>${choices.join('')}</ul></section>`;
 }
 
 /** The names in an address or a tool call, and the operations they stand for. */
@@ -65,11 +96,11 @@ const NAMES: Record<string, { readonly op: string; readonly changes: boolean }> 
 };
 const SHORT: Record<string, string> = { set_params: 'set', write_code: 'write' };
 /** Parts of an address that are not one of an exhibit's own values. */
-const OWN = new Set(['place', 'detail', 'framework', 'rev', 'code', 'reset', 'n', 'q', 'name', 'topic']);
+const OWN = new Set(['place', 'detail', 'framework', 'code', 'reset', 'q', 'name', 'topic']);
 
 /** The address that does one thing. An exhibit's values go in by their own names, which keeps it short. */
 function address(base: string, { op, args }: Link): string {
-  const query = new URLSearchParams();
+  const query = new URLSearchParams({ n: linkNonce() });
   for (const [name, value] of Object.entries(args)) {
     if (name === 'values' && typeof value === 'object' && value !== null)
       for (const [key, one] of Object.entries(value)) query.set(key, String(one));
@@ -77,17 +108,17 @@ function address(base: string, { op, args }: Link): string {
     else if (value !== undefined) query.set(name, String(value));
   }
   const tail = query.toString().replaceAll('%2F', '/');
-  return `${base}/do/${session.step}/${SHORT[op] ?? op}${tail === '' ? '' : `?${tail}`}`;
+  return `${base}/do/${step}/${SHORT[op] ?? op}${tail === '' ? '' : `?${tail}`}`;
 }
+const readValues = (base: string): string => `${base}/do/${step}/look.html`;
 /** An operation's arguments, read back out of an address. */
 function given(query: URLSearchParams): Record<string, unknown> {
   const args: Record<string, unknown> = {};
   const values: Record<string, unknown> = {};
   const params = STOPS.get((query.get('place') ?? '').replaceAll(/^\/+|\/+$/gu, ''))?.exhibit.params ?? [];
   for (const [name, value] of query) {
-    if (name === 'rev') args['rev'] = Number(value);
-    else if (name === 'reset') args['code'] = null;
-    else if (name === 'n' || name === 'view') continue;
+    if (name === 'n' || name === 'view' || name === 'rev' || name.startsWith('utm_')) continue;
+    if (name === 'reset') args['code'] = null;
     else if (OWN.has(name)) args[name] = value;
     else {
       const numeric = params.find((param) => param.name === name)?.options === undefined;
@@ -117,12 +148,17 @@ function used(changed: boolean): void {
 }
 
 /** The guide, whole or one topic of it, written for the door it is asked through. */
-function guide(base: string, topic: unknown, door: 'mcp' | 'http'): Out {
+function guide(base: string, topic: unknown, door: 'mcp' | 'http' | 'browser', showCurrent = true): Out {
   const at = (place: string): string =>
     door === 'mcp' ? place : address(base, { say: '', op: 'focus', args: { place } });
   const more = (name: string): string => address(base, { say: '', op: 'guide', args: { topic: name } });
   const asked = typeof topic === 'string' ? topic.trim().toLowerCase() : '';
-  if (asked === '') return { ok: true, text: `${firstAnswer(door, at, more)}\n\n## Now\n\n${glance()}` };
+  if (asked === '') {
+    const instructions = firstAnswer(door, at, more);
+    if (!showCurrent) return { ok: true, text: instructions };
+    const current = `## Now\n\n${glance()}`;
+    return { ok: true, text: door === 'browser' ? `${current}\n\n${instructions}` : `${instructions}\n\n${current}` };
+  }
   if (asked === 'code') return { ok: true, text: CODE };
   if (asked === 'http')
     return {
@@ -135,7 +171,7 @@ function guide(base: string, topic: unknown, door: 'mcp' | 'http'): Out {
       ok: false,
       text: `error: unknown_topic — there is no topic "${asked.slice(0, 40)}".\nnext: topics are ${sections()
         .map(({ slug }) => slug)
-        .join(', ')}, code${door === 'http' ? ', http' : ''}.`,
+        .join(', ')}, code${door !== 'mcp' ? ', http' : ''}.`,
     };
   return { ok: true, text: section(found, at) };
 }
@@ -179,17 +215,36 @@ async function tool(name: string, body: string, answers: boolean): Promise<Answe
   });
 }
 
+function hasBrowserView(ask: Ask, path: string, query: URLSearchParams): boolean {
+  if (path.endsWith('.html') || query.get('view') === 'html') return true;
+  return ask.method === 'GET' && path !== '' && ask.accept.includes('text/html');
+}
+
 /** Answers one request that came through the relay. */
 export async function answer(ask: Ask): Promise<Answer> {
   const path = ask.path.replace(/\/+$/u, '');
-  session.step += 1;
-  keep();
+  step += 1;
   const called = /^\/tool\/([\w-]{1,40})$/u.exec(path);
   if (called !== null) return tool(called[1]!, ask.body, ask.answer);
 
   const query = new URLSearchParams(ask.query);
-  const html = path === '/guide.html' || query.get('view') === 'html';
-  const reply = html ? (text: string, status?: number) => webpage(ask.base, text, status) : said;
+  const skill = path === '/skill.md';
+  const html = hasBrowserView(ask, path, query);
+  const guideDoor = html ? 'browser' : 'http';
+  const reply = (text: string, status?: number, next: readonly Link[] = []): Answer =>
+    html
+      ? webpage(ask.base, text, status, next)
+      : said(`${text}${listed(ask.base, next)}\n\n[Read current values](${readValues(ask.base)})`, status);
+  if (path === '/state' && ask.method === 'GET') {
+    const state = currentState();
+    const text = JSON.stringify(state, null, 2);
+    if (html) return webpage(ask.base, text, 200, links(state.place));
+    return {
+      status: 200,
+      type: 'application/json; charset=utf-8',
+      body: JSON.stringify({ ...state, readAgain: readValues(ask.base) }, null, 2),
+    };
+  }
   if (path === '' || path === '/skill.md' || path === '/guide.html') {
     // Reading this changes nothing and tells the agent nothing it is held to: previews and scanners read it too.
     const pages = `${location.origin}${HOME}`;
@@ -199,16 +254,21 @@ export async function answer(ask: Ask): Promise<Answer> {
         type: 'text/html; charset=utf-8',
         body: `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Glyph</title><meta http-equiv="refresh" content="0;url=${pages}/agent/open.html#s=${session.id}"><a href="${pages}/agent/open.html#s=${session.id}">Hand this page to your agent</a>`,
       };
+    const entry = skill
+      ? FRONT + (html ? '' : `\n[Open the live Glyph controls](${ask.base}/guide.html?n=${linkNonce()})\n\n`)
+      : '';
     return reply(
-      `${path === '/skill.md' ? FRONT : ''}${guide(ask.base, undefined, 'http').text}${listed(ask.base, links(where().place))}`,
+      `${entry}${guide(ask.base, undefined, guideDoor, !skill || html).text}`,
+      200,
+      skill ? [] : links(where().place),
     );
   }
 
-  const parts = /^(?:\/do\/(\d{1,9}))?\/([a-z_]+)$/u.exec(path);
+  const parts = /^(?:\/do\/(\d{1,9}))?\/([a-z_]+)(?:\.html)?$/u.exec(path);
   const name = parts?.[2] ?? '';
   const todo = name === 'wait' ? NAMES['look'] : parts?.[1] === undefined ? undefined : NAMES[name];
   if (name === 'guide' && parts?.[1] !== undefined) {
-    const out = guide(ask.base, query.get('topic'), 'http');
+    const out = guide(ask.base, query.get('topic'), guideDoor);
     if (ask.answer) used(false);
     return reply(out.text, out.ok ? 200 : 404);
   }
@@ -227,9 +287,11 @@ export async function answer(ask: Ask): Promise<Answer> {
       return said('error: bad_value — the body is not JSON.\nnext: send JSON, or use a GET address.', 400);
     }
   }
-  const out = await run(op, args);
+  const out = await run(op, args, { waitForPresentation: !html });
   used(todo.changes);
+  if (html && name === 'look' && out.ok)
+    return reply(JSON.stringify(currentState(), null, 2), 200, links(out.about ?? null));
   if (out.ok && out.image !== undefined && name === 'screenshot')
     return { status: 200, type: 'image/jpeg', body: out.image, base64: true };
-  return reply(`${before}${out.text}${listed(ask.base, out.next ?? links(out.about ?? null))}`);
+  return reply(`${before}${out.text}`, 200, out.next ?? links(out.about ?? null));
 }
