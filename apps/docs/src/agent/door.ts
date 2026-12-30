@@ -41,14 +41,14 @@ const escape = (value: string): string =>
   value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
 /** Give browser agents real anchors for the same direct-relay actions. */
-function webpage(base: string, text: string, status = 200, next: readonly Link[] = []): Answer {
+function webpage(base: string, text: string, status = 200, next: readonly Link[] = [], showFramework = true): Answer {
   const actions = next
     .slice(0, 16)
     .map((link) => `<li><a href="${escape(browserAction(address(base, link)))}">${escape(link.say)}</a></li>`);
   const actionsSection =
     actions.length === 0 ? '' : `<section><h2>Live actions</h2><ul>${actions.join('')}</ul></section>`;
   const current = escape(readValues(base));
-  const resume = `<nav><a href="${escape(sessionGuide(base))}">Reopen the session guide for live state and actions</a> · <a href="${current}">Read current values</a></nav>`;
+  const resume = `<nav><a href="${escape(sessionGuide(base))}">Open the session guide</a> · <a href="${current}">Read current values</a></nav>`;
   const content = text.split(WEB_ADDRESS).map((part, index) => {
     if (index % 2 === 0 || !URL.canParse(part)) return escape(part);
     const href = part.startsWith(`${base}/do/`) ? browserAction(part) : part;
@@ -57,7 +57,7 @@ function webpage(base: string, text: string, status = 200, next: readonly Link[]
   return {
     status,
     type: 'text/html; charset=utf-8',
-    body: `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>Glyph live guide</title><main>${resume}<pre>${content.join('')}</pre>${frameworkChoices(base)}${actionsSection}</main>`,
+    body: `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>Glyph live guide</title><main>${resume}<pre>${content.join('')}</pre>${showFramework ? frameworkChoices(base) : ''}${actionsSection}</main>`,
   };
 }
 
@@ -234,7 +234,7 @@ export async function answer(ask: Ask): Promise<Answer> {
   const guideDoor = html ? 'browser' : 'http';
   const reply = (text: string, status?: number, next: readonly Link[] = []): Answer =>
     html
-      ? webpage(ask.base, text, status, next)
+      ? webpage(ask.base, text, status, next, !skill)
       : said(`${text}${listed(ask.base, next)}\n\n[Read current values](${readValues(ask.base)})`, status);
   if (path === '/state' && ask.method === 'GET') {
     const state = currentState();
@@ -258,7 +258,7 @@ export async function answer(ask: Ask): Promise<Answer> {
     const entry = skill
       ? FRONT + (html ? '' : `\n[Open the live Glyph controls](${ask.base}/guide.html?n=${linkNonce()})\n\n`)
       : '';
-    const live = !skill || html;
+    const live = !skill;
     return reply(`${entry}${guide(ask.base, undefined, guideDoor, live).text}`, 200, live ? links(focused()) : []);
   }
 

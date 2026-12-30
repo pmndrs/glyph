@@ -281,7 +281,7 @@ try {
     prompt = decodeURIComponent(links[0]!.split('?q=')[1]!);
     assert.deepEqual(prompt.match(/https?:\/\/\S+/gu), [`${relay}/s/${mine}/skill.md?view=html`]);
     assert.match(prompt, /Tell me when you’ve read the guide and wait for my question/u);
-    assert.match(prompt, /At the start of each follow-up, reopen this original session guide/u);
+    assert.match(prompt, /Use the live response to confirm what changed/u);
     assert.ok(!links[0]!.includes('+'));
     await page.click('#relay .ways button >> nth=1');
     assert.equal(await page.evaluate('navigator.clipboard.readText()'), prompt);
@@ -431,6 +431,9 @@ try {
           await response.text(),
         );
         if (expected !== undefined) assert.match(page.text, expected);
+        if (new URL(url).pathname.endsWith('/skill.md')) {
+          assert.doesNotMatch(page.text, /## Now|params: tracking=|Code board framework/u);
+        }
         return page.anchors;
       };
       const action = (all: string[], op: string, dest: string) => {
@@ -451,8 +454,8 @@ try {
       const type = await openLinks(action(skill, 'focus', 'type'));
       const focused = await openLinks(action(type, 'focus', 'type/tracking'));
       assert.ok(focused.includes(skillUrl), 'live action responses point back to the original skill URL');
-      const tracking = await openLinks(skillUrl, /type\/tracking/u);
-      const react = tracking.find((href) => new URL(href).searchParams.get('framework') === 'react');
+      await openLinks(skillUrl);
+      const react = focused.find((href) => new URL(href).searchParams.get('framework') === 'react');
       assert.ok(react, 'the current exhibit offers a React switch');
       assert.equal(new URL(react).searchParams.get('view'), 'html');
       const switchedLinks = await openLinks(react);
@@ -484,8 +487,7 @@ try {
         values: { tracking: 0.35 },
       });
       assert.ok(current.includes(skillUrl));
-      const refreshedSkill = await openLinks(skillUrl, /params: tracking=0\.35 \(/u);
-      const set = action(refreshedSkill, 'set', 'type/tracking');
+      const set = action(current, 'set', 'type/tracking');
       const value = Number(new URL(set).searchParams.get('tracking'));
       const before = await told(tour, 'type/tracking');
       assert.equal((await fetch(set, { method: 'HEAD' })).status, 200);
@@ -495,9 +497,9 @@ try {
       const browserLink = new URL(set);
       assert.equal(browserLink.searchParams.has('rev'), false);
       browserLink.searchParams.set('utm_source', 'chatgpt.com');
-      await openLinks(browserLink.href);
+      await openLinks(browserLink.href, /0\.35[^\n]*1\.2/u);
       assert.equal(value, 1.2);
-      await openLinks(skillUrl, /params: tracking=1\.2 \(/u);
+      await openLinks(skillUrl);
       assert.equal(await place(tour), 'type/tracking');
       const changed = await told(tour, 'type/tracking');
       assert.equal(changed.params[0]!.value, value);

@@ -19,7 +19,7 @@ export const promptFor = (relay: string, session: string): string =>
 
 ${sessionGuide(`${relay}/s/${session}`)}
 
-Tell me when you’ve read the guide and wait for my question. At the start of each follow-up, reopen this original session guide. Read the current values and use the action links from the page you opened on that turn.`;
+Tell me when you’ve read the guide and wait for my question. When I ask about Glyph, use the guide to find an example and the live action links to show it. Use the live response to confirm what changed.`;
 
 const session = {
   type: 'string',
