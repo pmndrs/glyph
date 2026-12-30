@@ -14,14 +14,13 @@ word.visible = false;
 export const motion: IslandData = {
   slug: 'motion',
   title: 'Motion',
-  about:
-    'Type that moves: letters on circles and ribbons, words that arrive, and waves worked out on the graphics card.',
+  about: 'Use glyph transforms and shader inputs to animate text while preserving its layout.',
   drawing: 'gate',
   exhibits: [
     {
       slug: 'circle',
       title: 'On a circle',
-      summary: 'Bend a line of text into a ring and keep it turning.',
+      summary: 'Place each laid-out glyph on a circle and rotate it to follow the tangent.',
       use: 'Badges, dials, seals, a loader with something to say.',
       note: 'Letters spread at the rim and crowd inside it. Add letterSpacing on a small ring.',
       params: [n('radius', 3.2, 1.8, 4.2), n('speed', 0.3, -2, 2, 0.05)],
@@ -46,7 +45,7 @@ function frame(time) {
     {
       slug: 'ribbon',
       title: 'On a ribbon',
-      summary: 'Let a line of words ride a wave through space.',
+      summary: 'Offset glyph origins along a wave and rotate each glyph to follow its local slope.',
       use: 'Flags, banners, titles that float, text on a road.',
       note: 'Turn each letter to the slope under it, or the line looks broken.',
       params: [n('swing', 1.3, 0, 2.4), n('speed', 2, 0, 6, 0.1)],
@@ -73,7 +72,7 @@ function frame(time) {
     {
       slug: 'apart',
       title: 'Break apart',
-      summary: 'Throw a word’s letters out and bring every one home.',
+      summary: 'Interpolate each glyph from a scatter position back to its original `drawnOrigin`.',
       use: 'Entrances, exits, a word that reacts to a hit.',
       note: 'drawnOrigin is where a letter began, so home is always known.',
       params: [n('reach', 2.6, 0, 5, 0.1)],
@@ -105,7 +104,7 @@ function frame(time) {
     {
       slug: 'orbit',
       title: 'Orbit',
-      summary: 'Send the letters round in a carousel, front to back.',
+      summary: 'Apply a rotating 3D transform to each glyph to move the text through depth.',
       use: 'Logos, a crown over a character, a name around a planet.',
       note: 'Text is seen from both sides, so the far letters read backwards.',
       params: [n('radius', 3.8, 2, 5), n('speed', 0.5, -2, 2, 0.05)],
@@ -132,7 +131,7 @@ function frame(time) {
     {
       slug: 'flap',
       title: 'Split flap',
-      summary: 'Turn letters over one by one, like a departures board.',
+      summary: 'Stagger rotations by glyph index to animate characters independently in a split-flap display.',
       use: 'Scores, clocks, boards, any word that becomes another.',
       note: 'All the words are one text. Each line is a face of the board, and glyphAt() says which.',
       params: [n('speed', 0.45, 0.1, 1.5), n('delay', 0.08, 0, 0.25, 0.01)],
@@ -163,7 +162,7 @@ function frame(time) {
     {
       slug: 'words',
       title: 'Word by word',
-      summary: 'Drop a line in one word at a time and let each one land.',
+      summary: 'Group glyphs by word index so all glyphs in a word animate together.',
       use: 'Titles, lyrics, captions that keep time with a voice.',
       note: 'Spaces are not letters, so count words with glyphAt() and not by hand.',
       params: [n('height', 7, 1, 12, 0.5), n('gap', 0.32, 0.05, 0.8, 0.01)],
@@ -191,7 +190,7 @@ function frame(time) {
     {
       slug: 'drum',
       title: 'Drum',
-      summary: 'Wrap the lines of a text round a drum and turn it.',
+      summary: 'Map text lines onto a cylinder and rotate each glyph to face along the surface.',
       use: 'Pickers, credits, a wheel of choices.',
       note: 'One text holds every line, so the whole drum is drawn at once.',
       params: [n('radius', 3, 1.8, 4), n('speed', 0.5, -2, 2, 0.05)],
@@ -223,7 +222,7 @@ function frame(time) {
     {
       slug: 'ripple',
       title: 'Ripple',
-      summary: 'Send rings through a page of text without touching its layout.',
+      summary: 'Animate a material’s `positionNode` to ripple text without recomputing line layout.',
       use: 'Water, wind, an answer to a tap.',
       note: 'The graphics card does the moving. The text is laid out once and never again.',
       params: [n('depth', 0.6, 0, 2), n('speed', 3, 0, 8, 0.1)],
@@ -259,7 +258,7 @@ function frame(time) {
     {
       slug: 'letter-index',
       title: 'Letter by letter',
-      summary: 'A material can ask which letter it is drawing.',
+      summary: 'Enable `glyphInfo` to use `glyphIndex` in a material for per-glyph effects.',
       use: 'Waves, reveals and rainbows on long text, in one draw.',
       note: 'Turn on glyphInfo in the handle’s config. It is off to save memory.',
       params: [n('lift', 0.7, 0, 1.5)],

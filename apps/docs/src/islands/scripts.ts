@@ -3,14 +3,14 @@ import { n, pick, type IslandData } from './kinds.js';
 export const scripts: IslandData = {
   slug: 'scripts',
   title: 'Scripts',
-  about:
-    'Writing that is not English: joined letters, right to left, several scripts on a line, fonts that help each other.',
+  about: 'Shape mixed scripts with ordered font fallback, language settings, and bidirectional layout.',
   drawing: 'pointed',
   exhibits: [
     {
       slug: 'arabic',
       title: 'Arabic',
-      summary: 'Letters join, stack and run right to left, as the script needs.',
+      summary:
+        'Pass Arabic in source order. Glyph joins letters, positions marks, and lays out the right-to-left runs.',
       use: 'Any joined or stacked script, with no settings.',
       note: 'Write it in reading order. The shaper joins and orders the letters.',
       params: [n('size', 3, 1.5, 3.6, 0.1)],
@@ -25,7 +25,7 @@ export const scripts: IslandData = {
     {
       slug: 'direction',
       title: 'Direction',
-      summary: 'The paragraph takes its direction from its first strong letter, or from you.',
+      summary: 'Set `direction` to `auto`, `ltr`, or `rtl` to control the base reading `direction`.',
       use: 'Fixing a line that opens with a number or a brand name.',
       note: 'auto is right for nearly everything. Set it when the opening misleads.',
       params: [pick('direction', 'auto', 'auto', 'ltr', 'rtl')],
@@ -43,7 +43,7 @@ export const scripts: IslandData = {
     {
       slug: 'language',
       title: 'Language',
-      summary: 'Tell the font which language it is setting.',
+      summary: 'Set `language` to a tag such as `tr` to request localized glyph forms when the font provides them.',
       use: 'Letters whose shape depends on the language, as in Serbian or Turkish.',
       note: 'It changes a line only where the font holds forms for that language.',
       params: [pick('language', 'en', 'en', 'tr', 'nl', 'ar')],
@@ -58,7 +58,7 @@ export const scripts: IslandData = {
     {
       slug: 'fallback',
       title: 'Fallback',
-      summary: 'List fonts in order. Each letter takes the first that has it.',
+      summary: 'Use `createFontStack()` to try fonts in order and keep a grapheme cluster together.',
       use: 'Icons in a sentence, or one string in several scripts.',
       note: 'A font may appear once. Naming it twice throws a TypeError.',
       params: [n('size', 1.8, 1, 2.4)],
@@ -76,7 +76,7 @@ export const scripts: IslandData = {
     {
       slug: 'missing',
       title: 'Missing letters',
-      summary: 'Count what no font could draw before a reader meets it.',
+      summary: 'Check `measure().missingGlyphCount` for glyphs the configured fonts could not draw.',
       use: 'Checking names people typed against the fonts you ship.',
       note: 'A missing letter draws the font’s own blank box.',
       params: [],
@@ -99,7 +99,7 @@ export const scripts: IslandData = {
     {
       slug: 'line-breaks',
       title: 'Lines without spaces',
-      summary: 'Japanese has no spaces, and its lines still break in the right places.',
+      summary: 'Glyph uses Unicode line break rules to wrap Japanese text without spaces between words.',
       use: 'Chinese, Japanese and Korean text at any width.',
       note: 'A line never starts with a full stop or a comma. The rules are Unicode’s, so there is nothing to turn on.',
       params: [n('width', 11.2, 3, 14, 0.1), n('size', 1.5, 0.8, 2.4)],
@@ -126,7 +126,7 @@ export const scripts: IslandData = {
     {
       slug: 'devanagari',
       title: 'Devanagari',
-      summary: 'Letters join, and the short i is drawn before the letter it follows.',
+      summary: 'Glyph shapes Devanagari conjuncts and positions vowel marks from text in its original order.',
       use: 'Hindi, Marathi and Nepali, typed as they are spoken.',
       note: 'Draw a word as one text. Letters drawn apart, as in the first line, cannot join.',
       params: [n('typed', 6, 1, 6, 1)],
@@ -154,7 +154,8 @@ export const scripts: IslandData = {
     {
       slug: 'mixed',
       title: 'Both ways',
-      summary: 'Hebrew runs left. A name and a number inside it run right.',
+      summary:
+        'Glyph reorders left-to-right and right-to-left runs for display while keeping source offsets in input order.',
       use: 'Addresses, prices and product names inside Hebrew or Arabic.',
       note: 'The numbers are the typed order. Store text that way and never turn it round.',
       params: [pick('direction', 'auto', 'auto', 'ltr', 'rtl')],
@@ -181,7 +182,8 @@ const g = line.glyphs();
     {
       slug: 'thai',
       title: 'Thai',
-      summary: 'Vowels can sit over or under a letter, and tone marks go on top.',
+      summary:
+        'Glyph positions Thai vowel and tone marks together. Add a zero-width space to mark a possible line break.',
       use: 'Thai, and any script that stacks its marks.',
       note: 'Thai has no spaces and Glyph has no Thai word list. Put U+200B where a line may break.',
       params: [n('marks', 2, 0, 2, 1)],
@@ -200,7 +202,7 @@ const g = line.glyphs();
     {
       slug: 'korean',
       title: 'Korean',
-      summary: 'Letters come one by one and are drawn a syllable to a block.',
+      summary: 'A Korean font can shape a sequence of Hangul jamo into syllable blocks.',
       use: 'Names and text that reach you as single letters.',
       note: 'A line may break between any two blocks, inside a word too. Spaces are not needed.',
       params: [n('typed', 6, 1, 6, 1)],
@@ -228,7 +230,8 @@ const g = line.glyphs();
     {
       slug: 'chinese',
       title: 'Chinese',
-      summary: 'A comma never opens a line. It takes the letter before it along.',
+      summary:
+        'Unicode line breaking normally keeps closing punctuation, such as a full-width comma, with preceding text.',
       use: 'Columns of Chinese with both edges straight.',
       note: 'justify stretches word spaces, and there are none here. Make the width a whole number of letters.',
       params: [n('across', 7, 5, 8, 1)],
@@ -261,7 +264,7 @@ const g = line.glyphs();
     {
       slug: 'every-script',
       title: 'All at once',
-      summary: 'One string in eight scripts, from one list of fonts.',
+      summary: 'Supply fonts for each writing system in one stack to set multilingual text in a single paragraph.',
       use: 'Names, chat and place names from anywhere.',
       note: 'Fonts are asked in order, so put the look you want first and the large ones last.',
       params: [n('size', 1.65, 0.8, 1.8)],

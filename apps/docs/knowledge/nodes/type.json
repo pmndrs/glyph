@@ -32,6 +32,7 @@
       "How do I add letter spacing?",
       "Why did my letterSpacing of 1 push the letters so far apart?",
       "How do I track out small capitals?",
+      "My headline is cramped. Can I spread the letters out without changing kerning?",
       "Characters sit too tight or too loose, like CSS letter-spacing"
     ],
     "pages": ["reference/text-style#letterspacing", "explanation/coordinate-spaces#units"],

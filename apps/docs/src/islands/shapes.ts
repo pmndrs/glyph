@@ -3,13 +3,13 @@ import { n, pick, type IslandData } from './kinds.js';
 export const shapes: IslandData = {
   slug: 'shapes',
   title: 'Shapes',
-  about: 'Vector paths drawn from their curves on the GPU, sharp at any distance. This whole page is made of them.',
+  about: 'Draw vector paths and imported SVG artwork. Style, trim, and animate the strokes in the scene.',
   drawing: 'truss',
   exhibits: [
     {
       slug: 'shape',
       title: 'Shape',
-      summary: 'Draw a path with a fill, a stroke, or both.',
+      summary: 'Give `Shape` a `path` and set its `fill`, `stroke`, or both.',
       use: 'Icons, diagrams, rules and panels beside your text.',
       note: 'Paths use SVG’s axes: y points down.',
       params: [n('width', 0.25, 0, 1), n('fill', 0.3, 0, 1)],
@@ -26,7 +26,7 @@ export const shapes: IslandData = {
     {
       slug: 'path',
       title: 'Path',
-      summary: 'Write SVG path data, or draw it with a pen.',
+      summary: 'Create a reusable path from SVG path data or build one with drawing commands in `path()`.',
       use: 'Any outline, from a file or worked out in code.',
       note: 'Make a path once and share it. Shapes with one path share its data.',
       params: [n('points', 9, 3, 24, 1), n('inner', 0.5, 0.1, 1)],
@@ -43,7 +43,7 @@ export const shapes: IslandData = {
     {
       slug: 'fill-rule',
       title: 'Fill rule',
-      summary: 'Decide whether overlapping loops add up or cut holes.',
+      summary: 'Set `fillRule` to `evenodd` or `nonzero` to control how overlapping contours are filled.',
       use: 'Artwork from tools that expect evenodd.',
       note: 'nonzero is the default, in SVG and here.',
       params: [pick('rule', 'evenodd', 'evenodd', 'nonzero')],
@@ -57,7 +57,7 @@ export const shapes: IslandData = {
     {
       slug: 'dash',
       title: 'Dashes',
-      summary: 'Width, dashes and offset change live. Nothing is rebuilt.',
+      summary: 'Set `strokeDash` to a dash and gap length. Animate `strokeDashOffset` to move the pattern.',
       use: 'Routes, selections, marching borders.',
       note: 'A dash is one pair: how long, and how far apart.',
       params: [n('width', 0.5, 0.05, 1.4), n('dash', 0.9, 0.05, 5), n('gap', 0.9, 0, 5), n('speed', 1.5, -8, 8, 0.1)],
@@ -75,7 +75,7 @@ export const shapes: IslandData = {
     {
       slug: 'joins',
       title: 'Joins and caps',
-      summary: 'Finish corners and ends sharp, cut or round.',
+      summary: 'Use `strokeJoin` to shape corners and `strokeCap` to shape the ends of open strokes.',
       use: 'Matching a drawing to the weight of the type beside it.',
       note: 'A miter longer than strokeMiterLimit becomes a bevel, as in SVG.',
       params: [
@@ -102,7 +102,7 @@ export const shapes: IslandData = {
     {
       slug: 'trim',
       title: 'Trim',
-      summary: 'Draw a line on by moving its end from 0 to 1.',
+      summary: 'Set `strokeStart` and `strokeEnd` to fractions of the path length to show part of each contour.',
       use: 'Signatures, diagrams that sketch themselves, progress rings.',
       note: 'Every contour is trimmed by the same share of its own length.',
       params: [n('start', 0, 0, 1, 0.01), n('end', 0.8, 0, 1, 0.01)],
@@ -120,7 +120,7 @@ export const shapes: IslandData = {
     {
       slug: 'hairline',
       title: 'Hairlines',
-      summary: 'Measure a stroke in pixels and it stays that thin at any distance.',
+      summary: 'Set `strokeUnits` to `pixel` to keep the stroke width in device pixels as the shape scales.',
       use: 'Technical drawing, wireframes, selection outlines.',
       note: 'These are device pixels, so a sharp screen draws them finer.',
       params: [n('pixels', 1.5, 0.5, 8, 0.5)],
@@ -141,7 +141,7 @@ export const shapes: IslandData = {
     {
       slug: 'along',
       title: 'Along a path',
-      summary: 'Ask a path how long it is, and where you are on it.',
+      summary: 'Use `path.length` and `pointAt()` to place objects at distances along a path.',
       use: 'Moving something along a line, or spacing marks evenly.',
       note: 'The answer has a direction too, for turning what you place.',
       params: [n('count', 14, 2, 40, 1)],
@@ -163,7 +163,7 @@ export const shapes: IslandData = {
     {
       slug: 'svg',
       title: 'SVG',
-      summary: 'Put an SVG in the scene. Each element stays a shape you can move.',
+      summary: 'Load supported SVG artwork as scene shapes and find individual parts by their SVG IDs.',
       use: 'Logos, icons and illustrations from a design tool.',
       note: 'byId() finds the shapes of an element or a group by its id.',
       params: [n('scale', 0.42, 0.1, 0.8, 0.01)],
@@ -180,7 +180,7 @@ export const shapes: IslandData = {
     {
       slug: 'parse',
       title: 'Parse SVG',
-      summary: 'Read an SVG into plain data, with no renderer at all.',
+      summary: 'Use `parseSvg()` to read supported SVG paths, styles, and the view box without a renderer.',
       use: 'Checking or changing a drawing before it is shown.',
       note: 'Text, images, filters and masks are left out. A gradient is painted in the colour of its first stop.',
       params: [],
@@ -200,7 +200,7 @@ export const shapes: IslandData = {
     {
       slug: 'group',
       title: 'Shape group',
-      summary: 'Any number of shapes, drawn together in the order you list them.',
+      summary: 'Use `ShapeGroup` to batch compatible shapes while preserving their drawing order.',
       use: 'Charts, maps, thousands of icons.',
       note: 'A change of material starts another draw. A change of colour does not.',
       params: [n('count', 180, 1, 400, 1)],
@@ -221,7 +221,7 @@ export const shapes: IslandData = {
     {
       slug: 'material',
       title: 'Shape material',
-      summary: 'Write the surface in TSL. This page’s gold leaf is one.',
+      summary: 'Use `defineShapeMaterial()` for custom shading. Pass per-shape numbers through `data`.',
       use: 'Metal, glow, gradients, a light that runs along a line.',
       note: 'data gives each shape four numbers of its own for the material to read.',
       params: [n('glow', 0.6, 0, 3), n('spark', 5, 0, 10, 0.1)],

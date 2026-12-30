@@ -3,22 +3,23 @@
  * The page answers by these, and the build writes them to `/agent/tools.json` and `/skill.md`, so the relay that
  * carries them has no words of its own.
  */
-export const FRAMEWORK_IDS = ['three', 'react', 'vue', 'typegpu', 'pixi', 'pixi-react'] as const;
+const FRAMEWORK_IDS = ['three', 'react', 'vue', 'typegpu', 'pixi', 'pixi-react'] as const;
 
 export const SERVER = { name: 'glyph-site', title: 'Glyph site guide', version: '0.3.0' } as const;
 
 /** All a model must know before its first call. The rest comes back from get_guide. */
 export const INSTRUCTIONS =
-  "Drives the Glyph documentation site (GPU text and vector shapes for the web) on the person's own screen while they watch. Call get_guide first, with the session link or name from their prompt if they gave one: it joins their page and returns how to guide and the contents of the site.";
+  "Drives the Glyph documentation site (GPU text and vector shapes for the web) on the person's own screen while they watch. Call get_guide first, with the session link or name from their prompt if they gave one: it joins their page and returns the guide. Call look at the start of every turn to read the current exhibit and settings.";
 
-/** The words a person hands their agent. \`{skill}\` and \`{mcp}\` stand for the two addresses, \`{session}\` for the name. */
-export const PROMPT =
-  'Read {skill} and guide me through the Glyph documentation site that is open on my screen. That address is a live session with my page: each answer shows what is on screen and gives the addresses to open next. If the Glyph site MCP server ({mcp}) is already connected, use its tools instead, with session {session}.';
-/** `relay` is the relay's address with the site's name in it. */
+export const sessionGuide = (base: string): string => `${base}/skill.md?view=html`;
+
+/** The same single-link connection prompt is used on desktop and from the phone QR. */
 export const promptFor = (relay: string, session: string): string =>
-  PROMPT.replace('{skill}', `${relay}/s/${session}/skill.md`)
-    .replace('{mcp}', `${relay}/mcp`)
-    .replace('{session}', session);
+  `Read this Glyph session guide.
+
+${sessionGuide(`${relay}/s/${session}`)}
+
+Tell me when you’ve read the guide and wait for my question. When I ask about Glyph, use the guide to find an example and the live action links to show it. Use the live response to confirm what changed. For implementation advice, use the exact framework code and its complete setup file.`;
 
 const session = {
   type: 'string',
@@ -35,11 +36,6 @@ const framework = {
   type: 'string',
   enum: FRAMEWORK_IDS,
   description: 'The library the code is written for. Only "three" runs on the page; the others are shown.',
-} as const;
-const rev = {
-  type: 'integer',
-  minimum: 0,
-  description: 'The rev of the exhibit you last saw. The change is refused if the person changed it since.',
 } as const;
 const values = {
   type: 'object',
@@ -112,7 +108,7 @@ export const TOOLS = [
   tool(
     'describe',
     'Read about a place',
-    'Use when you need more about a place than focus said, without moving the view. detail: "summary" (default, short), "guide" (what to know first, more than the page shows, and links to the docs and source on GitHub), "params" (every value and its range), "code" (the whole sample, which write_code takes back), "file" (a complete runnable file for the person to take away).',
+    'Use when you need more about a place than focus said, without moving the view. detail: "summary" (default, short), "guide" (what to know first, more than the page shows, and links to the docs and source on GitHub), "params" (every value and its range), "code" (exact board source with structured live settings and source lines), "file" (the source and complete setup in that framework).',
     {
       place: place('What to read about. Leave out for the place in view.'),
       detail: { type: 'string', enum: ['summary', 'params', 'code', 'file', 'guide'] },
@@ -141,7 +137,7 @@ export const TOOLS = [
     'set_params',
     "Change an exhibit's values",
     'Use to make a point visible: goes to an exhibit and sets one or more of its values, as dragging them would. Says what changed. Names and ranges are in describe with detail "params"; a wrong one is refused with the right ones.',
-    { place: place('The exhibit, as island/exhibit.'), values, rev },
+    { place: place('The exhibit, as island/exhibit.'), values },
     ['place', 'values'],
     SHOW,
   ),
@@ -149,7 +145,7 @@ export const TOOLS = [
     'write_code',
     "Replace the code on an exhibit's board",
     'Use when the person wants to see different code run; call get_guide with topic "code" first. Goes to an exhibit and replaces the Three.js code on its board with yours, which runs at once in the site\'s own small interpreter. If it does not run, the answer has the line and the reason and the board is put back. null restores the exhibit\'s own code.',
-    { place: place('The exhibit, as island/exhibit.'), code, rev },
+    { place: place('The exhibit, as island/exhibit.'), code },
     ['place', 'code'],
     SHOW,
   ),

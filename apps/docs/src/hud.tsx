@@ -4,6 +4,7 @@ import { useLocation } from 'wouter';
 import { ISLANDS } from './islands/index.js';
 import { addressOf, go, hint, idOf } from './router.js';
 import { motion } from './motion.js';
+import { findDocs, loadSearch, type SearchIndex } from './search.js';
 import { stats } from './stats.js';
 import { islandOf } from './world.js';
 
@@ -23,12 +24,41 @@ export function Skip({ plain, onPlain }: { plain: boolean; onPlain: ((plain: boo
   );
 }
 
+const COMPACT_CONTENTS = '(width <= 1000px), (orientation: portrait), (height <= 520px) and (pointer: coarse)';
+const compactContents = (): boolean => matchMedia(COMPACT_CONTENTS).matches;
+
 /** A plain table of contents over the page. The agent does most of the travelling; this is for hands. */
 export function Contents() {
   const [path] = useLocation();
   const here = idOf(path);
-  const [open, setOpen] = useState(() => innerWidth >= innerHeight);
+  const [open, setOpen] = useState(() => !compactContents());
+  useEffect(() => {
+    const media = matchMedia(COMPACT_CONTENTS);
+    const resized = ({ matches }: MediaQueryListEvent): void => setOpen(!matches);
+    media.addEventListener('change', resized);
+    return () => media.removeEventListener('change', resized);
+  }, []);
   const [shown, show] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [index, setIndex] = useState<SearchIndex | 'unavailable'>();
+  const searching = query.trim() !== '';
+  const results = searching && index !== undefined && index !== 'unavailable' ? findDocs(index, query, 'place', 7) : [];
+  useEffect(() => {
+    if (!searching) return;
+    let current = true;
+    void loadSearch().then(
+      (ready) => {
+        if (current) setIndex(ready);
+      },
+      () => {
+        if (current) setIndex('unavailable');
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [searching]);
+
   const current = here === null ? null : islandOf(here);
   const unfolded = shown ?? current;
   useEffect(() => show(null), [current]);
@@ -52,14 +82,15 @@ export function Contents() {
           if (event.metaKey || event.ctrlKey) return;
           event.preventDefault();
           go(id);
+          setQuery('');
           if (!id.includes('/')) show(unfolded === id && here === id ? '' : id);
-          else if (innerWidth < innerHeight) setOpen(false);
+          else if (compactContents()) setOpen(false);
         }}
       >
         {title}
       </a>
       <span id={`about-${id}`} hidden>
-        {about}
+        {about.replaceAll('`', '')}
       </span>
     </>
   );
@@ -87,6 +118,33 @@ export function Contents() {
         </a>
       </header>
       {open && (
+        <input
+          className="contents-search"
+          type="search"
+          aria-label="Search Glyph documentation"
+          placeholder="Search"
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+          onKeyDown={(event) => event.stopPropagation()}
+        />
+      )}
+      {open && searching && (
+        <ol aria-label="Search results">
+          {results.map(([, id, title, summary]) => (
+            <li key={id}>{link(id, title, islandOf(id), summary)}</li>
+          ))}
+          {results.length === 0 && (
+            <li role="status">
+              {index === 'unavailable'
+                ? 'Search is unavailable.'
+                : index === undefined
+                  ? 'Searching…'
+                  : 'No matching exhibits.'}
+            </li>
+          )}
+        </ol>
+      )}
+      {open && !searching && (
         <ol ref={list}>
           {ISLANDS.map(({ slug, title, about, exhibits }, index) => (
             <li key={slug}>

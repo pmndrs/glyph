@@ -1,8 +1,9 @@
+import { findDocs, loadSearch } from '../search.js';
 import { baked, BAKER } from '../baked.js';
-import { describe } from '../describe.js';
+import { describe, exhibitExample } from '../describe.js';
 import { HOME } from '../home.js';
 import { ISLANDS, STOPS } from '../islands/index.js';
-import { Edited, focused, LIVE, places, view, type Values } from '../world.js';
+import { Edited, focused, FRAMEWORKS, LIVE, places, view, type Values } from '../world.js';
 
 /**
  * What an agent may ask of the page, and the words it is answered in. Only the page knows what is on it, so
@@ -23,7 +24,6 @@ interface Told {
   readonly use: string;
   readonly note: string;
   readonly address: string;
-  readonly rev: number;
   readonly edited: boolean;
   readonly writable: boolean;
   /** The library every board shows code for now, and the ones this exhibit has code for. */
@@ -53,10 +53,13 @@ export interface Link {
   readonly op: string;
   readonly args: Readonly<Record<string, unknown>>;
 }
+export type Example = NonNullable<ReturnType<typeof exhibitExample>> & { readonly file?: string };
 export interface Out {
   ok: boolean;
   text: string;
   image?: string;
+  example?: Example;
+  visitor?: string;
   /** The place the answer is about, which the things to do next are chosen for. */
   about?: string | null;
   /** The things to do next, where the answer knows better than the place does. */
@@ -80,8 +83,6 @@ interface Seen {
   readonly exhibits: Map<string, { rev: number; values: Readonly<Record<string, number | string>>; edited: boolean }>;
 }
 let seen: Seen | undefined;
-/** What the agent was last told, which is what its next change is checked against. */
-let known: Seen | undefined;
 const now = (): Seen => ({
   focus: focused(),
   exhibits: new Map(
@@ -104,27 +105,11 @@ function visitor(): string[] {
     const changed = Object.keys(one.values)
       .filter((name) => was.values[name] !== one.values[name])
       .map((name) => `${name} ${was.values[name]} → ${one.values[name]}`);
-    if (changed.length > 0) lines.push(`changed ${id}: ${changed.join(', ')} (rev ${one.rev})`);
-    else lines.push(`${one.edited ? 'edited the code of' : 'put back the code of'} ${id} (rev ${one.rev})`);
+    if (changed.length > 0) lines.push(`changed ${id}: ${changed.join(', ')}`);
+    else lines.push(`${one.edited ? 'edited the code of' : 'put back the code of'} ${id}`);
   }
   return lines.length === 0 ? [] : [`visitor: ${cut(lines.join('; '), 600)}`];
 }
-
-// Hands win: while the visitor is pressing or typing, an agent's changes wait.
-let held = false;
-let typed = -Infinity;
-addEventListener('pointerdown', (event) => void (held = event.isTrusted), true);
-addEventListener('pointerup', () => void (held = false), true);
-addEventListener('pointercancel', () => void (held = false), true);
-addEventListener('keydown', (event) => void (typed = event.isTrusted ? performance.now() : typed), true);
-const busy = (): Out | undefined =>
-  held || performance.now() - typed < 1200
-    ? fail(
-        'visitor_busy',
-        'the person is dragging or typing on the page right now, and their hands come first.',
-        'say what you were about to do, give them a moment, then call look and go on from what you find.',
-      )
-    : undefined;
 
 // ---------------------------------------------------------------------------------------------------------------
 // What is said about a place.
@@ -153,7 +138,7 @@ function head(id: string | null): string {
     const index = ISLANDS.findIndex(({ slug }) => slug === id);
     return `at ${id} — island ${index + 1}, ${ISLANDS[index]!.title}`;
   }
-  return `at ${id} — ${stop.island.title} › ${stop.exhibit.title} (${stop.number}) · rev ${told(id).rev}`;
+  return `at ${id} — ${stop.island.title} › ${stop.exhibit.title} (${stop.number})`;
 }
 
 function body(id: string | null): string[] {
@@ -258,39 +243,27 @@ const touch = <T>(result: T): T => {
   touched = performance.now();
   return result;
 };
-async function goTo(id: string | null): Promise<void> {
+async function goTo(id: string | null, waitForPresentation = true): Promise<void> {
   if (focused() === id) return;
   const since = performance.now() - touched;
   if (since < 300) await sleep(300 - since);
   site()!.focus(id);
-  await rest();
+  if (waitForPresentation) {
+    await rest();
+    return;
+  }
+  // The live state commits before the camera and exhibit finish animating.
+  for (const began = performance.now(); focused() !== id; await sleep(25))
+    if (performance.now() - began > 1500) throw new Error('The scene did not reach the requested exhibit.');
 }
 
-/** Refuses a change to an exhibit the visitor altered after the agent last saw it. */
-function stale(id: string, rev: unknown): Out | undefined {
-  const one = told(id);
-  const expected = typeof rev === 'number' ? rev : (known?.exhibits.get(id)?.rev ?? one.rev);
-  if (one.rev === expected) return undefined;
-  return fail(
-    'stale_rev',
-    `${id} is at rev ${one.rev}, not ${expected}: it was changed after you last saw it. Now: ${params(one)}; code ${one.edited ? 'edited' : 'the exhibit’s own'}.`,
-    `tell the person what you see, and if the change is still wanted call again with rev ${one.rev}.`,
-  );
-}
-
-export interface Entry {
+interface Entry {
   readonly kind: string;
   readonly signature: string;
   readonly doc: string;
   readonly members: readonly { readonly name: string; readonly signature: string; readonly doc: string }[];
   readonly source?: string;
 }
-/** Words too common to tell one place from another. */
-const DULL = new Set(
-  'the and for how can with what why does not this that from into are you your use using add get make text glyph'.split(
-    ' ',
-  ),
-);
 /** Where to see micro itself, once its own pages are published beside this site. */
 const itself = (live: string): string =>
   LIVE ? `See micro itself at ${location.origin}${live}` : 'micro is not released yet, so its own pages are not up.';
@@ -311,10 +284,10 @@ function got(path: string, as: 'text' | 'json'): Promise<unknown> {
   return made;
 }
 
-const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>> = {
+const OPS: Record<string, (given: Record<string, unknown>, waitForPresentation: boolean) => Out | Promise<Out>> = {
   look: () => ({ ok: true, text: [here(), ...body(focused())].join('\n') }),
 
-  async focus({ place, framework }) {
+  async focus({ place, framework }, waitForPresentation) {
     if (typeof place !== 'string')
       return fail(
         'bad_argument',
@@ -323,12 +296,10 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
       );
     const found = find(place ?? '', false);
     if ('ok' in found) return found;
-    const blocked = focused() === found.id && framework === undefined ? undefined : busy();
-    if (blocked !== undefined) return blocked;
     const problem = framework === undefined ? undefined : touch(site()!.use(String(framework)));
     if (problem !== undefined)
       return fail('bad_value', `${problem}.`, 'call again with one of those, or without framework.');
-    await goTo(found.id);
+    await goTo(found.id, waitForPresentation);
     return { ok: true, text: [here(), ...body(found.id)].join('\n') };
   },
 
@@ -339,18 +310,16 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
     const stop = id === null ? undefined : STOPS.get(id);
     if (id === null || stop === undefined)
       return { ok: true, about: id, text: [head(id).replace(/^at /u, ''), ...body(id)].join('\n') };
-    if (
-      framework !== undefined &&
-      !['three', 'react', 'vue', 'typegpu', 'pixi', 'pixi-react'].includes(String(framework))
-    )
+    const requested = framework === undefined ? view.framework : FRAMEWORKS.find(({ id }) => id === framework)?.id;
+    if (requested === undefined)
       return fail(
         'bad_value',
         `there is no code for "${cut(String(framework), 30)}".`,
         'framework is one of three, react, vue, typegpu, pixi, pixi-react.',
       );
-    const one = told(id, framework === undefined ? undefined : String(framework));
-    const shows = framework === undefined ? one.framework : String(framework);
-    const top = `${id} — ${stop.island.title} › ${one.title} (${stop.number}) · rev ${one.rev}`;
+    const one = told(id, requested);
+    const shows = requested;
+    const top = `${id} — ${stop.island.title} › ${one.title} (${stop.number})`;
     if (detail === 'params')
       return {
         ok: true,
@@ -368,6 +337,7 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
     if (detail === 'code')
       return {
         ok: true,
+        example: exhibitExample(id, requested)!,
         text: [
           `${top} · code for ${one.live === undefined ? shows : 'micro'}${one.edited && shows === 'three' ? ', edited' : ''}${one.writable ? '' : ' · no Three.js version runs here, so write_code is refused'}`,
           '```tsx',
@@ -388,17 +358,22 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
               : `next: write_code edits the three version, the one that runs: describe("${id}", detail="code", framework="three")`,
         ].join('\n'),
       };
-    if (detail === 'file')
+    if (detail === 'file') {
+      const example = exhibitExample(id, requested)!;
+      const file = one.file === one.code ? undefined : one.file;
       return {
         ok: true,
+        example: file === undefined ? example : { ...example, file },
         text: [
-          `${top} · a whole file for ${one.live === undefined ? shows : 'micro'}: imports, fonts, setup and loop`,
+          file === undefined
+            ? `${top} · board source`
+            : `${top} · a whole file for ${shows}: imports, fonts, setup and loop`,
           '```tsx',
-          one.file ?? one.code,
+          file ?? one.code,
           '```',
-          'This is for the person to take away. The board runs only the sample inside it: describe with detail "code" for that.',
         ].join('\n'),
       };
+    }
     if (detail === 'guide') {
       // What lies below the exhibit is published with the site, one small page each.
       const page = await got(`/agent/${id}.md`, 'text').catch(() => '');
@@ -412,7 +387,7 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
           ...related
             .slice(0, 3)
             .map((other) => ({ say: `go to the related ${other}`, op: 'focus', args: { place: other } })),
-          { say: 'read the whole code on the board', op: 'describe', args: { place: id, detail: 'code' } },
+          { say: 'read the exact code and settings on the board', op: 'describe', args: { place: id, detail: 'code' } },
         ],
         text: cut(
           [
@@ -445,45 +420,17 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
 
   /** A question in the person's words, to the places, pages and names that answer it. */
   async find({ q }) {
-    const words = String(q ?? '')
-      .toLowerCase()
-      .split(/[^\p{L}\p{N}]+/u)
-      .filter((word) => word.length > 2 && !DULL.has(word))
-      .slice(0, 12);
-    if (words.length === 0)
+    const query = String(q ?? '').trim();
+    if (query === '')
       return fail('bad_value', 'q is a question or a few words.', 'call again with what the person asked.');
-    const rows = (await got('/agent/find.json', 'json')) as readonly (readonly [string, string, string, string])[];
-    const pairs = words.slice(1).map((word, at) => `${words[at]} ${word}`);
-    const scored = rows
-      .map((row) => {
-        const [kind, address, title, about] = row;
-        const [name, where, rest] = [title, address.replace(/^https?:\/\/\S+\//u, ''), about].map(
-          (part) =>
-            ` ${part
-              .toLowerCase()
-              .split(/[^\p{L}\p{N}]+/u)
-              .join(' ')} `,
-        );
-        let score = 0;
-        // Whole words, with a plural let through; words that stand together in the question count again together.
-        const has = (part: string, word: string): boolean => part.includes(` ${word} `) || part.includes(` ${word}s `);
-        for (const word of words)
-          score += (has(name!, word) ? 3 : 0) + (has(where!, word) ? 2 : 0) + (has(rest!, word) ? 1 : 0);
-        for (const pair of pairs) score += name!.includes(` ${pair}`) || rest!.includes(` ${pair}`) ? 4 : 0;
-        return { row, score: kind === 'place' ? score * 1.5 : score };
-      })
-      .filter(({ score }) => score > 0)
-      .sort((a, b) => b.score - a.score);
-    const best = (kind: string, most: number) =>
-      scored
-        .filter(({ row }) => row[0] === kind)
-        .slice(0, most)
-        .map(({ row }) => row);
-    const [found, pages, names] = [best('place', 3), best('guide', 2), best('api', 2)];
+    const index = await loadSearch();
+    const found = findDocs(index, query, 'place', 3);
+    const pages = findDocs(index, query, 'guide', 2);
+    const names = findDocs(index, query, 'api', 2);
     if (found.length + pages.length + names.length === 0)
       return fail(
         'nothing_found',
-        `nothing here matches "${cut(words.join(' '), 60)}".`,
+        `nothing here matches "${cut(query, 60)}".`,
         'try other words, or focus("") and look for the islands.',
       );
     return {
@@ -557,19 +504,17 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
     };
   },
 
-  async set_params({ place, values, rev }) {
+  async set_params({ place, values }, waitForPresentation) {
     const found = find(place, true);
     if ('ok' in found) return found;
     const id = found.id!;
-    const blocked = busy() ?? stale(id, rev);
-    if (blocked !== undefined) return blocked;
     if (typeof values !== 'object' || values === null)
       return fail(
         'bad_value',
         'values is an object of names and new values.',
         `describe("${id}", detail="params") lists them.`,
       );
-    await goTo(id);
+    await goTo(id, waitForPresentation);
     const before = told(id);
     const problem = touch(site()!.set(id, values as Record<string, unknown>));
     if (problem !== undefined)
@@ -586,12 +531,12 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
         const was = before.params.find((one) => one.name === param.name)!.value;
         return `${param.name} ${was} → ${param.value}${typeof asked === 'number' && asked !== param.value ? ` (asked ${asked}, held to its range and step)` : ''}`;
       });
-    await frames(2);
+    if (waitForPresentation) await frames(2);
     const fault = site()!.error();
     return {
       ok: true,
       text: [
-        `ok · ${id} rev ${after.rev}`,
+        `ok · ${id}`,
         changed.length > 0 ? `changed: ${changed.join(', ')}` : 'nothing changed: the values were already so',
         params(after),
         ...(fault === undefined ? [] : [`the board is not running: ${fault.message}`]),
@@ -599,7 +544,7 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
     };
   },
 
-  async write_code({ place, code, rev }) {
+  async write_code({ place, code }) {
     const found = find(place, true);
     if ('ok' in found) return found;
     const id = found.id!;
@@ -612,8 +557,6 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
       );
     if (code !== null && typeof code !== 'string')
       return fail('bad_value', 'code is the whole new code as a string, or null.', 'call again with code.');
-    const blocked = busy() ?? stale(id, rev);
-    if (blocked !== undefined) return blocked;
     await goTo(id);
     const previous = places.get(id)!.get(Edited)!.code;
     const problem = touch(site()!.write(id, code ?? undefined));
@@ -622,7 +565,7 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
     if (document.hidden)
       return {
         ok: true,
-        text: `ok · ${id} rev ${told(id).rev}\nwritten, but the tab is in the background, so it has not run yet: ask the person to bring it forward, then call look.`,
+        text: `ok · ${id}\nwritten, but the tab is in the background, so it has not run yet: ask the person to bring it forward, then call look.`,
       };
     await frames(3);
     const fault = focused() === id ? site()!.error() : undefined;
@@ -635,7 +578,7 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
         text: [
           `error: code_error — line ${line}, column ${column}: ${fault.message}`,
           `  ${line} | ${cut(text, 160)}`,
-          `The board was put back as it was (rev ${told(id).rev}).`,
+          `The board was put back as it was.`,
           `next: fix that line and call write_code again; describe("${id}", detail="code") shows code that runs.`,
         ].join('\n'),
       };
@@ -644,7 +587,7 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
     return {
       ok: true,
       text: [
-        `ok · ${id} rev ${after.rev}`,
+        `ok · ${id}`,
         code === null
           ? 'the exhibit’s own code is back on the board and runs'
           : `the board runs your ${told(id, 'three').code.split('\n').length} lines of Three.js`,
@@ -675,11 +618,11 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
           `"${cut(tool, 30)}" is not a step.`,
           'steps are focus, set_params, write_code, describe, look and wait.',
         );
-      else last = await OPS[tool](step);
+      else last = await OPS[tool](step, true);
       lines.push(
         `${at + 1}. ${tool}${step['place'] === undefined ? '' : ` ${String(step['place']) || '""'}`}: ${cut(last.text.split('\n')[0]!, 110)}`,
       );
-      known = seen = now();
+      seen = now();
       if (!last.ok) {
         lines.push(`stopped at step ${at + 1} of ${steps.length}; the steps before it were done.`);
         break;
@@ -720,7 +663,11 @@ const OPS: Record<string, (given: Record<string, unknown>) => Out | Promise<Out>
 /** Counts what agents have asked, so that putting the page somewhere can tell it has been overtaken. */
 let asked = 0;
 /** Does one thing an agent asked, and says in words how it went. */
-export async function run(op: string, given: unknown): Promise<Out> {
+export async function run(
+  op: string,
+  given: unknown,
+  { waitForPresentation = true }: { waitForPresentation?: boolean } = {},
+): Promise<Out> {
   for (
     const began = performance.now();
     site() === undefined || !document.documentElement.hasAttribute('data-ready');
@@ -732,12 +679,11 @@ export async function run(op: string, given: unknown): Promise<Out> {
   const todo = OPS[op];
   if (todo === undefined)
     return fail('unknown_command', `this page does not know "${cut(op, 30)}".`, 'ask the person to reload the page.');
-  known = seen;
   const did = visitor();
   const args = typeof given === 'object' && given !== null ? (given as Record<string, unknown>) : {};
   let out: Out;
   try {
-    out = await todo(args);
+    out = await todo(args, waitForPresentation);
   } catch (error) {
     out = fail(
       'page_error',
@@ -750,7 +696,18 @@ export async function run(op: string, given: unknown): Promise<Out> {
     const named = typeof args['place'] === 'string' ? args['place'].trim().replaceAll(/^\/+|\/+$/gu, '') : undefined;
     out.about = op === 'describe' && named !== undefined && places.has(named) ? named : focused();
   }
-  return did.length === 0 ? out : { ...out, text: `${did.join('\n')}\n${out.text}` };
+  return did.length === 0 ? out : { ...out, visitor: did.join('\n'), text: `${did.join('\n')}\n${out.text}` };
+}
+
+/** Live state for direct agents, read from the page handling the request. */
+export function currentState() {
+  const place = focused();
+  return {
+    connected: true,
+    place,
+    framework: view.framework,
+    values: place === null || !STOPS.has(place) ? {} : places.get(place)!.get(Edited)!.values,
+  };
 }
 
 /** What is on screen, said without telling the agent anything it is then held to: for an address anyone may read. */
@@ -809,12 +766,12 @@ export function links(id: string | null): Link[] {
           {
             say: `set ${param!.name} to ${other}`,
             op: 'set_params',
-            args: { place: id, values: { [param!.name]: other }, rev: one.rev },
+            args: { place: id, values: { [param!.name]: other } },
           },
         ]),
     one.edited
-      ? { say: "put the exhibit's own code back", op: 'write_code', args: { place: id, code: null, rev: one.rev } }
-      : { say: 'read the whole code on the board', op: 'describe', args: { place: id, detail: 'code' } },
+      ? { say: "put the exhibit's own code back", op: 'write_code', args: { place: id, code: null } }
+      : { say: 'read the exact code and settings on the board', op: 'describe', args: { place: id, detail: 'code' } },
     go(order[(at + 1) % order.length]!, `go on to ${order[(at + 1) % order.length]}`),
     go(stop.island.slug, `list the island ${stop.island.title}`),
   ].slice(0, 5);
@@ -836,47 +793,42 @@ const changed = (): Where['changes'] =>
       return moved || code !== undefined ? [[id, { values, ...(code === undefined ? {} : { code }) }]] : [];
     }),
   );
-export const where = (): Where => ({ place: focused(), framework: view.framework, changes: changed() });
+export const where = (): Where => ({
+  place: focused(),
+  framework: view.framework,
+  changes: changed(),
+});
+
+/** Applies the saved part of an exhibit that still exists in this build. */
+function restoreEdit(page: Site, id: string, want: Where['changes'][string] | undefined): void {
+  const stop = STOPS.get(id);
+  if (stop === undefined) return;
+  const now = places.get(id)!.get(Edited)!;
+  for (const { name, value } of stop.exhibit.params) {
+    const saved = want?.values?.[name] ?? value;
+    if (now.values[name] !== saved && page.set(id, { [name]: saved }) !== undefined) page.set(id, { [name]: value });
+  }
+  const code = typeof want?.code === 'string' ? want.code : undefined;
+  if (now.code !== code) touch(page.write(id, code));
+}
 
 /** Puts the page as it is described. What is already so is left alone. */
-export async function put(to: Where): Promise<void> {
+export async function put(to: Where): Promise<boolean> {
   for (
     const began = performance.now();
     site() === undefined || !document.documentElement.hasAttribute('data-ready');
     await sleep(100)
   )
-    if (performance.now() - began > 20_000) return;
+    if (performance.now() - began > 20_000) return false;
   const page = site()!;
-  const same = (): boolean => {
-    const now = where();
-    return (
-      now.place === to.place &&
-      now.framework === to.framework &&
-      JSON.stringify(now.changes) === JSON.stringify(to.changes)
-    );
-  };
-  // The page puts itself by its address, a moment after the address changes, and that can undo what is set here
-  // too soon. So it is set, left to come to rest, and set again if it did not hold.
+  // Let the router commit the destination before restoring values and code. A newer site can retire exhibits.
   const began = asked;
-  // Anything an agent asks meanwhile comes first: this stops rather than pull the page back.
-  for (let tries = 0; tries < 4 && began === asked && !same(); tries += 1) {
-    if (to.place !== focused() && (to.place === null || places.has(to.place))) {
-      page.focus(to.place);
-      await sleep(400);
-    }
-    const before = changed();
-    for (const id of new Set([...Object.keys(before), ...Object.keys(to.changes)])) {
-      const stop = STOPS.get(id);
-      if (stop === undefined) continue;
-      const want = to.changes[id];
-      const values = want?.values ?? Object.fromEntries(stop.exhibit.params.map((param) => [param.name, param.value]));
-      const now = places.get(id)!.get(Edited)!;
-      if (Object.keys(values).some((name) => now.values[name] !== values[name])) touch(page.set(id, values));
-      if (now.code !== want?.code) touch(page.write(id, want?.code));
-    }
-    // Last, since writing code turns the boards to Three.js.
-    if (to.framework !== view.framework) touch(page.use(to.framework));
-    await sleep(500);
-  }
-  seen = known = undefined;
+  await goTo(to.place !== null && places.has(to.place) ? to.place : null, false);
+  if (began !== asked) return false;
+  for (const id of new Set([...Object.keys(changed()), ...Object.keys(to.changes)]))
+    restoreEdit(page, id, to.changes[id]);
+  // Writing turns the board to Three.js, so restore the framework after the code.
+  if (to.framework !== view.framework && page.use(to.framework) !== undefined) page.use('three');
+  seen = undefined;
+  return true;
 }

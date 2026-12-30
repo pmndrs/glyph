@@ -1,3 +1,4 @@
+import { span, txt, type slug } from '@pmndrs/glyph';
 import { path, type ShapePath } from '@pmndrs/glyph/shape';
 import type { Shape } from '@pmndrs/glyph/three/shape';
 import { Group, Vector3, type Object3D, type Ray } from 'three/webgpu';
@@ -6,21 +7,23 @@ import type { Elevation } from './drawings.js';
 import { Easel } from './easel.js';
 import { card } from './materials.js';
 import { ISLANDS, STOPS } from './islands/index.js';
-import { clamp, ease, faces, GOLD, handle, layer, shape, SILVER, Spring, takeDown, WHITE, Word } from './lib.js';
+import { clamp, ease, faces, handle, layer, shape, SILVER, Spring, takeDown, WHITE, Word } from './lib.js';
 import { FULL, motion } from './motion.js';
+import { accentOf, STAGE_CHARCOAL, STAGE_WHITE } from './palette.js';
 import { drawingFor } from './specimens.js';
 import { Stage } from './stage.js';
 import { boardOf, Edited, focused, places, sourceOf, view, type Param } from './world.js';
 
-/** The three trees everything hangs from: shapes, type on the page, type standing off it. */
+/** Separate the flat prose, easel code, and raised specimens so their text batches keep their paint order. */
 export interface Roots {
   readonly ink: Object3D;
   readonly texts: Object3D;
+  readonly code: Object3D;
   readonly raised: Object3D;
 }
 
 /** The order the parts of a place are painted in, far to near. */
-const ORDER = { print: 0, clear: 0.5, back: 1, elevation: 2, title: 3, front: 4, demo: 5, code: 6 } as const;
+const ORDER = { print: 0, clear: 0.5, back: 1, elevation: 2, title: 3, front: 4, code: 4.5, demo: 5 } as const;
 const PITCH = 118;
 const FIRST = 205 * Math.max(1, ISLANDS.length / 14);
 
@@ -58,15 +61,13 @@ export const EDGE = Math.max(...[...PLAN.values()].map(([x, y]) => Math.hypot(x,
  * to its right, the drawing behind the demo, a placard in front of each. A phone stacks them instead.
  */
 const SET = {
-  wide: { demo: [5, 7], scale: 1.6, code: [33, 26], room: [60, 25], building: 2, card: [5, -7], name: 0 },
-  narrow: { demo: [5, 6], scale: 1.45, code: [1.5, -22], room: [51, 9], building: 5, card: [5, -10], name: 3 },
+  wide: { demo: [5, 7], scale: 1.6, code: [38, 26], room: [60, 25], building: 2, card: [5, -7], name: -2.8 },
+  narrow: { demo: [5, 6], scale: 1.45, code: [1.5, -18], room: [51, 9], building: 5, card: [5, -10], name: 2.4 },
 } as const;
 /** The demo's own page: what its code calls 14 by 9, with room over it. */
 const STAGE = { width: 14, height: 9, top: 10.2 } as const;
 /** The frames a new demo is got ready in. */
 const WARM = 6;
-/** How far a placard leans back from lying flat. */
-const LEAN = 0.72;
 const HAIR = { fill: null, strokeUnits: 'pixel', strokeJoin: 'round', strokeCap: 'butt' } as const;
 
 const drawn = new Map<string, Elevation>();
@@ -123,7 +124,7 @@ export class Place {
   depth = 0;
   readonly open = new Spring(0, 22, 9.4);
   readonly at: readonly [number, number];
-  readonly #roots: Group[];
+  readonly #roots: Readonly<Record<keyof Roots, Group>>;
   /** What is still to be made of it: a step at a time, so no frame waits for a whole place. */
   readonly #making: Generator<void>;
   /** Whether all that is seen from afar has been made. */
@@ -140,24 +141,21 @@ export class Place {
   #away = false;
   #idle = 0;
   /** Everything that folds up off the page together, and what then moves back through it to give it depth. */
-  #hinge!: Group;
+  #hinge: Group | undefined;
   #front!: Shape;
   #inner!: Shape;
   #back!: Shape;
   readonly #edges: Shape[] = [];
-  #gold!: Shape;
+  #accent!: Shape;
   readonly #prints: Shape[] = [];
-  #deep = 0;
+  readonly #deep = 11;
   readonly #texts: ReturnType<typeof handle.createText>[] = [];
   readonly #plot: Shape[] = [];
   readonly #set: (typeof SET)[keyof typeof SET];
-  #dim = -1;
   /** The moment its demo is held at, while the page holds still. */
   #held: number | undefined;
   /** Seconds since the reader set out for here: what stands up, in turn, is timed from it. */
   #since = 0;
-  readonly #cards: Group[] = [];
-  readonly #lean = new Spring(0, 60, 11);
   #clear0: Shape | undefined;
   readonly #tilt = new Spring(0, 40, 8.6);
   #easel: Easel | undefined;
@@ -166,7 +164,6 @@ export class Place {
   #seen = -1;
   /** 0 is a drawing on the page, 1 a volume standing on it. */
   #risen = 0;
-  #lit = false;
   #age = 0;
   hover = false;
 
@@ -177,12 +174,13 @@ export class Place {
   ) {
     this.at = PLAN.get(id)!;
     this.#set = SET[narrow ? 'narrow' : 'wide'];
-    this.#roots = [roots.ink, roots.texts, roots.raised].map((parent) => {
+    const at = (parent: Object3D): Group => {
       const group = new Group();
       group.position.set(this.at[0], this.at[1], 0);
       parent.add(group);
       return group;
-    });
+    };
+    this.#roots = { ink: at(roots.ink), texts: at(roots.texts), code: at(roots.code), raised: at(roots.raised) };
     this.#making = this.#make();
   }
 
@@ -197,14 +195,14 @@ export class Place {
     const { id, narrow } = this;
     const stop = STOPS.get(id);
     const island = ISLANDS.find(({ slug }) => slug === id.split('/')[0])!;
-    const [ink, texts, raised] = this.#roots as [Group, Group, Group];
+    const ink = this.#roots.ink;
 
     const landmark = stop === undefined;
     const tall = landmark ? 11 : 7.6;
     this.title = new Word(stop?.exhibit.title ?? island.title, {
       font: 'black',
       size: tall,
-      face: landmark ? GOLD : SILVER,
+      face: STAGE_WHITE,
       lift: 'turn',
       depth: landmark ? 1.6 : 1,
       delay: 0.045,
@@ -220,16 +218,54 @@ export class Place {
     this.depth = narrow && !landmark ? 66 : Math.max(this.title.width * fit, 28) + 9;
     yield;
 
+    if (!landmark) {
+      this.width = narrow ? this.#set.building + buildingFor(id).width * 1.02 : 80;
+      this.#caption(stop.exhibit.summary, this.#set.card, narrow ? 23 : 24, narrow ? 1.35 : 1.4);
+      return;
+    }
+
     const drawing = buildingFor(id);
-    const scale = landmark ? 1.5 : narrow ? 1.02 : 0.78;
-    const from = landmark ? 5 : this.#set.building;
-    this.width = landmark || narrow ? from + drawing.width * scale : 80;
+    this.width = 5 + drawing.width * 1.5;
+    yield* this.#drawElevation(drawing, accentOf(island.slug));
+    this.#caption(island.about, [5, -9], narrow ? 30 : 40, narrow ? 1.4 : 1.55);
+    const rule = shape(layer(ink, ORDER.print), {
+      ...HAIR,
+      path: path((pen) => ruled(pen, 5, -9, narrow ? 35 : 45, -9)),
+      stroke: SILVER,
+      strokeWidth: 1,
+      strokeOpacity: 0.44,
+      strokeEnd: 0.0001,
+    });
+    this.#plot.push(rule);
+  }
+
+  /** A short description on the floor by the specimen or the category drawing. */
+  #caption(text: string, [x, baseline]: readonly [number, number], width: number, size: number): void {
+    const code = span(faces.mono, { color: '#ebd6b8', fontSize: size * 0.96 });
+    const runs = text.split(/`([^`]+)`/u);
+    const content = runs.reduce(
+      (line, run, index) => txt`${line}${index % 2 === 0 ? run : code`${run}`}`,
+      txt<typeof slug>``,
+    );
+    const one = handle.createText({
+      font: faces.inter,
+      text: runs.length === 1 ? text : content,
+      constraints: { width: { mode: 'exact', size: width } },
+      style: { color: STAGE_WHITE, fontSize: size, lineHeight: 1.36 },
+    });
+    one.position.set(x, baseline + one.measure().height + size * 0.5, 0);
+    this.#roots.texts.add(one);
+    this.#texts.push(one);
+  }
+
+  *#drawElevation(drawing: Elevation, color: string): Generator<void> {
+    const ink = this.#roots.ink;
+    const back = this.depth;
     const hinged = (order: number, y: number): Group => {
-      const group = layer(ink, order, from, y);
-      group.scale.setScalar(scale);
+      const group = layer(ink, order, 5, y);
+      group.scale.setScalar(1.5);
       return group;
     };
-    const back = landmark || narrow ? this.depth : 24;
     const print = hinged(ORDER.print, back);
     const line = { fill: null, strokeJoin: 'round', strokeCap: 'butt', strokeEnd: 0.0001 } as const;
     // What it folds up from stays on the page.
@@ -246,9 +282,8 @@ export class Place {
       );
     yield;
     // The leaf is one plane while it folds. Then its far side travels back, drawing the edges behind it as it goes.
-    this.#deep = landmark ? 11 : 8;
-    this.#hinge = hinged(ORDER.elevation, back);
-    const on = (order: number): Group => layer(this.#hinge, order);
+    const hinge = (this.#hinge = hinged(ORDER.elevation, back));
+    const on = (order: number): Group => layer(hinge, order);
     const cast = (made: Shape): Shape => {
       made.castShadow = true;
       return made;
@@ -272,124 +307,8 @@ export class Place {
       );
     }
     this.#front = cast(shape(on(ORDER.elevation), { ...line, path: drawing.bold, stroke: WHITE, strokeWidth: 0.17 }));
-    this.#gold = cast(shape(on(ORDER.front), { ...line, path: drawing.gold, stroke: GOLD, strokeWidth: 0.1 }));
+    this.#accent = cast(shape(on(ORDER.front), { ...line, path: drawing.gold, stroke: color, strokeWidth: 0.14 }));
     yield;
-
-    const set = (
-      parent: Object3D,
-      text: string,
-      x: number,
-      y: number,
-      size: number,
-      color: string,
-      wide?: number,
-      font: 'inter' | 'mono' = 'inter',
-    ): ReturnType<typeof handle.createText> => {
-      const made = handle.createText({
-        font: faces[font],
-        text,
-        ...(wide === undefined
-          ? { layout: { wrap: 'none' as const } }
-          : { constraints: { width: { mode: 'exact' as const, size: wide } } }),
-        style: { color, fontSize: size, lineHeight: 1.36 },
-      });
-      made.position.set(x, y, 0);
-      parent.add(made);
-      this.#texts.push(made);
-      return made;
-    };
-    const flat = layer(ink, ORDER.print);
-    const draw = (given: (pen: Pen) => void, stroke: string, opacity: number, more = {}): void =>
-      void this.#plot.push(
-        shape(flat, {
-          ...HAIR,
-          path: path(given),
-          stroke,
-          strokeWidth: 1,
-          strokeOpacity: opacity,
-          strokeEnd: 0.0001,
-          ...more,
-        }),
-      );
-    // A placard leans in front of each standing part, to be read from where the reader is.
-    const card = (
-      at: readonly [number, number],
-      lines: readonly (readonly [string, number, string])[],
-      wide = narrow ? 23 : 24,
-    ): number => {
-      const leaning = new Group();
-      leaning.position.set(at[0], at[1], 0);
-      leaning.rotation.x = LEAN;
-      raised.add(leaning);
-      this.#cards.push(leaning);
-      let tall = 0;
-      const made = lines.map(([text, size, color]) => {
-        const one = set(leaning, text, 0, 0, size, color, wide);
-        const high = one.measure().height;
-        tall += high + size * 0.5;
-        return [one, high + size * 0.5] as const;
-      });
-      let y = tall;
-      for (const [one, high] of made) {
-        one.position.y = y;
-        y -= high;
-      }
-      return tall;
-    };
-    if (landmark) {
-      card([5, -9], [[island.about, narrow ? 1.4 : 1.55, '#e9e4dd']], narrow ? 30 : 40);
-      draw((pen) => ruled(pen, 5, -9, narrow ? 35 : 45, -9), SILVER, 0.62);
-      return;
-    }
-    const { exhibit, number } = stop;
-    const layout = this.#set;
-    card(layout.card, [
-      [exhibit.summary, narrow ? 1.25 : 1.4, '#fef8f4'],
-      [exhibit.use, narrow ? 0.95 : 1.05, '#bdb7af'],
-      [exhibit.note, narrow ? 0.95 : 1, '#f0c96f'],
-    ]);
-    yield;
-
-    // The plot as a plan: what stands here, where it meets the page and how much room it takes, each figure measured.
-    const [dx, dy] = layout.demo;
-    const demoWide = STAGE.width * layout.scale;
-    const long = this.title.width * fit;
-    const front = layout.card[1] - 5;
-    const spans: (readonly [number, number])[] = narrow
-      ? [[dx, dx + demoWide]]
-      : [
-          [0, dx],
-          [dx, dx + demoWide],
-        ];
-    draw(
-      (pen) => {
-        // Where each plane stands on the page.
-        ruled(pen, dx - 1.8, dy, dx + demoWide + 1.8, dy);
-        ruled(pen, layout.card[0], layout.card[1], layout.card[0] + (narrow ? 23 : 24), layout.card[1]);
-        for (const [x0, x1] of spans) measured(pen, x0, front, x1, front);
-        if (!narrow) measured(pen, -5, 0, -5, long);
-        // The name is a wall: cut through, a wall is drawn hatched.
-        const wall = layout.name;
-        pen.rect(wall - 1.1, -long, 1.1, long);
-        for (let at = 0; at < long - 1; at += 1.1) ruled(pen, wall - 1.1, at, wall, at + 1.1);
-      },
-      SILVER,
-      0.62,
-    );
-    draw(
-      (pen) => {
-        for (const x of new Set(spans.flat())) ruled(pen, x, front - 1.5, x, x === 0 ? 0 : dy);
-      },
-      SILVER,
-      0.3,
-      { strokeDash: [0.6, 0.6] },
-    );
-    yield;
-    const figure = (value: number, x: number, y: number, turn = 0): void =>
-      void (set(texts, value.toFixed(1), x, y, 0.9, '#a9a49d', undefined, 'mono').rotation.z = turn);
-    for (const [x0, x1] of spans) figure(x1 - x0, (x0 + x1) / 2 - 1.1, front - 0.6);
-    if (!narrow) figure(long, -6.2, long / 2 - 1.2, Math.PI / 2);
-    set(texts, `${number}  /${id}`, narrow ? dx : 0, front - 3, 1.15, '#d8d3cc', undefined, 'mono');
   }
 
   /** Makes the next part that someone standing here needs. Says whether there was one. */
@@ -406,18 +325,18 @@ export class Place {
   }
 
   *#furnish(): Generator<void> {
-    const [ink, , raised] = this.#roots as [Group, Group, Group];
+    const { ink, code, raised } = this.#roots;
     {
       const easel = (this.#easel = new Easel(this.#set.room[0], this.#set.room[1]));
       // The page under the code is kept clear: a piece of the same card lies over every line that would run through it.
       this.#clear0 = shape(layer(ink, ORDER.clear), {
         path: path((pen) => pen.rect(0, 0, 1, 1)),
-        fill: '#454443',
+        fill: STAGE_CHARCOAL,
         material: card,
       });
       this.#clear0.receiveShadow = true;
       layer(ink, ORDER.code).add(easel.board);
-      raised.add(easel.text);
+      code.add(easel.text);
       yield;
       this.#print();
       yield;
@@ -449,9 +368,9 @@ export class Place {
           ruled(pen, x, y - sy * 0.9, x, y - sy * 0.2);
         }
       }),
-      stroke: WHITE,
-      strokeWidth: 1,
-      strokeOpacity: 0.6,
+      stroke: accentOf(this.id.split('/')[0]!),
+      strokeWidth: 1.25,
+      strokeOpacity: 0.85,
     });
     const stage = new Stage(within, tree(raised), {});
     this.#stage = { stage, hinges };
@@ -570,7 +489,6 @@ export class Place {
     this.#since = 60;
     const here = focused() === this.id;
     this.#held = motion.still && here ? (WHOLE[this.id] ?? FULL) : undefined;
-    this.#lean.settle(1);
     this.open.settle(here ? 1 : 0);
     this.#tilt.settle(here ? 1 : 0);
     this.title.settle();
@@ -594,10 +512,6 @@ export class Place {
     const since = this.#since;
     this.open.target = here && since > 0.8 && this.furnished ? 1 : 0;
     const open = this.open.step(delta);
-    // A placard lies on the page until somebody comes to read it.
-    this.#lean.target = !here || since > 0.8 ? 1 : 0;
-    const lean = LEAN * clamp(this.#lean.step(delta), 0, 1.15);
-    for (const card of this.#cards) if (card.rotation.x !== lean) card.rotation.x = lean;
     this.#age += delta;
     if (this.#furnished && STOPS.has(this.id)) this.#show(delta, time, clamp(open), x, y);
 
@@ -606,28 +520,16 @@ export class Place {
     const line = Math.max(ease(this.#age * 0.8), 0.0001);
     for (const print of this.#prints) print.set({ strokeEnd: line });
     if (this.#age < 3 || delta === 0) for (const one of this.#plot) one.set({ strokeEnd: line });
-    // Once the demo and the code are up, the drawing behind them steps back.
-    const dim = Math.round((1 - 0.6 * clamp(open)) * 50) / 50;
-    if (dim !== this.#dim && STOPS.has(this.id)) {
-      this.#dim = dim;
-      this.#front.set({ strokeOpacity: dim, strokeWidth: 0.07 + 0.1 * dim });
-      this.#back.set({ strokeOpacity: dim * 0.9 });
-      this.#inner.set({ strokeOpacity: dim * 0.9 });
-      for (const edge of this.#edges) edge.set({ strokeOpacity: dim * 0.9 });
-    }
     const before = this.#risen;
     this.#risen = clamp(before + (up ? delta / RISE : -delta / FALL));
     if (before !== this.#risen || delta === 0) this.#stand();
-    // A spark goes round the gold while someone is here.
-    const spark = here ? 5 : 0;
-    if (spark > 0 || this.#lit) this.#gold.set({ data: [0.12, (time * 14) % 70, spark, 0] });
-    this.#lit = here;
     this.title.lifted = here ? since > 0.7 : up && this.#risen > 0.2;
     this.title.update(delta);
   }
 
   /** One change in three parts that overlap: the lines are drawn flat, they fold up, and the plane becomes a volume. */
   #stand(): void {
+    if (this.#hinge === undefined) return;
     const drawn = smooth(part(this.#risen, 0, 0.42));
     const folded = swing(part(this.#risen, 0.2, 0.62));
     const back = smooth(part(this.#risen, 0.52, 0.94)) * this.#deep;
@@ -640,8 +542,8 @@ export class Place {
     this.#back.visible = back > 0.01;
     this.#inner.position.z = -0.02;
     for (const edge of this.#edges) edge.set({ strokeEnd: Math.max(back / this.#deep, 0.0001) });
-    this.#gold.position.z = smooth(part(this.#risen, 0.6, 1)) * 2.4;
-    this.#gold.set({ strokeEnd: Math.max(smooth(part(this.#risen, 0.45, 1)), 0.0001) });
+    this.#accent.position.z = smooth(part(this.#risen, 0.6, 1)) * 2.4;
+    this.#accent.set({ strokeEnd: Math.max(smooth(part(this.#risen, 0.45, 1)), 0.0001) });
   }
 
   #show(delta: number, time: number, open: number, x: number, y: number): void {
@@ -682,7 +584,7 @@ export class Place {
     this.clear();
     this.title?.dispose();
     for (const text of this.#texts) text.dispose();
-    for (const root of this.#roots) {
+    for (const root of Object.values(this.#roots)) {
       takeDown(root);
       root.removeFromParent();
     }
@@ -692,19 +594,6 @@ export class Place {
 type Pen = Parameters<Extract<Parameters<typeof path>[0], (pen: never) => unknown>>[0];
 const ruled = (pen: Pen, x0: number, y0: number, x1: number, y1: number): void =>
   void pen.moveTo(x0, -y0).lineTo(x1, -y1);
-/** A dimension line with a tick struck through each end. */
-function measured(pen: Pen, x0: number, y0: number, x1: number, y1: number): void {
-  ruled(pen, x0, y0, x1, y1);
-  for (const [x, y] of [
-    [x0, y0],
-    [x1, y1],
-  ] as const) {
-    ruled(pen, x - 0.45, y - 0.45, x + 0.45, y + 0.45);
-    if (y0 === y1) ruled(pen, x, y - 0.7, x, y + 0.7);
-    else ruled(pen, x - 0.7, y, x + 0.7, y);
-  }
-}
-
 function meet(ray: Ray, plane: Object3D): Vector3 | undefined {
   const local = ray.clone().applyMatrix4(plane.matrixWorld.clone().invert());
   const distance = -local.origin.z / local.direction.z;

@@ -87,11 +87,14 @@ importers:
         specifier: workspace:*
         version: link:../../packages/glyph
       '@pmndrs/klipp':
-        specifier: 0.20.1
-        version: 0.20.1(@react-three/fiber@10.0.0-beta.1(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.188.0))(@tresjs/core@5.12.0(three@0.188.0)(vue@3.5.46(typescript@7.0.2)))(react@19.2.8)(three@0.188.0)(vue@3.5.46(typescript@7.0.2))
+        specifier: 0.21.0-canary-c8d663bc-20261223
+        version: 0.21.0-canary-c8d663bc-20261223(@pixi/3d@0.2.1(pixi.js@8.24.0))(@react-three/fiber@10.0.0-beta.1(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.188.0))(@tresjs/core@5.12.0(three@0.188.0)(vue@3.5.46(typescript@7.0.2)))(react@19.2.8)(three@0.188.0)(vue@3.5.46(typescript@7.0.2))
       '@react-three/fiber':
         specifier: catalog:renderer
         version: 10.0.0-beta.1(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.188.0)
+      fuzzysort:
+        specifier: 3.1.0
+        version: 3.1.0
       koota:
         specifier: 0.6.6
         version: 0.6.6(@types/react@19.2.14)(react@19.2.8)
@@ -2414,15 +2417,18 @@ packages:
       '@pixi/3d':
         optional: true
 
-  '@pmndrs/klipp@0.20.1':
-    resolution: {integrity: sha512-Z1g9WKR1wBVctD0HpBaNy9p3xAMuWVnxT6VeWGSUIJ1k7h0uDvpXVMbKPAKAf9LZCoKLxi6wj8zi6sLuc0jQxA==}
+  '@pmndrs/klipp@0.21.0-canary-c8d663bc-20261223':
+    resolution: {integrity: sha512-ry8tT497uvHaHPLoIt6KNQNDHNoRk/fgIAgCKLbmeMfmze0eM6v8+CSP+IBVtcSSuYPEtS90HVO4wz7HGo21PA==}
     peerDependencies:
+      '@pixi/3d': '>=0.2.0'
       '@react-three/fiber': ^9.7.0
       '@tresjs/core': '>=5.12.0'
       react: '>=19.2.0'
       three: '>=0.156.0'
       vue: '>=3.4.0'
     peerDependenciesMeta:
+      '@pixi/3d':
+        optional: true
       '@react-three/fiber':
         optional: true
       '@tresjs/core':
@@ -4400,8 +4406,8 @@ packages:
     resolution: {integrity: sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==}
     engines: {node: '>= 0.4'}
 
-  math@0.0.0-canary-20261203-14f51529:
-    resolution: {integrity: sha512-+ysu+iNSobIGsXbAnCjUFDchzasNSnpxOC7ZstMj65I4GtX5GzxaYienAyGYHOsmRU7BrFKHmAoGmRrsQZWTFw==}
+  math@0.2.0:
+    resolution: {integrity: sha512-RMsD7CsNgZa2v3ZwTMDb+zp36su72rjn8q3AOcbOXoD6CcPjuQgfcwC/3+/fKraP9r2SX6q6PRCq6w4vKDEOIg==}
 
   media-typer@1.1.1:
     resolution: {integrity: sha512-yz3xRaG20c6/BOzvYoDaGtPmGscs7YivItZEEqe6GbwNfHuxu9YNmvnEkMzKldAGY4/80pRcQRZSEnhquk9XuQ==}
@@ -6704,10 +6710,11 @@ snapshots:
     transitivePeerDependencies:
       - '@types/react'
 
-  '@pmndrs/klipp@0.20.1(@react-three/fiber@10.0.0-beta.1(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.188.0))(@tresjs/core@5.12.0(three@0.188.0)(vue@3.5.46(typescript@7.0.2)))(react@19.2.8)(three@0.188.0)(vue@3.5.46(typescript@7.0.2))':
+  '@pmndrs/klipp@0.21.0-canary-c8d663bc-20261223(@pixi/3d@0.2.1(pixi.js@8.24.0))(@react-three/fiber@10.0.0-beta.1(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.188.0))(@tresjs/core@5.12.0(three@0.188.0)(vue@3.5.46(typescript@7.0.2)))(react@19.2.8)(three@0.188.0)(vue@3.5.46(typescript@7.0.2))':
     dependencies:
-      math: 0.0.0-canary-20261203-14f51529
+      math: 0.2.0
     optionalDependencies:
+      '@pixi/3d': 0.2.1(pixi.js@8.24.0)
       '@react-three/fiber': 10.0.0-beta.1(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.188.0)
       '@tresjs/core': 5.12.0(three@0.188.0)(vue@3.5.46(typescript@7.0.2))
       react: 19.2.8
@@ -8425,7 +8432,7 @@ snapshots:
 
   math-intrinsics@1.1.0: {}
 
-  math@0.0.0-canary-20261203-14f51529: {}
+  math@0.2.0: {}
 
   media-typer@1.1.1: {}
 

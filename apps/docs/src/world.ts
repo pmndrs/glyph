@@ -4,9 +4,9 @@ import { fullOf } from './full.js';
 import { HOME } from './home.js';
 import { microFile } from './micro-file.js';
 import samples from './samples.json' with { type: 'json' };
-import { ISLANDS, STOPS, type Exhibit, type IslandData, type Param } from './islands/index.js';
+import { ISLANDS, LIVE, STOPS, type Exhibit, type IslandData, type Param } from './islands/index.js';
 
-export type { Param } from './islands/index.js';
+export { LIVE, type Param } from './islands/index.js';
 export type Values = Readonly<Record<string, number | string>>;
 
 /** The libraries a reader may be writing for. The first is what the page opens with. */
@@ -157,8 +157,6 @@ export function liveOf(id: string): string | undefined {
   const page = STOPS.get(id)?.exhibit.live ?? ISLANDS.find((one) => one.slug === slug)?.live;
   return page === undefined ? undefined : `${HOME}/live/${slug}/${page}`;
 }
-/** Whether this build carries the pages that run on their own (vite.config.ts). Without them the links lead nowhere yet. */
-export const LIVE = import.meta.env?.['VITE_LIVE'] === 'true';
 /** Whether what the board shows now can be typed in. */
 export const writable = (id: string): boolean => view.framework === 'three' && runs(id);
 
@@ -168,6 +166,7 @@ interface Row {
   readonly cut: number;
 }
 export interface Board {
+  readonly source: 'framework' | 'reference' | 'unavailable';
   readonly code: string;
   readonly params: readonly Param[];
   /** Where each line comes from, while only the lines that matter are shown. */
@@ -185,9 +184,13 @@ function wholeOf(id: string, framework: Framework): Omit<Board, 'rows'> {
   const { data } = entity.get(Stop)!;
   const { code } = entity.get(Edited)!;
   const version = versions[id]?.[framework];
-  if (code !== undefined && framework === 'three') return { code, params: [] };
-  if (version?.missing !== undefined) return { code: `// ${version.missing}`, params: [] };
-  return { code: version?.code ?? data.code, params: data.params };
+  if (code !== undefined && framework === 'three') return { source: 'framework', code, params: [] };
+  if (version?.missing !== undefined) return { source: 'unavailable', code: `// ${version.missing}`, params: [] };
+  return {
+    source: version?.code === undefined ? 'reference' : 'framework',
+    code: version?.code ?? data.code,
+    params: data.params,
+  };
 }
 /** What an exhibit's board says: the lines about its feature, or all of them once it is opened or changed. */
 export function boardOf(id: string, framework: Framework = view.framework, all: boolean = view.open === id): Board {
@@ -210,7 +213,7 @@ export function boardOf(id: string, framework: Framework = view.framework, all: 
       said.push(line.slice(cut));
     }
   }
-  return { code: said.join('\n'), params: whole.params, rows };
+  return { ...whole, code: said.join('\n'), rows };
 }
 /** Where a place on the board is in all of the code. Both are counted with the values in. */
 export function wholeOffset(id: string, offset: number): number {
@@ -227,7 +230,7 @@ export function wholeOffset(id: string, offset: number): number {
 export function fileOf(id: string, framework: Framework = view.framework): string {
   const code = sourceOf(id, 'code', framework);
   if (versions[id]?.[framework]?.code !== undefined) return fullOf(code, framework);
-  return islandOf(id) === 'micro' && code.includes('micro.') && !code.startsWith('#') ? microFile(code) : code;
+  return LIVE && islandOf(id) === 'micro' && code.includes('micro.') && !code.startsWith('#') ? microFile(code) : code;
 }
 /** An exhibit's code with its values in it: what the board shows, or what is drawn. */
 export function sourceOf(id: string, of: 'code' | 'demo' = 'code', framework: Framework = view.framework): string {
@@ -237,8 +240,9 @@ export function sourceOf(id: string, of: 'code' | 'demo' = 'code', framework: Fr
   const { code, params } = wholeOf(id, of === 'demo' ? 'three' : framework);
   return fill(code, params, values);
 }
+export const settingPlaceholders = /\$([a-z]+)/gu;
 export const fill = (text: string, params: readonly Param[], values: Values): string =>
-  text.replaceAll(/\$([a-z]+)/gu, (whole, name: string) => {
+  text.replaceAll(settingPlaceholders, (whole, name: string) => {
     const param = params.find((one) => one.name === name);
     return param === undefined ? whole : shown(param, values[name]!);
   });

@@ -3,13 +3,13 @@ import { n, pick, type IslandData } from './kinds.js';
 export const scale: IslandData = {
   slug: 'scale',
   title: 'Scale',
-  about: 'Thousands of texts in a handful of draws, and letters that move on their own.',
+  about: 'Batch text objects, animate individual glyphs, and control when a scene needs another frame.',
   drawing: 'scaffold',
   exhibits: [
     {
       slug: 'groups',
       title: 'Groups',
-      summary: 'Texts in one group share their draws, wherever they stand.',
+      summary: 'Put compatible texts in a `TextGroup` to batch their draws while keeping their transforms independent.',
       use: 'Map labels, name tags, charts.',
       note: 'Fonts, formats and materials that differ start another draw.',
       params: [n('count', 60, 1, 160, 1)],
@@ -35,7 +35,7 @@ const faint = (i) => 0.3 + (i % 7) / 10;
     {
       slug: 'order',
       title: 'Order',
-      summary: 'A group says when it is painted. Its texts follow.',
+      summary: 'Set `renderOrder` on a `TextGroup` to control when its text batches draw.',
       use: 'Keeping labels above a panel at the same depth.',
       note: 'Set renderOrder on the TextGroup. A plain group’s is not read.',
       params: [n('front', 9, 6, 9, 1)],
@@ -62,7 +62,7 @@ const over = { fontSize: 4, color: gold };
     {
       slug: 'batching',
       title: 'Batching',
-      summary: 'Let Glyph decide what to draw together, or say so yourself.',
+      summary: 'Set `batching` on a `TextGroup` to control whether instances use `shared` or group-local batches.',
       use: 'Groups that move as one against groups whose texts all move.',
       note: 'auto is right until you have measured otherwise.',
       params: [pick('batching', 'auto', 'auto', 'shared', 'group')],
@@ -84,7 +84,7 @@ const over = { fontSize: 4, color: gold };
     {
       slug: 'split',
       title: 'Split',
-      summary: 'Take a line apart and move every letter yourself.',
+      summary: 'Use `split()` to copy a text’s laid-out glyphs, then `setMatrixAt()` to transform them individually.',
       use: 'Entrances, explosions, letters on a curve.',
       note: 'The split is a copy, and it is yours to dispose. The text it came from is free to change.',
       params: [n('lift', 0.7, 0, 2), n('speed', 3, 0, 8, 0.1)],
@@ -115,7 +115,7 @@ function frame(time) {
     {
       slug: 'handles',
       title: 'Handles',
-      summary: 'A handle owns the fonts and the batches of one surface.',
+      summary: 'Create a named Glyph handle to manage fonts and text for a renderer integration.',
       use: 'Keeping a game world and its display apart, or two canvases on a page.',
       note: 'A name is good for one handle at a time: asking for it again throws. Disposing the handle frees its fonts.',
       params: [],
@@ -140,7 +140,7 @@ glyph.shape();`,
     {
       slug: 'on-demand',
       title: 'On demand',
-      summary: 'Draw a frame only when some text needs one.',
+      summary: 'Use `onInvalidate` to request a frame when Glyph has a change to draw.',
       use: 'Pages that sit still between clicks, and laptops on battery.',
       note: 'It is set for each root. In React Three Fiber, frameloop="demand" does it for you.',
       params: [n('every', 1.6, 0.4, 3)],
@@ -168,7 +168,7 @@ label.text = 'Saved'; // draws one frame`,
     {
       slug: 'capacity',
       title: 'Capacity',
-      summary: 'Say how the store of letters grows when more text arrives.',
+      summary: 'Set the batch capacity policy to let glyph storage grow or enforce a fixed limit.',
       use: 'Long documents, or a display with a hard budget.',
       note: 'Past a fixed size the last good text stays, and the render throws once with the size it needs.',
       params: [pick('policy', 'chunk', 'chunk', 'grow', 'fixed'), n('speed', 6, 1, 20, 1)],

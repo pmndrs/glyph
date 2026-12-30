@@ -3,13 +3,14 @@ import { n, type IslandData } from './kinds.js';
 export const engine: IslandData = {
   slug: 'engine',
   title: 'Engine',
-  about: 'For people building a renderer or a format on Glyph: the shaders alone, and every seam of the core.',
+  about: 'Integrate your own renderer using Glyph’s engine, raster formats, shaders, and buffer update contracts.',
   drawing: 'observatory',
   exhibits: [
     {
       slug: 'lifecycle',
       title: 'Start and shape',
-      summary: 'Start the engine once. Shape everything that changed, once a frame.',
+      summary:
+        'Call `glyph.init()` before using the engine. In your own render loop, call `glyph.shape()` to process changes.',
       use: 'Any loop you run yourself.',
       note: 'React, Vue and PixiJS call shape() for you.',
       params: [],
@@ -28,7 +29,7 @@ function frame() {
     {
       slug: 'tsl',
       title: 'TSL shaders',
-      summary: 'The glyph shaders on their own, as TSL nodes.',
+      summary: 'Use Glyph’s TSL shader functions to evaluate built-in glyph formats in your own Three.js pipeline.',
       use: 'Your own batching and layout with Glyph’s coverage.',
       note: 'You supply the instance data. The core entry describes its layout.',
       params: [n('size', 7, 2, 11, 0.1)],
@@ -50,7 +51,7 @@ material.opacityNode = coverage;`,
     {
       slug: 'typegpu-shaders',
       title: 'TypeGPU shaders',
-      summary: 'The same shaders as typed WGSL functions, with slots to fill.',
+      summary: 'Use the TypeGPU shader functions with resource readers for your own buffers and textures.',
       use: 'Pipelines written with TypeGPU.',
       note: 'Fill the slots with functions that read your own buffers and textures.',
       params: [n('size', 7, 2, 11, 0.1)],
@@ -70,7 +71,7 @@ const pipeline = root
     {
       slug: 'config',
       title: 'Config',
-      summary: 'One object tells Glyph how your renderer keeps and draws things.',
+      summary: 'Use `defineGlyphConfig()` to connect Glyph’s layout data and updates to your renderer.',
       use: 'Bringing Glyph to an engine it does not know.',
       note: 'packages/glyph-example-renderer in the Glyph repository is a small one that works. Start from it.',
       params: [],
@@ -92,7 +93,7 @@ export const MyConfig = defineGlyphConfig({
     {
       slug: 'codec',
       title: 'Codecs',
-      summary: 'Describe how each glyph becomes numbers in your buffers.',
+      summary: 'Define how the engine packs per-glyph data into the buffers your renderer reads.',
       use: 'Packing instance data the way your shaders want it.',
       note: 'The program runs inside the engine, so nothing is copied glyph by glyph in JavaScript.',
       params: [],
@@ -113,7 +114,7 @@ const buffers = defineCodecBuffers({
     {
       slug: 'format',
       title: 'A format of your own',
-      summary: 'Add a way to draw glyphs, from bake to pixel.',
+      summary: 'Use `defineRasterFormat()` to declare a baked glyph representation and link it to its rendering codec.',
       use: 'Voxel, stitched or hatched letters that are data, not a filter.',
       note: 'packages/glyph-example-raster in the Glyph repository is a complete one that works.',
       params: [],
@@ -137,7 +138,7 @@ const letter = outline(v, 0, 7);
     {
       slug: 'resources',
       title: 'Resources',
-      summary: 'The textures and buffers a format hands over, checked at the door.',
+      summary: 'Declare the textures and buffers a format needs so the renderer can bind them.',
       use: 'Renderers that upload Glyph’s data themselves.',
       note: 'The list is closed: buffer, texture, texture-array, geometry and group.',
       params: [],
@@ -153,7 +154,7 @@ const letter = outline(v, 0, 7);
     {
       slug: 'built-in',
       title: 'Built-in formats',
-      summary: 'The layouts of Bitmap, MSDF and Slug data, for reading them yourself.',
+      summary: 'Import the Bitmap, MSDF, and Slug layout constants when reading built-in raster data.',
       use: 'Renderers that share Glyph’s baked fonts.',
       note: 'Import the numbers. Copying them means they can fall out of step.',
       params: [n('size', 22, 8, 64, 1)],
@@ -174,7 +175,7 @@ selectBitmapStrikePpem(strikes, $size, 1);`,
     {
       slug: 'placements',
       title: 'Placements',
-      summary: 'Glyphs gathered into words and lines, in one space.',
+      summary: 'Use `createGlyphPlacements()` to read glyph, word, and line positions from one layout snapshot.',
       use: 'Effects that treat a word as a unit.',
       note: 'It is a snapshot. Make a new one after the text changes.',
       params: [n('lift', 0.8, 0, 2)],
@@ -191,7 +192,7 @@ for (const word of placed.words) lift(word);`,
     {
       slug: 'prepare',
       title: 'Prepare',
-      summary: 'Setting a text only writes it down. Layout waits until someone asks.',
+      summary: 'Call `prepare()` after a batch of text changes to compute layouts before measuring them.',
       use: 'Reading many texts at once: prepare them all, then measure.',
       note: 'measure() prepares its own text, so a hundred of them are a hundred trips. prepare() makes it one.',
       params: [n('size', 1.5, 0.6, 1.9)],
@@ -222,7 +223,7 @@ function frame(time) {
     {
       slug: 'plan',
       title: 'What is sent',
-      summary: 'A renderer is handed only what changed since the frame before.',
+      summary: 'Read buffer updates and the display list in `decode()` to apply a frame plan to your renderer.',
       use: 'Writing a renderer, or seeing why one changed letter is cheap.',
       note: 'The view is on loan. Copy what you need before decode() returns.',
       params: [],
@@ -247,7 +248,7 @@ const since = (time * 5) % 1;
     {
       slug: 'roots',
       title: 'Roots',
-      summary: 'Name a root, and its text is laid out and sent apart from the rest.',
+      summary: 'Use a separate named root for each scene whose text should be prepared and drawn independently.',
       use: 'A second scene, or a clock beside a thousand still labels.',
       note: 'One root belongs to one scene. Text added to another scene needs a root of its own.',
       params: [n('swing', 0.9, 0, 1.4)],

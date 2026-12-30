@@ -6,10 +6,10 @@
       "Does it work with WebGL or only WebGPU?",
       "Which versions of three and React are supported?"
     ],
-    "pages": ["getting-started/installation", "tutorials/first-text-three", "tutorials/first-text-react"],
+    "pages": [],
     "api": ["#Glyph.init", "#Glyph.fontFace", "three#ThreeConfig", "three#ThreeRoot.createText"],
     "related": ["fonts/command", "frameworks/react", "project/trouble"],
-    "more": "- Only what you import must be installed; every renderer is an optional peer.\n- Three 0.185 or later. React 19 with Fiber 9.7 or the 10 alpha. Vue 3.5 with TresJS 5.8. TypeGPU 0.12. PixiJS 8.24 with `@pixi/3d` 0.2.\n- The package is ESM only.\n- WebGPU needs `https` or `localhost`. Elsewhere Three falls back to WebGL 2, and text still works.\n- The baked font is a static file: put it in `public/`, or import it with `?url` in Vite.\n- No font is bundled. A `.ttf` URL works for a first try and is baked in the page.\n- Bake once per font and commit the result.\n- `await` both `init()` and `load()` before the first text."
+    "more": "- These examples use 0.2. Run `npm install @pmndrs/glyph@canary three` now or `npm install @pmndrs/glyph@0.2 three` after release.\n- Only what you import must be installed; every renderer is an optional peer.\n- Three 0.185 or later. React 19 with Fiber 9.7 or Fiber 10 starting at alpha.6. Vue 3.5 with TresJS 5.8. TypeGPU 0.12. PixiJS 8.24 with `@pixi/3d` 0.2.\n- The package is ESM only.\n- WebGPU needs `https` or `localhost`. Elsewhere Three falls back to WebGL 2, and text still works.\n- The baked font is a static file: put it in `public/`, or import it with `?url` in Vite.\n- No font is bundled. A `.ttf` URL works for a first try and is baked in the page.\n- Bake once per font and commit the result.\n- `await` both `init()` and `load()` before the first text."
   },
   "project/typescript": {
     "asks": [
@@ -99,6 +99,6 @@
     ],
     "api": ["three#Text.readGlyphs", "three#Text.split", "#Glyph.prepare", "three#TextGroup.batching"],
     "related": ["fonts/command", "engine/prepare", "anatomy/borrow"],
-    "more": "- Install 0.2 first, since the command is part of it. Without `--write` it only reports; `--json` is meant for coding agents and names the guide to follow.\n- It changes plain renames. What needs a decision is listed as `review`. Run it again until no fix is left.\n- Old bakes still load. Bake again anyway, and name features with `--layout-features`. Glyph numbers in a subset change.\n- Changes without an error: empty text measures one line, not none; a line crossing the edge of a fixed height is now drawn; top-level groups batch by themselves; text is culled.\n- Reads are never stale now, so drop `shape()` calls made only for reading."
+    "more": "- The command ships in 0.2. Install `@pmndrs/glyph@canary` before release or `@pmndrs/glyph@0.2` afterward. Without `--write` it only reports; `--json` is meant for coding agents and names the guide to follow.\n- It changes plain renames. What needs a decision is listed as `review`. Run it again until no fix is left.\n- Rebake 0.1 MSDF fonts for 0.2. Name discretionary features with `--layout-features`. Glyph numbers in a subset change.\n- Changes without an error: empty text measures one line, not none; a line crossing the edge of a fixed height is now drawn; top-level groups batch by themselves; text is culled.\n- Reads are never stale now, so drop `shape()` calls made only for reading."
   }
 }

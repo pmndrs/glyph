@@ -36,6 +36,7 @@
       "How many lines or rows did my text wrap to?",
       "How do I get each line’s text?",
       "Where is the baseline?",
+      "Read rendered line height to compare typography with another renderer",
       "How do I align an icon with the x-height or cap height?"
     ],
     "pages": [

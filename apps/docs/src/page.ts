@@ -2,8 +2,9 @@ import { path } from '@pmndrs/glyph/shape';
 import { ShapeGroup, type Shape } from '@pmndrs/glyph/three/shape';
 import { DirectionalLight, Group, HemisphereLight, Object3D, PointLight, type Ray } from 'three/webgpu';
 
-import { ease, GOLD, handle, layer, shape, SILVER, Word } from './lib.js';
+import { ease, handle, layer, shape, Word } from './lib.js';
 import { card, printed } from './materials.js';
+import { ACCENTS, STAGE_CHARCOAL, STAGE_WHITE } from './palette.js';
 import { ISLANDS, STOPS } from './islands/index.js';
 import { Place, PLAN, type Roots } from './place.js';
 import { hint } from './router.js';
@@ -39,8 +40,6 @@ export class Page {
   readonly #title: Word;
   readonly #circle: Shape;
   readonly #sheet: Sheet;
-  /** Where the light comes from, in degrees: the dial on the sheet shows it. */
-  heading = 65;
   #settled = false;
   /** Places with a demo and code, the one last wanted at the end. */
   readonly #kept: string[] = [];
@@ -54,13 +53,14 @@ export class Page {
     this.root.rotation.x = -Math.PI / 2;
     const ink = new ShapeGroup();
     const texts = handle.createTextGroup({ renderOrder: 5, material: printed }) as unknown as Group;
+    const code = handle.createTextGroup({ renderOrder: 6, material: printed }) as unknown as Group;
     const raised = handle.createTextGroup({ renderOrder: 7, material: printed }) as unknown as Group;
-    this.#roots = { ink, texts, raised };
-    this.root.add(ink, texts, raised);
+    this.#roots = { ink, texts, code, raised };
+    this.root.add(ink, texts, code, raised);
 
     this.sheet = shape(layer(ink, -2), {
       path: path((pen) => pen.rect(-1600, -1600, 3200, 3200)),
-      fill: '#454443',
+      fill: STAGE_CHARCOAL,
       material: card,
     });
     this.sheet.receiveShadow = true;
@@ -68,7 +68,7 @@ export class Page {
     this.#title = new Word('GLYPH', {
       font: 'black',
       size: Sheet.SIZE,
-      face: SILVER,
+      face: STAGE_WHITE,
       lift: 'turn',
       depth: 3.4,
       delay: 0.09,
@@ -77,14 +77,15 @@ export class Page {
     layer(ink, 3).add(this.#title);
     this.#title.traverse((object) => void (object.renderOrder = 3));
 
-    // The title is the middle of one circle of gold leaf; the sheet draws the rest of the plan round it.
+    // The ring connects the cover to the existing plan around it.
     this.#circle = shape(layer(ink, 0), {
       path: path((pen) => pen.ellipse(0, 0, RING)),
       fill: null,
-      stroke: GOLD,
-      strokeWidth: 0.2,
+      stroke: ACCENTS.cyan,
+      strokeWidth: 0.11,
+      strokeOpacity: 0.38,
     });
-    this.#sheet = new Sheet(ink, texts, raised, PLAN, narrow);
+    this.#sheet = new Sheet(ink, texts, PLAN, this.#title.position.x);
 
     this.light.castShadow = true;
     this.light.shadow.mapSize.set(2048, 2048);
@@ -189,9 +190,8 @@ export class Page {
   #draw(time: number, x = 0, y = 0): void {
     this.#circle.set({
       strokeEnd: Math.max(ease((time - 0.4) * 0.3), 0.0001),
-      data: [0, (time * 60) % (RING * Math.PI * 2), 7, 0],
     });
-    this.#sheet.update(time, x, y, this.heading);
+    this.#sheet.update(time, x, y);
   }
 
   update(delta: number, time: number, x: number, y: number, wide: boolean): void {
@@ -203,6 +203,14 @@ export class Page {
     this.#draw(this.#settled ? 60 + time : time, x, y);
     for (const place of this.built.values()) place.update(delta, time, x, y);
     stats.places = this.built.size;
+  }
+
+  showPairing(show: boolean): void {
+    this.#sheet.showPairing(show);
+  }
+
+  pairingAt(at: { readonly x: number; readonly y: number } | undefined): boolean {
+    return this.#sheet.pairingAt(at);
   }
 
   /** What a ray meets: the code of the place in view, else a place on the page. */

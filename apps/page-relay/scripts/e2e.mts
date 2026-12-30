@@ -69,8 +69,21 @@ const told = (
 }> => page.evaluate(`window.glyphSite.describe(${JSON.stringify(id)})`) as never;
 const place = (page: Page): Promise<string | null> =>
   page.evaluate(`window.glyphSite.describe().focus`) as Promise<string | null>;
+interface Example {
+  readonly place: string;
+  readonly framework: string;
+  readonly source: string;
+  readonly code: string;
+  readonly file?: string;
+  readonly settings: readonly {
+    readonly name: string;
+    readonly value: number | string;
+    readonly lines: readonly number[];
+  }[];
+}
 interface Result {
   text: string;
+  example?: Example;
   isError: boolean;
   image: number;
 }
@@ -82,9 +95,11 @@ const agent = async (address: string, capabilities: object = {}): Promise<Client
 const call = async (client: Client, name: string, given: Record<string, unknown> = {}): Promise<Result> => {
   const result = (await client.callTool({ name, arguments: given })) as {
     content: { type: string; text?: string; data?: string }[];
+    structuredContent?: { example?: Example };
     isError?: boolean;
   };
   return {
+    ...(result.structuredContent?.example === undefined ? {} : { example: result.structuredContent.example }),
     text: result.content.map((part) => part.text ?? '').join(''),
     isError: result.isError === true,
     image: result.content.find((part) => part.type === 'image')?.data?.length ?? 0,
@@ -138,24 +153,22 @@ try {
     const set = offered(answer, /set tracking to /u);
     const value = Number(new URL(set).searchParams.get('tracking'));
     answer = await get(set);
-    assert.match(answer, /^ok · type\/tracking rev 1\nchanged: tracking 0 → /u);
+    assert.match(answer, /^ok · type\/tracking\nchanged: tracking 0 → /u);
     assert.equal((await told(first!, 'type/tracking')).params[0]!.value, value);
     assert.equal(await place(first!), 'type/tracking');
     const again = await get(set);
-    assert.match(again, /^error: stale_rev/u);
+    assert.match(again, /nothing changed: the values were already so/u);
     assert.equal((await told(first!, 'type/tracking')).rev, 1);
     return `tracking ${value}`;
   });
-  await step('the person changes it by hand, and an address from before is refused as stale', async () => {
-    const stale = offered(answer, /set tracking to /u);
+  await step('reading the live scene shows values changed by hand before the next edit', async () => {
     await first!.evaluate(`window.glyphSite.set('type/tracking', { tracking: 0.33 })`);
-    const refused = await get(stale);
-    assert.match(refused, /^visitor: changed type\/tracking: tracking .* → 0\.33 \(rev 2\)\nerror: stale_rev/u);
+    answer = await get(`${relay}/s/${session}/do/100/look`);
+    assert.match(answer, /^visitor: changed type\/tracking: tracking .* → 0\.33\n/u);
     assert.equal((await told(first!, 'type/tracking')).params[0]!.value, 0.33);
-    answer = refused;
   });
   await step('code is read, written in the address, refused with its line when wrong, and put back', async () => {
-    const read = await get(offered(answer, /read the whole code/u));
+    const read = await get(offered(answer, /read the exact code/u));
     assert.match(read, /```tsx\n[\s\S]*AVATAR/u);
     const { code, rev } = await told(first!, 'type/tracking');
     const write = (text: string, at: number): string =>
@@ -195,7 +208,7 @@ try {
     assert.equal(await second.locator('#relay').count(), 0);
     await get(`${relay}/s/${session}/do/905/focus?place=paragraph`);
     await second.waitForFunction(`window.glyphSite?.describe().focus === 'paragraph'`, undefined, { timeout: 20_000 });
-    assert.equal(await place(first!), 'paragraph');
+    await first!.waitForFunction(`window.glyphSite?.describe().focus === 'paragraph'`, undefined, { timeout: 20_000 });
     await second.context().close();
   });
   await step('a reload lands where the agent left the page, and the agent goes on', async () => {
@@ -217,60 +230,103 @@ try {
     assert.ok(performance.now() - began < 14_000, 'it was held longer than a reload is waited for');
   });
 
+  await step('a fresh browser restores the durable scene before a waiting request can run', async () => {
+    const before = await open(`${base}/`);
+    const at = `${relay}/s/${/#s=([\w-]{22})$/u.exec((await before.getAttribute('#relay .phone-link', 'href'))!)![1]!}`;
+    const join = `${base}/#s=${at.split('/').at(-1)!}`;
+    const id = 'type/tracking';
+    let prior: string;
+    try {
+      await get(`${at}/do/1/focus?place=${id}`);
+      const code = (await told(before, id)).code.replace('AVATAR', 'DURABLE');
+      assert.match(await get(`${at}/do/2/write?place=${id}&code=${encodeURIComponent(code)}`), /the board runs/u);
+      const reached = await get(`${at}/do/3/set?place=${id}&tracking=0.25`);
+      prior = offered(reached, /set tracking to /u);
+      assert.match(await get(`${at}/do/4/set?place=${id}&tracking=0.55`), /tracking 0.25 → 0.55/u);
+      await get(`${at}/do/5/focus?place=${id}&framework=react`);
+    } finally {
+      await before.context().close();
+    }
+    const pending = get(`${at}/wait?n=reconnect`);
+    const after = await open(join);
+    try {
+      assert.match(await pending, /^the page is open\nat type\/tracking/u);
+      assert.equal(await place(after), id);
+      const restored = await told(after, id);
+      assert.equal(restored.params[0]!.value, 0.55);
+      assert.equal(restored.framework, 'react');
+      assert.match(await get(`${at}/do/6/describe?place=${id}&framework=three&detail=code`), /DURABLE/u);
+      const older = new URL(prior);
+      older.searchParams.set('rev', '0');
+      assert.match(await get(older.href), /changed: tracking 0.55 →/u);
+      assert.equal((await told(after, id)).framework, 'react');
+    } finally {
+      await after.context().close();
+    }
+  });
+
   // ---- A page of its own, and an agent handed its session in a prompt.
   let page: Page | undefined;
   let mine = '';
   let prompt = '';
   await step('a page offers the way in: a QR code that reads back, links that carry the prompt', async () => {
     page = await open(`${base}/`);
-    const href = (await page.getAttribute('#relay .qr', 'href'))!;
+    const href = (await page.getAttribute('#relay .phone-link', 'href'))!;
     mine = /#s=([\w-]{22})$/u.exec(href)![1]!;
-    const d = (await page.getAttribute('#relay .qr path', 'd'))!;
-    const [, , size] = (await page.getAttribute('#relay .qr svg', 'viewBox'))!.split(' ').map(Number) as number[];
-    // Drawn as the page draws it: light squares on dark, eight pixels to a square.
-    const pixels = new Uint8ClampedArray(size! * 8 * size! * 8 * 4).fill(13);
-    for (let at = 3; at < pixels.length; at += 4) pixels[at] = 255;
-    for (const [, x, y] of d.matchAll(/M(\d+) (\d+)h1v1h-1z/gu))
-      for (let py = 0; py < 8; py += 1)
-        for (let px = 0; px < 8; px += 1)
-          pixels.fill(
-            250,
-            ((Number(y) + 3) * 8 + py) * size! * 8 * 4 + ((Number(x) + 3) * 8 + px) * 4,
-            ((Number(y) + 3) * 8 + py) * size! * 8 * 4 + ((Number(x) + 3) * 8 + px) * 4 + 3,
-          );
-    assert.equal(jsQR(pixels, size! * 8, size! * 8)?.data, href);
+    const frame = await page.evaluate(async () => {
+      const image = new Image();
+      image.src = await (window as Window & { glyphSite: { still(): Promise<string> } }).glyphSite.still();
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      return {
+        width: canvas.width,
+        height: canvas.height,
+        pixels: Array.from(context.getImageData(0, 0, canvas.width, canvas.height).data),
+      };
+    });
+    assert.equal(jsQR(Uint8ClampedArray.from(frame.pixels), frame.width, frame.height)?.data, href);
     const links = await page
       .locator('#relay .ways a')
       .evaluateAll((all) => all.map((one) => (one as HTMLAnchorElement).href));
     assert.ok(links[0]!.startsWith('https://claude.ai/new?q=') && links[1]!.startsWith('https://chatgpt.com/?prompt='));
     prompt = decodeURIComponent(links[0]!.split('?q=')[1]!);
-    assert.ok(prompt.includes(`${relay}/s/${mine}/skill.md`) && !links[0]!.includes('+'));
+    assert.deepEqual(prompt.match(/https?:\/\/\S+/gu), [`${relay}/s/${mine}/skill.md?view=html`]);
+    assert.match(prompt, /Tell me when you’ve read the guide and wait for my question/u);
+    assert.match(prompt, /Use the live response to confirm what changed/u);
+    assert.ok(!links[0]!.includes('+'));
     await page.click('#relay .ways button >> nth=1');
     assert.equal(await page.evaluate('navigator.clipboard.readText()'), prompt);
     await page.click('#relay .ways button >> nth=0');
     assert.equal(await page.evaluate('navigator.clipboard.readText()'), `opencode run '${prompt}'`);
-    assert.equal(await page.evaluate(`getComputedStyle(document.querySelector('#relay')).opacity`), '1');
-    return `${prompt.length} characters of prompt, QR ${size! - 6} squares`;
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('#relay')!).opacity === '1');
+    return `${prompt.length} characters of prompt, QR decoded from the scene`;
   });
   await step('reading the session address changes nothing and leaves the way in up', async () => {
     const skill = await get(`${relay}/s/${mine}/skill.md`);
     assert.match(
       skill,
-      /^---\nname: glyph-site-guide\ndescription: Use this when [\s\S]*## Now\n\nat "" — the whole plan/u,
+      /^---\nname: glyph-site-guide\ndescription: Use this when [\s\S]*\[Read current values\]\(https?:\/\//u,
     );
     const person = await fetch(`${relay}/s/${mine}`, { headers: { accept: 'text/html' } });
     assert.match(await person.text(), /agent\/open\.html#s=/u);
-    assert.equal(await page!.locator('#relay .qr').count(), 1);
+    assert.equal(await page!.locator('#relay .phone-link').count(), 1);
     assert.equal(await place(page!), null);
-    const type = /- (http\S+\/focus\?place=type) — Type: /u.exec(skill)![1]!;
+    const type = /- (http\S+\/focus\?\S+) — Type: /u.exec(skill)![1]!;
+    assert.equal(new URL(type).searchParams.get('place'), 'type');
     assert.ok(type.length <= 250);
-    const topic = /writing code on a board (http\S+topic=code)/u.exec(skill)![1]!;
+    const topic = /writing code on a board (http\S+topic=code\S*)/u.exec(skill)![1]!;
+    assert.match(skill, /\[Open the live Glyph controls\]\(https?:\/\/[^)]+\/guide\.html\?n=/u);
+    assert.doesNotMatch(skill, /## Now/u);
     const base = topic.slice(0, topic.indexOf('/do/'));
     assert.match(
       weigh('a section (HTTP)', await get(`${base}/do/801/guide?topic=type`)),
       /^Type: [\s\S]*- http\S+place=type\/tracking — Tracking: /u,
     );
-    assert.match(weigh('topic code', await get(topic)), /^Writing code on a board/u);
+    assert.match(weigh('topic code', await get(topic)), /Writing code on a board/u);
     assert.match(weigh('topic http', await get(`${base}/do/802/guide?topic=http`)), /\/do\/1\/look/u);
     assert.match(
       await (await fetch(`${base}/do/803/guide?topic=nope`)).text(),
@@ -290,7 +346,7 @@ try {
     assert.equal(await page!.locator('#relay').count(), 0);
     return `${tools.tools.length} tools`;
   });
-  await step('MCP tools drive the page: focus, set, stale, write, error, steps, picture, file', async () => {
+  await step('MCP tools drive the page: focus, read, set, write, error, steps, picture, file', async () => {
     const s = { session: mine };
     assert.match((await call(client, 'focus', { ...s, place: 'type/tracking' })).text, /^at type\/tracking/u);
     assert.match(
@@ -298,8 +354,10 @@ try {
       /tracking 0 → 0\.5/u,
     );
     await page!.evaluate(`window.glyphSite.set('type/tracking', { tracking: 0.1 })`);
-    const stale = await call(client, 'set_params', { ...s, place: 'type/tracking', values: { tracking: 0.9 } });
-    assert.ok(stale.isError && /stale_rev/u.test(stale.text));
+    const current = await call(client, 'look', s);
+    assert.match(current.text, /visitor: changed type\/tracking: tracking 0\.5 → 0\.1/u);
+    const updated = await call(client, 'set_params', { ...s, place: 'type/tracking', values: { tracking: 0.9 } });
+    assert.match(updated.text, /changed: tracking 0\.1 → 0\.9/u);
     const { code } = await told(page!, 'type/tracking');
     const wrong = await call(client, 'write_code', { ...s, place: 'type/tracking', code: `${code}\nnowhere();` });
     assert.ok(wrong.isError && /code_error — line \d+/u.test(wrong.text), wrong.text);
@@ -318,10 +376,16 @@ try {
     assert.ok(steps.isError && /stopped at step 2 of 3/u.test(steps.text));
     const picture = await call(client, 'screenshot', s);
     assert.ok(picture.image > 2000);
-    assert.match(
-      (await call(client, 'describe', { ...s, place: 'type/tracking', detail: 'file', framework: 'react' })).text,
-      /a whole file for react/u,
-    );
+    const exampleFile = await call(client, 'describe', {
+      ...s,
+      place: 'type/tracking',
+      detail: 'file',
+      framework: 'react',
+    });
+    assert.match(exampleFile.text, /a whole file for react/u);
+    assert.equal(exampleFile.example?.framework, 'react');
+    assert.match(exampleFile.example?.file ?? '', /<Canvas/u);
+    assert.match(exampleFile.example?.code ?? '', /style=\{\{ fontSize: 3\.6, letterSpacing: 0\.90 \}\}/u);
     const found = await call(client, 'find', { ...s, q: 'How do I add letter spacing?' });
     assert.match(found.text, /^place type\/tracking — Tracking/u);
     const guide = await call(client, 'describe', { ...s, place: 'type/tracking', detail: 'guide' });
@@ -369,9 +433,138 @@ try {
   });
   await client.close();
 
+  await step('browser agents get HTML anchors that carry the live actions forward', async () => {
+    const tour = await open(`${base}/`);
+    try {
+      const id = /#s=([\w-]{22})$/u.exec((await tour.getAttribute('#relay .phone-link', 'href'))!)![1]!;
+      const openLinks = async (url: string, expected?: RegExp): Promise<string[]> => {
+        const response = await fetch(url, { signal: AbortSignal.timeout(40_000) });
+        assert.equal(response.headers.get('content-type'), 'text/html; charset=utf-8');
+        assert.equal(response.headers.get('cache-control'), 'no-store');
+        const page = await tour.evaluate(
+          (html) => {
+            const document = new DOMParser().parseFromString(html, 'text/html');
+            return {
+              text: document.body.textContent ?? '',
+              anchors: Array.from(document.querySelectorAll('a'), (anchor) => anchor.href),
+            };
+          },
+          await response.text(),
+        );
+        if (expected !== undefined) assert.match(page.text, expected);
+        if (new URL(url).pathname.endsWith('/skill.md')) {
+          assert.doesNotMatch(page.text, /## Now|params: tracking=|Code board framework/u);
+        }
+        return page.anchors;
+      };
+      const action = (all: string[], op: string, dest: string) => {
+        const match = all.find((one) => {
+          const url = new URL(one);
+          return url.pathname.endsWith(`/${op}`) && url.searchParams.get('place') === dest;
+        });
+        assert.ok(match, `${op} link for ${dest}`);
+        assert.equal(new URL(match).searchParams.get('view'), 'html');
+        return match;
+      };
+      const skillUrl = `${relay}/s/${id}/skill.md?view=html`;
+      const skill = await openLinks(skillUrl);
+      const readLinks = skill.filter((href) => new URL(href).pathname.includes('/look'));
+      assert.equal(readLinks.length, 1, 'the browser skill offers exactly one state link');
+      assert.match(new URL(readLinks[0]!).pathname, /\/look\.html$/u);
+      assert.equal(new URL(readLinks[0]!).search, '');
+      const type = await openLinks(action(skill, 'focus', 'type'));
+      const focused = await openLinks(action(type, 'focus', 'type/tracking'));
+      assert.ok(focused.includes(skillUrl), 'live action responses point back to the original skill URL');
+      await openLinks(skillUrl);
+      const react = focused.find((href) => new URL(href).searchParams.get('framework') === 'react');
+      assert.ok(react, 'the current exhibit offers a React switch');
+      assert.equal(new URL(react).searchParams.get('view'), 'html');
+      const switchedLinks = await openLinks(react);
+      const switched = await told(tour, 'type/tracking');
+      assert.equal(switched.framework, 'react');
+      assert.match(switched.code, /<Text\b/u);
+      await tour.evaluate(`window.glyphSite.set('type/tracking', { tracking: 0.35 })`);
+      const currentValues = switchedLinks.find((href) => new URL(href).pathname.endsWith('/look.html'));
+      assert.ok(currentValues, 'each response offers a new link for the current values');
+      assert.equal(new URL(currentValues).search, '');
+      const current = await openLinks(currentValues, /"tracking": 0\.35/u);
+      const exactCode = current.find((href) => new URL(href).searchParams.get('view') === 'json')!;
+      const result = await fetch(exactCode);
+      assert.equal(result.headers.get('content-type'), 'application/json; charset=utf-8');
+      const { example } = (await result.json()) as { example: Example };
+      assert.equal(example.framework, 'react');
+      assert.equal(example.source, 'framework');
+      assert.equal(example.code, (await told(tour, 'type/tracking')).code);
+      const tracking = example.settings.find(({ name }) => name === 'tracking')!;
+      assert.equal(tracking.value, 0.35);
+      assert.deepEqual(
+        tracking.lines.map((line) => example.code.split('\n')[line - 1]!.trim()),
+        ['style={{ fontSize: 3.6, letterSpacing: 0.35 }}'],
+      );
+      const browserCode = new URL(exactCode);
+      browserCode.searchParams.set('view', 'html');
+      await openLinks(browserCode.href, /style=\{\{ fontSize: 3\.6, letterSpacing: 0\.35 \}\}/u);
+      const json = `${relay}/s/${id}/state`;
+      const { readAgain, ...liveState } = (await (await fetch(json)).json()) as {
+        readAgain: string;
+        connected: boolean;
+        place: string;
+        framework: string;
+        values: Record<string, number>;
+      };
+      assert.notEqual(
+        new URL(readAgain).pathname,
+        new URL(currentValues).pathname,
+        'the next read has a fresh URL path',
+      );
+      assert.deepEqual(liveState, {
+        connected: true,
+        place: 'type/tracking',
+        framework: 'react',
+        values: { tracking: 0.35 },
+      });
+      assert.ok(current.includes(skillUrl));
+      const set = action(current, 'set', 'type/tracking');
+      const value = Number(new URL(set).searchParams.get('tracking'));
+      const before = await told(tour, 'type/tracking');
+      assert.equal((await fetch(set, { method: 'HEAD' })).status, 200);
+      const after = await told(tour, 'type/tracking');
+      assert.equal(after.rev, before.rev);
+      assert.equal(after.params[0]!.value, before.params[0]!.value);
+      const browserLink = new URL(set);
+      assert.equal(browserLink.searchParams.has('rev'), false);
+      browserLink.searchParams.set('utm_source', 'chatgpt.com');
+      await openLinks(browserLink.href, /0\.35[^\n]*1\.2/u);
+      assert.equal(value, 1.2);
+      await openLinks(skillUrl);
+      assert.equal(await place(tour), 'type/tracking');
+      const changed = await told(tour, 'type/tracking');
+      assert.equal(changed.params[0]!.value, value);
+      assert.equal(changed.framework, 'react');
+      const browse = `${relay}/s/${id}/do/1/describe`;
+      const cast = await openLinks(
+        `${browse}?place=ink/cast-shadow&detail=code&framework=react&view=html`,
+        /<directionalLight[\s\S]*castShadow/u,
+      );
+      const setup = cast.find((href) => new URL(href).searchParams.get('detail') === 'file')!;
+      await openLinks(setup, /<Canvas[^\n]*renderer=\{\{ shadows: true \}\}[\s\S]*<mesh receiveShadow/u);
+      const projected = await fetch(`${browse}?place=flow/project&detail=code&framework=react&view=json`);
+      const reference = ((await projected.json()) as { example: Example }).example;
+      assert.equal(reference.source, 'reference');
+      assert.match(reference.code, /projectTextFlowBounds/u);
+      assert.deepEqual(reference.settings[0]!.lines, []);
+      const referenceFile = await fetch(`${browse}?place=flow/project&detail=file&framework=react&view=json`);
+      assert.equal(((await referenceFile.json()) as { example: Example }).example.file, undefined);
+      assert.equal(await place(tour), 'type/tracking');
+      assert.equal((await told(tour, 'type/tracking')).framework, 'react');
+    } finally {
+      await tour.context().close();
+    }
+  });
+
   await step('a typical tour is small: connect, find, go, guide, change a value, code', async () => {
     const tour = await open(`${base}/`);
-    const id = /#s=([\w-]{22})$/u.exec((await tour.getAttribute('#relay .qr', 'href'))!)![1]!;
+    const id = /#s=([\w-]{22})$/u.exec((await tour.getAttribute('#relay .phone-link', 'href'))!)![1]!;
     const at = `${relay}/s/${id}`;
     weigh('static skill.md', await (await fetch(`${base}/skill.md`)).text());
     weigh('static llms.txt', await (await fetch(`${base}/llms.txt`)).text());

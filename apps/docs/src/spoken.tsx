@@ -1,10 +1,10 @@
 import { Fragment, lazy, Suspense, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useSearch } from 'wouter';
 
+import microPictures from '../knowledge/micro-pictures.json' with { type: 'json' };
 import pictures from '../knowledge/pictures.json' with { type: 'json' };
 import { BAKER } from './baked.js';
-import { HOME } from './home.js';
-import { ISLANDS, STOPS } from './islands/index.js';
+import { ISLANDS, LIVE, STOPS } from './islands/index.js';
 import { addressOf, apply, go, idOf, record } from './router.js';
 import {
   actions,
@@ -29,8 +29,9 @@ import {
 const nameOf = (id: string | null): string =>
   id === null ? 'Glyph' : (STOPS.get(id)?.exhibit.title ?? ISLANDS.find(({ slug }) => slug === id)!.title);
 const INTRO =
-  'A typography engine for web graphics: text and vector shapes for Three.js, React, Vue, TypeGPU and PixiJS. This page is a map of it. Each section shows one part, with code you can change.';
-const describePicture = (id: string | null): string => (pictures as Record<string, string>)[id ?? 'home']!;
+  'Glyph shapes and lays out text and renders it alongside vector artwork in Three.js, React Three Fiber, TresJS, TypeGPU, and PixiJS.';
+const pictureOf: Record<string, string> = LIVE ? { ...pictures, ...microPictures } : pictures;
+const describePicture = (id: string | null): string => pictureOf[id ?? 'home']!;
 
 /** A link within the page, which an ordinary click follows without loading it again. */
 function To({ id, children }: { id: string | null; children: ReactNode }) {
@@ -61,31 +62,6 @@ const set = (text: string): ReactNode[] =>
         part
       ),
     );
-
-interface Facts {
-  readonly id: string;
-  readonly more: readonly string[];
-  readonly read: readonly { readonly title: string; readonly url: string }[];
-}
-/** What the build wrote about a place, beyond what the page shows. */
-async function factsOf(id: string): Promise<Facts | undefined> {
-  const answer = await fetch(`${HOME}/agent/${id}.md`);
-  if (!answer.ok || !(answer.headers.get('content-type') ?? '').includes('markdown')) return undefined;
-  const parts = new Map((await answer.text()).split(/^## /mu).map((part) => [part.split('\n', 1)[0]!, part]));
-  const items = (part: string): string[] =>
-    (parts.get(part) ?? '')
-      .split('\n')
-      .filter((line) => line.startsWith('- '))
-      .map((line) => line.slice(2));
-  return {
-    id,
-    more: items('More'),
-    read: items('Read on').map((line) => {
-      const at = line.lastIndexOf(': http');
-      return { title: line.slice(0, at), url: line.slice(at + 2) };
-    }),
-  };
-}
 
 function Value({ id, param, now, onTurn }: { id: string; param: Param; now: number | string; onTurn: () => void }) {
   const turn = (value: number | string): void => {
@@ -130,7 +106,6 @@ export function Spoken({ plain }: { plain: boolean }) {
   const id = idOf(path);
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   const [said, say] = useState('');
-  const [facts, setFacts] = useState<Facts>();
   const head = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const turned = useRef(false);
@@ -153,17 +128,6 @@ export function Spoken({ plain }: { plain: boolean }) {
       head.current?.focus({ preventScroll: true });
     } else say(`${title} is open.`);
   }, [id, plain, title]);
-
-  useEffect(() => {
-    let wanted = true;
-    setFacts(undefined);
-    if (id?.includes('/') === true)
-      factsOf(id).then(
-        (found) => wanted && setFacts(found),
-        () => undefined,
-      );
-    return () => void (wanted = false);
-  }, [id]);
 
   // What changes in the drawing is said once it has come to rest, whoever changed it.
   useEffect(() => {
@@ -268,7 +232,6 @@ export function Spoken({ plain }: { plain: boolean }) {
             key={stop.id}
             id={stop.id}
             library={library}
-            facts={facts?.id === id ? facts : undefined}
             opener={opener}
             plain={plain}
             onTurn={() => (turned.current = true)}
@@ -285,12 +248,11 @@ export function Spoken({ plain }: { plain: boolean }) {
 function Exhibit(props: {
   id: string;
   library: string;
-  facts: Facts | undefined;
   opener: React.RefObject<HTMLButtonElement | null>;
   plain: boolean;
   onTurn: () => void;
 }) {
-  const { id, library, facts, opener, plain, onTurn } = props;
+  const { id, library, opener, plain, onTurn } = props;
   const { exhibit, island } = STOPS.get(id)!;
   const { values, code }: { values: Values; code: string | undefined } = places.get(id)!.get(Edited)!;
   const ids = [...STOPS.keys()];
@@ -302,8 +264,6 @@ function Exhibit(props: {
   ];
   return (
     <>
-      <p>Good for: {set(exhibit.use)}</p>
-      <p>Know first: {set(exhibit.note)}</p>
       {id === BAKER && (
         <Suspense>
           <Baker plain={plain} />
@@ -342,28 +302,6 @@ function Exhibit(props: {
           </button>
         )}
       </section>
-      {facts !== undefined && facts.more.length > 0 && (
-        <section aria-label="More">
-          <h2>More</h2>
-          <ul>
-            {facts.more.map((one) => (
-              <li key={one}>{set(one)}</li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {facts !== undefined && facts.read.length > 0 && (
-        <section aria-label="Read on">
-          <h2>Read on</h2>
-          <ul>
-            {facts.read.map(({ title, url }) => (
-              <li key={url}>
-                <a href={url}>{title}</a>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
       <section aria-label="Where next">
         <h2>Where next</h2>
         {around.map(({ label, to }, index) => (

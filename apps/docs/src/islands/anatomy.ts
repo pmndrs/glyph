@@ -3,13 +3,13 @@ import { n, pick, type IslandData } from './kinds.js';
 export const anatomy: IslandData = {
   slug: 'anatomy',
   title: 'Anatomy',
-  about: 'Every number behind a line of type, readable before the first frame: boxes, baselines, glyphs and outlines.',
+  about: 'Read paragraph measurements, line metrics, glyph positions, and outlines for layout tools and effects.',
   drawing: 'dome',
   exhibits: [
     {
       slug: 'outline',
       title: 'Outline',
-      summary: 'Every glyph is a path. Trace it, take it apart, build with it.',
+      summary: 'Use `outlineAt()` to read a glyph’s line and curve segments from a font baked with outlines.',
       use: 'Extrusion, colliders, lettering that draws itself.',
       note: 'Bake the font with --outlines, or outlineAt() has nothing to read.',
       params: [
@@ -51,7 +51,7 @@ const letter = path((pen) => curves.forEach(([x0, y0, cx, cy, x, y]) =>
     {
       slug: 'measure',
       title: 'Measure',
-      summary: 'The size of a paragraph, known as soon as you ask.',
+      summary: 'Use `measure()` to read a paragraph’s width, height, and line count before it draws.',
       use: 'Fitting a panel to its label, stacking paragraphs.',
       note: 'It never waits for a frame, and asking again costs nothing until something changes.',
       params: [n('size', 2.6, 0.8, 3.4)],
@@ -74,7 +74,7 @@ const { width, height } = text.measure();
     {
       slug: 'lines',
       title: 'Lines',
-      summary: 'Where every baseline sits, from top to bottom.',
+      summary: 'Read `measure().lines` for baseline, ascent, and descent values that align other objects with text.',
       use: 'Ruling a page, or lining an icon up with the text beside it.',
       note: 'ascent and descent add up to the line height you set.',
       params: [n('leading', 1.5, 0.9, 2.2)],
@@ -104,7 +104,7 @@ const { width, height } = text.measure();
     {
       slug: 'glyphs',
       title: 'Glyphs',
-      summary: 'Each glyph’s place, advance and ink, in plain arrays.',
+      summary: 'Use `glyphs()` to read glyph positions, advances, and ink bounds from the laid-out paragraph.',
       use: 'Effects that follow the letters, or a layout of your own.',
       note: 'The advance is how far the pen moves. The ink is what you see. They differ.',
       params: [n('size', 3, 1.2, 3.6)],
@@ -128,7 +128,7 @@ const g = text.glyphs();
     {
       slug: 'widths',
       title: 'Natural widths',
-      summary: 'The narrowest and widest a paragraph can usefully be.',
+      summary: 'Read `minContentWidth` and `maxContentWidth` to size a container before assigning a paragraph width.',
       use: 'Flex and grid layouts that must know before they place.',
       note: 'The narrowest is the longest word. The widest is the longest unbroken line.',
       params: [n('size', 1.3, 0.6, 1.8)],
@@ -152,7 +152,7 @@ const { minContentWidth: least, maxContentWidth: most } = text.measure();
     {
       slug: 'flags',
       title: 'Safe breaks',
-      summary: 'Marks where cutting a line would change how letters join.',
+      summary: 'Use `glyphFlags` to detect positions where breaking shaped text can require new shaping.',
       use: 'Tools that split or patch shaped text themselves.',
       note: 'Compare with produced first, to tell a no from a question never asked.',
       params: [],
@@ -175,7 +175,7 @@ const unsafe = glyphFlags.unsafeToBreak;
     {
       slug: 'borrow',
       title: 'Borrow',
-      summary: 'Look at the glyphs without copying them.',
+      summary: 'Use `readGlyphs()` to inspect glyph data without copying it. The view is valid during the callback.',
       use: 'Reading long texts every frame.',
       note: 'What you are lent ends when your function returns. Copy what you keep.',
       params: [n('size', 1.7, 0.8, 2.2)],
@@ -197,7 +197,7 @@ const count = text.readGlyphs((glyphs) => glyphs.glyphCount);
     {
       slug: 'on-layout',
       title: 'When it changes',
-      summary: 'Be told the new size of a text before the frame that shows it.',
+      summary: 'Use `onLayout` to update a panel or annotation from the text’s latest measurements before drawing.',
       use: 'Panels, underlines and arrows that must never be a frame behind.',
       note: 'Move and colour things in it. Changing any text’s words or size there throws.',
       params: [n('size', 2.4, 1, 3), n('edge', 0.4, 0, 1)],
@@ -229,7 +229,8 @@ function frame(time) {
     {
       slug: 'spaces',
       title: 'Where numbers start',
-      summary: 'glyphs() counts from the paragraph’s corner, not from your position.',
+      summary:
+        'Glyph positions start at the paragraph origin. Use `anchorOffset` to place them relative to the text object.',
       use: 'Marks that sit in the wrong place as soon as you set an anchor.',
       note: 'caret() and hitTest() include the anchor already. All count down; Three.js counts up.',
       params: [pick('x', 'center', 'left', 'center', 'right'), pick('y', 'middle', 'top', 'middle', 'bottom')],

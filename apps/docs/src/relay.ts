@@ -1,9 +1,8 @@
 import { answer, onUsed, type Ask } from './agent/door.js';
 import { DRAWN, ways } from './agent/hand.js';
-import { put, type Where } from './agent/ops.js';
-import { keep, RELAY, session } from './agent/session.js';
-import { HOME } from './home.js';
-import { qr } from './qr.js';
+import { put, where, type Where } from './agent/ops.js';
+import { keep, phoneLink, RELAY, session } from './agent/session.js';
+import { again as navigation } from './router.js';
 import './relay.css';
 
 /**
@@ -16,32 +15,50 @@ import './relay.css';
 // ---------------------------------------------------------------------------------------------------------------
 // The socket.
 
-interface Peer {
-  readonly t: 'peer';
-  readonly kind: 'hello' | 'state';
-  readonly step?: number;
-  readonly used?: boolean;
-  readonly at?: Where;
+interface Restore {
+  readonly t: 'restore';
+  readonly revision: number;
+  readonly state?: string;
+}
+interface Snapshot {
+  readonly used: boolean;
+  readonly at: Where;
 }
 let socket: WebSocket | undefined;
 let again: ReturnType<typeof setTimeout> | undefined;
 let beat: ReturnType<typeof setInterval> | undefined;
 let heard = 0;
 let wait = 500;
+let publish: (() => void) | undefined;
+navigation.addEventListener('change', () => publish?.());
 
 function connect(): void {
   clearTimeout(again);
   if (socket !== undefined) return;
-  const made = new WebSocket(`${RELAY.replace(/^http/u, 'ws')}/ws?s=${session.id}`);
+  const made = new WebSocket(`${RELAY.replace(/^http/u, 'ws')}/ws?s=${session.id}&v=2`);
   socket = made;
+  let ready = false;
+  let answering = false;
+  let last: string | undefined;
+  let restoration = Promise.resolve();
   const tell = (message: unknown): void => {
     if (made.readyState === WebSocket.OPEN) made.send(JSON.stringify(message));
+  };
+  const state = (): string => {
+    session.at = where();
+    keep();
+    return JSON.stringify({ used: session.used, at: session.at } satisfies Snapshot);
+  };
+  publish = () => {
+    if (!ready || answering || !session.used || !document.documentElement.hasAttribute('data-ready')) return;
+    const next = state();
+    if (last === next) return;
+    last = next;
+    tell({ t: 'state', state: next });
   };
   made.addEventListener('open', () => {
     wait = 500;
     heard = performance.now();
-    // Pages already on this session are asked where the agent left them.
-    tell({ t: 'peer', kind: 'hello' } satisfies Peer);
     // A quiet line through a tunnel is dropped, and a dead one says nothing: so ask, and listen for the answer.
     beat = setInterval(() => {
       if (performance.now() - heard > 70_000) return made.close();
@@ -51,37 +68,50 @@ function connect(): void {
   made.addEventListener('message', (event) => {
     heard = performance.now();
     if (event.data === 'pong' || typeof event.data !== 'string') return;
-    const message = JSON.parse(event.data) as ({ t: 'req'; id: string } & Ask) | Peer;
-    if (message.t === 'req') {
-      const { id, answer: mine } = message;
-      void answer(message)
-        .catch(() => ({ status: 500, type: 'text/plain; charset=utf-8', body: 'The page could not answer.\n' }))
-        .then((out) => mine && tell({ t: 'res', id, ...out }));
-    } else if (message.kind === 'hello') {
-      if (session.used)
-        tell({
-          t: 'peer',
-          kind: 'state',
-          step: session.step,
-          used: true,
-          ...(session.at === undefined ? {} : { at: session.at }),
-        } satisfies Peer);
-    } else if (
-      message.kind === 'state' &&
-      typeof message.step === 'number' &&
-      (message.step > session.step || !session.used)
-    ) {
-      // Another page on this session is further along: this one is put the same way.
-      session.step = message.step;
-      session.used = true;
-      if (message.at !== undefined) void put((session.at = message.at));
-      keep();
-      draw();
+    const message = JSON.parse(event.data) as ({ t: 'req'; id: string } & Ask) | Restore;
+    if (message.t === 'restore') {
+      ready = false;
+      restoration = restoration
+        .then(async () => {
+          if (made !== socket) return;
+          const stored = message.state === undefined ? undefined : (JSON.parse(message.state) as Snapshot);
+          const at = stored?.at ?? (session.used ? session.at : undefined);
+          if (stored !== undefined) {
+            session.used = stored.used;
+            draw();
+          }
+          if (at !== undefined) {
+            if (!(await put(at))) return made.close(1011, 'Could not restore this scene');
+            if (made !== socket) return;
+            session.at = where();
+            keep();
+          }
+          last = message.state ?? (at === undefined ? undefined : state());
+          ready = true;
+          tell({ t: 'ready', revision: message.revision });
+          if (message.state === undefined && last !== undefined) tell({ t: 'state', state: last });
+          draw();
+        })
+        .catch(() => made.close(1011, 'Could not restore this scene'));
+      return;
     }
+    if (message.t !== 'req') return;
+    const { id } = message;
+    answering = true;
+    void answer(message)
+      .catch(() => ({ status: 500, type: 'text/plain; charset=utf-8', body: 'The page could not answer.\n' }))
+      .then((out) => {
+        answering = false;
+        if (session.used) last = state();
+        tell({ t: 'res', id, ...out, state: last });
+      });
   });
   made.addEventListener('close', () => {
     clearInterval(beat);
-    if (socket === made) socket = undefined;
+    if (socket === made) {
+      socket = undefined;
+      publish = undefined;
+    }
     again = setTimeout(connect, wait * (0.75 + Math.random() * 0.5));
     wait = Math.min(wait * 2, 8000);
   });
@@ -125,26 +155,13 @@ function draw(): void {
   clearTimeout(resting);
   // Once an agent has called there is nothing to offer: it is taken away, from the keyboard and from readers too.
   if (session.used) return box.remove();
-  const origin = `${location.origin}${HOME}`;
-  const open = `${origin}/agent/open.html#s=${session.id}`;
-  const { size, rows } = qr(open);
-  const code = document.createElementNS(SVG, 'svg');
-  code.setAttribute('viewBox', `-3 -3 ${size + 6} ${size + 6}`);
-  code.setAttribute('role', 'img');
-  code.setAttribute('aria-label', 'QR code: hand this page to the agent on your phone');
-  const modules = document.createElementNS(SVG, 'path');
-  modules.setAttribute('d', rows.flatMap((row, y) => row.map((on, x) => (on ? `M${x} ${y}h1v1h-1z` : ''))).join(''));
-  // Light on dark, like the sheet. Readers of QR codes take either way round.
-  modules.setAttribute('fill', '#fef8f4');
-  code.append(modules);
-  const scan = Object.assign(document.createElement('a'), {
-    className: 'qr',
-    href: open,
+  const pair = Object.assign(document.createElement('a'), {
+    className: 'phone-link',
+    href: phoneLink,
     target: '_blank',
     rel: 'noopener',
+    textContent: 'Connect from your phone',
   });
-  scan.title = 'Scan it, or open it, to hand this page to your agent';
-  scan.append(code);
 
   const said = Object.assign(document.createElement('p'), { className: 'said' });
   said.setAttribute('aria-live', 'polite');
@@ -170,7 +187,7 @@ function draw(): void {
     row.append(one);
   }
   box.classList.remove('rest');
-  box.replaceChildren(said, scan, row);
+  box.replaceChildren(said, pair, row);
   if (!box.isConnected) document.body.append(box);
   resting = setTimeout(() => box.classList.add('rest'), 30_000);
 }
@@ -178,5 +195,3 @@ function draw(): void {
 onUsed(draw);
 draw();
 connect();
-// A page that reloads is put back where the agent left it.
-if (session.at !== undefined) void put(session.at);

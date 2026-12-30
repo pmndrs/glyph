@@ -1,11 +1,12 @@
 import sentences from '../../knowledge/contents.json' with { type: 'json' };
-import { ISLANDS } from '../islands/index.js';
+import { ISLANDS, LIVE } from '../islands/index.js';
+import { microGuide } from '../islands/micro.js';
 
 /**
  * The first thing an agent is given, and the few things it asks for by topic. Each fact about guiding has its home
  * here once: the page answers with it over both doors, and the build writes it to /skill.md.
  */
-export interface Section {
+interface Section {
   readonly slug: string;
   readonly title: string;
   /** One sentence to match what a person asks to. */
@@ -16,38 +17,37 @@ export const sections = (): Section[] =>
   ISLANDS.map(({ slug, title, about, exhibits }) => ({
     slug,
     title,
-    about: (sentences as Record<string, string | undefined>)[slug] ?? about,
+    about: LIVE && slug === 'micro' ? microGuide : ((sentences as Record<string, string | undefined>)[slug] ?? about),
     exhibits: exhibits.map((one) => ({ slug: one.slug, title: one.title, line: one.use || one.summary })),
   }));
 
 export const FRONT = `---
 name: glyph-site-guide
-description: Use this when the person wants to be shown how to draw, lay out, style, animate or edit text or vector shapes on the GPU in a web page — crisp text in Three.js, React Three Fiber, TresJS, PixiJS or TypeGPU, paragraphs and line breaking, text around shapes, fonts and fallback, other scripts, selection and typing, many labels at once, or text in a few kilobytes — and the Glyph documentation site is open on their screen or can be opened. Use it even when they do not say Glyph but ask how to do one of these and would rather see it than read about it. It drives their own page while they watch: goes to the exhibit that answers the question, changes its values, rewrites the code on its board, and gives links to the docs and source for depth.
+description: Use this when the person wants to be shown how to draw, lay out, style, animate or edit text or vector shapes on the GPU in a web page — crisp text in Three.js, React Three Fiber, TresJS, PixiJS or TypeGPU, paragraphs and line breaking, text around shapes, fonts and fallback, other scripts, selection and typing, many labels at once${LIVE ? ', or text in a few kilobytes' : ''} — and the Glyph documentation site is open on their screen or can be opened. Use it even when they do not say Glyph but ask how to do one of these and would rather see it than read about it. It drives their own page while they watch: goes to the exhibit that answers the question, changes its values, rewrites the code on its board, and gives links to the docs and source for depth.
 ---
 `;
 
 /** How to work, and what defies expectation. Everything else an agent would do right untold. */
 const PROCEDURE = `You are showing a person around the Glyph documentation site, which is open on their own screen while they watch.
 
-1. Choose the section below whose sentence fits what they ask, open its list of exhibits, and focus the one that fits. Only if no section fits, call find with their own words, and again with other words.
-2. Say one idea about what is now in view, in two or three sentences. Then change one value with set_params so they see it move, and invite them to drag it themselves.
-3. Only when they want more than the page shows: describe with detail "guide" for the facts and the links to docs and source on GitHub, "code" for the code, read for one API name.
-4. Follow them. A line starting "visitor:" in an answer says what they did by hand since your last call.
+1. To check the active exhibit, framework, or values, follow Read current values from the latest live response. In a script, fetch /state. With MCP, use the look tool. Then navigate to the exhibit that answers the question.
+2. Use the action links when the person asks to navigate or edit. If a read link is unavailable, continue with the requested action and verify its result. For a question about the current state, report the values returned by a successful read.
+3. For code or API guidance, use the exact example for the requested framework. Settings list the live values and their one-based lines in the board source. Open the complete setup file for imports, renderer options, or a receiving surface. Use detail "guide" for further reading and read for one API name.
 
 ## Gotchas
 
-- Their hands win. Every change is checked against the rev you last saw; stale_rev means they changed the exhibit first, so look again and do not undo it.
-- Only Three.js code runs on a board. The other libraries' code is shown, not run. Load topic "code" before you write any.
-- micro is a second, tiny library of its own. Its boards are drawn by Glyph as a stand-in; describe says where micro itself runs, once it is released.
+- Only Three.js code runs on a board. The other libraries' code is shown, not run. Load topic "code" before you write any.${
+  LIVE ? '\n- The micro boards are drawn by Glyph. Ask describe for the link to the corresponding micro demo.' : ''
+}
 - No page open is not an error: the answer is a link. Open it on their screen (\`open\`, \`xdg-open\` or \`start "" \` with the link if you have a shell there, else hand them the link), then wait as the answer says. There is nothing for them to type.
-- The page is the authority on a session. A name is a session only while a page is open under it; every page open on one shows the same thing.
+- The open page applies live actions. If it closes, reopen the same session link to restore its last saved scene and continue.
 - A picture of the screen is costly. Take one only when asked or when words fail.`;
 
 const TOPICS_MCP = `A section's list is get_guide with its name as topic: each exhibit with one line. Topic "code" before writing on a board.`;
 
 /** `at` writes a place the way this door reaches it: a name for a tool, an address to open. */
 export function first(
-  door: 'mcp' | 'http' | 'static',
+  door: 'mcp' | 'http' | 'browser' | 'static',
   at: (place: string) => string,
   topic: (name: string) => string,
 ): string {
@@ -55,8 +55,10 @@ export function first(
     door === 'mcp'
       ? `${TOPICS_MCP} A place name is also the page's address on the site: /type/tracking.`
       : door === 'http'
-        ? `Open a section's address to go there; its answer is its list of exhibits, each with its address. Use only addresses given to you: each carries a step number so that none comes from a cache. More, when you need it: writing code on a board ${topic('code')} · building addresses yourself or POSTing ${topic('http')}`
-        : 'Each section is a path on this site; its exhibits are under it, as /type/tracking.';
+        ? `Open a section's address to go there; its answer is its list of exhibits. The HTTP topic explains the framework argument. More: writing code on a board ${topic('code')} · building addresses yourself or POSTing ${topic('http')}`
+        : door === 'browser'
+          ? `Use the exhibit and action links to show the answer on the live site. Confirm an edit from its response. For the current scene, use Read current values from the latest live response. Use “Show React Three Fiber on the code board” to display that framework, and use the links under Live actions to adjust values.`
+          : 'Each section is a path on this site; its exhibits are under it, as /type/tracking.';
   return `# Glyph site guide
 
 ${PROCEDURE}
@@ -96,8 +98,8 @@ Every operation is a GET under {base}. Any number serves as the step when you wr
 
 - {base}/do/1/look
 - {base}/do/2/focus?place=type/tracking (add &framework=react to turn the boards to another library)
-- {base}/do/3/describe?place=type/tracking&detail=guide (detail: summary, guide, params, code, file)
-- {base}/do/4/set?place=type/tracking&tracking=0.4 (add &rev= with the rev you saw)
+- {base}/do/3/describe?place=type/tracking&detail=guide (detail: summary, guide, params, code, file). Add &view=json to a code or file request for structured source and settings
+- {base}/do/4/set?place=type/tracking&tracking=0.4
 - {base}/do/5/find?q=letter+spacing · {base}/do/6/read?name=three%23Text
 - {base}/do/7/guide?topic=type (a section, or code)
 - {base}/do/8/screenshot (a JPEG)

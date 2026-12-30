@@ -20,9 +20,32 @@ export function Switcher() {
       </div>
     );
   if (has.length === 0) return null;
+  const options = FRAMEWORKS.filter((one) => has.includes(one.id));
+  const selected = options.find((one) => one.id === view.framework);
   return (
     <div className="switcher" role="group" aria-label="Show the code for">
-      {FRAMEWORKS.filter((one) => has.includes(one.id)).map(({ id: framework, title }) => (
+      <label className="framework-picker">
+        <span aria-hidden="true">{selected?.title ?? 'Framework'}</span>
+        <select
+          aria-label="Code framework"
+          onKeyDown={(event) => event.stopPropagation()}
+          value={selected?.id ?? ''}
+          onChange={(event) => {
+            const framework = has.find((one) => one === event.currentTarget.value);
+            if (framework !== undefined) turn(framework);
+          }}
+        >
+          <option value="" disabled>
+            Choose a framework
+          </option>
+          {options.map(({ id: framework, title }) => (
+            <option key={framework} value={framework}>
+              {title}
+            </option>
+          ))}
+        </select>
+      </label>
+      {options.map(({ id: framework, title }) => (
         <button
           key={framework}
           type="button"

@@ -21,13 +21,14 @@ scene.add(verdict, reason);`;
 export const errors: IslandData = {
   slug: 'errors',
   title: 'Errors',
-  about: 'What Glyph refuses, when, and what stays on screen. Every message here is a real one, thrown as you read.',
+  about: 'Identify invalid inputs, handle Glyph errors by code, and capture engine diagnostics.',
   drawing: 'ruin',
   exhibits: [
     {
       slug: 'input',
       title: 'Bad input',
-      summary: 'A wrong value is refused at the line that gave it.',
+      summary:
+        'An invalid text update throws `GlyphInputError` and keeps the previous value. Read `path` to locate the input.',
       use: 'Text and sizes that come from people or files.',
       note: 'The text keeps its last good value, so nothing disappears.',
       params: [n('size', -1, -2, 3, 0.1)],
@@ -43,7 +44,7 @@ export const errors: IslandData = {
     {
       slug: 'colours',
       title: 'Refused colours',
-      summary: 'Colours must be written in full.',
+      summary: 'Use six or eight hexadecimal digits, or four linear-light RGBA values, for `color`.',
       use: 'Finding out why a theme value was turned down.',
       note: 'Six or eight hex digits, or four numbers of linear light.',
       params: [pick('color', '#fff', '#fff', '#ffffff', 'gold', '#ffffff80')],
@@ -54,7 +55,7 @@ export const errors: IslandData = {
     {
       slug: 'codes',
       title: 'Error codes',
-      summary: 'Every failure is a GlyphError with a code that does not change.',
+      summary: 'Check for a `GlyphError` and branch on its `code` when deciding whether to retry or report it.',
       use: 'Deciding in code whether to retry, replace or report.',
       note: 'Match on code. Messages may be reworded between versions.',
       params: [],
@@ -70,7 +71,7 @@ if (error instanceof GlyphError) {
     {
       slug: 'phase',
       title: 'Wrong moment',
-      summary: 'Changing text while layout is being reported is refused.',
+      summary: 'Defer changes to layout inputs until after `onLayout` returns.',
       use: 'Fixing an onLayout callback that sets the text it listens to.',
       note: 'Do it after the callback, for example in the next frame.',
       params: [],
@@ -89,7 +90,8 @@ if (error instanceof GlyphError) {
     {
       slug: 'engine',
       title: 'Engine faults',
-      summary: 'When the fault is ours, the error carries what a bug report needs.',
+      summary:
+        'Pass a `GlyphEngineStatusError` to `glyphEngineStatusErrorDetails()` to collect diagnostics for a bug report.',
       use: 'Reporting a problem in Glyph itself.',
       note: 'You should never see one. If you do, please send the details.',
       params: [],

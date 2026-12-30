@@ -10,10 +10,37 @@ import {
   liveOf,
   places,
   runs,
+  settingPlaceholders,
   sourceOf,
   view,
   type Framework,
 } from './world.js';
+
+/** Exact board source and live controls, with one-based source lines for each substituted setting. */
+export function exhibitExample(id: string | null, framework: Framework = view.framework) {
+  const stop = id === null ? undefined : STOPS.get(id);
+  if (stop === undefined) return undefined;
+  const { values } = places.get(stop.id)!.get(Edited)!;
+  const board = boardOf(stop.id, framework, true);
+  const placeholders =
+    board.params.length === 0
+      ? []
+      : board.code.split('\n').map((line) => [...line.matchAll(settingPlaceholders)].map((match) => match[1]));
+  return {
+    place: stop.id,
+    framework,
+    source: board.source,
+    code: fill(board.code, board.params, values),
+    settings: stop.exhibit.params.map(({ value: defaultValue, ...param }) => ({
+      ...param,
+      default: defaultValue,
+      value: values[param.name]!,
+      lines: placeholders.flatMap((names, index) => (names.includes(param.name) ? [index + 1] : [])),
+    })),
+    note: stop.exhibit.note,
+    live: liveOf(stop.id),
+  };
+}
 
 /** What an agent is told: a little about everything, or all of one place. */
 export function describe(id: string | null = null, framework: Framework = view.framework): unknown {

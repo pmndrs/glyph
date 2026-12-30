@@ -3,13 +3,13 @@ import { n, pick, type IslandData } from './kinds.js';
 export const editing: IslandData = {
   slug: 'editing',
   title: 'Editing',
-  about: 'What an editor needs: where the caret goes, what a click hit, what a word is, and how to replace a range.',
+  about: 'Use layout queries to draw carets and selections, hit-test text, and apply edits from browser input.',
   drawing: 'stair',
   exhibits: [
     {
       slug: 'caret',
       title: 'Caret',
-      summary: 'Ask where the caret stands at any place in the text.',
+      summary: 'Use `caret()` to find the rectangle for a text offset and affinity.',
       use: 'Drawing a caret, or moving a camera to one.',
       note: 'At the seam of two directions there are two places. The other is secondary.',
       params: [n('at', 4, 0, 13, 1)],
@@ -30,7 +30,7 @@ const { rect } = line.caret({
     {
       slug: 'hit-test',
       title: 'Hit test',
-      summary: 'Move the pointer. The nearest caret stop follows it.',
+      summary: 'Use `hitTest()` to turn a paragraph-local point into a caret offset and affinity.',
       use: 'Clicks, taps and drags on text at any angle in the scene.',
       note: 'The point may fall between lines or outside. The nearest stop is still found.',
       params: [],
@@ -57,7 +57,7 @@ const { rect } = page.caret(spot);
     {
       slug: 'selection',
       title: 'Selection',
-      summary: 'The boxes that cover a range, line by line.',
+      summary: 'Use `rangeRects()` to draw a selection across line breaks and changes in reading direction.',
       use: 'Highlights, search results, comments.',
       note: 'One range gives several boxes where lines break or direction turns.',
       params: [n('from', 6, 0, 30, 1), n('to', 24, 0, 40, 1)],
@@ -86,7 +86,7 @@ const around = (box) =>
     {
       slug: 'units',
       title: 'Units',
-      summary: 'Find the letter, word, sentence or line around a place.',
+      summary: 'Use `boundary()` to find the source range of a grapheme, word, sentence, or line.',
       use: 'Double-click to select a word, triple-click for a sentence.',
       note: 'Rules come from Unicode, so an emoji family is one letter.',
       params: [pick('unit', 'word', 'grapheme', 'word', 'sentence', 'line'), n('at', 11, 0, 30, 1)],
@@ -115,7 +115,8 @@ const { start, end } = page.boundary(
     {
       slug: 'move',
       title: 'Move',
-      summary: 'Step the caret by letter, word or line, the way arrow keys do.',
+      summary:
+        'Use `move()` to step a caret by grapheme, word, or line. Choose visual or logical movement for horizontal steps.',
       use: 'Keyboard movement in an editor.',
       note: 'Pass goalX back when moving up or down, so the column survives a short line.',
       params: [n('steps', 3, 0, 5, 1), pick('unit', 'word', 'grapheme', 'word')],
@@ -141,7 +142,7 @@ const stops = Array.from({ length: $steps }).reduce(
     {
       slug: 'replace',
       title: 'Replace',
-      summary: 'Swap a range for new text without setting the whole string.',
+      summary: 'Use `replace()` to edit a source range. The start offset is included and the end offset is excluded.',
       use: 'Every keystroke in an editor.',
       note: 'Spans outside the range stay where they were.',
       params: [n('from', 0, 0, 5, 1), pick('insert', 'Live', 'Live', 'Fast', 'Any')],
@@ -154,7 +155,7 @@ const stops = Array.from({ length: $steps }).reduce(
     {
       slug: 'offsets',
       title: 'Bad offsets',
-      summary: 'An offset inside a letter is refused, with the nearest good ones.',
+      summary: 'Pass UTF-16 offsets at grapheme boundaries. An invalid offset throws `TextOffsetError`.',
       use: 'Finding out why a caret jumped.',
       note: 'Nothing is moved for you. The error carries before and after.',
       params: [n('at', 40, 0, 60, 1)],
@@ -176,7 +177,7 @@ const said = attempt(() =>
     {
       slug: 'split-caret',
       title: 'Split caret',
-      summary: 'Where two directions meet, one place in the text is two places on the line.',
+      summary: 'At a change in reading direction, `caret()` can return a second rectangle for the same offset.',
       use: 'Editors that take Arabic or Hebrew beside English.',
       note: 'Draw the second one fainter. With downstream, rect stands beside the letter that follows.',
       params: [n('at', 6, 0, 17, 1)],
@@ -207,7 +208,7 @@ const halves = [caret.secondary ?? caret.rect, caret.rect];
     {
       slug: 'field',
       title: 'Text field',
-      summary: 'Let a hidden textarea take the keys, and draw what it holds.',
+      summary: 'Receive browser input in a textarea and use Glyph’s caret and selection geometry to draw the field.',
       use: 'A field you can type in, with phones, paste and undo working.',
       note: 'Glyph has no field of its own. It answers where things are, and the browser does the rest.',
       params: [],
@@ -249,7 +250,7 @@ const picked = beat > 3.6 && beat < 4.6 ? Math.min(4, Math.floor((beat - 3.6) * 
     {
       slug: 'input-methods',
       title: 'Input methods',
-      summary: 'Show the letters while someone is still choosing what they mean.',
+      summary: 'Update the active composition range with `replace()` to show IME text while the user is composing it.',
       use: 'Japanese, Chinese and Korean, and accents typed with a dead key.',
       note: 'Keep the range being written. Each update replaces all of it, not the last letter.',
       params: [],

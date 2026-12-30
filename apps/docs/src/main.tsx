@@ -20,6 +20,7 @@ import {
 } from 'three/webgpu';
 import { useLocation } from 'wouter';
 
+import { phoneLink, session } from './agent/session.js';
 import { describe } from './describe.js';
 import { Contents, Meter, Skip } from './hud.js';
 import { ISLANDS, STOPS } from './islands/index.js';
@@ -50,11 +51,18 @@ interface Shot {
 }
 /** What has to be in view at a place, and how much empty page to leave around it. */
 function shotOf(id: string | null, narrow: boolean): Shot {
-  if (id === null) return { at: narrow ? [0, -6, 6] : [5, -9, 5], across: narrow ? 96 : 138, pitch: 25, yaw: 27 };
+  if (id === null) return { at: narrow ? [0, -6, 6] : [8, -15, 5], across: narrow ? 96 : 147, pitch: 25, yaw: 27 };
   if (!STOPS.has(id)) return { at: narrow ? [24, 14, 9] : [30, 26, 10], across: narrow ? 62 : 118, pitch: 24, yaw: 22 };
   return narrow
-    ? { at: [14.5, -10, 2], across: 29, pitch: 62, yaw: 0 }
-    : { at: [20.5, 8, 2], across: 88, pitch: 58, yaw: 8 };
+    ? { at: [14.5, -10, 2], across: 34, pitch: 62, yaw: 0 }
+    : { at: [21, 8, 2], across: 94, pitch: 58, yaw: 8 };
+}
+
+function cursorFor(hit: Hit | undefined, overPairing: boolean): string {
+  if (overPairing) return 'pointer';
+  if (hit?.param !== undefined) return hit.param.options === undefined ? 'ew-resize' : 'pointer';
+  if (hit?.offset !== undefined && writable(hit.place.id)) return 'text';
+  return hit !== undefined && hit.place.id !== focused() ? 'pointer' : 'grab';
 }
 
 function PageView({ onReady }: { onReady: () => void }) {
@@ -67,6 +75,8 @@ function PageView({ onReady }: { onReady: () => void }) {
   const height = useThree((state) => state.size.height);
   const controls = useRef<KlippControlsThree>(null);
   const [narrow] = useState(() => innerWidth < innerHeight);
+  const [coarse] = useState(() => matchMedia('(pointer: coarse)').matches);
+  const desktop = width > 760 && (height > 520 || !coarse);
   const page = useRef<Page>(null);
   const settled = useRef(true);
   const pointer = useRef(new Vector2());
@@ -84,9 +94,19 @@ function PageView({ onReady }: { onReady: () => void }) {
       const id = focused();
       const [x, y] = id === null ? [0, 0] : PLAN.get(id)!;
       const shot = shotOf(id, narrow);
-      const pitch = (shot.pitch * Math.PI) / 180;
+      const aspect = width / height;
+      // At compact desktop widths, leave the floor QR enough pixels along its foreshortened side.
+      const coverTilt =
+        id === null && !narrow ? 10 * clamp((1150 - width) / 350, 0, 1) * clamp((1.85 - aspect) / 0.25, 0, 1) : 0;
+      const pitch = ((shot.pitch + coverTilt) * Math.PI) / 180;
       const yaw = (shot.yaw * Math.PI) / 180;
-      const distance = shot.across / (Math.tan((FOV * Math.PI) / 360) * 2 * Math.min(width / height, 1.9));
+      // Fit the stacked specimen and easel between the navigation and the controls on a short phone viewport.
+      const availableHeight = Math.max(height - (width > height ? 90 : 132), height * 0.7);
+      const across =
+        narrow && id !== null && STOPS.has(id) ? Math.max(shot.across, (width * 46) / availableHeight) : shot.across;
+      // Give the floor QR and its caption clearance in a shallow desktop window.
+      const coverPadding = id === null && !narrow ? Math.max(1, Math.min(1.2, aspect / 1.8)) : 1;
+      const distance = (across * coverPadding) / (Math.tan((FOV * Math.PI) / 360) * 2 * Math.min(aspect, 1.9));
       const target = new Vector3(x + shot.at[0], shot.at[2], -(y + shot.at[1]));
       const position = new Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
         .multiplyScalar(distance)
@@ -139,12 +159,10 @@ function PageView({ onReady }: { onReady: () => void }) {
       );
       ray.setFromCamera(pointer.current, camera);
       plane.setFromNormalAndCoplanarPoint(new Vector3(0, 0, 1).applyQuaternion(root.quaternion), root.position);
-      return ray.ray.intersectPlane(plane, point) === null ? undefined : root.worldToLocal(point);
-    };
-    const hit = (event: PointerEvent): Hit | undefined => {
-      const at = locate(event);
-      if (at !== undefined) lampAt.current.copy(at);
-      return page.current?.hit(ray.ray, at);
+      if (ray.ray.intersectPlane(plane, point) === null) return undefined;
+      const at = root.worldToLocal(point);
+      lampAt.current.copy(at);
+      return at;
     };
     let press: { x: number; y: number; moved: boolean } | undefined;
     let drag: { id: string; param: Param; x: number; from: number } | undefined;
@@ -183,7 +201,8 @@ function PageView({ onReady }: { onReady: () => void }) {
     };
     const down = (event: PointerEvent): void => {
       if (event.target !== canvas) return;
-      const found = hit(event);
+      const at = locate(event);
+      const found = page.current?.hit(ray.ray, at);
       press = { x: event.clientX, y: event.clientY, moved: false };
       // A press on code that has more to show takes hold of it: dragging then moves the code, not the page.
       const held = page.current?.built.get(focused() ?? '');
@@ -219,20 +238,12 @@ function PageView({ onReady }: { onReady: () => void }) {
         record(id);
         return;
       }
-      const found = hit(event);
+      const at = locate(event);
+      const found = page.current?.hit(ray.ray, at);
       for (const place of page.current?.built.values() ?? []) place.hover = place === found?.place;
       if (found !== undefined && found.place.id !== focused()) hint.id = found.place.id;
       page.current?.built.get(focused() ?? '')?.point(ray.ray);
-      canvas.style.cursor =
-        found?.param !== undefined
-          ? found.param.options === undefined
-            ? 'ew-resize'
-            : 'pointer'
-          : found?.offset !== undefined && writable(found.place.id)
-            ? 'text'
-            : found !== undefined && found.place.id !== focused()
-              ? 'pointer'
-              : 'grab';
+      canvas.style.cursor = cursorFor(found, page.current?.pairingAt(at) === true);
     };
     const up = (event: PointerEvent): void => {
       const was = press;
@@ -249,7 +260,12 @@ function PageView({ onReady }: { onReady: () => void }) {
         return;
       }
       if (was === undefined || was.moved || event.target !== canvas) return;
-      const found = hit(event);
+      const at = locate(event);
+      if (page.current?.pairingAt(at) === true) {
+        window.open(phoneLink, '_blank', 'noopener');
+        return;
+      }
+      const found = page.current?.hit(ray.ray, at);
       if (found?.offset !== undefined) return edit(found.place.id, found.offset);
       typing.blur();
       if (found === undefined || found.place.id !== focused()) go(found?.place.id ?? up1(focused()));
@@ -373,9 +389,9 @@ function PageView({ onReady }: { onReady: () => void }) {
     // At an exhibit the light closes in on it, and its neighbours wait in the half dark.
     const close = STOPS.has(focused() ?? '') ? 0.56 : 0.75;
     spread.value = mix(spread.value, clamp(distance * close, 40, 900), settled.current ? 1 : 1 - Math.exp(-delta * 3));
-    built.heading = heading.current;
     // A mistake in one place must not stop the page: the frame loop ends for good at the first error it is handed.
     try {
+      built.showPairing(desktop && focused() === null && !session.used);
       built.update(delta, clock.current, look.current.x, -look.current.z, distance > 190);
     } catch (problem) {
       console.error(problem);
@@ -479,8 +495,8 @@ function PageView({ onReady }: { onReady: () => void }) {
         button.style.visibility = seen ? 'visible' : 'hidden';
         if (seen) {
           look.current.project(camera);
-          const x = clamp(((look.current.x + 1) / 2) * innerWidth, 24, innerWidth - 24);
-          button.style.transform = `translate(${x}px, ${((1 - look.current.y) / 2) * innerHeight}px) translate(-50%, -50%)`;
+          const x = clamp(((look.current.x + 1) / 2) * width, 24, width - 24);
+          button.style.transform = `translate(${x}px, ${((1 - look.current.y) / 2) * height}px) translate(-50%, -50%)`;
         }
       }
       stats.draws = renderer.info.render.drawCalls;

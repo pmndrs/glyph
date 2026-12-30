@@ -219,7 +219,15 @@ renderer.domElement.addEventListener('pointermove', (event) => {
 root.style.height = '100vh';
 createRoot(root).render(
   <Canvas camera={{ position: [7, -4.5, 20], fov: 40 }}${code.includes('castShadow') ? ' renderer={{ shadows: true }}' : ''}>
-    ${asks(code) ? '<GlyphProvider handle={handle}><Example /></GlyphProvider>' : '<Example />'}
+    ${asks(code) ? '<GlyphProvider handle={handle}><Example /></GlyphProvider>' : '<Example />'}${
+      code.includes('castShadow')
+        ? `
+    <mesh receiveShadow position={[0, -2, -0.2]}>
+      <planeGeometry args={[30, 20]} />
+      <meshStandardMaterial color="#777777" />
+    </mesh>`
+        : ''
+    }
   </Canvas>,
 );`,
   ],

@@ -160,6 +160,23 @@ nav .home path {
   stroke-linejoin: round;
   stroke-linecap: round;
 }
+nav .contents-search {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 8px;
+  margin-top: 8px;
+  color: #fef8f4;
+  font: inherit;
+  font-size: 16px;
+  color-scheme: dark;
+  background: #141416;
+  border: 1px solid #625e59;
+  border-radius: 3px;
+}
+nav .contents-search::placeholder {
+  color: #bdb7af;
+}
 nav ol {
   padding: 0;
   margin: 6px 0 0;
@@ -173,6 +190,10 @@ nav > ol {
   overflow-y: auto;
   scrollbar-width: none;
   mask-image: linear-gradient(#000 calc(100% - 28px), transparent);
+}
+nav li[role='status'] {
+  padding-top: 8px;
+  line-height: 1.3;
 }
 nav a {
   display: flex;
@@ -334,38 +355,128 @@ nav ol :focus-visible {
   outline: 2px solid #ffc043;
   outline-offset: -4px;
 }
-@media (width <= 760px) {
-  .switcher {
-    top: auto;
-    right: 0;
-    bottom: calc(max(16px, env(safe-area-inset-bottom)) + 30px);
-    left: 16px;
-  }
+/* The framework picker and agent shortcuts share the two rows above the phone's safe area. */
+.framework-picker {
+  display: none;
 }
+@media (width <= 760px), (height <= 520px) and (pointer: coarse) {
+  :root {
+    --phone-controls-bottom: max(8px, env(safe-area-inset-bottom));
+    --phone-controls-left: max(16px, env(safe-area-inset-left));
+  }
 
-/* A phone has one bar along the bottom, on ground of its own: which library, then the guide and the frame rate. */
-@media (width <= 760px) {
-  body::after {
+  html:not([data-plain]) #root {
+    height: 100dvh;
+  }
+
+  html:not([data-plain]) body::after {
     position: fixed;
     inset: auto 0 0;
     z-index: 1;
-    height: calc(112px + env(safe-area-inset-bottom));
+    height: calc(102px + var(--phone-controls-bottom));
     pointer-events: none;
     content: '';
-    background: linear-gradient(#0d0d0d00, #0d0d0df2 22px);
+    background: linear-gradient(#0d0d0d00, #0d0d0df2 16px);
   }
+
+  nav {
+    left: var(--phone-controls-left);
+  }
+
+  nav header button {
+    min-height: 44px;
+  }
+
   .switcher {
-    right: 0;
-    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 34px);
-    left: 0;
-    padding: 0 20px;
+    top: auto;
+    right: auto;
+    bottom: calc(var(--phone-controls-bottom) + 44px);
+    left: var(--phone-controls-left);
+    max-width: calc(100vw - 32px);
+    padding: 0;
   }
+
+  .switcher button {
+    display: none;
+  }
+
+  .framework-picker {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 44px;
+    min-height: 44px;
+    padding-inline: 4px;
+    color: #fef8f4;
+    cursor: pointer;
+    font:
+      600 14px/1 Inter,
+      system-ui,
+      sans-serif;
+  }
+
+  .framework-picker span {
+    text-decoration: underline;
+    text-decoration-color: #ffc043;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 5px;
+  }
+
+  .framework-picker::after {
+    width: 6px;
+    height: 6px;
+    margin-top: -3px;
+    color: #bdb7af;
+    border: solid currentcolor;
+    border-width: 0 1px 1px 0;
+    content: '';
+    transform: rotate(45deg);
+  }
+
+  .framework-picker select {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    color-scheme: dark;
+    cursor: pointer;
+    font-size: 16px;
+    opacity: 0;
+  }
+
+  .framework-picker:has(select:focus-visible) {
+    outline: 2px solid #ffc043;
+    outline-offset: 2px;
+  }
+
   .corner {
-    right: 20px;
-    bottom: max(12px, env(safe-area-inset-bottom));
+    right: max(12px, env(safe-area-inset-right));
+    bottom: var(--phone-controls-bottom);
+    align-items: center;
   }
+
+  .corner button {
+    width: 44px;
+    height: 44px;
+    margin: 0;
+  }
+
   .meter div:nth-child(n + 2) {
     display: none;
+  }
+}
+
+/* A short landscape phone can use the top margin for its framework picker. */
+@media (orientation: landscape) and (height <= 520px) and (pointer: coarse) {
+  .switcher {
+    inset: max(6px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) auto auto;
+  }
+
+  html:not([data-plain]) body::after {
+    height: calc(54px + var(--phone-controls-bottom));
   }
 }
 

@@ -19,6 +19,10 @@ import { type } from './type.js';
 
 export type { Exhibit, IslandData, Param } from './kinds.js';
 
+/** Whether this build carries the held island's own demo pages. */
+declare const __GLYPH_LIVE__: boolean;
+export const LIVE = typeof __GLYPH_LIVE__ === 'undefined' ? process.env['VITE_LIVE'] === 'true' : __GLYPH_LIVE__;
+
 /** In reading order: first what everyone needs, then what builders need. */
 export const ISLANDS: readonly IslandData[] = [
   type,
@@ -32,7 +36,7 @@ export const ISLANDS: readonly IslandData[] = [
   space,
   motion,
   shapes,
-  micro,
+  ...(LIVE ? [micro] : []),
   fonts,
   frameworks,
   engine,
