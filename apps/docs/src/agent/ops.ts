@@ -1,9 +1,9 @@
 import { findDocs, loadSearch } from '../search.js';
 import { baked, BAKER } from '../baked.js';
-import { describe } from '../describe.js';
+import { describe, exhibitExample } from '../describe.js';
 import { HOME } from '../home.js';
 import { ISLANDS, STOPS } from '../islands/index.js';
-import { Edited, focused, LIVE, places, view, type Values } from '../world.js';
+import { Edited, focused, FRAMEWORKS, LIVE, places, view, type Values } from '../world.js';
 
 /**
  * What an agent may ask of the page, and the words it is answered in. Only the page knows what is on it, so
@@ -53,10 +53,13 @@ export interface Link {
   readonly op: string;
   readonly args: Readonly<Record<string, unknown>>;
 }
+export type Example = NonNullable<ReturnType<typeof exhibitExample>> & { readonly file?: string };
 export interface Out {
   ok: boolean;
   text: string;
   image?: string;
+  example?: Example;
+  visitor?: string;
   /** The place the answer is about, which the things to do next are chosen for. */
   about?: string | null;
   /** The things to do next, where the answer knows better than the place does. */
@@ -307,17 +310,15 @@ const OPS: Record<string, (given: Record<string, unknown>, waitForPresentation: 
     const stop = id === null ? undefined : STOPS.get(id);
     if (id === null || stop === undefined)
       return { ok: true, about: id, text: [head(id).replace(/^at /u, ''), ...body(id)].join('\n') };
-    if (
-      framework !== undefined &&
-      !['three', 'react', 'vue', 'typegpu', 'pixi', 'pixi-react'].includes(String(framework))
-    )
+    const requested = framework === undefined ? view.framework : FRAMEWORKS.find(({ id }) => id === framework)?.id;
+    if (requested === undefined)
       return fail(
         'bad_value',
         `there is no code for "${cut(String(framework), 30)}".`,
         'framework is one of three, react, vue, typegpu, pixi, pixi-react.',
       );
-    const one = told(id, framework === undefined ? undefined : String(framework));
-    const shows = framework === undefined ? one.framework : String(framework);
+    const one = told(id, requested);
+    const shows = requested;
     const top = `${id} — ${stop.island.title} › ${one.title} (${stop.number})`;
     if (detail === 'params')
       return {
@@ -336,6 +337,7 @@ const OPS: Record<string, (given: Record<string, unknown>, waitForPresentation: 
     if (detail === 'code')
       return {
         ok: true,
+        example: exhibitExample(id, requested)!,
         text: [
           `${top} · code for ${one.live === undefined ? shows : 'micro'}${one.edited && shows === 'three' ? ', edited' : ''}${one.writable ? '' : ' · no Three.js version runs here, so write_code is refused'}`,
           '```tsx',
@@ -356,17 +358,22 @@ const OPS: Record<string, (given: Record<string, unknown>, waitForPresentation: 
               : `next: write_code edits the three version, the one that runs: describe("${id}", detail="code", framework="three")`,
         ].join('\n'),
       };
-    if (detail === 'file')
+    if (detail === 'file') {
+      const example = exhibitExample(id, requested)!;
+      const file = one.file === one.code ? undefined : one.file;
       return {
         ok: true,
+        example: file === undefined ? example : { ...example, file },
         text: [
-          `${top} · a whole file for ${one.live === undefined ? shows : 'micro'}: imports, fonts, setup and loop`,
+          file === undefined
+            ? `${top} · board source`
+            : `${top} · a whole file for ${shows}: imports, fonts, setup and loop`,
           '```tsx',
-          one.file ?? one.code,
+          file ?? one.code,
           '```',
-          'This is for the person to take away. The board runs only the sample inside it: describe with detail "code" for that.',
         ].join('\n'),
       };
+    }
     if (detail === 'guide') {
       // What lies below the exhibit is published with the site, one small page each.
       const page = await got(`/agent/${id}.md`, 'text').catch(() => '');
@@ -380,7 +387,7 @@ const OPS: Record<string, (given: Record<string, unknown>, waitForPresentation: 
           ...related
             .slice(0, 3)
             .map((other) => ({ say: `go to the related ${other}`, op: 'focus', args: { place: other } })),
-          { say: 'read the whole code on the board', op: 'describe', args: { place: id, detail: 'code' } },
+          { say: 'read the exact code and settings on the board', op: 'describe', args: { place: id, detail: 'code' } },
         ],
         text: cut(
           [
@@ -689,18 +696,17 @@ export async function run(
     const named = typeof args['place'] === 'string' ? args['place'].trim().replaceAll(/^\/+|\/+$/gu, '') : undefined;
     out.about = op === 'describe' && named !== undefined && places.has(named) ? named : focused();
   }
-  return did.length === 0 ? out : { ...out, text: `${did.join('\n')}\n${out.text}` };
+  return did.length === 0 ? out : { ...out, visitor: did.join('\n'), text: `${did.join('\n')}\n${out.text}` };
 }
 
 /** Live state for direct agents, read from the page handling the request. */
 export function currentState() {
   const place = focused();
-  const controls = place === null || !STOPS.has(place) ? [] : told(place).params;
   return {
     connected: true,
     place,
     framework: view.framework,
-    values: Object.fromEntries(controls.map(({ name, value }) => [name, value])),
+    values: place === null || !STOPS.has(place) ? {} : places.get(place)!.get(Edited)!.values,
   };
 }
 
@@ -765,7 +771,7 @@ export function links(id: string | null): Link[] {
         ]),
     one.edited
       ? { say: "put the exhibit's own code back", op: 'write_code', args: { place: id, code: null } }
-      : { say: 'read the whole code on the board', op: 'describe', args: { place: id, detail: 'code' } },
+      : { say: 'read the exact code and settings on the board', op: 'describe', args: { place: id, detail: 'code' } },
     go(order[(at + 1) % order.length]!, `go on to ${order[(at + 1) % order.length]}`),
     go(stop.island.slug, `list the island ${stop.island.title}`),
   ].slice(0, 5);

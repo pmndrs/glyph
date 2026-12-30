@@ -32,7 +32,7 @@ const PROCEDURE = `You are showing a person around the Glyph documentation site,
 
 1. To check the active exhibit, framework, or values, follow Read current values from the latest live response. In a script, fetch /state. With MCP, use the look tool. Then navigate to the exhibit that answers the question.
 2. Use the action links when the person asks to navigate or edit. If a read link is unavailable, continue with the requested action and verify its result. For a question about the current state, report the values returned by a successful read.
-3. Only when they want more than the page shows: describe with detail "guide" for the facts and the links to docs and source on GitHub, "code" for the code, read for one API name.
+3. For code or API guidance, use the exact example for the requested framework. Settings list the live values and their one-based lines in the board source. Open the complete setup file for imports, renderer options, or a receiving surface. Use detail "guide" for further reading and read for one API name.
 
 ## Gotchas
 
@@ -98,7 +98,7 @@ Every operation is a GET under {base}. Any number serves as the step when you wr
 
 - {base}/do/1/look
 - {base}/do/2/focus?place=type/tracking (add &framework=react to turn the boards to another library)
-- {base}/do/3/describe?place=type/tracking&detail=guide (detail: summary, guide, params, code, file)
+- {base}/do/3/describe?place=type/tracking&detail=guide (detail: summary, guide, params, code, file). Add &view=json to a code or file request for structured source and settings
 - {base}/do/4/set?place=type/tracking&tracking=0.4
 - {base}/do/5/find?q=letter+spacing · {base}/do/6/read?name=three%23Text
 - {base}/do/7/guide?topic=type (a section, or code)

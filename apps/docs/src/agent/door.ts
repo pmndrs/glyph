@@ -1,8 +1,9 @@
+import { exhibitExample } from '../describe.js';
 import { HOME } from '../home.js';
 import { STOPS } from '../islands/index.js';
 import { focused, FRAMEWORKS, frameworksOf, view } from '../world.js';
 import { CODE, first as firstAnswer, FRONT, HTTP, section, sections } from './guide.js';
-import { currentState, glance, links, run, where, type Link, type Out } from './ops.js';
+import { currentState, glance, links, run, where, type Example, type Link, type Out } from './ops.js';
 import { keep, session } from './session.js';
 import { sessionGuide } from './tools.js';
 
@@ -41,7 +42,21 @@ const escape = (value: string): string =>
   value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
 /** Give browser agents real anchors for the same direct-relay actions. */
-function webpage(base: string, text: string, status = 200, next: readonly Link[] = [], showFramework = true): Answer {
+function webpage(
+  base: string,
+  text: string,
+  {
+    status = 200,
+    next = [],
+    showFramework = true,
+    example,
+  }: {
+    status?: number;
+    next?: readonly Link[];
+    showFramework?: boolean;
+    example?: Example | undefined;
+  } = {},
+): Answer {
   const actions = next
     .slice(0, 16)
     .map((link) => `<li><a href="${escape(browserAction(address(base, link)))}">${escape(link.say)}</a></li>`);
@@ -57,8 +72,34 @@ function webpage(base: string, text: string, status = 200, next: readonly Link[]
   return {
     status,
     type: 'text/html; charset=utf-8',
-    body: `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>Glyph live guide</title><main>${resume}<pre>${content.join('')}</pre>${showFramework ? frameworkChoices(base) : ''}${actionsSection}</main>`,
+    body: `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>Glyph live guide</title><main>${resume}<pre>${content.join('')}</pre>${example === undefined ? '' : exampleSection(base, example)}${showFramework ? frameworkChoices(base) : ''}${actionsSection}</main>`,
   };
+}
+
+function exampleSection(base: string, example: Example): string {
+  const { place, framework, code, file, settings, note, source, live } = example;
+  const title = frameworkTitle(FRAMEWORKS.find(({ id }) => id === framework)!);
+  const heading =
+    source === 'reference'
+      ? 'Reference code shared across boards'
+      : source === 'unavailable'
+        ? `Example unavailable for ${title}`
+        : `${title} ${file === undefined ? 'board source' : 'complete setup'}`;
+  const href = address(base, {
+    op: 'describe',
+    say: '',
+    args: { place, framework, detail: file === undefined ? 'code' : 'file' },
+  });
+  const json = escape(`${href}&view=json`);
+  const setup =
+    source === 'framework' && file === undefined
+      ? `<p><a href="${escape(browserAction(address(base, { op: 'describe', say: '', args: { place, framework, detail: 'file' } })))}">Read the complete ${escape(title)} setup file</a></p>`
+      : '';
+  const liveLink =
+    live === undefined
+      ? ''
+      : `<p><a href="${escape(new URL(live, location.origin).href)}">Open the live reference</a></p>`;
+  return `<section data-glyph-example="${escape(place)}" data-framework="${framework}" data-source="${source}"><h2>${escape(heading)}</h2><p>${escape(note)}</p><h3>Live settings</h3><p>Line numbers refer to the board source.</p><pre data-glyph-settings>${escape(JSON.stringify(settings, null, 2))}</pre><h3>${file === undefined ? 'Board source' : 'Complete file'}</h3><pre><code data-glyph-code>${escape(file ?? code)}</code></pre>${setup}${liveLink}<p><a href="${json}">Source and settings as JSON</a></p></section>`;
 }
 
 function browserAction(href: string): string {
@@ -67,17 +108,19 @@ function browserAction(href: string): string {
   return url.href;
 }
 
+const frameworkTitle = ({ id, title }: (typeof FRAMEWORKS)[number]): string =>
+  id === 'react' ? 'React Three Fiber' : title;
+
 function frameworkChoices(base: string): string {
   const place = focused();
   if (place === null || !STOPS.has(place)) return '';
   const available = frameworksOf(place);
-  const title = ({ id, title }: (typeof FRAMEWORKS)[number]): string => (id === 'react' ? 'React Three Fiber' : title);
   const current = FRAMEWORKS.find(({ id }) => id === view.framework)!;
   const choices = FRAMEWORKS.filter(({ id }) => id !== current.id && available.includes(id)).map((framework) => {
     const href = address(base, { op: 'focus', say: '', args: { place, framework: framework.id } });
-    return `<li><a href="${escape(browserAction(href))}">Show ${escape(title(framework))} on the code board</a></li>`;
+    return `<li><a href="${escape(browserAction(href))}">Show ${escape(frameworkTitle(framework))} on the code board</a></li>`;
   });
-  return `<section><h2>Code board framework</h2><p>Showing ${escape(title(current))}.</p><ul>${choices.join('')}</ul></section>`;
+  return `<section><h2>Code board framework</h2><p>Showing ${escape(frameworkTitle(current))}.</p><ul>${choices.join('')}</ul></section>`;
 }
 
 /** The names in an address or a tool call, and the operations they stand for. */
@@ -186,6 +229,7 @@ async function tool(name: string, body: string, answers: boolean): Promise<Answe
         ...(out.image === undefined ? [] : [{ type: 'image', data: out.image, mimeType: 'image/jpeg' }]),
         ...(out.text === '' ? [] : [{ type: 'text', text: out.text.slice(0, 20_000) }]),
       ],
+      ...(out.example === undefined ? {} : { structuredContent: { example: out.example } }),
       isError: !out.ok,
     }),
   });
@@ -232,14 +276,14 @@ export async function answer(ask: Ask): Promise<Answer> {
   const skill = path === '/skill.md';
   const html = hasBrowserView(ask, path, query);
   const guideDoor = html ? 'browser' : 'http';
-  const reply = (text: string, status?: number, next: readonly Link[] = []): Answer =>
+  const reply = (text: string, status = 200, next: readonly Link[] = [], example?: Example): Answer =>
     html
-      ? webpage(ask.base, text, status, next, !skill)
+      ? webpage(ask.base, text, { status, next, showFramework: !skill, example })
       : said(`${text}${listed(ask.base, next)}\n\n[Read current values](${readValues(ask.base)})`, status);
   if (path === '/state' && ask.method === 'GET') {
     const state = currentState();
     const text = JSON.stringify(state, null, 2);
-    if (html) return webpage(ask.base, text, 200, links(state.place));
+    if (html) return webpage(ask.base, text, { next: links(state.place), example: exhibitExample(state.place) });
     return {
       status: 200,
       type: 'application/json; charset=utf-8',
@@ -274,7 +318,6 @@ export async function answer(ask: Ask): Promise<Answer> {
     return reply(`error: not_found — there is nothing at this address.\nnext: read ${ask.base}/skill.md`, 404);
   if (!ask.answer && !todo.changes) return said('');
   let args = given(query);
-  const before = name === 'wait' ? 'the page is open\n' : '';
   const op = todo.op;
   if (ask.method === 'POST') {
     if (ask.body.length > 64 * 1024) return said('error: too_large — that is too much to send.', 413);
@@ -287,9 +330,34 @@ export async function answer(ask: Ask): Promise<Answer> {
   }
   const out = await run(op, args, { waitForPresentation: !html });
   used(todo.changes);
+  return actionReply(out, reply, name, {
+    html,
+    changes: todo.changes,
+    json: name === 'describe' && query.get('view') === 'json',
+  });
+}
+
+function actionReply(
+  out: Out,
+  reply: (text: string, status?: number, next?: readonly Link[], example?: Example) => Answer,
+  name: string,
+  { html, changes, json }: { html: boolean; changes: boolean; json: boolean },
+): Answer {
+  if (json)
+    return {
+      status: out.ok ? 200 : 400,
+      type: 'application/json; charset=utf-8',
+      body: JSON.stringify(out.example === undefined ? { text: out.text } : { example: out.example }),
+    };
+  const example =
+    out.example ?? (html && out.ok && (name === 'look' || changes) ? exhibitExample(out.about ?? null) : undefined);
   if (html && name === 'look' && out.ok)
-    return reply(JSON.stringify(currentState(), null, 2), 200, links(out.about ?? null));
+    return reply(JSON.stringify(currentState(), null, 2), 200, links(out.about ?? null), example);
   if (out.ok && out.image !== undefined && name === 'screenshot')
     return { status: 200, type: 'image/jpeg', body: out.image, base64: true };
-  return reply(`${before}${out.text}`, 200, out.next ?? links(out.about ?? null));
+  const text =
+    html && out.example !== undefined
+      ? `${out.visitor === undefined ? '' : `${out.visitor}\n`}Exact source for ${out.example.place}`
+      : `${name === 'wait' ? 'the page is open\n' : ''}${out.text}`;
+  return reply(text, 200, out.next ?? links(out.about ?? null), example);
 }

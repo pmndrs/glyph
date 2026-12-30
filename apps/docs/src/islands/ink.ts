@@ -67,7 +67,7 @@ const exact = glyph.fontFace(url, {
       title: 'Cast shadow',
       summary: 'Enable `castShadow` on the text and a light, then enable `receiveShadow` on the target surface.',
       use: 'Type that belongs to a room rather than floating over it.',
-      note: 'Enable renderer.shadowMap.enabled. The text and light need castShadow, and the target surface needs receiveShadow.',
+      note: 'Enable renderer shadows in the complete example. The text and light need castShadow, and the target surface needs receiveShadow.',
       params: [n('sun', -28, -90, 90, 1), n('height', 1.6, 0, 5)],
       show: /castShadow/gu,
       code: `<directionalLight

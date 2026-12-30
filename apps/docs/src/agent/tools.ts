@@ -19,7 +19,7 @@ export const promptFor = (relay: string, session: string): string =>
 
 ${sessionGuide(`${relay}/s/${session}`)}
 
-Tell me when you’ve read the guide and wait for my question. When I ask about Glyph, use the guide to find an example and the live action links to show it. Use the live response to confirm what changed.`;
+Tell me when you’ve read the guide and wait for my question. When I ask about Glyph, use the guide to find an example and the live action links to show it. Use the live response to confirm what changed. For implementation advice, use the exact framework code and its complete setup file.`;
 
 const session = {
   type: 'string',
@@ -108,7 +108,7 @@ export const TOOLS = [
   tool(
     'describe',
     'Read about a place',
-    'Use when you need more about a place than focus said, without moving the view. detail: "summary" (default, short), "guide" (what to know first, more than the page shows, and links to the docs and source on GitHub), "params" (every value and its range), "code" (the whole sample, which write_code takes back), "file" (a complete runnable file for the person to take away).',
+    'Use when you need more about a place than focus said, without moving the view. detail: "summary" (default, short), "guide" (what to know first, more than the page shows, and links to the docs and source on GitHub), "params" (every value and its range), "code" (exact board source with structured live settings and source lines), "file" (the source and complete setup in that framework).',
     {
       place: place('What to read about. Leave out for the place in view.'),
       detail: { type: 'string', enum: ['summary', 'params', 'code', 'file', 'guide'] },

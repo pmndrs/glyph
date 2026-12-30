@@ -69,8 +69,21 @@ const told = (
 }> => page.evaluate(`window.glyphSite.describe(${JSON.stringify(id)})`) as never;
 const place = (page: Page): Promise<string | null> =>
   page.evaluate(`window.glyphSite.describe().focus`) as Promise<string | null>;
+interface Example {
+  readonly place: string;
+  readonly framework: string;
+  readonly source: string;
+  readonly code: string;
+  readonly file?: string;
+  readonly settings: readonly {
+    readonly name: string;
+    readonly value: number | string;
+    readonly lines: readonly number[];
+  }[];
+}
 interface Result {
   text: string;
+  example?: Example;
   isError: boolean;
   image: number;
 }
@@ -82,9 +95,11 @@ const agent = async (address: string, capabilities: object = {}): Promise<Client
 const call = async (client: Client, name: string, given: Record<string, unknown> = {}): Promise<Result> => {
   const result = (await client.callTool({ name, arguments: given })) as {
     content: { type: string; text?: string; data?: string }[];
+    structuredContent?: { example?: Example };
     isError?: boolean;
   };
   return {
+    ...(result.structuredContent?.example === undefined ? {} : { example: result.structuredContent.example }),
     text: result.content.map((part) => part.text ?? '').join(''),
     isError: result.isError === true,
     image: result.content.find((part) => part.type === 'image')?.data?.length ?? 0,
@@ -153,7 +168,7 @@ try {
     assert.equal((await told(first!, 'type/tracking')).params[0]!.value, 0.33);
   });
   await step('code is read, written in the address, refused with its line when wrong, and put back', async () => {
-    const read = await get(offered(answer, /read the whole code/u));
+    const read = await get(offered(answer, /read the exact code/u));
     assert.match(read, /```tsx\n[\s\S]*AVATAR/u);
     const { code, rev } = await told(first!, 'type/tracking');
     const write = (text: string, at: number): string =>
@@ -361,10 +376,16 @@ try {
     assert.ok(steps.isError && /stopped at step 2 of 3/u.test(steps.text));
     const picture = await call(client, 'screenshot', s);
     assert.ok(picture.image > 2000);
-    assert.match(
-      (await call(client, 'describe', { ...s, place: 'type/tracking', detail: 'file', framework: 'react' })).text,
-      /a whole file for react/u,
-    );
+    const exampleFile = await call(client, 'describe', {
+      ...s,
+      place: 'type/tracking',
+      detail: 'file',
+      framework: 'react',
+    });
+    assert.match(exampleFile.text, /a whole file for react/u);
+    assert.equal(exampleFile.example?.framework, 'react');
+    assert.match(exampleFile.example?.file ?? '', /<Canvas/u);
+    assert.match(exampleFile.example?.code ?? '', /style=\{\{ fontSize: 3\.6, letterSpacing: 0\.90 \}\}/u);
     const found = await call(client, 'find', { ...s, q: 'How do I add letter spacing?' });
     assert.match(found.text, /^place type\/tracking — Tracking/u);
     const guide = await call(client, 'describe', { ...s, place: 'type/tracking', detail: 'guide' });
@@ -467,6 +488,22 @@ try {
       assert.ok(currentValues, 'each response offers a new link for the current values');
       assert.equal(new URL(currentValues).search, '');
       const current = await openLinks(currentValues, /"tracking": 0\.35/u);
+      const exactCode = current.find((href) => new URL(href).searchParams.get('view') === 'json')!;
+      const result = await fetch(exactCode);
+      assert.equal(result.headers.get('content-type'), 'application/json; charset=utf-8');
+      const { example } = (await result.json()) as { example: Example };
+      assert.equal(example.framework, 'react');
+      assert.equal(example.source, 'framework');
+      assert.equal(example.code, (await told(tour, 'type/tracking')).code);
+      const tracking = example.settings.find(({ name }) => name === 'tracking')!;
+      assert.equal(tracking.value, 0.35);
+      assert.deepEqual(
+        tracking.lines.map((line) => example.code.split('\n')[line - 1]!.trim()),
+        ['style={{ fontSize: 3.6, letterSpacing: 0.35 }}'],
+      );
+      const browserCode = new URL(exactCode);
+      browserCode.searchParams.set('view', 'html');
+      await openLinks(browserCode.href, /style=\{\{ fontSize: 3\.6, letterSpacing: 0\.35 \}\}/u);
       const json = `${relay}/s/${id}/state`;
       const { readAgain, ...liveState } = (await (await fetch(json)).json()) as {
         readAgain: string;
@@ -504,6 +541,22 @@ try {
       const changed = await told(tour, 'type/tracking');
       assert.equal(changed.params[0]!.value, value);
       assert.equal(changed.framework, 'react');
+      const browse = `${relay}/s/${id}/do/1/describe`;
+      const cast = await openLinks(
+        `${browse}?place=ink/cast-shadow&detail=code&framework=react&view=html`,
+        /<directionalLight[\s\S]*castShadow/u,
+      );
+      const setup = cast.find((href) => new URL(href).searchParams.get('detail') === 'file')!;
+      await openLinks(setup, /<Canvas[^\n]*renderer=\{\{ shadows: true \}\}[\s\S]*<mesh receiveShadow/u);
+      const projected = await fetch(`${browse}?place=flow/project&detail=code&framework=react&view=json`);
+      const reference = ((await projected.json()) as { example: Example }).example;
+      assert.equal(reference.source, 'reference');
+      assert.match(reference.code, /projectTextFlowBounds/u);
+      assert.deepEqual(reference.settings[0]!.lines, []);
+      const referenceFile = await fetch(`${browse}?place=flow/project&detail=file&framework=react&view=json`);
+      assert.equal(((await referenceFile.json()) as { example: Example }).example.file, undefined);
+      assert.equal(await place(tour), 'type/tracking');
+      assert.equal((await told(tour, 'type/tracking')).framework, 'react');
     } finally {
       await tour.context().close();
     }
