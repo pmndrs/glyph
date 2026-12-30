@@ -9,14 +9,6 @@ pub(super) enum WordFit {
     AllowSplit,
 }
 
-/// The places a search below a shape has tried for one word, and the widest slot it met.
-#[derive(Default)]
-pub(super) struct WordSearch {
-    pub height: f64,
-    pub widest: i64,
-    pub places: Vec<f64>,
-}
-
 /// Whether a line that starts at `cluster` starts with the rest of a split word.
 pub(super) fn inside_word(clusters: &ClusterArena, cluster: usize) -> bool {
     clusters.flags[..cluster]
@@ -54,8 +46,8 @@ impl FitReuse<'_> {
 
 impl FlowLayoutArena {
     /// Composes a line at `block_start` and returns the offset the next one starts at. When the line
-    /// does not fit it adds none, and reports the next offset and whether a word was deferred. It has
-    /// none for a word that needs more than `in_vain` met from there on. `widest` grows to the widest slot.
+    /// does not fit it adds none, and reports the next offset and whether a word was deferred. Such a
+    /// word goes to the first place that may hold it, where the line has to end above `whole_end`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn compose_band(
         &mut self,
@@ -74,8 +66,9 @@ impl FlowLayoutArena {
         initial_extents: LineExtents,
         extra_cut: Option<InlineCut>,
         read_end: &mut u32,
-        in_vain: &WordSearch,
-        widest: &mut i64,
+        whole_end: f64,
+        in_vain: &mut Vec<SearchInVain>,
+        reach: &mut f64,
         wrap: u8,
         word_fit: WordFit,
         align: u8,
@@ -97,9 +90,14 @@ impl FlowLayoutArena {
         for attempt in 0..2 {
             deferred = None;
             let height = extents.height();
-            if block_start + height > region_block_end {
+            let end = match word_fit {
+                WordFit::BelowShape(_) => whole_end,
+                _ => region_block_end,
+            };
+            if block_start + height > end {
                 break;
             }
+            *reach = reach.max(block_start + height);
             let band = slot_arena.resolve_band_with_cut(
                 geometry,
                 region_index,
@@ -117,9 +115,6 @@ impl FlowLayoutArena {
                 .record;
             let region_inline_end = f64::from(region.inline_end);
             if available.is_empty() {
-                if matches!(word_fit, WordFit::BelowShape(_)) {
-                    next_block = band.exclusion_clearance;
-                }
                 break;
             }
             // Seed from the estimate so valid negative half-leading is not clamped against zero.
@@ -133,7 +128,7 @@ impl FlowLayoutArena {
             let prefer_whole = wrap == WRAP_WORD
                 && extra_cut.is_none()
                 && match word_fit {
-                    WordFit::BesideShape => band.exclusion_clearance.is_finite(),
+                    WordFit::BesideShape => next_block.is_finite(),
                     WordFit::BelowShape(_) => true,
                     WordFit::AllowSplit => false,
                 };
@@ -153,7 +148,6 @@ impl FlowLayoutArena {
                 } else {
                     ordinal
                 }];
-                *widest = (*widest).max(layout_units_from_scaled(slot.end - slot.start));
                 let before = if from_right {
                     available[available.len() - 1].end - slot.end
                 } else {
@@ -192,14 +186,12 @@ impl FlowLayoutArena {
                 *read_end = (*read_end).max(witness.read_end);
                 // The rest of a split word goes on where it stands.
                 let split = inside_word(clusters, before_fit.cluster());
-                let needs_more = |room| witness.first_word_needs_more_room(&line, clusters, room);
-                if prefer_whole && !split && needs_more(width) {
-                    let below = band.exclusion_clearance;
-                    let nowhere = matches!(word_fit, WordFit::BesideShape)
-                        && initial_extents.height() == in_vain.height
-                        && in_vain.places.contains(&below)
-                        && needs_more(in_vain.widest);
-                    deferred = Some(if nowhere { f64::INFINITY } else { below });
+                if prefer_whole
+                    && !split
+                    && let Some(need) = witness.first_word_need(&line, clusters, width)
+                {
+                    let need = need + layout_units_from_scaled(indent);
+                    deferred = Some(deferred.map_or(need, |least: i64| least.min(need)));
                     *cursor = before_fit;
                     continue;
                 }
@@ -231,7 +223,19 @@ impl FlowLayoutArena {
                 }
             }
             if !composed {
-                next_block = deferred.unwrap_or(next_block);
+                if let Some(need) = deferred {
+                    next_block = slot_arena.place_below(
+                        geometry,
+                        region_index,
+                        block_start,
+                        height,
+                        whole_end,
+                        need,
+                        max_slots,
+                        in_vain,
+                        reach,
+                    )?;
+                }
                 break;
             }
             if attempt == 0 && measured.height() > height {
@@ -264,7 +268,7 @@ impl FlowLayoutArena {
                     height: extents.height(),
                     typography: measured.typography,
                     read_end: core::mem::take(read_end),
-                    to_foot: matches!(word_fit, WordFit::AllowSplit),
+                    reach: core::mem::take(reach),
                 })
                 .map_err(|()| EngineError::ResultTooLarge)?;
             #[cfg(test)]

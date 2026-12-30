@@ -19,13 +19,13 @@ impl FlowLayoutArena {
     }
 
     /// The text of the lines a change of the exclusions in `band` can move: from the first line
-    /// that reaches into the band, or was placed by every shape down to the foot, to the first one
-    /// below it, which may move up. `None` when no line reaches into it.
+    /// that looked into the band to the first one below it, which may move up. `None` when no line
+    /// looked into it.
     pub(crate) fn text_in_band(&self, band: ExclusionDirtyBand) -> Option<Range<u32>> {
-        let first = self.lines.iter().position(|line| {
-            line.region_id == band.region_id
-                && (line.to_foot || line.block_start + line.height > band.block_start)
-        })?;
+        let first = self
+            .lines
+            .iter()
+            .position(|line| line.region_id == band.region_id && line.reach > band.block_start)?;
         let below = self.lines.iter().skip(first).position(|line| {
             line.region_id != band.region_id || line.block_start >= band.block_end
         });

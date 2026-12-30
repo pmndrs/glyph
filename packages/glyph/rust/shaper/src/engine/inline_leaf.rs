@@ -758,7 +758,7 @@ impl InlineLeaf {
             height: extents.height(),
             typography: extents.typography,
             read_end: composed.cluster_end,
-            to_foot: false,
+            reach: block + extents.height(),
         };
         self.intrinsics =
             intrinsic_widths_from_facts(self.clusters.len(), constraint.wrap, |index| {

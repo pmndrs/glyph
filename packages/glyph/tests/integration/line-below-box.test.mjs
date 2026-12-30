@@ -12,6 +12,8 @@ import { createThreeTestHandle } from '../support/three-handle.mjs';
 
 const WIDTH = 60;
 
+const polygon = (...vertices) => ({ kind: 'polygon', vertices });
+
 /** One region per entry of `columns`, each with full-width boxes of `[start, end, margin]`. */
 const flow = (columns, height) => ({
   regions: columns.map((boxes, column) => ({
@@ -354,4 +356,46 @@ test('a line too high for the place it is tried at goes on from there, whatever 
   const text = { text: content, spans: [{ start: 8, end: 9, style: { fontSize: 32 } }] };
   const lines = placed(lay(text, 16, region, 100, { wrap: 'word', overflow: 'clip' }, 200), content);
   assert.deepEqual(lines, [['flowers', 66]]);
+});
+
+test('beside a slope a word goes to the first place that holds it, and follows the slope when it moves', async (t) => {
+  const lay = await setup(t);
+  const text = 'Typography flows around shapes and keeps going down the page';
+  const layout = { wrap: 'word' };
+  const word = lay('Typography', 16, boxed(200, 600), 600, layout, 200).measure().contentWidth;
+  // Each side leaves `room(y)` at `y`, and more below.
+  const triangle = (y) => ({
+    ...boxed(200, 600, [0, 0, 1, 1]),
+    exclusions: [{ key: 'slope', wrapSide: 'both', shape: polygon([10, y], [200, y], [200, y + 300]) }],
+  });
+  const cone = (y) => ({
+    key: 'cone',
+    shape: polygon([90, y], [110, y], [200, y + 300], [200, 600], [0, 600], [0, y + 300]),
+  });
+  const slopes = [
+    [triangle, ((word - 10) / 190) * 300],
+    [cone, ((word - 20) / 180) * 300],
+  ];
+  for (const [slope, top] of slopes) {
+    const node = lay(text, 16, slope(0), 600, layout, 200);
+    const [first, start] = placed(node, text)[0];
+    assert.equal(first, 'Typography');
+    assert.ok(Math.abs(start - top) <= 0.5, `${start}, not ${top}`);
+    const indented = lay(text, 16, slope(0), 600, { ...layout, firstLineIndent: 1 }, 200);
+    const lower = placed(indented, text)[0][1] - start;
+    assert.ok(lower >= 1 && lower <= 3, `an indent of 1 needs less than 2 more, not ${lower}`);
+    for (const y of [40, 90, 3, 0]) {
+      node.flow = { regions: [slope(y)] };
+      assert.deepEqual(placed(node, text), placed(lay(text, 16, slope(y), 600, layout, 200), text), `${y}`);
+    }
+  }
+});
+
+test('a word goes down a slope as far as the last line above the foot', async (t) => {
+  const lay = await setup(t);
+  const text = 'Typography';
+  // The word has room from 127 on. Steps of a line come to 120 and 140, and the last line starts at 130.
+  const slope = polygon([10, 0], [200, 0], [200, 300]);
+  const region = { ...boxed(200, 150), exclusions: [{ key: 'slope', wrapSide: 'both', shape: slope }] };
+  assert.deepEqual(placed(lay(text, 16, region, 150, { wrap: 'word' }, 200), text), [[text, 127]]);
 });

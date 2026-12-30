@@ -220,7 +220,9 @@ test('moving multiple exclusions matches cold LTR, RTL, and mixed-direction flow
         const line = incremental.lineTextStarts.indexOf(wordOffset);
         assert.ok(line >= 0, 'the mixed word must start a new line');
         assert.ok(incremental.lineTextEnds[line] >= wordOffset + mixedWord.length, 'the mixed word must stay whole');
-        assert.equal(retained.caret({ offset: wordOffset, affinity: 'downstream' }).rect.y, 144);
+        // The lower side slopes from 140 to 144; the word has room to its left just before the end.
+        const { y } = retained.caret({ offset: wordOffset, affinity: 'downstream' }).rect;
+        assert.ok(y > 143 && y < 144, String(y));
         assert.equal(occupiesLowerBand, false, 'the mixed word and its line must clear the lower exclusion');
       } else {
         assert.ok(occupiesLowerBand, `${fixture.name} must cross the lower exclusion band`);

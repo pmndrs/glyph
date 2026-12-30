@@ -118,7 +118,7 @@ test('a line that does not fit is tried again where the shape changes', async (t
   }
 });
 
-test('a whole word moves below a triangle when neither side holds it', async (t) => {
+test('a whole word moves down a triangle to the first place where a side holds it', async (t) => {
   const lay = await setup(t);
   const result = lay('iiii', column, [slopedExclusion], (node) => {
     const { lines, x } = node.glyphs();
@@ -128,5 +128,8 @@ test('a whole word moves below a triangle when neither side holds it', async (t)
       x: [...x],
     };
   });
-  assert.deepEqual(result, { top: 68, textRanges: [[0, 4]], x: [0, 3.875, 7.75, 11.625] });
+  // The right side leaves 80 - 64.5 there, as wide as the word.
+  assert.ok(Math.abs(result.top - 52.32) < 0.02, String(result.top));
+  assert.deepEqual(result.textRanges, [[0, 4]]);
+  assert.deepEqual(result.x, [0, 3.875, 7.75, 11.625]);
 });

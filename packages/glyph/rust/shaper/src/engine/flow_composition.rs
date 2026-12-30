@@ -11,7 +11,8 @@ use super::{
         CLUSTER_SPACE, ClusterArena,
     },
     flow_geometry::{
-        ExclusionDirtyBand, FlowGeometryArena, InlineCut, InlineSlotArena, polygon_projection,
+        ExclusionDirtyBand, FlowGeometryArena, InlineCut, InlineSlotArena, SearchInVain,
+        polygon_projection,
     },
     frame::{
         ALIGN_JUSTIFY, ALIGN_START, AXIS_AT_MOST, AXIS_EXACT, DROP_CAP_ALIGN_BASELINE,
@@ -38,7 +39,7 @@ mod drop_cap;
 mod ellipsis;
 mod extents;
 mod threads;
-use band::{WordFit, WordSearch, inside_word};
+use band::{WordFit, inside_word};
 use drop_cap::*;
 pub(crate) use extents::inline_line_extents;
 use extents::*;
@@ -63,8 +64,8 @@ pub(crate) struct FlowLine {
     pub typography: LineTypography,
     /// One past the last cluster read to place the line. An edit from there on leaves it as it is.
     pub read_end: u32,
-    /// No place below holds the line's first word, so every shape down to the foot placed the line.
-    pub to_foot: bool,
+    /// The lowest offset whose shapes decided the line: below its own end where a search went further.
+    pub reach: f64,
 }
 
 impl RopeRecord for FlowLine {
@@ -870,7 +871,7 @@ mod tests {
         for index in 0..257u32 {
             lines.push(FlowLine {
                 read_end: 0,
-                to_foot: false,
+                reach: 0.0,
                 flow_thread_id: 1,
                 region_id: 7,
                 transform_index: 0,

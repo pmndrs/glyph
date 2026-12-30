@@ -7,7 +7,7 @@ use super::{
         CLUSTER_HARD_BREAK, CLUSTER_SPACE, ClusterArena, ISLAND_CAP, WordBreakRecord, starts_line,
     },
     frame::{WRAP_CHARACTER, WRAP_NONE, WRAP_WORD},
-    layout_units::{apply_ratio, scaled_from_layout_units},
+    layout_units::{apply_ratio, layout_units_from_scaled, scaled_from_layout_units},
 };
 
 /// The integer fitter's exact input lanes. General borrows its ClusterArena; Inline borrows its
@@ -173,18 +173,24 @@ pub(crate) struct FitWitness {
 }
 
 impl FitWitness {
-    /// The emergency split or forced first cluster that ordinary word wrap uses for progress.
-    pub(crate) fn first_word_needs_more_room(
+    /// The room the first word needs at least, when `width` was too narrow for it: it was split, or
+    /// its first cluster overflows.
+    pub(crate) fn first_word_need(
         &self,
         line: &ComposedLine,
         clusters: &ClusterArena,
         width: i64,
-    ) -> bool {
-        width < self.word_refused
-            || line.cluster_end - line.cluster_start == 1
-                && !line.hard_break
-                && clusters.flags[line.cluster_start as usize] & CLUSTER_SPACE == 0
-                && line.advance > scaled_from_layout_units(width)
+    ) -> Option<i64> {
+        let whole = line.cluster_end - line.cluster_start == 1
+            && !line.hard_break
+            && clusters.flags[line.cluster_start as usize] & CLUSTER_SPACE == 0;
+        let cluster = if whole {
+            layout_units_from_scaled(line.advance)
+        } else {
+            0
+        };
+        let need = self.word_refused.max(cluster);
+        (need > width).then_some(need)
     }
 
     /// Whether a fit from `cursor` under these inputs repeats the fit this witness records.

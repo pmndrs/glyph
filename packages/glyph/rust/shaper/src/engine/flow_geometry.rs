@@ -7,7 +7,7 @@ use super::{
         EXCLUSION_WRAP_BOTH, EXCLUSION_WRAP_INLINE_END, EXCLUSION_WRAP_INLINE_START,
         EXCLUSION_WRAP_LARGEST, SHAPE_POLYGON, SHAPE_RECTANGLE,
     },
-    layout_units::offset_slack,
+    layout_units::{layout_units_from_scaled, offset_slack},
     semantic_wire::{FlowConstraint, FlowExclusion, FlowRegion, FlowVertex, GeometryBatch},
     sort,
 };
@@ -30,8 +30,20 @@ pub(crate) struct InlineCut {
 pub(crate) struct BandSlots<'a> {
     pub slots: &'a [InlineSlot],
     pub next_block: f64,
-    /// The next lower edge of an authored exclusion that removed room in this band.
-    pub exclusion_clearance: f64,
+}
+
+impl BandSlots<'_> {
+    fn widest(&self) -> i64 {
+        let widths = self.slots.iter().map(|slot| slot.end - slot.start);
+        layout_units_from_scaled(widths.fold(0.0, f64::max))
+    }
+}
+
+/// The places the last search for a line of this height tried in vain, each with the widest slot from
+/// there on.
+pub(crate) struct SearchInVain {
+    height: f64,
+    places: Vec<(f64, i64)>,
 }
 
 #[derive(Default)]
@@ -350,7 +362,6 @@ impl InlineSlotArena {
             end: f64::from(region.record.inline_end),
         };
         let mut next_block = f64::INFINITY;
-        let mut exclusion_clearance = f64::INFINITY;
         let region_slots: &[InlineSlot] = match region.record.shape {
             SHAPE_RECTANGLE => {
                 self.slots.push(bounds);
@@ -382,9 +393,8 @@ impl InlineSlotArena {
             let record = exclusion.record;
             let margin_block = f64::from(record.margin_block);
             let margin_inline = f64::from(record.margin_inline);
-            let clearance = f64::from(record.block_end) + margin_block;
-            let mut lower_edge = clearance;
-            if f64::from(record.block_start) - margin_block >= bottom || clearance <= top {
+            let mut lower_edge = f64::from(record.block_end) + margin_block;
+            if f64::from(record.block_start) - margin_block >= bottom || lower_edge <= top {
                 continue;
             }
             let cut = match record.shape {
@@ -417,9 +427,8 @@ impl InlineSlotArena {
             }
             next_block = next_block.min(lower_edge);
             self.scratch.clear();
-            let mut cut_slot = false;
             for slot in self.slots.iter().copied() {
-                cut_slot |= subtract_slot(
+                subtract_slot(
                     &mut self.scratch,
                     slot,
                     cut.start,
@@ -427,9 +436,6 @@ impl InlineSlotArena {
                     record.wrap_side,
                     max_slots,
                 )?;
-            }
-            if cut_slot {
-                exclusion_clearance = exclusion_clearance.min(clearance);
             }
             core::mem::swap(&mut self.slots, &mut self.scratch);
         }
@@ -451,8 +457,90 @@ impl InlineSlotArena {
         Ok(BandSlots {
             slots: &self.slots,
             next_block,
-            exclusion_clearance,
         })
+    }
+
+    /// The first place below `block` with a slot as wide as `need` for a line `height` high that ends
+    /// above `foot`; infinite when there is none. It tries the places `resolve_band_with_cut` names,
+    /// at most a line apart beside a slope, and halves the last step to where the slope makes room.
+    /// `reach` grows to the lowest offset it looked at.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn place_below(
+        &mut self,
+        geometry: &FlowGeometryArena,
+        region_index: usize,
+        block: f64,
+        height: f64,
+        foot: f64,
+        need: i64,
+        max_slots: usize,
+        in_vain: &mut Vec<SearchInVain>,
+        reach: &mut f64,
+    ) -> Result<f64, EngineError> {
+        // The lowest place there is, clear of the rounding in `foot`.
+        let last = foot - height - offset_slack(0.0, foot);
+        let mut band = |block: f64| {
+            let band = self.resolve_band_with_cut(
+                geometry,
+                region_index,
+                block,
+                block + height,
+                max_slots,
+                None,
+            )?;
+            let next = if band.next_block + height <= foot {
+                band.next_block
+            } else {
+                last
+            };
+            Ok((band.widest(), next))
+        };
+        let known = in_vain.iter().position(|search| search.height == height);
+        let mut places: Vec<(f64, i64)> = Vec::new();
+        let mut above = block;
+        let (mut room, mut next) = band(block)?;
+        while next > above {
+            // From a place of the last search in vain on, this one would go the same way.
+            if let Some(known) = known.map(|known| &in_vain[known].places)
+                && let Ok(index) = known.binary_search_by(|(place, _)| place.total_cmp(&next))
+                && need > known[index].1
+            {
+                return Ok(f64::INFINITY);
+            }
+            let (room_above, mut place) = (room, next);
+            *reach = reach.max(place + height);
+            (room, next) = band(place)?;
+            if room >= need {
+                if room_above < need && !geometry.vertices.is_empty() {
+                    for _ in 0..12 {
+                        let middle = (above + place) * 0.5;
+                        if band(middle)?.0 >= need {
+                            place = middle;
+                        } else {
+                            above = middle;
+                        }
+                    }
+                }
+                return Ok(place);
+            }
+            places
+                .try_reserve_cold(1)
+                .map_err(|_| EngineError::ResultTooLarge)?;
+            places.push((place, room));
+            above = place;
+        }
+        let mut widest = 0;
+        for (_, room) in places.iter_mut().rev() {
+            widest = widest.max(*room);
+            *room = widest;
+        }
+        if let Some(known) = known {
+            in_vain[known].places = places;
+        } else {
+            reserve(in_vain, 1)?;
+            in_vain.push(SearchInVain { height, places });
+        }
+        Ok(f64::INFINITY)
     }
 
     /// Intersects the slots with the region, and returns its first flat top edge inside the band.
@@ -701,10 +789,9 @@ fn subtract_slot(
     cut_end: f64,
     wrap_side: u8,
     max_slots: usize,
-) -> Result<bool, EngineError> {
+) -> Result<(), EngineError> {
     if cut_end <= slot.start || cut_start >= slot.end {
-        push_slot(destination, slot, max_slots)?;
-        return Ok(false);
+        return push_slot(destination, slot, max_slots);
     }
     let before = InlineSlot {
         start: slot.start,
@@ -730,8 +817,7 @@ fn subtract_slot(
             push_nonempty(destination, selected, max_slots)
         }
         _ => Err(EngineError::InvalidRequest),
-    }?;
-    Ok(true)
+    }
 }
 
 fn push_nonempty(

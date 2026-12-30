@@ -177,7 +177,7 @@ pub(super) fn prepare_drop_cap(
         .extents
         .typography,
         read_end: cluster_end as u32,
-        to_foot: false,
+        reach: 0.0,
     };
     let fragment = FlowFragment {
         line: ComposedLine {
