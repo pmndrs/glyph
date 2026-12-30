@@ -21,14 +21,15 @@ export function Switcher() {
     );
   if (has.length === 0) return null;
   const options = FRAMEWORKS.filter((one) => has.includes(one.id));
+  const selected = options.find((one) => one.id === view.framework);
   return (
     <div className="switcher" role="group" aria-label="Show the code for">
-      <label>
-        Code for
+      <label className="framework-picker">
+        <span aria-hidden="true">{selected?.title ?? 'Framework'}</span>
         <select
           aria-label="Code framework"
           onKeyDown={(event) => event.stopPropagation()}
-          value={has.includes(view.framework) ? view.framework : ''}
+          value={selected?.id ?? ''}
           onChange={(event) => {
             const framework = has.find((one) => one === event.currentTarget.value);
             if (framework !== undefined) turn(framework);
