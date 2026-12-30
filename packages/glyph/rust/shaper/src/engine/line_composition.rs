@@ -160,8 +160,9 @@ impl LineCursor {
 pub(crate) struct FitWitness {
     seed: Correction,
     wrap: u8,
-    /// The first word did not fit at a legal word break, so the fitter used character wrapping.
-    emergency_word_split: bool,
+    /// The first word did not fit at a legal word break in any measure below this, so the fitter
+    /// used character wrapping. The lowest value when it did fit.
+    word_refused: i64,
     word_space_shrink: f64,
     /// The widest width a test admitted.
     admitted: i64,
@@ -179,7 +180,7 @@ impl FitWitness {
         clusters: &ClusterArena,
         width: i64,
     ) -> bool {
-        self.emergency_word_split
+        width < self.word_refused
             || line.cluster_end - line.cluster_start == 1
                 && !line.hard_break
                 && clusters.flags[line.cluster_start as usize] & CLUSTER_SPACE == 0
@@ -375,6 +376,8 @@ struct LineFit<'a, C> {
     /// The widest width a test admitted and the narrowest one refused: see [`FitWitness`].
     admitted: Cell<i64>,
     refused: Cell<i64>,
+    /// `refused` when word wrap gave the first word to character wrap.
+    word_refused: i64,
     /// The end of the last candidate that overflowed.
     overflowed: usize,
 }
@@ -781,7 +784,7 @@ pub(crate) fn layout_next_line_witnessed(
             FitWitness {
                 seed: Correction::ZERO,
                 wrap,
-                emergency_word_split: false,
+                word_refused: i64::MIN,
                 word_space_shrink,
                 admitted: i64::MAX,
                 refused: i64::MIN,
@@ -805,6 +808,7 @@ pub(crate) fn layout_next_line_witnessed(
         rescued: false,
         admitted: Cell::new(0),
         refused: Cell::new(i64::MAX),
+        word_refused: i64::MIN,
         overflowed: 0,
     };
     // The price of the line's start reads the island behind it.
@@ -832,7 +836,7 @@ pub(crate) fn layout_next_line_witnessed(
             FitWitness {
                 seed: fit.seed,
                 wrap,
-                emergency_word_split: fit.wrap != wrap,
+                word_refused: fit.word_refused,
                 word_space_shrink,
                 admitted: fit.admitted.get(),
                 refused: fit.refused.get(),
@@ -1054,6 +1058,7 @@ impl ScalarScan {
         if wrap == WRAP_WORD {
             // A word that is wider than the line breaks inside, as under character wrap.
             fit.wrap = WRAP_CHARACTER;
+            fit.word_refused = fit.refused.get();
             return Ok(None);
         }
         // With no legal fallback, keep the first complete cluster or ligature intact.

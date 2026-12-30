@@ -253,3 +253,105 @@ test('a shape keeps the existing wrap fallback when no band below can hold the w
   assert.equal(wordLine(character, 0).top, 0);
   assert.equal(wordLine(character, 0).end, 1);
 });
+
+/** Each line's text, and its top rounded to whole pixels. */
+const placed = (node, text) =>
+  [...node.glyphs().lines].map((line) => [
+    text.slice(line.textStart, line.textEnd).trimEnd(),
+    Math.round(line.baseline - line.ascent),
+  ]);
+
+const boxed = (width, height, ...boxes) => ({
+  key: 'column',
+  shape: { kind: 'rectangle', bounds: [0, 0, width, height] },
+  exclusions: boxes.map((bounds, index) => ({
+    key: `box-${index}`,
+    shape: { kind: 'rectangle', bounds },
+    wrapSide: 'both',
+  })),
+});
+
+test('a word that only spills over the foot below a shape splits beside it, and no text is lost', async (t) => {
+  const lay = await setup(t);
+  const text =
+    'A text about typography beside a photo, with incomprehensibilities in it, and many more words that all have room beside that photo.';
+  const column = (gap) => boxed(220, 300, [120, 0, 220, 300 - gap]);
+  const whole = placed(lay(text, 16, column(0), 300, { wrap: 'word' }, 220), text);
+  for (const overflow of ['visible', 'clip']) {
+    const node = lay(text, 16, column(10), 300, { wrap: 'word', overflow }, 220);
+    assert.deepEqual(placed(node, text), whole, overflow);
+    assert.equal(node.measure().overflowed, false, overflow);
+  }
+});
+
+test('the rest of a word too long for the column goes on beside the shape', async (t) => {
+  const lay = await setup(t);
+  const text = 'WWWWWWWW and';
+  const lines = placed(lay(text, 16, boxed(100, 600, [0, 0, 60, 300]), 600, { wrap: 'word' }, 100), text);
+  assert.deepEqual(
+    lines.map(([, top]) => top),
+    lines.map((_, index) => index * 20),
+  );
+  assert.equal(lines.map(([line]) => line).join(''), 'WWWWWWWWand');
+});
+
+test('an edit that joins two words lays out the line after them as the rest of one', async (t) => {
+  const lay = await setup(t);
+  const region = boxed(60, 400, [0, 20, 40, 100]);
+  for (const [from, to] of [
+    ['iiiiiiiiiii Wmii flows', 'iiiiiiiiiiiiWmii flows'],
+    ['iiiiiiiiiiiiWmii flows', 'iiiiiiiiiii Wmii flows'],
+  ]) {
+    const node = lay(from, 16, region, 400, { wrap: 'word' });
+    node.glyphs();
+    node.text = to;
+    assert.deepEqual(placed(node, to), placed(lay(to, 16, region, 400, { wrap: 'word' }), to));
+  }
+});
+
+test('a word split for want of room below follows a lower shape that moves', async (t) => {
+  const lay = await setup(t);
+  const text = 'Wmii a b c d';
+  const near = [0, 100, 40, 400];
+  const far = [0, 200, 40, 400];
+  for (const [from, to, first] of [
+    [near, far, 100],
+    [far, near, 0],
+  ]) {
+    const node = lay(text, 16, boxed(60, 400, [0, 0, 40, 100], from), 400, { wrap: 'word' });
+    node.glyphs();
+    node.flow = { regions: [boxed(60, 400, [0, 0, 40, 100], to)] };
+    const fresh = lay(text, 16, boxed(60, 400, [0, 0, 40, 100], to), 400, { wrap: 'word' });
+    assert.equal(placed(fresh, text)[0][1], first);
+    assert.deepEqual(placed(node, text), placed(fresh, text));
+  }
+});
+
+test('a search in vain does not hide the room a later word has below a one-sided shape', async (t) => {
+  const lay = await setup(t);
+  const text = 'incomprehensibilities typography';
+  const region = boxed(200, 600, [0, 140, 70, 300], [0, 45, 10, 140], [0, 0, 10, 24], [50, 0, 60, 600]);
+  region.exclusions[3].wrapSide = 'inline-start';
+  const lines = placed(lay(text, 16, region, 600, { wrap: 'word' }, 200), text);
+  assert.deepEqual(lines.at(-1), ['typography', 140]);
+});
+
+test('a line too high for the place it is tried at goes on from there, whatever word was refused beside it', async (t) => {
+  const lay = await setup(t);
+  const region = boxed(200, 100, [0, 0, 200, 62], [30, 50, 62, 66], [105, 84, 200, 130]);
+  region.exclusions[1].shape = {
+    kind: 'polygon',
+    vertices: [
+      [30, 50],
+      [62, 50],
+      [62, 66],
+      [40, 66],
+      [40, 140],
+      [30, 140],
+    ],
+  };
+  const content = 'flowers I and more words';
+  const text = { text: content, spans: [{ start: 8, end: 9, style: { fontSize: 32 } }] };
+  const lines = placed(lay(text, 16, region, 100, { wrap: 'word', overflow: 'clip' }, 200), content);
+  assert.deepEqual(lines, [['flowers', 66]]);
+});

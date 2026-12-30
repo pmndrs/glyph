@@ -209,6 +209,10 @@ impl FlowLayoutArena {
             let foot = f64::from(region.block_end) - slack;
             let fit_end = composition_block_end(constraint, region_index, region.block_end) + slack;
             let mut word_fit = WordFit::BesideShape;
+            // A later search for a line as high that comes to a place of the last one in vain goes on
+            // as that one did, so a word that needs more than the widest slot there fits nowhere.
+            let mut search = WordSearch::default();
+            let mut in_vain = WordSearch::default();
             while !cursor.is_complete(clusters.starts.len())
                 && self.lines.len() < line_end
                 && block < foot
@@ -221,6 +225,11 @@ impl FlowLayoutArena {
                     first_font_for_stack,
                 )?;
                 let line_index = self.lines.len();
+                let searching = matches!(word_fit, WordFit::BelowShape(_));
+                if searching {
+                    reserve_amortized(&mut search.places)?;
+                    search.places.push(block);
+                }
                 let (next_block, deferred) = self.compose_band(
                     geometry,
                     region_index,
@@ -233,7 +242,12 @@ impl FlowLayoutArena {
                     slots,
                     cursor,
                     block,
-                    fit_end,
+                    // Below a shape a word has to fit in the region, whatever may spill over its foot.
+                    if searching {
+                        fit_end.min(foot + 2.0 * slack)
+                    } else {
+                        fit_end
+                    },
                     estimate,
                     match drop_cap.as_ref() {
                         Some(cap) => cap.cut_for_band(
@@ -245,6 +259,8 @@ impl FlowLayoutArena {
                         None => None,
                     },
                     &mut read_end,
+                    &in_vain,
+                    &mut search.widest,
                     constraint.wrap,
                     word_fit,
                     constraint.align,
@@ -267,6 +283,10 @@ impl FlowLayoutArena {
                     if block >= foot
                         && let WordFit::BelowShape(first) = word_fit
                     {
+                        if searching && drop_cap.is_none() {
+                            search.height = estimate.height();
+                            in_vain = core::mem::take(&mut search);
+                        }
                         block = first;
                         word_fit = WordFit::AllowSplit;
                     }
@@ -274,6 +294,7 @@ impl FlowLayoutArena {
                 }
                 block = next_block;
                 word_fit = WordFit::BesideShape;
+                search = WordSearch::default();
                 if self.lines.len() == thread_line_start + 1
                     && let (Some(cap), Some(line)) =
                         (drop_cap.as_mut(), self.lines.iter().next_back())

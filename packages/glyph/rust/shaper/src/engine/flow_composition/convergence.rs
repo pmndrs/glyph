@@ -19,11 +19,12 @@ impl FlowLayoutArena {
     }
 
     /// The text of the lines a change of the exclusions in `band` can move: from the first line
-    /// that reaches into the band to the first one below it, which may move up. `None` when no line
-    /// reaches into it.
+    /// that reaches into the band, or was placed by every shape down to the foot, to the first one
+    /// below it, which may move up. `None` when no line reaches into it.
     pub(crate) fn text_in_band(&self, band: ExclusionDirtyBand) -> Option<Range<u32>> {
         let first = self.lines.iter().position(|line| {
-            line.region_id == band.region_id && line.block_start + line.height > band.block_start
+            line.region_id == band.region_id
+                && (line.to_foot || line.block_start + line.height > band.block_start)
         })?;
         let below = self.lines.iter().skip(first).position(|line| {
             line.region_id != band.region_id || line.block_start >= band.block_end
@@ -270,7 +271,8 @@ impl FlowLayoutArena {
             == previous_clusters
                 .break_correction(old_end, 1)
                 .unwrap_or_default()
-                .0;
+                .0
+            && inside_word(previous_clusters, old_end) == inside_word(clusters, cursor.cluster());
         // The cursor also carries the empty line a final hard break still owes. The old
         // flow continues in this thread exactly when its cursor was not complete here,
         // so the new one must agree before the old tail can stand for its own.

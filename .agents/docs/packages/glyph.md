@@ -1478,6 +1478,13 @@ normalized to one winding; a stop where room shrinks would move the later tries.
 nothing and there is no such place; the next try is at most the foot of the band, one line lower.
 An exclusion only contributes a retry when its cut intersects a slot of the band before any exclusions are applied.
 
+Under word wrap a line is also refused when its first word does not fit beside an exclusion whole. It is tried at the lower
+edges of the exclusions that cut each band, down to the foot of its region; a slope does not end before the polygon does. If
+no place holds the word, the line stays where it was refused and splits the word or overflows, and `FlowLine.to_foot` says
+that every shape below decided it, so a move of any of them composes it again. The rest of a split word is never refused.
+The last search in vain leaves its places and the widest slot it met: a line as high that would go to one of those places with
+a word that needs more is not searched for, because it would go on through the same places.
+
 The Three subpath exposes `projectTextFlowBounds` and `projectTextFlowSilhouette` for projected-object flow. The bounds
 helper computes the exact convex intersection of a conservative transformed `Box3` with the camera-side text-plane and
 camera-frustum half-spaces. The silhouette helper accepts an ordered finite object-local `Vector3` ring, clips its edges

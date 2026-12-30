@@ -1149,6 +1149,7 @@ mod tests {
         let flow = FlowLayoutArena {
             lines: vec![FlowLine {
                 read_end: 0,
+                to_foot: false,
                 typography: Default::default(),
                 flow_thread_id: 11,
                 region_id: 3,
@@ -1255,6 +1256,7 @@ mod tests {
         let flow = FlowLayoutArena {
             lines: vec![FlowLine {
                 read_end: 0,
+                to_foot: false,
                 typography: Default::default(),
                 flow_thread_id: 11,
                 region_id: 3,
@@ -1404,6 +1406,7 @@ mod tests {
         let flow = FlowLayoutArena {
             lines: vec![FlowLine {
                 read_end: 0,
+                to_foot: false,
                 typography: Default::default(),
                 flow_thread_id: 11,
                 region_id: 3,

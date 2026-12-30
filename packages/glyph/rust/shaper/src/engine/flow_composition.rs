@@ -7,7 +7,8 @@ use crate::{FontMetrics, bidi::BidiAnalysis};
 use super::{
     EngineError, FrameFault,
     cluster_state::{
-        CLUSTER_HANGS, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, CLUSTER_SPACE, ClusterArena,
+        CLUSTER_ALLOWED_BREAK, CLUSTER_HANGS, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE,
+        CLUSTER_SPACE, ClusterArena,
     },
     flow_geometry::{
         ExclusionDirtyBand, FlowGeometryArena, InlineCut, InlineSlotArena, polygon_projection,
@@ -37,7 +38,7 @@ mod drop_cap;
 mod ellipsis;
 mod extents;
 mod threads;
-use band::WordFit;
+use band::{WordFit, WordSearch, inside_word};
 use drop_cap::*;
 pub(crate) use extents::inline_line_extents;
 use extents::*;
@@ -62,6 +63,8 @@ pub(crate) struct FlowLine {
     pub typography: LineTypography,
     /// One past the last cluster read to place the line. An edit from there on leaves it as it is.
     pub read_end: u32,
+    /// No place below holds the line's first word, so every shape down to the foot placed the line.
+    pub to_foot: bool,
 }
 
 impl RopeRecord for FlowLine {
@@ -867,6 +870,7 @@ mod tests {
         for index in 0..257u32 {
             lines.push(FlowLine {
                 read_end: 0,
+                to_foot: false,
                 flow_thread_id: 1,
                 region_id: 7,
                 transform_index: 0,
@@ -972,6 +976,51 @@ mod tests {
         geometry.constraints[0].height += 100.0;
         geometry.constraints[0].viewport_block_end += 100.0;
         check(&geometry, 4, f64::from(height), 2);
+    }
+
+    /// Words of nine clusters of width 1, each with a space, beside boxes that leave a room of 8.
+    #[test]
+    fn a_search_in_vain_below_a_shape_answers_for_the_words_after_it() {
+        let boxes = 100;
+        let height = boxes as f32 * 20.0;
+        let mut geometry = plain_geometry(FlowConstraint {
+            wrap: WRAP_WORD,
+            height,
+            viewport_block_end: height,
+            ..constraint()
+        });
+        geometry.regions[0].record = FlowRegion {
+            block_end: height,
+            clip_block_end: height,
+            exclusion_count: boxes,
+            ..region()
+        };
+        geometry.exclusions = (0..boxes)
+            .map(|index| RetainedExclusion {
+                record: FlowExclusion {
+                    inline_start: 0.0,
+                    inline_end: 2.0,
+                    block_start: f32::from(index) * 20.0,
+                    block_end: f32::from(index) * 20.0 + 18.0,
+                    ..exclusion()
+                },
+                vertex_start: 0,
+            })
+            .collect();
+        let mut clusters = uniform_clusters(300, 1.0);
+        for (index, flags) in clusters.flags.iter_mut().enumerate() {
+            *flags = CLUSTER_SAFE_BEFORE;
+            if index % 10 == 9 {
+                *flags |= CLUSTER_SPACE | CLUSTER_HANGS | CLUSTER_ALLOWED_BREAK;
+            }
+        }
+        let before = super::super::line_composition::fits_run();
+        let layout = composed(&geometry, &clusters, &[uniform_style(300)]);
+        let fits = super::super::line_composition::fits_run() - before;
+        assert_eq!(layout.fragments[0].line.cluster_end, 8);
+        // One search of every place, then a few fits a line.
+        let most = usize::from(boxes) + 4 * layout.lines.len();
+        assert!(fits <= most, "{fits} fits for {} lines", layout.lines.len());
     }
 
     fn uniform_clusters(count: usize, advance: f64) -> ClusterArena {
