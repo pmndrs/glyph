@@ -40,8 +40,6 @@ export class Page {
   readonly #title: Word;
   readonly #circle: Shape;
   readonly #sheet: Sheet;
-  /** Where the light comes from, in degrees: the dial on the sheet shows it. */
-  heading = 65;
   #settled = false;
   /** Places with a demo and code, the one last wanted at the end. */
   readonly #kept: string[] = [];
@@ -86,7 +84,7 @@ export class Page {
       strokeWidth: 0.11,
       strokeOpacity: 0.38,
     });
-    this.#sheet = new Sheet(ink, texts, PLAN, narrow);
+    this.#sheet = new Sheet(ink, texts, PLAN, this.#title.position.x);
 
     this.light.castShadow = true;
     this.light.shadow.mapSize.set(2048, 2048);
@@ -192,7 +190,7 @@ export class Page {
     this.#circle.set({
       strokeEnd: Math.max(ease((time - 0.4) * 0.3), 0.0001),
     });
-    this.#sheet.update(time, x, y, this.heading);
+    this.#sheet.update(time, x, y);
   }
 
   update(delta: number, time: number, x: number, y: number, wide: boolean): void {

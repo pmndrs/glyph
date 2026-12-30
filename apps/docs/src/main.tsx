@@ -373,7 +373,6 @@ function PageView({ onReady }: { onReady: () => void }) {
     // At an exhibit the light closes in on it, and its neighbours wait in the half dark.
     const close = STOPS.has(focused() ?? '') ? 0.56 : 0.75;
     spread.value = mix(spread.value, clamp(distance * close, 40, 900), settled.current ? 1 : 1 - Math.exp(-delta * 3));
-    built.heading = heading.current;
     // A mistake in one place must not stop the page: the frame loop ends for good at the first error it is handed.
     try {
       built.update(delta, clock.current, look.current.x, -look.current.z, distance > 190);

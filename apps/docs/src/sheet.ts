@@ -1,10 +1,12 @@
 import { path } from '@pmndrs/glyph/shape';
 import type { Shape } from '@pmndrs/glyph/three/shape';
-import { Group, type Object3D } from 'three/webgpu';
+import type { Object3D } from 'three/webgpu';
+
+import { SITE_SUMMARY } from './home.js';
 
 import { ISLANDS } from './islands/index.js';
-import { clamp, ease, faces, handle, layer, letters, route, shape, WHITE, type Letter } from './lib.js';
-import { ACCENTS, STAGE_WHITE } from './palette.js';
+import { clamp, ease, faces, handle, layer, route, shape, WHITE } from './lib.js';
+import { STAGE_WHITE } from './palette.js';
 
 type Pen = Parameters<Extract<Parameters<typeof path>[0], (pen: never) => unknown>>[0];
 type Text = ReturnType<typeof handle.createText>;
@@ -21,89 +23,18 @@ const cross = (pen: Pen, x: number, y: number, arm: number): void => {
   line(pen, x - arm, y, x + arm, y);
   line(pen, x, y - arm, x, y + arm);
 };
-/** A dimension line: its two witness ticks, struck through at 45° as a drafter does. */
-const dimension = (pen: Pen, x0: number, y0: number, x1: number, y1: number, tick = 0.7): void => {
-  line(pen, x0, y0, x1, y1);
-  const long = Math.hypot(x1 - x0, y1 - y0);
-  const [nx, ny] = [(-(y1 - y0) / long) * tick, ((x1 - x0) / long) * tick];
-  const [tx, ty] = [((x1 - x0) / long) * tick, ((y1 - y0) / long) * tick];
-  for (const [x, y] of [
-    [x0, y0],
-    [x1, y1],
-  ] as const) {
-    line(pen, x - nx, y - ny, x + nx, y + ny);
-    line(pen, x - (nx + tx) * 0.6, y - (ny + ty) * 0.6, x + (nx + tx) * 0.6, y + (ny + ty) * 0.6);
-  }
-};
-
-/** The outline of set letters as one path, moved to where they are printed. */
-export const outlineOf = (pen: Pen, laid: readonly Letter[], dx: number, dy: number): void => {
-  for (const letter of laid)
-    for (const contour of letter.contours) {
-      contour.forEach((s, at) => {
-        if (at === 0) pen.moveTo(dx + letter.x + s[0]!, s[1]! - dy);
-        if (s[6]) pen.lineTo(dx + letter.x + s[4]!, s[5]! - dy);
-        else pen.quadTo(dx + letter.x + s[2]!, s[3]! - dy, dx + letter.x + s[4]!, s[5]! - dy);
-      });
-      pen.close();
-    }
-};
-/** What a punch-cutter draws over a letter: every point on its curves, and the handle each curve is pulled by. */
-export const constructionOf = (
-  laid: readonly Letter[],
-  dx: number,
-  dy: number,
-  node: number,
-): { readonly handles: (pen: Pen) => void; readonly nodes: (pen: Pen) => void } => ({
-  handles(pen) {
-    for (const letter of laid)
-      for (const contour of letter.contours)
-        for (const s of contour) {
-          if (s[6]) continue;
-          const at = dx + letter.x;
-          pen
-            .moveTo(at + s[0]!, s[1]! - dy)
-            .lineTo(at + s[2]!, s[3]! - dy)
-            .lineTo(at + s[4]!, s[5]! - dy);
-          pen.ellipse(at + s[2]!, s[3]! - dy, node * 0.62);
-        }
-  },
-  nodes(pen) {
-    for (const letter of laid)
-      for (const contour of letter.contours)
-        for (const s of contour) pen.rect(dx + letter.x + s[0]! - node / 2, s[1]! - dy - node / 2, node, node);
-  },
-});
-
-/** How high a face's capitals and lower case stand, measured on its own outlines at a size. */
-export function metricsOf(font: Parameters<typeof letters>[0], size: number) {
-  const top = (text: string): number => -letters(font, text, size)[0]!.path.bounds.y;
-  const foot = letters(font, 'p', size)[0]!.path.bounds;
-  return { cap: top('H'), x: top('x'), ascender: top('l'), descender: foot.y + foot.height, round: top('O') };
-}
-
-const fixed = (value: number): string => value.toFixed(2);
-
-/**
- * What is drawn on the endless sheet itself, flat: the survey grid, the specimen the title stands up from, the ring
- * and its degrees, an axis to every island with the island's ground around it. All of it is linework in a handful of
- * shapes; every figure printed is measured from what it stands beside.
- */
+/** The survey grid and routes that link the cover to the sections across the sheet. */
 export class Sheet {
   /** Where the title's letters stand, and how big. */
   static readonly SIZE = 21;
   static readonly RING = 78;
-  /** How far in front of the standing word its flat drawing lies. */
-  static readonly FRONT = 27;
 
   readonly #grid: Shape;
   readonly #marks: Shape;
   readonly #drawn: { readonly shape: Shape; readonly from: number; readonly pace: number }[] = [];
   readonly #texts: Text[] = [];
-  readonly #needle: Group;
-  readonly #lit: Shape;
 
-  constructor(ink: Object3D, texts: Object3D, plan: ReadonlyMap<string, Point>, narrow: boolean) {
+  constructor(ink: Object3D, texts: Object3D, plan: ReadonlyMap<string, Point>, coverLeft: number) {
     // The survey grid goes with the reader: a line every hundred units, a cross every twenty.
     const field = layer(ink, -1);
     this.#grid = shape(field, {
@@ -165,69 +96,7 @@ export class Sheet {
       return made;
     };
 
-    // ── The specimen: the title's own letters as the foundry drew them, in front of where they stand.
-    const size = Sheet.SIZE;
-    const laid = letters('black', 'GLYPH', size);
-    const last = laid.at(-1)!;
-    const wide = last.x + last.advance;
-    const left = -wide / 2;
-    const base = -Sheet.FRONT;
-    const metrics = metricsOf('black', size);
-    const build = constructionOf(laid, left, base, 0.5);
-    pen((p) => outlineOf(p, laid, left, base), WHITE, 1.15, 0.65, 0.1, 0.45);
-    pen(build.handles, ACCENTS.cyan, 1, 0.46, 0.5, 0.6);
-    pen(build.nodes, WHITE, 1, 0.59, 0.7, 0.8);
-    const [west, east] = [left - (narrow ? 4 : 17), wide / 2 + 9];
-    const levels = [
-      ['baseline', 0],
-      ['x-height', metrics.x],
-      ['cap height', metrics.cap],
-    ] as const;
-    pen(
-      (p) => {
-        for (const [, up] of levels) line(p, west, base + up, east, base + up);
-        // Every letter's width, marked off under the line it sits on.
-        for (const letter of laid)
-          dimension(p, left + letter.x, base - 3.4, left + letter.x + letter.advance, base - 3.4);
-      },
-      INK,
-      1,
-      0.62,
-      0.25,
-      0.5,
-    );
-    // From the drawing to the foot of each letter standing behind it.
-    pen(
-      (p) => {
-        for (const x of [...laid.map((letter) => letter.x), wide]) line(p, left + x, base - 4.6, left + x, -1);
-      },
-      INK,
-      1,
-      0.3,
-      0.6,
-      0.5,
-      { strokeDash: [0.7, 0.7] },
-    );
-    // Round letters reach past flat ones so as to look the same height: the overshoot, marked in orange.
-    pen(
-      (p) => line(p, left + laid[0]!.x, base + metrics.round, left + laid[1]!.x, base + metrics.round),
-      ACCENTS.orange,
-      1.4,
-      1,
-      1,
-      1,
-    );
-    for (const [name, up] of levels) say(`${name}  ${fixed(up)}`, west, base + up + 1.7, 1.25);
-    say(
-      `overshoot  ${fixed(metrics.round - metrics.cap)}`,
-      left + laid[0]!.x,
-      base + metrics.round + 1.6,
-      1.05,
-      ACCENTS.orange,
-    );
-    for (const letter of laid) say(fixed(letter.advance), left + letter.x + letter.advance / 2 - 1.6, base - 4.1, 1.15);
-    say('Type, shaped and drawn on the GPU.', left, base - 8.5, 2.3, STAGE_WHITE, 0, 'inter');
-    say(`Geist Black, set at ${size} units. Every point above is a point of the font.`, left, base - 12, 1.15);
+    say(SITE_SUMMARY, coverLeft, -35.5, 2.3, STAGE_WHITE, 0, 'inter');
 
     const R = Sheet.RING;
 
@@ -289,57 +158,15 @@ export class Sheet {
     pen(all(plots), INK, 1, 0.17, 1.6, 0.7);
     pen(all(ways), INK, 1, 0.38, 1.9, 0.35, { strokeDash: [2.4, 1.8] });
     pen(all(contours), INK, 1, 0.15, 1.5, 0.4);
-
-    // ── Which way the light falls, on a dial: the shadows on this page are cast along its needle.
-    const dial = layer(ink, 0, narrow ? 26 : wide / 2 + 26, narrow ? base - 26 : base - 2);
-    this.#drawn.push({
-      shape: shape(dial, {
-        ...HAIR,
-        path: path((p) => {
-          p.ellipse(0, 0, 6);
-          p.ellipse(0, 0, 0.5);
-          for (let degree = 0; degree < 360; degree += 15) {
-            const [c, s] = [Math.cos((degree * Math.PI) / 180), Math.sin((degree * Math.PI) / 180)];
-            line(p, c * 6, s * 6, c * (degree % 90 === 0 ? 7.6 : 6.7), s * (degree % 90 === 0 ? 7.6 : 6.7));
-          }
-        }),
-        stroke: INK,
-        strokeWidth: 1,
-        strokeOpacity: 0.7,
-      }),
-      from: 1.2,
-      pace: 1,
-    });
-    this.#needle = new Group();
-    dial.add(this.#needle);
-    this.#lit = shape(this.#needle, {
-      ...HAIR,
-      path: path((p) => {
-        line(p, -5.2, 0, 5.2, 0);
-        p.moveTo(3.6, -0.9).lineTo(5.2, 0).lineTo(3.6, 0.9);
-      }),
-      stroke: ACCENTS.orange,
-      strokeWidth: 1.4,
-    });
-    this.#lit.renderOrder = 0;
-    this.#light = say('light 65°', dial.position.x - 3.4, dial.position.y - 8.6, 1.15);
   }
-  readonly #light: Text;
-  #heading = -1;
 
-  /** Draws the sheet on as far as `time` has come, keeps the grid under the reader, turns the dial to the light. */
-  update(time: number, x: number, y: number, heading: number): void {
+  /** Draws the routes on as far as time has come and keeps the grid under the reader. */
+  update(time: number, x: number, y: number): void {
     this.#grid.position.set(Math.round(x / 100) * 100, Math.round(y / 100) * 100, 0);
     this.#marks.position.set(Math.round(x / 100) * 100, Math.round(y / 100) * 100, 0);
     if (time < 12)
       for (const { shape: one, from, pace } of this.#drawn)
         one.set({ strokeEnd: clamp(ease((time - from) * pace), 0.0001) });
-    this.#needle.rotation.z = (heading * Math.PI) / 180;
-    const whole = Math.round(heading);
-    if (whole !== this.#heading) {
-      this.#heading = whole;
-      this.#light.text = `light ${whole}°`;
-    }
   }
 
   dispose(): void {

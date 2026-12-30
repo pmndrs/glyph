@@ -65,7 +65,8 @@ const exact = glyph.fontFace(url, {
     {
       slug: 'cast-shadow',
       title: 'Cast shadow',
-      summary: 'Letters cast the shape of their ink onto anything in the scene.',
+      summary: 'Glyph text can cast shadows onto scene geometry configured to receive them.',
+      presentation: 'specimen',
       use: 'Type that belongs to a room rather than floating over it.',
       note: 'The light needs castShadow too, and the ground receiveShadow.',
       params: [n('sun', -28, -90, 90, 1), n('height', 1.6, 0, 5)],

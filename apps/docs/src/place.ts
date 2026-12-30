@@ -139,7 +139,7 @@ export class Place {
   #away = false;
   #idle = 0;
   /** Everything that folds up off the page together, and what then moves back through it to give it depth. */
-  #hinge!: Group;
+  #hinge: Group | undefined;
   #front!: Shape;
   #inner!: Shape;
   #back!: Shape;
@@ -196,6 +196,7 @@ export class Place {
     const [ink, texts] = this.#roots as [Group, Group];
 
     const landmark = stop === undefined;
+    const specimen = stop?.exhibit.presentation === 'specimen';
     const tall = landmark ? 11 : 7.6;
     this.title = new Word(stop?.exhibit.title ?? island.title, {
       font: 'black',
@@ -220,58 +221,13 @@ export class Place {
     const scale = landmark ? 1.5 : narrow ? 1.02 : 0.78;
     const from = landmark ? 5 : this.#set.building;
     this.width = landmark || narrow ? from + drawing.width * scale : 80;
-    const hinged = (order: number, y: number): Group => {
-      const group = layer(ink, order, from, y);
-      group.scale.setScalar(scale);
-      return group;
-    };
-    const back = landmark || narrow ? this.depth : 24;
-    const print = hinged(ORDER.print, back);
-    const line = { fill: null, strokeJoin: 'round', strokeCap: 'butt', strokeEnd: 0.0001 } as const;
-    // What it folds up from stays on the page.
-    for (const given of [drawing.bold, drawing.fine])
-      this.#prints.push(
-        shape(print, {
-          ...line,
-          path: given,
-          stroke: SILVER,
-          strokeUnits: 'pixel',
-          strokeWidth: 1,
-          strokeOpacity: 0.32,
-        }),
-      );
-    yield;
-    // The leaf is one plane while it folds. Then its far side travels back, drawing the edges behind it as it goes.
-    this.#deep = landmark ? 11 : 8;
-    this.#hinge = hinged(ORDER.elevation, back);
-    const on = (order: number): Group => layer(this.#hinge, order);
-    const cast = (made: Shape): Shape => {
-      made.castShadow = true;
-      return made;
-    };
-    this.#back = cast(shape(on(ORDER.back), { ...line, path: drawing.bold, stroke: SILVER, strokeWidth: 0.09 }));
-    this.#inner = cast(shape(on(ORDER.back), { ...line, path: drawing.fine, stroke: SILVER, strokeWidth: 0.06 }));
-    const edges = on(ORDER.elevation);
-    yield;
-    for (const [y, xs] of cornersOf(drawing.bold)) {
-      const level = layer(edges, ORDER.elevation, 0, y);
-      level.rotation.x = -Math.PI / 2;
-      this.#edges.push(
-        cast(
-          shape(level, {
-            ...line,
-            path: path((pen) => xs.forEach((x) => pen.moveTo(x, 0).lineTo(x, -this.#deep))),
-            stroke: SILVER,
-            strokeWidth: 0.07,
-          }),
-        ),
-      );
-    }
-    this.#front = cast(shape(on(ORDER.elevation), { ...line, path: drawing.bold, stroke: WHITE, strokeWidth: 0.17 }));
-    this.#accent = cast(
-      shape(on(ORDER.front), { ...line, path: drawing.gold, stroke: accentOf(island.slug), strokeWidth: 0.14 }),
-    );
-    yield;
+    if (!specimen)
+      yield* this.#drawElevation(drawing, {
+        at: [from, landmark || narrow ? this.depth : 24],
+        scale,
+        depth: landmark ? 11 : 8,
+        color: accentOf(island.slug),
+      });
 
     const flat = layer(ink, ORDER.print);
     const draw = (given: (pen: Pen) => void, stroke: string, opacity: number): void =>
@@ -316,13 +272,82 @@ export class Place {
     }
     const { exhibit } = stop;
     const layout = this.#set;
-    prose(layout.card, [
-      [exhibit.summary, narrow ? 1.25 : 1.4, STAGE_WHITE],
-      [exhibit.use, narrow ? 0.95 : 1.05, STAGE_MUTED],
-      [exhibit.note, narrow ? 0.95 : 1, STAGE_MUTED],
-    ]);
+    const summary = [exhibit.summary, narrow ? 1.25 : 1.4, STAGE_WHITE] as const;
+    prose(
+      layout.card,
+      specimen
+        ? [summary]
+        : [summary, [exhibit.use, narrow ? 0.95 : 1.05, STAGE_MUTED], [exhibit.note, narrow ? 0.95 : 1, STAGE_MUTED]],
+    );
+    if (specimen) return;
     const [x, y] = layout.card;
     draw((pen) => ruled(pen, x, y, x + (narrow ? 23 : 24), y), SILVER, 0.44);
+  }
+
+  *#drawElevation(
+    drawing: Elevation,
+    {
+      at: [from, back],
+      scale,
+      depth,
+      color,
+    }: {
+      readonly at: readonly [number, number];
+      readonly scale: number;
+      readonly depth: number;
+      readonly color: string;
+    },
+  ): Generator<void> {
+    const ink = this.#roots[0]!;
+    const hinged = (order: number, y: number): Group => {
+      const group = layer(ink, order, from, y);
+      group.scale.setScalar(scale);
+      return group;
+    };
+    const print = hinged(ORDER.print, back);
+    const line = { fill: null, strokeJoin: 'round', strokeCap: 'butt', strokeEnd: 0.0001 } as const;
+    // What it folds up from stays on the page.
+    for (const given of [drawing.bold, drawing.fine])
+      this.#prints.push(
+        shape(print, {
+          ...line,
+          path: given,
+          stroke: SILVER,
+          strokeUnits: 'pixel',
+          strokeWidth: 1,
+          strokeOpacity: 0.32,
+        }),
+      );
+    yield;
+    // The leaf is one plane while it folds. Then its far side travels back, drawing the edges behind it as it goes.
+    this.#deep = depth;
+    const hinge = (this.#hinge = hinged(ORDER.elevation, back));
+    const on = (order: number): Group => layer(hinge, order);
+    const cast = (made: Shape): Shape => {
+      made.castShadow = true;
+      return made;
+    };
+    this.#back = cast(shape(on(ORDER.back), { ...line, path: drawing.bold, stroke: SILVER, strokeWidth: 0.09 }));
+    this.#inner = cast(shape(on(ORDER.back), { ...line, path: drawing.fine, stroke: SILVER, strokeWidth: 0.06 }));
+    const edges = on(ORDER.elevation);
+    yield;
+    for (const [y, xs] of cornersOf(drawing.bold)) {
+      const level = layer(edges, ORDER.elevation, 0, y);
+      level.rotation.x = -Math.PI / 2;
+      this.#edges.push(
+        cast(
+          shape(level, {
+            ...line,
+            path: path((pen) => xs.forEach((x) => pen.moveTo(x, 0).lineTo(x, -this.#deep))),
+            stroke: SILVER,
+            strokeWidth: 0.07,
+          }),
+        ),
+      );
+    }
+    this.#front = cast(shape(on(ORDER.elevation), { ...line, path: drawing.bold, stroke: WHITE, strokeWidth: 0.17 }));
+    this.#accent = cast(shape(on(ORDER.front), { ...line, path: drawing.gold, stroke: color, strokeWidth: 0.14 }));
+    yield;
   }
 
   /** Makes the next part that someone standing here needs. Says whether there was one. */
@@ -536,7 +561,7 @@ export class Place {
     if (this.#age < 3 || delta === 0) for (const one of this.#plot) one.set({ strokeEnd: line });
     // Once the demo and the code are up, the drawing behind them steps back.
     const dim = Math.round((1 - 0.6 * clamp(open)) * 50) / 50;
-    if (dim !== this.#dim && STOPS.has(this.id)) {
+    if (this.#hinge !== undefined && dim !== this.#dim && STOPS.has(this.id)) {
       this.#dim = dim;
       this.#front.set({ strokeOpacity: dim, strokeWidth: 0.07 + 0.1 * dim });
       this.#back.set({ strokeOpacity: dim * 0.9 });
@@ -552,6 +577,7 @@ export class Place {
 
   /** One change in three parts that overlap: the lines are drawn flat, they fold up, and the plane becomes a volume. */
   #stand(): void {
+    if (this.#hinge === undefined) return;
     const drawn = smooth(part(this.#risen, 0, 0.42));
     const folded = swing(part(this.#risen, 0.2, 0.62));
     const back = smooth(part(this.#risen, 0.52, 0.94)) * this.#deep;

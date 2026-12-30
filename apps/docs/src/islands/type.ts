@@ -43,7 +43,8 @@ export const type: IslandData = {
     {
       slug: 'tracking',
       title: 'Tracking',
-      summary: 'Kerning comes from the font. Tracking comes from you.',
+      summary: 'Letter spacing adjusts the space between letters across a text run.',
+      presentation: 'specimen',
       use: 'Opening up capitals, tightening display type.',
       note: 'Tracking pulls joined scripts apart. Leave it at zero for Arabic.',
       params: [n('tracking', 0, -0.4, 1.2, 0.01)],

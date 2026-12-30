@@ -159,7 +159,7 @@ export function Spoken({ plain }: { plain: boolean }) {
   useEffect(() => {
     let wanted = true;
     setFacts(undefined);
-    if (id?.includes('/') === true)
+    if (id?.includes('/') === true && STOPS.get(id)?.exhibit.presentation !== 'specimen')
       factsOf(id).then(
         (found) => wanted && setFacts(found),
         () => undefined,
@@ -304,8 +304,12 @@ function Exhibit(props: {
   ];
   return (
     <>
-      <p>Good for: {set(exhibit.use)}</p>
-      <p>Know first: {set(exhibit.note)}</p>
+      {exhibit.presentation !== 'specimen' && (
+        <>
+          <p>Good for: {set(exhibit.use)}</p>
+          <p>Know first: {set(exhibit.note)}</p>
+        </>
+      )}
       {id === BAKER && (
         <Suspense>
           <Baker plain={plain} />

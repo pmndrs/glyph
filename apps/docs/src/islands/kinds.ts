@@ -13,6 +13,8 @@ export interface Exhibit {
   readonly slug: string;
   readonly title: string;
   readonly summary: string;
+  /** Give the demo the whole exhibit and keep its gallery prose to the definition. */
+  readonly presentation?: 'specimen';
   /** What it is good for, in a sentence an agent can pass on. */
   readonly use: string;
   /** The one thing worth knowing before using it. */
